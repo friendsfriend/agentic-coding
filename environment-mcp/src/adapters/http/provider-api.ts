@@ -764,6 +764,92 @@ export function createProviderApi(
 			throw new OperationRefusal("provider-invalid");
 		return value as Record<string, unknown>;
 	};
+	const changeChecks = async (
+		provider: ProviderConfig,
+		reference: string,
+		raw: Record<string, unknown>,
+		signal: AbortSignal,
+	) => {
+		if (provider.type === "gitlab") {
+			const pipeline =
+				raw.head_pipeline && typeof raw.head_pipeline === "object"
+					? (raw.head_pipeline as Record<string, unknown>)
+					: undefined;
+			const status = pipeline ? text(pipeline.status) : undefined;
+			if (!status) return undefined;
+			const url = pipeline ? text(pipeline.web_url) : undefined;
+			return {
+				checksStatus: status,
+				...(url ? { checksUrl: url } : {}),
+			};
+		}
+		const head = text((raw.head as Record<string, unknown> | undefined)?.sha);
+		if (!head) return undefined;
+		const [runsResult, statusResult] = await Promise.allSettled([
+			get(
+				provider,
+				`/repos/${reference}/commits/${head}/check-runs?per_page=100`,
+				signal,
+			),
+			get(provider, `/repos/${reference}/commits/${head}/status`, signal),
+		]);
+		const runs =
+			runsResult.status === "fulfilled" && runsResult.value
+				? (() => {
+						try {
+							return records(
+								(runsResult.value as Record<string, unknown>).check_runs,
+							);
+						} catch {
+							return [];
+						}
+					})()
+				: [];
+		const statuses =
+			statusResult.status === "fulfilled" && statusResult.value
+				? (() => {
+						try {
+							return records(
+								(statusResult.value as Record<string, unknown>).statuses,
+							);
+						} catch {
+							return [];
+						}
+					})()
+				: [];
+		if (!runs.length && !statuses.length) return undefined;
+		const bad = new Set([
+			"failure",
+			"cancelled",
+			"timed_out",
+			"action_required",
+			"stale",
+		]);
+		const good = new Set(["success", "neutral", "skipped"]);
+		const runStates = runs.map((run) => ({
+			status: text(run.status),
+			conclusion: text(run.conclusion),
+		}));
+		const statusStates = statuses.map((entry) => text(entry.state));
+		const checksStatus =
+			runStates.some((run) => bad.has(run.conclusion ?? "")) ||
+			statusStates.some((state) => state === "failure" || state === "error")
+				? "failure"
+				: runStates.some((run) => run.status !== "completed") ||
+						statusStates.some((state) => state === "pending")
+					? "pending"
+					: runStates.every(
+								(run) =>
+									run.status === "completed" && good.has(run.conclusion ?? ""),
+							) && statusStates.every((state) => state === "success")
+						? "success"
+						: "unknown";
+		const url = text(raw.html_url);
+		return {
+			checksStatus,
+			...(url ? { checksUrl: `${url}/checks` } : {}),
+		};
+	};
 	const graphql = async (
 		provider: ProviderConfig,
 		query: string,
@@ -953,7 +1039,17 @@ export function createProviderApi(
 					: `/api/v4/projects/${reference}/merge_requests/${number}`,
 				signal,
 			);
-			return mapChangeDetail(provider.type, single(raw));
+			const detail = single(raw);
+			const checks = await changeChecks(
+				provider,
+				reference,
+				detail,
+				signal,
+			).catch(() => undefined);
+			return {
+				...mapChangeDetail(provider.type, detail),
+				...(checks ?? {}),
+			};
 		},
 		async changeFiles(providerName, repository, number, signal) {
 			const provider = resolve(providerName);

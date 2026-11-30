@@ -162,6 +162,9 @@ function writeTarget(request: GitWriteRequest) {
 		return `${request.branch} → ${request.remote}${request.setUpstream ? " (set upstream)" : ""}`;
 	if (request.action === "push-force")
 		return `${request.branch} → ${request.remote} (force-with-lease @${request.lease?.slice(0, 8) ?? "missing"})`;
+	if (request.action === "branch-create") return request.name;
+	if (request.action === "push-tag")
+		return `tag ${request.name} → ${request.remote}`;
 	if (request.action === "tag") return request.name;
 	if (request.action === "tag-delete") return request.name;
 	if (
@@ -468,6 +471,24 @@ async function validateWrite(
 			branch.upstream !== `${request.remote}/${request.branch}`
 		)
 			return "force-lease-missing";
+		return undefined;
+	}
+	if (request.action === "branch-create") {
+		if (!validRefName(repository, request.name, "branch"))
+			return "branch-invalid";
+		if (branches.branches.some((entry) => entry.name === request.name))
+			return "branch-exists";
+		return undefined;
+	}
+	if (request.action === "push-tag") {
+		if (!validRefName(repository, request.name, "tag")) return "tag-invalid";
+		if (!refExists(repository, `refs/tags/${request.name}`))
+			return "tag-not-found";
+		if (!validRemoteName(request.remote)) return "remote-invalid";
+		const remotes = await readGitRemotes(repository, signal);
+		if (remotes.note) return "unavailable";
+		if (!remotes.remotes.some((remote) => remote.name === request.remote))
+			return "remote-not-found";
 		return undefined;
 	}
 	if (request.action === "tag") {

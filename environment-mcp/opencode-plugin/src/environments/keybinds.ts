@@ -180,10 +180,12 @@ const DIFF: readonly Keybind[] = [
 ];
 
 const GIT: readonly Keybind[] = [
-	{ key: "/", action: "filter branches", short: "filter" },
-	{ key: "↑/↓", action: "move branch", standard: true },
-	{ key: "j/k", action: "move branch", standard: true },
-	{ key: "Enter", action: "switch branch", short: "switch" },
+	{ key: "Tab", action: "switch pane", short: "pane" },
+	{ key: "Shift+Tab", action: "switch pane reverse", short: "pane" },
+	{ key: "/", action: "filter focused pane", short: "filter" },
+	{ key: "↑/↓", action: "move item", standard: true },
+	{ key: "j/k", action: "move item", standard: true },
+	{ key: "Enter", action: "open item", short: "open" },
 	{ key: "f", action: "fetch", short: "fetch" },
 	{ key: "p", action: "pull fast-forward", short: "pull" },
 	{ key: "P", action: "push branch", short: "push" },
@@ -192,6 +194,7 @@ const GIT: readonly Keybind[] = [
 	{ key: "t", action: "create tag", short: "tag" },
 	{ key: "T", action: "list tags", short: "tags" },
 	{ key: "L", action: "commit history", short: "log" },
+	{ key: "n", action: "create branch", short: "new branch" },
 	{ key: "R", action: "rename branch", short: "rename" },
 	{ key: "C", action: "commit staged changes", short: "commit" },
 	{ key: "A", action: "commit all changes", short: "commit all" },
@@ -202,7 +205,6 @@ const GIT: readonly Keybind[] = [
 	{ key: "w", action: "worktrees", short: "worktrees" },
 	{ key: "m", action: "remotes", short: "remotes" },
 	{ key: "d", action: "delete branch", short: "delete" },
-	{ key: "c", action: "changes", short: "changes" },
 	{ key: "r", action: "refresh git", short: "refresh" },
 	{ key: "Esc", action: "back to application", short: "back" },
 ];
@@ -215,16 +217,31 @@ const GIT_LOG: readonly Keybind[] = [
 	{ key: "Esc", action: "back to git", short: "back" },
 ];
 
+const GIT_PUSH_REMOTE: readonly Keybind[] = [
+	{ key: "↑/↓", action: "move remote", standard: true },
+	{ key: "j/k", action: "move remote", standard: true },
+	{ key: "Enter", action: "choose remote", short: "choose" },
+	{ key: "Esc", action: "back", short: "back" },
+];
+
 const GIT_COMMIT: readonly Keybind[] = [
-	{ key: "↑/↓", action: "scroll commit", standard: true },
+	{ key: "/", action: "filter files", short: "filter" },
+	{ key: "↑/↓", action: "move file", standard: true },
+	{ key: "j/k", action: "move file", standard: true },
+	{ key: "Enter", action: "open file or toggle directory", short: "open" },
 	{ key: "r", action: "refresh commit", short: "refresh" },
-	{ key: "Esc", action: "back to history", short: "back" },
+	{ key: "Esc", action: "back", short: "back" },
+];
+
+const GIT_COMMIT_FILE: readonly Keybind[] = [
+	{ key: "Esc", action: "back to commit", short: "back" },
 ];
 
 const TAGS: readonly Keybind[] = [
 	{ key: "↑/↓", action: "move tag", standard: true },
 	{ key: "j/k", action: "move tag", standard: true },
 	{ key: "t", action: "create tag", short: "create" },
+	{ key: "P", action: "push tag", short: "push" },
 	{ key: "d", action: "delete tag", short: "delete" },
 	{ key: "r", action: "refresh tags", short: "refresh" },
 	{ key: "Esc", action: "back to git", short: "back" },
@@ -481,6 +498,10 @@ export function viewKeybinds(view: EnvironmentView): readonly Keybind[] {
 			return GIT_LOG;
 		case "git-commit":
 			return GIT_COMMIT;
+		case "git-commit-file":
+			return GIT_COMMIT_FILE;
+		case "git-push-remote":
+			return GIT_PUSH_REMOTE;
 		case "tags":
 			return TAGS;
 		case "tag-add":
@@ -537,7 +558,10 @@ export function footerKeybinds(
 	view: EnvironmentView,
 	searchFocused = false,
 ): readonly Keybind[] {
-	if ((view === "table" || view === "git") && searchFocused)
+	if (
+		(view === "table" || view === "git" || view === "git-commit") &&
+		searchFocused
+	)
 		return SEARCH.filter((entry) => !entry.standard);
 	return viewKeybinds(view).filter((entry) => !entry.standard);
 }

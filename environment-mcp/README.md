@@ -407,7 +407,8 @@ repositories. `env_cluster_namespaces({cluster})` returns at most 200 non-system
 namespace names. `env_cluster_resources({cluster, namespace})` runs one fixed
 read-only `kubectl get deployments,statefulsets,pods,services --output json` in a
 non-system namespace, returns at most 200 structured resources plus a bounded
-table, and never exposes raw objects. `env_cluster_events` returns at most 100
+table, and never exposes raw objects. The panel filters that list locally by
+kind, name, status, readiness and age. `env_cluster_events` returns at most 100
 namespace events. `env_cluster_describe` reads one named resource from a fixed
 kind set. `env_pod_logs` reads at most 1000 tail lines for one pod, optional container and
 optional previous container instance. All output is bounded at 128 KiB. Kubeconfig paths and cluster
@@ -442,8 +443,9 @@ the enterprise root chain. It exposes six bounded, read-only capabilities:
   workflow runs or pipelines.
 - `env_provider_jobs({provider, repository, pipeline})` lists at most 30 jobs.
 - `env_provider_change({provider, repository, number})` returns one change with
-  body, counts, timestamps, mergeable state, draft flag and normalized merge
-  status; `change_files` returns at most 100 changed files
+  body, counts, timestamps, mergeable state, draft flag, normalized merge
+  status, labels, assignees, requested reviewers and normalized CI check status;
+  `change_files` returns at most 100 changed files
   with at most 48 KiB of aggregate patch text; `change_versions` returns at
   most 100 commits/versions.
 - `env_provider_issue(...)` returns one issue with body and timestamps;
@@ -700,8 +702,10 @@ as a shared-controller manifest. No application starts automatically.
 - `env_git_write({repository, session?, action, ..., requestId, confirm?})`
   previews and confirms higher-risk git writes: `push`, `push-force` with an
   exact `--force-with-lease` bound into the intent digest from the local
-  remote-tracking ref (a moved ref forces a new confirmation), lightweight or
-  annotated `tag`, `tag-delete`, `branch-rename`, `remote-set-url`, staged
+  remote-tracking ref (a moved ref forces a new confirmation), `branch-create`,
+  `push-tag` (with a remote picker when more than one remote exists), lightweight
+  or annotated `tag`, `tag-delete`, `branch-rename`,
+  `remote-set-url`, staged
   `commit`, `commit-all`, `stash`, `stash-pop`/`stash-apply`/`stash-drop`,
   `merge`, `rebase` and `rebase-abort`. The first call returns the exact intent digest without
   running git; repeating with that digest executes it. Merge/rebase require a

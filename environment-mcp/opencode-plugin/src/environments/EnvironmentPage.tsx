@@ -37,8 +37,10 @@ import {
 	ConfigWriteView,
 	ContainerStatsView,
 	DiffView,
+	GitCommitFileView,
 	GitCommitView,
 	GitLogView,
+	GitPushRemoteView,
 	GitView,
 	GitWriteView,
 	HelpDialog,
@@ -171,17 +173,10 @@ function GitHeader(props: {
 	appId: string;
 	current?: string;
 	total: number;
-	visible: number;
 	worktrees: number;
 	remotes: number;
-	query: string;
-	searchFocused: boolean;
+	changes: number;
 	compact: boolean;
-	onQuery(value: string): void;
-	onSearchRef(input: InputRenderable | undefined): void;
-	onSearchSubmit(): void;
-	onFocusSearch(): void;
-	onBlurSearch(): void;
 }) {
 	return (
 		<box
@@ -219,35 +214,10 @@ function GitHeader(props: {
 				</text>
 				<Show when={!props.compact}>
 					<text fg={props.theme.text.muted} wrapMode="none" flexShrink={0}>
-						{props.total} branches · {props.worktrees} worktrees ·{" "}
-						{props.remotes} remotes
+						{props.changes} changes · {props.total} branches · {props.worktrees}{" "}
+						worktrees · {props.remotes} remotes
 					</text>
 				</Show>
-			</box>
-			<box flexDirection="row" gap={1} height={1} minWidth={0}>
-				<text fg={props.theme.text.muted} flexShrink={0}>
-					/
-				</text>
-				<input
-					ref={(value: InputRenderable) => props.onSearchRef(value)}
-					value={props.query}
-					placeholder="filter branches"
-					focused={props.searchFocused}
-					backgroundColor={props.theme.background.raised.base}
-					focusedBackgroundColor={props.theme.background.raised.high}
-					textColor={props.theme.text.base}
-					focusedTextColor={props.theme.text.base}
-					placeholderColor={props.theme.text.muted}
-					cursorColor={props.theme.text.base}
-					onInput={props.onQuery}
-					onSubmit={props.onSearchSubmit}
-					on:focus={props.onFocusSearch}
-					on:blur={props.onBlurSearch}
-					flexGrow={1}
-				/>
-				<text fg={props.theme.text.muted} wrapMode="none" flexShrink={0}>
-					{props.visible} of {props.total}
-				</text>
 			</box>
 		</box>
 	);
@@ -263,7 +233,8 @@ export function EnvironmentPage(props: {
 	const active = () => !props.panel || props.panel.focused;
 	const filtering = () =>
 		store.searchFocused() ||
-		(store.view() === "git" && store.branchSearchFocused()) ||
+		(store.view() === "git" && store.gitFilterFocused()) ||
+		(store.view() === "git-commit" && store.commitFilterFocused()) ||
 		((store.view() === "providers" ||
 			store.view() === "provider-changes" ||
 			store.view() === "provider-issues" ||
@@ -273,10 +244,18 @@ export function EnvironmentPage(props: {
 		(store.view() === "provider-repos" && store.providerRepoSearchFocused()) ||
 		(store.view() === "cluster-namespace" && store.clusterNamespaceFocused()) ||
 		(store.view() === "cluster-events" && store.clusterEventFilterFocused()) ||
+		(store.view() === "cluster-resources" &&
+			store.clusterResourceFilterFocused()) ||
 		(store.view() === "provider-write" &&
 			store.providerWriteStage() === "edit") ||
 		(store.view() === "git-write" && store.gitWriteStage() === "edit") ||
 		store.view() === "tag-add" ||
+		(store.view() === "config-write" && store.configStage() === "edit");
+	const viewOwnsTab = () =>
+		store.view() === "git" ||
+		store.view() === "tag-add" ||
+		store.view() === "remote-add" ||
+		store.view() === "worktree-add" ||
 		(store.view() === "config-write" && store.configStage() === "edit");
 	const api = (() => {
 		try {
@@ -319,10 +298,14 @@ export function EnvironmentPage(props: {
 		onCleanup(() => clearInterval(timer));
 	});
 	let searchInput: InputRenderable | undefined;
-	let branchSearchInput: InputRenderable | undefined;
+	let fileFilterInput: InputRenderable | undefined;
+	let branchFilterInput: InputRenderable | undefined;
+	let logFilterInput: InputRenderable | undefined;
+	let commitFilterInput: InputRenderable | undefined;
 	let providerSearchInput: InputRenderable | undefined;
 	let providerRepoInput: InputRenderable | undefined;
 	let clusterEventInput: InputRenderable | undefined;
+	let clusterResourceInput: InputRenderable | undefined;
 
 	const focusSearch = () => {
 		if (store.view() !== "table") return;
@@ -336,20 +319,47 @@ export function EnvironmentPage(props: {
 	const finishSearch = () => {
 		blurSearch();
 	};
-	const focusBranchSearch = () => {
+	const focusGitFilter = () => {
 		if (store.view() !== "git") return;
-		store.setBranchSearchFocused(true);
-		if (branchSearchInput) branchSearchInput.focus();
-		else queueMicrotask(() => branchSearchInput?.focus());
+		store.setGitFilterFocused(true);
+		const input = () =>
+			store.gitFocus() === "files"
+				? fileFilterInput
+				: store.gitFocus() === "branches"
+					? branchFilterInput
+					: logFilterInput;
+		if (input()) input()?.focus();
+		else queueMicrotask(() => input()?.focus());
 	};
-	const blurBranchSearch = () => {
-		store.setBranchSearchFocused(false);
-		branchSearchInput?.blur();
+	const blurGitFilter = () => {
+		store.setGitFilterFocused(false);
+		fileFilterInput?.blur();
+		branchFilterInput?.blur();
+		logFilterInput?.blur();
 	};
-	const clearBranchSearch = () => {
-		store.setBranchQuery("");
-		store.setBranchIndex(0);
-		blurBranchSearch();
+	const clearGitFilter = () => {
+		if (store.gitFocus() === "files") store.setFileQuery("");
+		else if (store.gitFocus() === "branches") store.setBranchQuery("");
+		else store.setLogQuery("");
+		blurGitFilter();
+	};
+	const gitQuery = () => {
+		if (store.gitFocus() === "files") return store.fileQuery();
+		if (store.gitFocus() === "branches") return store.branchQuery();
+		return store.logQuery();
+	};
+	const focusCommitFilter = () => {
+		if (store.view() !== "git-commit") return;
+		store.setCommitFilterFocused(true);
+		queueMicrotask(() => commitFilterInput?.focus());
+	};
+	const blurCommitFilter = () => {
+		store.setCommitFilterFocused(false);
+		commitFilterInput?.blur();
+	};
+	const clearCommitFilter = () => {
+		store.setCommitQuery("");
+		blurCommitFilter();
 	};
 	const focusProviderFilter = () => {
 		store.setProviderFilterFocused(true);
@@ -383,6 +393,18 @@ export function EnvironmentPage(props: {
 		store.setClusterEventQuery("");
 		blurClusterEventFilter();
 	};
+	const focusClusterResourceFilter = () => {
+		store.setClusterResourceFilterFocused(true);
+		queueMicrotask(() => clusterResourceInput?.focus());
+	};
+	const blurClusterResourceFilter = () => {
+		store.setClusterResourceFilterFocused(false);
+		clusterResourceInput?.blur();
+	};
+	const clearClusterResourceFilter = () => {
+		store.setClusterResourceQuery("");
+		blurClusterResourceFilter();
+	};
 	const clearSearch = () => {
 		blurSearch();
 		store.setQuery("");
@@ -393,9 +415,19 @@ export function EnvironmentPage(props: {
 			clearSearch();
 			return;
 		}
-		if (store.view() === "git" && store.branchSearchFocused()) {
-			clearBranchSearch();
-			return;
+		if (store.view() === "git") {
+			if (gitQuery().trim()) {
+				clearGitFilter();
+				return;
+			}
+			if (store.gitFilterFocused()) blurGitFilter();
+		}
+		if (store.view() === "git-commit") {
+			if (store.commitQuery().trim()) {
+				clearCommitFilter();
+				return;
+			}
+			if (store.commitFilterFocused()) blurCommitFilter();
 		}
 		if (store.providerFilterFocused()) {
 			clearProviderFilter();
@@ -447,7 +479,7 @@ export function EnvironmentPage(props: {
 		if (store.view() === "cluster-namespace")
 			return `${store.clusterNamespace()} · ${store.clusterNamespaces()?.namespaces.length ?? 0} namespaces`;
 		if (store.view() === "cluster-resources")
-			return `${store.clusterResources()?.items.length ?? 0} resources · ${store.clusterResources()?.namespace ?? ""}`;
+			return `${store.visibleClusterResources().length} of ${store.clusterResources()?.items.length ?? 0} resources · ${store.clusterResources()?.namespace ?? ""}`;
 		if (store.view() === "cluster-events")
 			return `${store.clusterEvents()?.events.length ?? 0} events · ${store.clusterEvents()?.namespace ?? ""}`;
 		if (store.view() === "cluster-describe")
@@ -494,6 +526,10 @@ export function EnvironmentPage(props: {
 			return `${store.gitLog()?.commits.length ?? 0} commits`;
 		if (store.view() === "git-commit")
 			return `commit ${store.gitCommitDetail()?.shortSha ?? ""}`;
+		if (store.view() === "git-commit-file")
+			return `${store.gitCommitDetail()?.shortSha ?? ""} · ${store.commitFile()?.path ?? ""}`;
+		if (store.view() === "git-push-remote")
+			return `push ${store.gitPushKind()} ${store.gitPushName()}`;
 		if (store.view() === "tags")
 			return `${store.tags()?.tags.length ?? 0} tags`;
 		if (store.view() === "stashes")
@@ -523,6 +559,8 @@ export function EnvironmentPage(props: {
 				store.view() === "git-write" ||
 				store.view() === "git-log" ||
 				store.view() === "git-commit" ||
+				store.view() === "git-commit-file" ||
+				store.view() === "git-push-remote" ||
 				store.view() === "tags" ||
 				store.view() === "tag-add" ||
 				store.view() === "stashes" ||
@@ -606,7 +644,11 @@ export function EnvironmentPage(props: {
 
 	props.context.keymap.layer(() => ({
 		priority: 1000,
-		enabled: () => active() && !filtering() && store.view() !== "operation",
+		enabled: () =>
+			active() &&
+			!filtering() &&
+			store.view() !== "operation" &&
+			!viewOwnsTab(),
 		commands: [
 			{
 				bind: "tab",
@@ -1325,41 +1367,57 @@ export function EnvironmentPage(props: {
 		enabled: () => active() && store.view() === "cluster-resources",
 		commands: [
 			{
+				bind: "/",
+				title: "Filter resources",
+				group: "Environments",
+				enabled: () => !store.clusterResourceFilterFocused(),
+				run: focusClusterResourceFilter,
+			},
+			{
 				bind: "up,k",
 				title: "Previous resource",
 				group: "Environments",
+				enabled: () => !store.clusterResourceFilterFocused(),
 				run: () => store.moveClusterResource(-1),
 			},
 			{
 				bind: "down,j",
 				title: "Next resource",
 				group: "Environments",
+				enabled: () => !store.clusterResourceFilterFocused(),
 				run: () => store.moveClusterResource(1),
 			},
 			{
 				bind: "return",
 				title: "Describe resource",
 				group: "Environments",
+				enabled: () => !store.clusterResourceFilterFocused(),
 				run: () => void store.openClusterDescribe(),
 			},
 			{
 				bind: "e",
 				title: "Namespace events",
 				group: "Environments",
+				enabled: () => !store.clusterResourceFilterFocused(),
 				run: () => void store.openClusterEvents(),
 			},
 			{
 				bind: "l",
 				title: "Pod logs",
 				group: "Environments",
+				enabled: () => !store.clusterResourceFilterFocused(),
 				run: () => void store.openClusterPodLogs(),
 			},
 			{
 				bind: "escape",
-				title: "Back to clusters",
+				title: store.clusterResourceFilterFocused()
+					? "Clear resource filter"
+					: "Back to clusters",
 				group: "Environments",
 				run: () => {
-					store.back();
+					if (store.clusterResourceFilterFocused())
+						clearClusterResourceFilter();
+					else store.back();
 				},
 			},
 		],
@@ -1716,33 +1774,45 @@ export function EnvironmentPage(props: {
 	}));
 
 	props.context.keymap.layer(() => ({
-		priority: 1000,
+		priority: 1100,
 		enabled: () =>
-			active() && store.view() === "git" && !store.branchSearchFocused(),
+			active() && store.view() === "git" && !store.gitFilterFocused(),
 		commands: [
 			{
 				bind: "/",
-				title: "Filter branches",
+				title: "Filter focused pane",
 				group: "Environments",
-				run: focusBranchSearch,
+				run: focusGitFilter,
+			},
+			{
+				bind: "tab",
+				title: "Next git pane",
+				group: "Environments",
+				run: () => store.cycleGitFocus(),
+			},
+			{
+				bind: "shift+tab",
+				title: "Previous git pane",
+				group: "Environments",
+				run: () => store.cycleGitFocus(true),
 			},
 			{
 				bind: "up,k",
-				title: "Previous branch",
+				title: "Previous item",
 				group: "Environments",
-				run: () => store.moveBranch(-1),
+				run: () => store.moveGitSelection(-1),
 			},
 			{
 				bind: "down,j",
-				title: "Next branch",
+				title: "Next item",
 				group: "Environments",
-				run: () => store.moveBranch(1),
+				run: () => store.moveGitSelection(1),
 			},
 			{
 				bind: "enter",
-				title: "Switch branch",
+				title: "Open item",
 				group: "Environments",
-				run: () => store.checkoutBranch(),
+				run: () => void store.openGitRow(),
 			},
 			{
 				bind: "f",
@@ -1760,7 +1830,7 @@ export function EnvironmentPage(props: {
 				bind: "shift+p",
 				title: "Push branch",
 				group: "Environments",
-				run: () => void store.beginGitWrite("push", "git"),
+				run: () => void store.beginGitPush("branch", "git"),
 			},
 			{
 				bind: "shift+f",
@@ -1779,6 +1849,12 @@ export function EnvironmentPage(props: {
 				title: "Create tag",
 				group: "Environments",
 				run: () => void store.beginGitWrite("tag", "git"),
+			},
+			{
+				bind: "n",
+				title: "Create branch",
+				group: "Environments",
+				run: () => void store.beginGitWrite("branch-create", "git"),
 			},
 			{
 				bind: "shift+r",
@@ -1850,16 +1926,8 @@ export function EnvironmentPage(props: {
 				bind: "d",
 				title: "Delete branch",
 				group: "Environments",
+				enabled: () => store.gitFocus() === "branches",
 				run: () => store.deleteSelectedBranch(),
-			},
-			{
-				bind: "c",
-				title: "Changes",
-				group: "Environments",
-				run: () => {
-					const app = selectedApp();
-					if (app) void store.loadChanges(app);
-				},
 			},
 			{
 				bind: "r",
@@ -1912,33 +1980,51 @@ export function EnvironmentPage(props: {
 		],
 	}));
 	props.context.keymap.layer(() => ({
-		priority: 1000,
+		priority: 1100,
 		enabled: () =>
-			active() && store.view() === "git" && store.branchSearchFocused(),
+			active() && store.view() === "git" && store.gitFilterFocused(),
 		commands: [
 			{
-				bind: "enter",
-				title: "Focus filtered branches",
+				bind: "tab",
+				title: "Next git pane",
 				group: "Environments",
-				run: blurBranchSearch,
+				run: () => {
+					store.cycleGitFocus();
+					blurGitFilter();
+				},
+			},
+			{
+				bind: "shift+tab",
+				title: "Previous git pane",
+				group: "Environments",
+				run: () => {
+					store.cycleGitFocus(true);
+					blurGitFilter();
+				},
+			},
+			{
+				bind: "enter",
+				title: "Focus filtered list",
+				group: "Environments",
+				run: blurGitFilter,
 			},
 			{
 				bind: "up",
-				title: "Previous filtered branch",
+				title: "Previous filtered item",
 				group: "Environments",
-				run: () => store.moveBranch(-1),
+				run: () => store.moveGitSelection(-1),
 			},
 			{
 				bind: "down",
-				title: "Next filtered branch",
+				title: "Next filtered item",
 				group: "Environments",
-				run: () => store.moveBranch(1),
+				run: () => store.moveGitSelection(1),
 			},
 			{
 				bind: "escape",
-				title: "Clear branch filter",
+				title: "Clear filter or back",
 				group: "Environments",
-				run: clearBranchSearch,
+				run: back,
 			},
 		],
 	}));
@@ -2032,8 +2118,65 @@ export function EnvironmentPage(props: {
 	}));
 	props.context.keymap.layer(() => ({
 		priority: 1000,
-		enabled: () => active() && store.view() === "git-commit",
+		enabled: () => active() && store.view() === "git-push-remote",
 		commands: [
+			{
+				bind: "up,k",
+				title: "Previous remote",
+				group: "Environments",
+				run: () => store.moveGitPushRemote(-1),
+			},
+			{
+				bind: "down,j",
+				title: "Next remote",
+				group: "Environments",
+				run: () => store.moveGitPushRemote(1),
+			},
+			{
+				bind: "return",
+				title: "Push to remote",
+				group: "Environments",
+				run: () => void store.chooseGitPushRemote(),
+			},
+			{
+				bind: "escape",
+				title: "Back",
+				group: "Environments",
+				run: () => {
+					store.back();
+				},
+			},
+		],
+	}));
+	props.context.keymap.layer(() => ({
+		priority: 1000,
+		enabled: () =>
+			active() && store.view() === "git-commit" && !store.commitFilterFocused(),
+		commands: [
+			{
+				bind: "/",
+				title: "Filter files",
+				group: "Environments",
+				run: focusCommitFilter,
+			},
+			{
+				bind: "up,k",
+				title: "Previous file",
+				group: "Environments",
+				run: () => store.moveCommitFile(-1),
+			},
+			{
+				bind: "down,j",
+				title: "Next file",
+				group: "Environments",
+				run: () => store.moveCommitFile(1),
+			},
+			{
+				bind: "enter",
+				title: "Open file or toggle directory",
+				group: "Environments",
+				run: () => store.openCommitFile(),
+			},
 			{
 				bind: "r",
 				title: "Refresh commit",
@@ -2042,7 +2185,50 @@ export function EnvironmentPage(props: {
 			},
 			{
 				bind: "escape",
-				title: "Back to history",
+				title: "Back",
+				group: "Environments",
+				run: back,
+			},
+		],
+	}));
+	props.context.keymap.layer(() => ({
+		priority: 1100,
+		enabled: () =>
+			active() && store.view() === "git-commit" && store.commitFilterFocused(),
+		commands: [
+			{
+				bind: "enter",
+				title: "Focus filtered files",
+				group: "Environments",
+				run: blurCommitFilter,
+			},
+			{
+				bind: "up",
+				title: "Previous filtered file",
+				group: "Environments",
+				run: () => store.moveCommitFile(-1),
+			},
+			{
+				bind: "down",
+				title: "Next filtered file",
+				group: "Environments",
+				run: () => store.moveCommitFile(1),
+			},
+			{
+				bind: "escape",
+				title: "Clear filter or back",
+				group: "Environments",
+				run: back,
+			},
+		],
+	}));
+	props.context.keymap.layer(() => ({
+		priority: 1000,
+		enabled: () => active() && store.view() === "git-commit-file",
+		commands: [
+			{
+				bind: "escape",
+				title: "Back to commit",
 				group: "Environments",
 				run: () => {
 					store.back();
@@ -2109,6 +2295,12 @@ export function EnvironmentPage(props: {
 				title: "Create tag",
 				group: "Environments",
 				run: () => store.beginTagAdd("tags"),
+			},
+			{
+				bind: "shift+p",
+				title: "Push tag",
+				group: "Environments",
+				run: () => void store.beginGitPush("tag", "tags"),
 			},
 			{
 				bind: "d",
@@ -2332,22 +2524,10 @@ export function EnvironmentPage(props: {
 					appId={store.selectedApp()?.id ?? ""}
 					current={store.branches()?.current}
 					total={store.branches()?.branches.length ?? 0}
-					visible={store.filteredBranches().length}
 					worktrees={store.worktrees()?.worktrees.length ?? 0}
 					remotes={store.remotes()?.remotes.length ?? 0}
-					query={store.branchQuery()}
-					searchFocused={store.branchSearchFocused()}
+					changes={store.changes()?.changes.length ?? 0}
 					compact={compact()}
-					onQuery={(value) => {
-						store.setBranchQuery(value);
-						store.setBranchIndex(0);
-					}}
-					onSearchRef={(input) => {
-						branchSearchInput = input;
-					}}
-					onSearchSubmit={blurBranchSearch}
-					onFocusSearch={() => store.setBranchSearchFocused(true)}
-					onBlurSearch={() => store.setBranchSearchFocused(false)}
 				/>
 			</Show>
 			<box
@@ -2370,7 +2550,7 @@ export function EnvironmentPage(props: {
 							query={store.query()}
 							searchFocused={
 								store.view() === "git"
-									? store.branchSearchFocused()
+									? store.gitFilterFocused()
 									: store.searchFocused()
 							}
 							compact={compact()}
@@ -2679,8 +2859,16 @@ export function EnvironmentPage(props: {
 								<ClusterResourcesView
 									theme={theme}
 									resources={resources()}
+									visible={store.visibleClusterResources()}
+									query={store.clusterResourceQuery()}
+									focused={store.clusterResourceFilterFocused()}
 									selected={store.clusterResourceIndex()}
 									onSelect={store.setClusterResourceIndex}
+									onQuery={store.setClusterResourceQuery}
+									onRef={(input: InputRenderable | undefined) => {
+										clusterResourceInput = input;
+									}}
+									onSubmit={blurClusterResourceFilter}
 								/>
 							)}
 						</Show>
@@ -2906,13 +3094,42 @@ export function EnvironmentPage(props: {
 					<Match when={store.view() === "git"}>
 						<GitView
 							theme={theme}
-							visible={store.filteredBranches()}
-							selected={store.branchIndex()}
-							query={store.branchQuery()}
-							note={store.branches()?.note}
+							changes={store.changes()}
+							treeRows={store.gitTreeRows()}
+							fileMatches={store.filteredChanges().length}
+							selectedFile={store.gitFileIndex()}
+							focus={store.gitFocus()}
+							fileQuery={store.fileQuery()}
+							branches={store.filteredBranches()}
+							branchTotal={store.branches()?.branches.length ?? 0}
+							selectedBranch={store.branchIndex()}
+							branchQuery={store.branchQuery()}
+							branchNote={store.branches()?.note}
+							log={store.gitLog()}
+							commits={store.filteredCommits()}
+							logMatches={store.filteredCommits().length}
+							selectedCommit={store.gitLogIndex()}
+							logQuery={store.logQuery()}
 							outcome={store.gitOutcome()}
-							onSelect={store.setBranchIndex}
-							onOpen={store.checkoutBranch}
+							filterFocused={store.gitFilterFocused()}
+							onSelectFile={store.selectGitFile}
+							onSelectBranch={store.selectGitBranch}
+							onSelectCommit={store.selectGitLog}
+							onFileQuery={store.setFileQuery}
+							onBranchQuery={store.setBranchQuery}
+							onLogQuery={store.setLogQuery}
+							onFilterSubmit={blurGitFilter}
+							onFileFilterRef={(input) => {
+								fileFilterInput = input;
+							}}
+							onBranchFilterRef={(input) => {
+								branchFilterInput = input;
+							}}
+							onLogFilterRef={(input) => {
+								logFilterInput = input;
+							}}
+							onFilterFocus={() => store.setGitFilterFocused(true)}
+							onFilterBlur={() => store.setGitFilterFocused(false)}
 						/>
 					</Match>
 					<Match when={store.view() === "worktrees"}>
@@ -2950,10 +3167,44 @@ export function EnvironmentPage(props: {
 							onPreview={() => void store.previewGitWrite()}
 						/>
 					</Match>
+					<Match when={store.view() === "git-push-remote"}>
+						<GitPushRemoteView
+							theme={theme}
+							kind={store.gitPushKind()}
+							name={store.gitPushName()}
+							remotes={store.gitPushRemotes()}
+							selected={store.gitPushIndex()}
+							onSelect={store.moveGitPushRemote}
+						/>
+					</Match>
 					<Match when={store.view() === "git-commit"}>
 						<Show when={store.gitCommitDetail()}>
-							{(detail) => <GitCommitView theme={theme} detail={detail()} />}
+							{(detail) => (
+								<GitCommitView
+									theme={theme}
+									detail={detail()}
+									rows={store.commitTreeRows()}
+									selected={store.commitFileIndex()}
+									query={store.commitQuery()}
+									filterFocused={store.commitFilterFocused()}
+									onSelect={store.selectCommitFile}
+									onQuery={store.setCommitQuery}
+									onFilterSubmit={blurCommitFilter}
+									onFilterRef={(input) => {
+										commitFilterInput = input;
+									}}
+									onFilterFocus={() => store.setCommitFilterFocused(true)}
+									onFilterBlur={() => store.setCommitFilterFocused(false)}
+								/>
+							)}
 						</Show>
+					</Match>
+					<Match when={store.view() === "git-commit-file"}>
+						<GitCommitFileView
+							theme={theme}
+							commit={store.gitCommitDetail()}
+							file={store.commitFile()}
+						/>
 					</Match>
 					<Match when={store.view() === "git-log"}>
 						<Show when={store.gitLog()}>
@@ -3110,21 +3361,23 @@ export function EnvironmentPage(props: {
 				right={right()}
 				searchFocused={
 					store.view() === "git"
-						? store.branchSearchFocused()
-						: store.view() === "provider-repos"
-							? store.providerRepoSearchFocused()
-							: store.view() === "providers" ||
-									store.view() === "provider-changes" ||
-									store.view() === "provider-issues" ||
-									store.view() === "provider-pipelines" ||
-									store.view() === "provider-jobs"
-								? store.providerFilterFocused()
-								: store.view() === "cluster-namespace"
-									? store.clusterNamespaceFocused()
-									: store.view() === "provider-write" &&
-											store.providerWriteStage() === "edit"
-										? true
-										: store.searchFocused()
+						? store.gitFilterFocused()
+						: store.view() === "git-commit"
+							? store.commitFilterFocused()
+							: store.view() === "provider-repos"
+								? store.providerRepoSearchFocused()
+								: store.view() === "providers" ||
+										store.view() === "provider-changes" ||
+										store.view() === "provider-issues" ||
+										store.view() === "provider-pipelines" ||
+										store.view() === "provider-jobs"
+									? store.providerFilterFocused()
+									: store.view() === "cluster-namespace"
+										? store.clusterNamespaceFocused()
+										: store.view() === "provider-write" &&
+												store.providerWriteStage() === "edit"
+											? true
+											: store.searchFocused()
 				}
 				busy={store.busy()}
 				panel={props.panel}

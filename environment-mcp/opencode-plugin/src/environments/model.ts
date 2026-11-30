@@ -180,6 +180,8 @@ export type GitWriteRequest =
 			branch: string;
 			remote: string;
 	  }
+	| { action: "branch-create"; name: string }
+	| { action: "push-tag"; name: string; remote: string }
 	| { action: "tag"; name: string; message?: string }
 	| { action: "tag-delete"; name: string }
 	| { action: "stash-pop"; index: number }
@@ -322,6 +324,8 @@ export type ProviderChangeDetail = ProviderChange & {
 	labels?: readonly string[];
 	assignees?: readonly string[];
 	reviewers?: readonly string[];
+	checksStatus?: string;
+	checksUrl?: string;
 };
 
 export type ProviderFile = {
@@ -720,8 +724,10 @@ export type EnvironmentView =
 	| "provider-write"
 	| "provider-writes"
 	| "git-write"
+	| "git-push-remote"
 	| "git-log"
 	| "git-commit"
+	| "git-commit-file"
 	| "tags"
 	| "tag-add"
 	| "stashes"
@@ -1151,6 +1157,10 @@ export function parseProviderChangeDetail(
 					),
 				}
 			: {}),
+		...(text(value.checksStatus)
+			? { checksStatus: text(value.checksStatus) }
+			: {}),
+		...(text(value.checksUrl) ? { checksUrl: text(value.checksUrl) } : {}),
 	};
 }
 

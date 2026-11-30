@@ -136,6 +136,8 @@ export type GitWriteRequest =
 			/** Resolved from the local remote-tracking ref; never client-supplied. */
 			lease?: string;
 	  }
+	| { action: "branch-create"; name: string }
+	| { action: "push-tag"; name: string; remote: string }
 	| { action: "tag"; name: string; message?: string }
 	| { action: "tag-delete"; name: string }
 	| { action: "stash-pop"; index: number }

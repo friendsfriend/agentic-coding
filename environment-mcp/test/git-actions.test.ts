@@ -819,3 +819,152 @@ test("reads current-branch commit history with refs", async () => {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("bounds large commit details below the capability result limit", async () => {
+	const root = fs.realpathSync(
+		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-git-large-commit-")),
+	);
+	const repository = path.join(root, "repo");
+	const git = (cwd: string, ...args: string[]) => {
+		const child = Bun.spawnSync(["git", "-C", cwd, ...args], {
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		if (child.exitCode !== 0)
+			throw new Error(`git ${args.join(" ")} failed: ${child.stderr}`);
+	};
+	const signal = new AbortController().signal;
+	try {
+		git(root, "init", "--initial-branch=main", repository);
+		git(repository, "config", "user.name", "Fixture");
+		git(repository, "config", "user.email", "fixture@example.invalid");
+		const before = Array.from({ length: 4000 }, (_, index) => `line ${index}`);
+		fs.writeFileSync(
+			path.join(repository, "big.txt"),
+			`${before.join("\n")}\n`,
+		);
+		git(repository, "add", "big.txt");
+		git(repository, "commit", "--quiet", "-m", "large");
+		const after = Array.from(
+			{ length: 4000 },
+			(_, index) => `changed ${index}`,
+		);
+		fs.writeFileSync(path.join(repository, "big.txt"), `${after.join("\n")}\n`);
+		git(repository, "commit", "--quiet", "-am", "large change");
+		const log = await readGitLog(repository, signal);
+		const detail = await readGitCommit(
+			repository,
+			log.commits[0]?.sha ?? "",
+			signal,
+		);
+		expect(detail.truncated).toBe(true);
+		expect(Buffer.byteLength(detail.diff)).toBeLessThanOrEqual(48 * 1024);
+		expect(Buffer.byteLength(JSON.stringify(detail))).toBeLessThanOrEqual(
+			120 * 1024,
+		);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("creates branches and pushes tags", async () => {
+	const root = fs.realpathSync(
+		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-git-branch-tag-")),
+	);
+	const remote = path.join(root, "remote.git");
+	const repository = path.join(root, "repo");
+	const git = (cwd: string, ...args: string[]) => {
+		const child = Bun.spawnSync(["git", "-C", cwd, ...args], {
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		if (child.exitCode !== 0)
+			throw new Error(`git ${args.join(" ")} failed: ${child.stderr}`);
+		return child.stdout.toString().trim();
+	};
+	const signal = new AbortController().signal;
+	const service = createGitActionService();
+	const write = async (
+		request: Parameters<typeof service.write>[1],
+		requestId: string,
+	) => {
+		const preview = await service.write(
+			repository,
+			request,
+			requestId,
+			undefined,
+			signal,
+		);
+		if (preview.status !== "confirmation-required")
+			throw new Error("no confirmation digest");
+		return await service.write(
+			repository,
+			request,
+			requestId,
+			preview.digest,
+			signal,
+		);
+	};
+	try {
+		fs.mkdirSync(remote);
+		git(remote, "init", "--bare", "--initial-branch=main");
+		git(root, "init", "--initial-branch=main", repository);
+		git(repository, "config", "user.name", "Fixture");
+		git(repository, "config", "user.email", "fixture@example.invalid");
+		fs.writeFileSync(path.join(repository, "file.txt"), "one\n");
+		git(repository, "add", "file.txt");
+		git(repository, "commit", "--quiet", "-m", "one");
+		git(repository, "remote", "add", "origin", remote);
+		git(repository, "push", "--quiet", "-u", "origin", "main");
+		git(repository, "tag", "v1");
+
+		expect(
+			await write({ action: "branch-create", name: "feature" }, "branch-1"),
+		).toMatchObject({
+			status: "completed",
+			outcome: { status: "completed", branch: "feature" },
+		});
+		expect(git(repository, "branch", "--list", "feature")).not.toBe("");
+		expect(
+			await write({ action: "branch-create", name: "feature" }, "branch-2"),
+		).toMatchObject({
+			status: "completed",
+			outcome: { status: "refused", reason: "branch-exists" },
+		});
+
+		const preview = await service.write(
+			repository,
+			{ action: "push-tag", name: "v1", remote: "origin" },
+			"tag-push-1",
+			undefined,
+			signal,
+		);
+		if (preview.status !== "confirmation-required")
+			throw new Error("no confirmation digest");
+		expect(preview.intent.target).toBe("tag v1 → origin");
+		expect(
+			await service.write(
+				repository,
+				{ action: "push-tag", name: "v1", remote: "origin" },
+				"tag-push-1",
+				preview.digest,
+				signal,
+			),
+		).toMatchObject({
+			status: "completed",
+			outcome: { status: "completed", action: "push-tag" },
+		});
+		expect(git(remote, "tag", "--list")).toContain("v1");
+		expect(
+			await write(
+				{ action: "push-tag", name: "missing", remote: "origin" },
+				"tag-push-2",
+			),
+		).toMatchObject({
+			status: "completed",
+			outcome: { status: "refused", reason: "tag-not-found" },
+		});
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});

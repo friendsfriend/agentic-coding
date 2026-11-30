@@ -79,6 +79,8 @@ export type ProviderChangeDetail = ProviderChange & {
 	labels?: readonly string[];
 	assignees?: readonly string[];
 	reviewers?: readonly string[];
+	checksStatus?: string;
+	checksUrl?: string;
 };
 
 export type ProviderFile = {

@@ -70,17 +70,31 @@ the optional `environment-config-editing` skill.
   diff. In the diff, `s` cycles all/staged/worktree sides. Binary, symlink,
   directory and invalid paths are refused with a clear note. Session Git opens
   the same changes/diff views.
-- **Git** — `g` opens a raised header matching the environment shell, with the
-  current branch, branch/worktree counts and the `/` branch filter in the
-  header. `Enter` switches branch, `f` fetches, `p` pulls fast-forward-only,
-  `P` pushes, `F` force-pushes with an exact lease, `X` aborts an in-progress
-  rebase, `L` opens commit history, `t` creates a tag (message optional for an
-  annotated tag), `T`
+- **Git** — `g` opens three stacked panels: the changed-file tree, branches and
+  commit log. `Tab`/`Shift+Tab` cycles focus; the focused panel takes the
+  remaining height, while the other two collapse to a two-line summary (title
+  plus the selected item or state). Panels have no border; the focused panel is
+  marked by an accent title strip. Enter on a file opens its diff, Enter on a
+  directory collapses or expands it, Enter on a branch switches to it, and
+  Enter on a commit opens its file tree; Enter there opens the selected file's
+  diff and Esc returns to the tree, then to the panels. The commit file tree
+  has its own `/` filter and a raised panel background. Each
+  panel has its own `/` filter; `/` always edits the filter of the focused
+  panel, `Enter` returns to the filtered list and `Esc` clears the focused
+  panel's filter whenever one is set (otherwise `Esc` backs out as usual).
+  Filters are independent, so change, branch and commit filters can stay active
+  together. The header keeps the current branch and change/branch/worktree
+  counts. `f` fetches,
+  `p` pulls fast-forward-only,
+  `P` pushes (choosing a remote when several exist), `F` force-pushes with an
+  exact lease, `X` aborts an in-progress
+  rebase, `L` opens the full commit history, `t` creates a tag (message optional
+  for an annotated tag), `T`
   lists tags, `R` renames the selected branch, `C` commits staged changes, `A`
   commits all changes, `s` stashes, `S` lists stashes, `M` merges the selected
   branch into the current branch, `B` rebases the current branch onto the
-  selected one, `d` safely deletes the selected branch, `m` opens remotes, and
-  `c` opens changes. Writes show an exact target and digest, then require `y`;
+  selected one, `d` safely deletes the selected branch and `m` opens remotes.
+  Writes show an exact target and digest, then require `y`;
   ordinary push never forces, force push requires an upstream and local
   remote-tracking ref and binds that SHA into the confirmation digest, and
   merge/rebase require a clean worktree. `<leader>G` opens the same view
@@ -119,8 +133,8 @@ the optional `environment-config-editing` skill.
   short SHA, subject, author, date and ref badges. `Enter` opens the commit's
   full message, parents, file stats and a per-file native diff.
 - **Tags** — `T` lists lightweight and annotated tags with subject/date; `t`
-  creates a tag (message optional), `d` deletes the selected tag, and both use
-  the preview-confirm flow.
+  creates a tag (message optional), `P` pushes it to a chosen remote, `d`
+  deletes the selected tag. All use the preview-confirm flow.
 - **Stashes** — `S` lists stashes with index, branch, message and date; `p`
   pops, `a` applies, and `d` drops the selected stash with confirmation.
 - **Remotes** — sanitized fetch/push URLs; `a` adds a remote (credential-bearing

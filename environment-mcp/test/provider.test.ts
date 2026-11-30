@@ -108,6 +108,21 @@ test("provider reads are bounded, mapped and never expose tokens", async () => {
 				requested_reviewers: [{ login: "bob" }],
 			});
 		}
+		if (url.includes("/commits/") && url.includes("/check-runs")) {
+			return response({
+				total_count: 2,
+				check_runs: [
+					{ status: "completed", conclusion: "success" },
+					{ status: "completed", conclusion: "failure" },
+				],
+			});
+		}
+		if (url.endsWith("/status")) {
+			return response({
+				state: "failure",
+				statuses: [{ state: "failure" }],
+			});
+		}
 		if (url.includes("/pulls/7/files")) {
 			return response([
 				{
@@ -310,6 +325,8 @@ test("provider reads are bounded, mapped and never expose tokens", async () => {
 		labels: ["bug", "triage"],
 		assignees: ["alice"],
 		reviewers: ["bob"],
+		checksStatus: "failure",
+		checksUrl: "https://github.com/org/repo/pull/7/checks",
 	});
 	const files = await api.changeFiles("github-fixture", "org/repo", 7, signal);
 	expect(files).toMatchObject({
@@ -435,6 +452,10 @@ test("GitLab reads use project-scoped paths and merge-request filters", async ()
 				diff_refs: { head_sha: "b".repeat(40) },
 				detailed_merge_status: "ci_must_pass",
 				draft: true,
+				head_pipeline: {
+					status: "failed",
+					web_url: "https://gitlab.example/pipelines/9",
+				},
 				labels: ["bug"],
 				assignees: [{ username: "alice" }],
 				reviewers: [{ username: "bob" }],
@@ -564,6 +585,8 @@ test("GitLab reads use project-scoped paths and merge-request filters", async ()
 		labels: ["bug"],
 		assignees: ["alice"],
 		reviewers: ["bob"],
+		checksStatus: "failed",
+		checksUrl: "https://gitlab.example/pipelines/9",
 	});
 	const files = await api.changeFiles(
 		"gitlab-fixture",

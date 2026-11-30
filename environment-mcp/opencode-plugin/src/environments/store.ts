@@ -3,6 +3,14 @@ import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { type EnvironmentStreamEvent, errorMessage } from "../client.ts";
 import type { EnvironmentMcpClient } from "./client.ts";
 import {
+	buildCommitTree,
+	buildGitTree,
+	commitFilePatch,
+	filterCommitFiles,
+	filterGitChanges,
+	filterGitCommits,
+} from "./git-tree.ts";
+import {
 	appsForTab,
 	type ConfigurationMutationResult,
 	type ConfigurationPreview,
@@ -20,11 +28,13 @@ import {
 	type GitActionOutcome,
 	type GitActionRequest,
 	type GitBranches,
+	type GitChange,
 	type GitChanges,
 	type GitCommitDetail,
 	type GitDiff,
 	type GitDiffSide,
 	type GitLog,
+	type GitRemote,
 	type GitRemotes,
 	type GitStashes,
 	type GitStatus,
@@ -86,7 +96,8 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const [branches, setBranches] = createSignal<GitBranches>();
 	const [branchIndex, setBranchIndex] = createSignal(0);
 	const [branchQuery, setBranchQueryValue] = createSignal("");
-	const [branchSearchFocused, setBranchSearchFocused] = createSignal(false);
+	const [fileQuery, setFileQueryValue] = createSignal("");
+	const [gitFilterFocused, setGitFilterFocused] = createSignal(false);
 	const [worktrees, setWorktrees] = createSignal<GitWorktrees>();
 	const [worktreeIndex, setWorktreeIndex] = createSignal(0);
 	const [worktreePath, setWorktreePath] = createSignal("");
@@ -98,6 +109,17 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const [remoteUrl, setRemoteUrl] = createSignal("");
 	const [remoteField, setRemoteField] = createSignal(0);
 	const [gitOutcome, setGitOutcome] = createSignal<GitActionOutcome>();
+	const [gitFocus, setGitFocus] = createSignal<"files" | "branches" | "log">(
+		"files",
+	);
+	const [gitFileIndex, setGitFileIndex] = createSignal(0);
+	const [logQuery, setLogQueryValue] = createSignal("");
+	const [gitCollapsed, setGitCollapsed] = createSignal<ReadonlySet<string>>(
+		new Set(),
+	);
+	const [diffOrigin, setDiffOrigin] = createSignal<"changes" | "git">(
+		"changes",
+	);
 	const [gitWriteRequest, setGitWriteRequest] = createSignal<GitWriteRequest>();
 	const [gitWriteBody, setGitWriteBody] = createSignal("");
 	const [gitWriteRequestId, setGitWriteRequestId] = createSignal("");
@@ -110,8 +132,29 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const [gitWriteOrigin, setGitWriteOrigin] =
 		createSignal<EnvironmentView>("git");
 	const [gitLog, setGitLog] = createSignal<GitLog>();
+	const [gitPushKind, setGitPushKind] = createSignal<"branch" | "tag">(
+		"branch",
+	);
+	const [gitPushName, setGitPushName] = createSignal("");
+	const [gitPushRemotes, setGitPushRemotes] = createSignal<
+		readonly GitRemote[]
+	>([]);
+	const [gitPushIndex, setGitPushIndex] = createSignal(0);
+	const [gitPushOrigin, setGitPushOrigin] =
+		createSignal<EnvironmentView>("git");
 	const [gitCommitDetail, setGitCommitDetail] = createSignal<GitCommitDetail>();
 	const [gitLogIndex, setGitLogIndex] = createSignal(0);
+	const [commitOrigin, setCommitOrigin] = createSignal<"git" | "log">("log");
+	const [commitFileIndex, setCommitFileIndex] = createSignal(0);
+	const [commitQuery, setCommitQueryValue] = createSignal("");
+	const [commitFilterFocused, setCommitFilterFocused] = createSignal(false);
+	const [commitCollapsed, setCommitCollapsed] = createSignal<
+		ReadonlySet<string>
+	>(new Set());
+	const [commitFile, setCommitFile] = createSignal<{
+		path: string;
+		patch: string;
+	}>();
 	const [tags, setTags] = createSignal<GitTags>();
 	const [tagIndex, setTagIndex] = createSignal(0);
 	const [stashes, setStashes] = createSignal<GitStashes>();
@@ -135,6 +178,9 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const [clusterResources, setClusterResources] =
 		createSignal<KubernetesResources>();
 	const [clusterResourceIndex, setClusterResourceIndex] = createSignal(0);
+	const [clusterResourceQuery, setClusterResourceQueryValue] = createSignal("");
+	const [clusterResourceFilterFocused, setClusterResourceFilterFocused] =
+		createSignal(false);
 	const [clusterNamespaces, setClusterNamespaces] =
 		createSignal<KubernetesNamespaces>();
 	const [clusterNamespaceIndex, setClusterNamespaceIndex] = createSignal(0);
@@ -368,11 +414,35 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const selectedChange = createMemo(
 		() => changes()?.changes[changeIndex()] ?? changes()?.changes[0],
 	);
+	const filteredChanges = createMemo(() =>
+		filterGitChanges(changes()?.changes ?? [], fileQuery()),
+	);
+	const gitTreeRows = createMemo(() =>
+		buildGitTree(filteredChanges(), gitCollapsed()),
+	);
+	const selectedGitRow = createMemo(
+		() => gitTreeRows()[gitFileIndex()] ?? gitTreeRows()[0],
+	);
 	const filteredBranches = createMemo(() =>
 		filterBranches(branches()?.branches ?? [], branchQuery()),
 	);
 	const selectedBranch = createMemo(
 		() => filteredBranches()[branchIndex()] ?? filteredBranches()[0],
+	);
+	const filteredCommits = createMemo(() =>
+		filterGitCommits(gitLog()?.commits ?? [], logQuery()),
+	);
+	const selectedLogCommit = createMemo(
+		() => filteredCommits()[gitLogIndex()] ?? filteredCommits()[0],
+	);
+	const filteredCommitFiles = createMemo(() =>
+		filterCommitFiles(gitCommitDetail()?.files ?? [], commitQuery()),
+	);
+	const commitTreeRows = createMemo(() =>
+		buildCommitTree(filteredCommitFiles(), commitCollapsed()),
+	);
+	const selectedCommitRow = createMemo(
+		() => commitTreeRows()[commitFileIndex()] ?? commitTreeRows()[0],
 	);
 	const selectedWorktree = createMemo(
 		() => worktrees()?.worktrees[worktreeIndex()] ?? worktrees()?.worktrees[0],
@@ -399,8 +469,23 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const selectedCluster = createMemo(
 		() => clusters()[clusterIndex()] ?? clusters()[0],
 	);
+	const visibleClusterResources = createMemo(() =>
+		(clusterResources()?.items ?? []).filter((resource) =>
+			matches(clusterResourceQuery(), [
+				resource.kind,
+				resource.name,
+				resource.status,
+				resource.ready ?? "",
+				resource.age ?? "",
+			]),
+		),
+	);
+	const setClusterResourceQuery = (value: string) => {
+		setClusterResourceQueryValue(value);
+		setClusterResourceIndex(0);
+	};
 	const selectedClusterResource = createMemo(() => {
-		const items = clusterResources()?.items ?? [];
+		const items = visibleClusterResources();
 		return items[clusterResourceIndex()] ?? items[0];
 	});
 	const selectedProvider = createMemo(
@@ -513,6 +598,18 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	createEffect(() => {
 		const count = filteredBranches().length;
 		setBranchIndex((current) => Math.min(current, Math.max(0, count - 1)));
+	});
+	createEffect(() => {
+		const count = gitTreeRows().length;
+		setGitFileIndex((current) => Math.min(current, Math.max(0, count - 1)));
+	});
+	createEffect(() => {
+		const count = filteredCommits().length;
+		setGitLogIndex((current) => Math.min(current, Math.max(0, count - 1)));
+	});
+	createEffect(() => {
+		const count = commitTreeRows().length;
+		setCommitFileIndex((current) => Math.min(current, Math.max(0, count - 1)));
 	});
 	const activeApps = createMemo(() => {
 		const map = new Map<string, { action?: string }>();
@@ -940,8 +1037,9 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				...(sessionMode() ? [] : [loadGit([app.repository])]),
 			]);
 			if (request.action === "checkout") {
-				setChanges(undefined);
+				setChanges(await client.gitChanges(app.repository, sessionMode()));
 				setChangeIndex(0);
+				setGitFileIndex(0);
 			}
 			return outcome;
 		} catch (reason) {
@@ -955,19 +1053,31 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setSessionApp(undefined);
 		setSessionMode(false);
 		setBranchQueryValue("");
-		setBranchSearchFocused(false);
+		setFileQueryValue("");
+		setLogQueryValue("");
+		setGitFilterFocused(false);
 		setBusy(true);
 		setError(undefined);
 		setGitOutcome(undefined);
 		try {
-			await Promise.all([
+			const [nextChanges, nextLog] = await Promise.all([
+				client.gitChanges(app.repository, sessionMode()),
+				client.gitLog(app.repository, sessionMode()),
 				loadBranches(app),
 				loadWorktrees(app),
 				loadRemotes(app),
 			]);
+			setChanges(nextChanges);
+			setGitLog(nextLog);
 			await loadGit([app.repository]);
 			setBranchIndex(0);
 			setWorktreeIndex(0);
+			setChangeIndex(0);
+			setGitFileIndex(0);
+			setGitLogIndex(0);
+			setGitCollapsed(new Set<string>());
+			setGitFocus("files");
+			setDiffOrigin("git");
 			setView("git");
 		} catch (reason) {
 			fail(reason);
@@ -986,27 +1096,41 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setSessionApp(app);
 		setSessionMode(true);
 		setBranchQueryValue("");
-		setBranchSearchFocused(false);
+		setFileQueryValue("");
+		setLogQueryValue("");
+		setGitFilterFocused(false);
 		setBranches(undefined);
 		setWorktrees(undefined);
 		setGitOutcome(undefined);
 		setChanges(undefined);
+		setGitLog(undefined);
 		setDiff(undefined);
 		setChangeIndex(0);
 		setBusy(true);
 		setError(undefined);
 		try {
-			const [nextBranches, nextWorktrees, nextRemotes] = await Promise.all([
-				client.gitBranches(directory, true),
-				client.gitWorktrees(directory, true),
-				client.gitRemotes(directory, true),
-			]);
+			const [nextBranches, nextWorktrees, nextRemotes, nextChanges, nextLog] =
+				await Promise.all([
+					client.gitBranches(directory, true),
+					client.gitWorktrees(directory, true),
+					client.gitRemotes(directory, true),
+					client.gitChanges(directory, true),
+					client.gitLog(directory, true),
+				]);
 			setBranches(nextBranches);
 			setWorktrees(nextWorktrees);
 			setRemotes(nextRemotes);
+			setChanges(nextChanges);
+			setGitLog(nextLog);
 			setBranchIndex(0);
 			setWorktreeIndex(0);
 			setRemoteIndex(0);
+			setChangeIndex(0);
+			setGitFileIndex(0);
+			setGitLogIndex(0);
+			setGitCollapsed(new Set<string>());
+			setGitFocus("files");
+			setDiffOrigin("git");
 			setView("git");
 			if (nextBranches.note === "unavailable")
 				setMessage(`No git repository at ${directory}`);
@@ -1020,9 +1144,12 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setSessionApp(undefined);
 		setSessionMode(false);
 		setBranchQueryValue("");
-		setBranchSearchFocused(false);
+		setFileQueryValue("");
+		setLogQueryValue("");
+		setGitFilterFocused(false);
 		setBranches(undefined);
 		setWorktrees(undefined);
+		setGitLog(undefined);
 		setGitOutcome(undefined);
 	};
 	const fetchGit = () => void runAction({ action: "fetch" });
@@ -1036,6 +1163,85 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		if (branch)
 			void runAction({ action: "branch-delete", branch: branch.name });
 	};
+	const selectGitFile = (index: number) => {
+		setGitFileIndex(index);
+		setGitFocus("files");
+	};
+	const selectGitBranch = (index: number) => {
+		setBranchIndex(index);
+		setGitFocus("branches");
+	};
+	const selectGitLog = (index: number) => {
+		setGitLogIndex(index);
+		setGitFocus("log");
+	};
+	const cycleGitFocus = (reverse = false) => {
+		const order = ["files", "branches", "log"] as const;
+		setGitFocus((current) => {
+			const step = reverse ? -1 : 1;
+			const index = order.indexOf(current);
+			return order[(index + step + order.length) % order.length];
+		});
+	};
+	const moveGitFile = (delta: number) => {
+		const count = gitTreeRows().length;
+		if (!count) return;
+		setGitFileIndex((current) =>
+			Math.min(count - 1, Math.max(0, current + delta)),
+		);
+	};
+	const moveGitSelection = (delta: number) => {
+		if (gitFocus() === "branches") moveBranch(delta);
+		else if (gitFocus() === "log") moveGitLog(delta);
+		else moveGitFile(delta);
+	};
+	const toggleGitDirectory = () => {
+		const row = selectedGitRow();
+		if (row?.kind !== "dir") return;
+		const next = new Set(gitCollapsed());
+		if (next.has(row.path)) next.delete(row.path);
+		else next.add(row.path);
+		setGitCollapsed(next);
+		const rows = buildGitTree(changes()?.changes ?? [], next);
+		setGitFileIndex((current) =>
+			Math.min(current, Math.max(0, rows.length - 1)),
+		);
+	};
+	const openGitFile = async (change: GitChange) => {
+		const app = selectedApp();
+		if (!app) return;
+		setBusy(true);
+		setError(undefined);
+		try {
+			setDiff(
+				await client.gitDiff(app.repository, change.path, "all", sessionMode()),
+			);
+			setDiffOrigin("git");
+			setView("diff");
+		} catch (reason) {
+			fail(reason);
+		} finally {
+			setBusy(false);
+		}
+	};
+	const openGitRow = async () => {
+		if (gitFocus() === "branches") {
+			checkoutBranch();
+			return;
+		}
+		if (gitFocus() === "log") {
+			await openGitCommit();
+			return;
+		}
+		const row = selectedGitRow();
+		if (!row) return;
+		if (row.kind === "dir") {
+			toggleGitDirectory();
+			return;
+		}
+		if (row.change) await openGitFile(row.change);
+	};
+
 	const beginRemoteAdd = () => {
 		setRemoteName("");
 		setRemoteUrl("");
@@ -1061,6 +1267,20 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const setBranchQuery = (value: string) => {
 		setBranchQueryValue(value);
 		setBranchIndex(0);
+	};
+	const setFileQuery = (value: string) => {
+		setFileQueryValue(value);
+		setGitFileIndex(0);
+		if (value.trim()) setGitCollapsed(new Set<string>());
+	};
+	const setLogQuery = (value: string) => {
+		setLogQueryValue(value);
+		setGitLogIndex(0);
+	};
+	const setCommitQuery = (value: string) => {
+		setCommitQueryValue(value);
+		setCommitFileIndex(0);
+		if (value.trim()) setCommitCollapsed(new Set<string>());
 	};
 	const moveBranch = (delta: number) => {
 		const count = filteredBranches().length;
@@ -1198,6 +1418,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setError(undefined);
 		try {
 			setGitLog(await client.gitLog(app.repository, sessionMode()));
+			setLogQueryValue("");
 			setGitLogIndex(0);
 			setView("git-log");
 		} catch (reason) {
@@ -1206,17 +1427,31 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setBusy(false);
 		}
 	};
-	const openGitCommit = async (
-		commit = gitLog()?.commits[gitLogIndex()] ?? gitLog()?.commits[0],
-	) => {
+	const openGitCommit = async (commit = selectedLogCommit()) => {
 		const app = selectedApp();
 		if (!app || !commit) return;
+		const origin =
+			view() === "git"
+				? "git"
+				: view() === "git-commit"
+					? commitOrigin()
+					: "log";
+		const sameCommit =
+			view() === "git-commit" && gitCommitDetail()?.sha === commit.sha;
 		setBusy(true);
 		setError(undefined);
 		try {
 			setGitCommitDetail(
 				await client.gitCommit(app.repository, commit.sha, sessionMode()),
 			);
+			if (!sameCommit) {
+				setCommitFileIndex(0);
+				setCommitQueryValue("");
+				setCommitFilterFocused(false);
+				setCommitCollapsed(new Set<string>());
+				setCommitFile(undefined);
+			}
+			setCommitOrigin(origin);
 			setView("git-commit");
 		} catch (reason) {
 			fail(reason);
@@ -1225,11 +1460,46 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		}
 	};
 	const moveGitLog = (delta: number) => {
-		const count = gitLog()?.commits.length ?? 0;
+		const count = filteredCommits().length;
 		if (!count) return;
 		setGitLogIndex((current) =>
 			Math.min(count - 1, Math.max(0, current + delta)),
 		);
+	};
+	const moveCommitFile = (delta: number) => {
+		const count = commitTreeRows().length;
+		if (!count) return;
+		setCommitFileIndex((current) =>
+			Math.min(count - 1, Math.max(0, current + delta)),
+		);
+	};
+	const selectCommitFile = (index: number) => setCommitFileIndex(index);
+	const toggleCommitDirectory = () => {
+		const row = selectedCommitRow();
+		if (row?.kind !== "dir") return;
+		const next = new Set(commitCollapsed());
+		if (next.has(row.path)) next.delete(row.path);
+		else next.add(row.path);
+		setCommitCollapsed(next);
+		const rows = buildCommitTree(gitCommitDetail()?.files ?? [], next);
+		setCommitFileIndex((current) =>
+			Math.min(current, Math.max(0, rows.length - 1)),
+		);
+	};
+	const openCommitFile = () => {
+		const row = selectedCommitRow();
+		if (!row) return;
+		if (row.kind === "dir") {
+			toggleCommitDirectory();
+			return;
+		}
+		if (!row.file) return;
+		setCommitFile({
+			path: row.file.path,
+			patch:
+				commitFilePatch(gitCommitDetail()?.diff ?? "", row.file.path) ?? "",
+		});
+		setView("git-commit-file");
 	};
 	const loadTags = async () => {
 		const app = selectedApp();
@@ -1296,7 +1566,10 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		const request = gitWriteRequest();
 		if (!request) return undefined;
 		const body = gitWriteBody().trim();
-		if (request.action === "tag") return request;
+		if (request.action === "branch-create")
+			return body ? { action: "branch-create", name: body } : undefined;
+		if (request.action === "push-tag" || request.action === "tag")
+			return request;
 		if (request.action === "branch-rename")
 			return body
 				? { action: "branch-rename", branch: request.branch, name: body }
@@ -1376,6 +1649,77 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		if (!stash) return;
 		void startGitWrite({ action, index: stash.index }, "stashes");
 	};
+	const beginGitPush = async (
+		kind: "branch" | "tag",
+		origin: EnvironmentView,
+	) => {
+		const branch = selectedBranch();
+		const tag = selectedTag();
+		const name = kind === "branch" ? branch?.name : tag?.name;
+		if (!name) return;
+		const list = remotes()?.remotes ?? [];
+		if (!list.length) {
+			setMessage("No git remote is configured.");
+			setError("No git remote is configured.");
+			return;
+		}
+		const upstreamRemote =
+			kind === "branch" ? branch?.upstream?.split("/")[0] : undefined;
+		const ordered = [
+			...(upstreamRemote
+				? list.filter((remote) => remote.name === upstreamRemote)
+				: []),
+			...list.filter(
+				(remote) => remote.name === "origin" && remote.name !== upstreamRemote,
+			),
+			...list.filter(
+				(remote) => remote.name !== upstreamRemote && remote.name !== "origin",
+			),
+		];
+		setGitPushKind(kind);
+		setGitPushName(name);
+		setGitPushRemotes(ordered);
+		setGitPushIndex(0);
+		setGitPushOrigin(origin);
+		if (ordered.length === 1) {
+			await chooseGitPushRemote(0);
+			return;
+		}
+		setView("git-push-remote");
+	};
+	const moveGitPushRemote = (delta: number) => {
+		const count = gitPushRemotes().length;
+		if (!count) return;
+		setGitPushIndex((current) =>
+			Math.min(count - 1, Math.max(0, current + delta)),
+		);
+	};
+	const chooseGitPushRemote = async (index = gitPushIndex()) => {
+		const remote = gitPushRemotes()[index];
+		if (!remote) return;
+		const kind = gitPushKind();
+		if (kind === "branch") {
+			const branch = selectedBranch();
+			if (!branch) return;
+			await startGitWrite(
+				{
+					action: "push",
+					branch: branch.name,
+					remote: remote.name,
+					setUpstream: !branch.upstream,
+				},
+				gitPushOrigin(),
+			);
+			return;
+		}
+		const tag = selectedTag();
+		if (!tag) return;
+		await startGitWrite(
+			{ action: "push-tag", name: tag.name, remote: remote.name },
+			gitPushOrigin(),
+		);
+	};
+
 	const beginGitWrite = async (
 		action: GitWriteRequest["action"],
 		origin: EnvironmentView,
@@ -1443,6 +1787,20 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			request = { action, name: remote.name, url: remote.fetchUrl };
 			body = remote.fetchUrl;
 			editable = true;
+		} else if (action === "branch-create") {
+			request = { action, name: "" };
+			editable = true;
+		} else if (action === "push-tag") {
+			const tag = selectedTag();
+			if (!tag) return;
+			const remote =
+				remoteList.find((entry) => entry.name === "origin") ?? remoteList[0];
+			if (!remote) {
+				setMessage("No git remote is configured.");
+				setError("No git remote is configured.");
+				return;
+			}
+			request = { action, name: tag.name, remote: remote.name };
 		} else if (action === "commit" || action === "commit-all") {
 			request = { action, message: "" };
 			editable = true;
@@ -1578,6 +1936,12 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setChangeIndex((current) =>
 				Math.min(current, Math.max(0, next.changes.length - 1)),
 			);
+			setGitFileIndex((current) =>
+				Math.min(
+					current,
+					Math.max(0, buildGitTree(next.changes, gitCollapsed()).length - 1),
+				),
+			);
 		} catch (reason) {
 			fail(reason);
 		} finally {
@@ -1600,6 +1964,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 					sessionMode(),
 				),
 			);
+			setDiffOrigin("changes");
 			setView("diff");
 		} catch (reason) {
 			fail(reason);
@@ -1843,6 +2208,8 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			const next = await client.clusterResources(cluster, namespace);
 			setClusterResources(next);
 			setClusterResourceIndex(0);
+			setClusterResourceQueryValue("");
+			setClusterResourceFilterFocused(false);
 			setClusterNamespaceFocused(false);
 			setView("cluster-resources");
 		} catch (reason) {
@@ -1852,7 +2219,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		}
 	};
 	const moveClusterResource = (delta: number) => {
-		const count = clusterResources()?.items.length ?? 0;
+		const count = visibleClusterResources().length;
 		if (!count) return;
 		setClusterResourceIndex((current) =>
 			Math.min(count - 1, Math.max(0, current + delta)),
@@ -3217,7 +3584,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			return true;
 		}
 		if (view() === "diff") {
-			setView("changes");
+			setView(diffOrigin() === "git" ? "git" : "changes");
 			return true;
 		}
 		if (view() === "git") {
@@ -3232,8 +3599,16 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setView(tagOrigin());
 			return true;
 		}
+		if (view() === "git-push-remote") {
+			setView(gitPushOrigin());
+			return true;
+		}
+		if (view() === "git-commit-file") {
+			setView("git-commit");
+			return true;
+		}
 		if (view() === "git-commit") {
-			setView("git-log");
+			setView(commitOrigin() === "git" ? "git" : "git-log");
 			return true;
 		}
 		if (view() === "git-log" || view() === "tags" || view() === "stashes") {
@@ -3519,12 +3894,34 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		if (view() === "git" || view() === "worktrees" || view() === "remotes") {
 			const app = selectedApp();
 			if (app) {
-				await Promise.all([
+				const [nextChanges, nextLog] = await Promise.all([
+					client.gitChanges(app.repository, sessionMode()),
+					client.gitLog(app.repository, sessionMode()),
 					loadBranches(app),
 					loadWorktrees(app),
 					loadRemotes(app),
 					...(sessionMode() ? [] : [loadGit([app.repository])]),
 				]);
+				setChanges(nextChanges);
+				setGitLog(nextLog);
+				setGitLogIndex((current) =>
+					Math.min(
+						current,
+						Math.max(
+							0,
+							filterGitCommits(nextLog.commits, logQuery()).length - 1,
+						),
+					),
+				);
+				setGitFileIndex((current) =>
+					Math.min(
+						current,
+						Math.max(
+							0,
+							buildGitTree(nextChanges.changes, gitCollapsed()).length - 1,
+						),
+					),
+				);
 			}
 			return;
 		}
@@ -3621,6 +4018,11 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		clusterResources,
 		clusterResourceIndex,
 		setClusterResourceIndex,
+		clusterResourceQuery,
+		setClusterResourceQuery,
+		clusterResourceFilterFocused,
+		setClusterResourceFilterFocused,
+		visibleClusterResources,
 		selectedClusterResource,
 		clusterEvents,
 		clusterDescribe,
@@ -3641,10 +4043,18 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		branches,
 		branchIndex,
 		branchQuery,
-		branchSearchFocused,
+		fileQuery,
+		logQuery,
+		gitFilterFocused,
 		filteredBranches,
+		filteredChanges,
+		filteredCommits,
+		selectedLogCommit,
 		setBranchQuery,
-		setBranchSearchFocused,
+		setFileQuery,
+		setLogQuery,
+		selectGitLog,
+		setGitFilterFocused,
 		worktrees,
 		worktreeIndex,
 		worktreePath,
@@ -3661,6 +4071,19 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		selectedRemote,
 		diffSide,
 		gitOutcome,
+		gitFocus,
+		gitFileIndex,
+		setGitFileIndex,
+		setGitFocus,
+		selectGitFile,
+		selectGitBranch,
+		gitCollapsed,
+		gitTreeRows,
+		selectedGitRow,
+		cycleGitFocus,
+		moveGitFile,
+		moveGitSelection,
+		openGitRow,
 		gitWriteRequest,
 		gitWriteBody,
 		gitWriteStage,
@@ -3670,6 +4093,22 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		gitLog,
 		gitLogIndex,
 		gitCommitDetail,
+		commitTreeRows,
+		selectedCommitRow,
+		commitFileIndex,
+		setCommitFileIndex,
+		commitQuery,
+		setCommitQuery,
+		commitFilterFocused,
+		setCommitFilterFocused,
+		selectCommitFile,
+		moveCommitFile,
+		openCommitFile,
+		commitFile,
+		gitPushKind,
+		gitPushName,
+		gitPushRemotes,
+		gitPushIndex,
 		tags,
 		tagIndex,
 		setTagIndex,
@@ -3686,6 +4125,9 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setTagField,
 		setGitWriteBody,
 		beginGitWrite,
+		beginGitPush,
+		moveGitPushRemote,
+		chooseGitPushRemote,
 		beginTagAdd,
 		cycleTagField,
 		submitTagAdd,

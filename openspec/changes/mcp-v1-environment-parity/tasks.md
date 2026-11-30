@@ -122,3 +122,15 @@
 - [x] 3.100 Add `env_git_log` and a commit-history view with short SHA, subject, author, date and ref badges.
 - [x] 3.101 Add `env_git_commit` and a commit detail view with full message, parents, file stats and per-file native diff.
 - [x] 3.102 Read and display provider merge readiness (draft flag, GitHub mergeable state, GitLab detailed merge status) on change detail.
+- [x] 3.103 Show provider labels, assignees and requested reviewers on change detail, and issue assignees on issue detail.
+- [x] 3.104 Add branch creation and tag push to guarded Git writes, with panel keys and digest-bound targets.
+- [x] 3.105 Add an explicit remote picker for branch and tag pushes when more than one remote exists.
+- [x] 3.106 Aggregate GitHub check-runs/commit-status and GitLab head-pipeline state into a CI badge on change detail.
+- [x] 3.107 Add local filtering to the Kubernetes resource list by kind, name, status, readiness and age.
+- [x] 3.108 Split the Git view into a changed-file tree and branch list, with Tab/Shift+Tab focus cycling, 80/20 focus sizing, collapsible directories and Enter-to-diff.
+- [x] 3.109 Give each Git pane its own `/` filter (changes or branches, whichever pane is focused) and align pane content with the header/footer columns.
+- [x] 3.110 Clear the focused Git filter on Esc whenever one is set (otherwise keep the normal Esc action) and mark focus with a title strip instead of a colored border.
+- [x] 3.111 Add a commit-log panel to `/git`, collapse unfocused panels to two-line summaries, remove panel borders and drop the redundant `c` changes binding.
+- [x] 3.112 Show a commit file tree in the commit view and open a single file diff on Enter, reusing the commit diff split and tree helpers.
+- [x] 3.113 Add a `/` filter and a raised panel background to the commit file tree.
+- [x] 3.114 Bound large Git commit details below the 128 KiB capability result limit so opening them no longer returns `capability-request-failed`.

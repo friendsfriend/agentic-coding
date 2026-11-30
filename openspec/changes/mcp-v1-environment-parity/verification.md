@@ -2331,9 +2331,261 @@ Plugin focused suite: **31 pass, 0 fail** (114 assertions). `bun run lint` and
 Environment-mcp suite: **116 pass, 0 fail** (1094 assertions, 43 files, 13.43s).
 Plugin focused suite: **31 pass, 0 fail** (114 assertions).
 
-Host note: the Homebrew Node binary currently links a missing
-`libsimdutf.38.dylib` after a simdutf upgrade, so the `bun run lint` and
-`bun run type-check` wrappers abort before running. Lint was verified with the
-native Biome binary and both projects type-checked with `bun
-node_modules/typescript/bin/tsc --noEmit`. Reinstalling Node restores the
-wrappers.
+Host note: Homebrew Node was repaired to 26.13.1_4; the standard `bun run lint`
+and `bun run type-check` wrappers run normally again.
+
+## Provider people and labels (task 3.103)
+
+- Change detail now maps and renders labels, assignees and requested reviewers
+  for GitHub/GitLab; issue detail renders assignees as well.
+- Provider-read tests assert GitHub labels/assignees/requested reviewers and
+  GitLab labels/assignees/reviewers, plus issue assignees.
+- PTY verification showed `labels bug triage` and `review bob  assign alice` on
+  a disposable change.
+
+Environment-mcp suite: **116 pass, 0 fail** (1094 assertions, 43 files, 14.00s).
+Plugin focused suite: **31 pass, 0 fail** (114 assertions). `bun run lint` and
+`bun run type-check` are clean.
+
+## Git branch creation and tag push (task 3.104)
+
+- New guarded Git writes: `branch-create` from the current HEAD and `push-tag`
+  to the selected default remote. Branch names and tag/remote existence are
+  validated; tag push never forces.
+- Git view `n` creates a branch; Tags view `P` pushes the selected tag. Both
+  show the exact target and digest before executing.
+- Backend test covers branch creation, duplicate-name refusal, tag push to a
+  bare remote and missing-tag refusal. PTY verification created a branch and
+  pushed `v1` with target `tag v1 → origin`.
+
+Environment-mcp suite: **117 pass, 0 fail** (1101 assertions, 43 files, 13.93s).
+Plugin focused suite: **31 pass, 0 fail** (114 assertions). `bun run lint` and
+`bun run type-check` are clean.
+
+## Git push remote picker (task 3.105)
+
+- Branch and tag pushes now open a remote picker when more than one remote is
+  configured. The branch's upstream remote is preferred first, then `origin`,
+  then remaining remotes. A single remote skips the picker.
+- The chosen remote flows into the existing exact target/digest; force push
+  still requires the branch's upstream and does not use the picker.
+- PTY verification pushed `main` to a second bare remote and pushed `v1` to
+  `origin` through the picker.
+
+Environment-mcp suite: **117 pass, 0 fail** (1101 assertions, 43 files, 14.79s).
+Plugin focused suite: **31 pass, 0 fail** (114 assertions). `bun run lint` and
+`bun run type-check` are clean.
+
+## Provider CI status (task 3.106)
+
+- GitHub change detail now aggregates check-runs and commit statuses into
+  `success`, `failure`, `pending` or `unknown`, with a `/checks` URL. Checks are
+  supplemental: permission or availability errors are ignored.
+- GitLab change detail maps `head_pipeline.status` and `web_url`.
+- Change detail renders a `ci: <status>` badge.
+- Provider-read tests assert GitHub failure aggregation and GitLab failed
+  pipeline mapping. PTY verification showed `ci: failure`.
+
+Environment-mcp suite: **117 pass, 0 fail** (1101 assertions, 43 files, 14.53s).
+Plugin focused suite: **31 pass, 0 fail** (114 assertions). `bun run lint` and
+`bun run type-check` are clean.
+
+## Kubernetes resource filtering (task 3.107)
+
+- The cluster resource view now has a `/` filter over kind, name, status,
+  readiness and age, with a visible/total counter. Selection is clamped to the
+  filtered list, and Esc clears the filter before leaving the view.
+- PTY verification filtered `pod-a` from a two-resource list and cleared the
+  filter back to both resources.
+
+Environment-mcp suite: **117 pass, 0 fail** (1101 assertions, 43 files, 14.94s).
+Plugin focused suite: **31 pass, 0 fail** (114 assertions). `bun run lint` and
+`bun run type-check` are clean.
+
+## Split Git view (task 3.108)
+
+- `/git` now renders a changed-file tree above a branch list. The focused pane
+  receives 80% of the available height (`flexGrow` 4) and the other 20%
+  (`flexGrow` 1); both are scrollboxes.
+- Tab moves focus to the next pane and Shift+Tab to the previous one. `/`
+  filters branches only while the branch pane is focused.
+- Directory rows group paths lazily-git style and collapse/expand on Enter.
+  File rows carry their change glyph and staged/worktree flags; Enter opens the
+  file's diff and Esc returns to the split view.
+- The file tree is built by a pure `buildGitTree` helper with tests for nesting,
+  sorting, counts, collapse and root files.
+- PTY verification covered 80/20 focus switching, directory collapse/expand,
+  file selection and opening `src/lib/b.ts` in the diff view.
+- The global environment-tab Tab binding is disabled in views that own Tab
+  (Git split, config edit, tag-add, remote-add, worktree-add), and the Git key
+  layers use priority 1100. A non-session PTY regression kept the Applications
+  tab selected after Tab/Shift+Tab while pane focus switched.
+- Both panes draw a border; the focused pane uses the primary action color and
+  the unfocused pane the base border color, so focus is visible at a glance.
+- The Git diff now uses the same native `<diff>` renderer (unified view, line
+  numbers, syntax style, success/error line signs) as the provider merge-request
+  file view instead of a raw text block. Binary/symlink/directory/invalid/
+  unavailable paths keep their explicit fallback text.
+
+Package suite (includes the plugin tests): **120 pass, 0 fail** (1108 assertions,
+44 files, 18.50s; repeated runs 19.56-20.50s under host load average ~9 with
+Virtualization.framework using ~170% CPU). The three new tree tests run in 7ms;
+the slower total is ambient load, not suite growth. Focused plugin suite:
+**34 pass, 0 fail** (121 assertions). `bun run lint` and `bun run type-check`
+are clean.
+
+Package suite (includes plugin tests): **120 pass, 0 fail** (1108 assertions,
+44 files, 14.72s). Focused plugin suite: **34 pass, 0 fail** (121 assertions).
+`bun run lint` and `bun run type-check` are clean.
+
+Final split-Git run: package suite **120 pass, 0 fail** (1108 assertions, 44
+files, 17.07s); focused plugin suite **34 pass, 0 fail** (121 assertions).
+`bun run lint` and `bun run type-check` are clean.
+
+## Pane-level Git filters and alignment (task 3.109)
+
+- Each pane has its own filter row: `filter changes` in the file tree and
+  `filter branches` below. `/` always focuses the filter of the focused pane;
+  `Enter` returns to the filtered list, and `Esc` clears and blurs it. The two
+  queries are independent and can stay active together.
+- Change filtering matches path segments and change kinds case-insensitively.
+  A non-empty change filter expands the tree so matches are visible, and the
+  pane count switches to `matched/total`. Arrow keys in filter mode move the
+  focused pane's selection.
+- The Git view body uses a one-column inset and the panes have no extra inner
+  padding, so pane title, filter and list columns start at the same column as
+  the `git` header and the footer text, and right-aligned counts end at the
+  header's right edge. Both panes keep the focus-colored border.
+- Pure `filterGitChanges` tests cover empty queries, case-insensitive path
+  matches, kind matches and no-match results; the keybind catalog test covers
+  the Git pane filter entries and search footer.
+- PTY verification: `/` + `lib` narrowed the tree to `src/lib/b.ts` while the
+  branch list stayed at 4; `Tab` + `/` + `feat` narrowed branches to 1/4 while
+  the change tree stayed at 3; `Enter` kept the change filter active and
+  `down`/`Enter` opened `src/a.ts`; `Esc` returned to the split view with the
+  filter intact.
+
+Final pane-filter run: package suite **122 pass, 0 fail** (1116 assertions, 44
+files, 16.42s); focused plugin suite **36 pass, 0 fail** (129 assertions).
+`bun run lint`, `bun run type-check` and `git diff --check` are clean.
+
+## Git Esc clearing and focus cue (task 3.110)
+
+- `Esc` in the Git split view clears the focused pane's filter whenever that
+  filter is non-empty, whether or not the filter input still has focus, and
+  stays in the split view. With no filter set, `Esc` keeps its normal action
+  (back to application detail, or close for session Git). While the filter
+  input is focused with an empty query, `Esc` blurs it and then performs the
+  normal action.
+- Focus is no longer shown by changing the border color. Both borders stay
+  neutral; the focused pane's title row uses the accent tab background
+  (`background.action.primary.focused`) with the contrast title color, and the
+  unfocused title is muted. The title strip is visible even when the pane is
+  the 20% pane.
+- PTY verification: change filter `a.ts` + Enter + Esc cleared to `2` changes
+  and stayed in Git; a second Esc went back. Branch filter `feat` + Enter + Esc
+  cleared to 3 branches with the placeholder restored. `/` on an empty filter
+  + Esc went back. ANSI capture confirmed identical border colors for focused
+  and unfocused panes and the accent background only on the focused title row.
+
+Final Git Esc/focus run: package suite **122 pass, 0 fail** (1116 assertions,
+44 files, 14.27s); focused plugin suite **36 pass, 0 fail** (129 assertions).
+`bun run lint`, `bun run type-check` and `git diff --check` are clean.
+
+## Three Git panels and collapsed summaries (task 3.111)
+
+- `/git` now shows Changes, Branches and Log. `Tab`/`Shift+Tab` cycles all
+  three; the focused panel grows with `flexGrow` 1 and `flexBasis` 0, while the
+  others are fixed two-line panels: the accent title strip plus a one-line
+  summary of the selected item or empty state.
+- Panel borders are fully removed; the focused panel is marked only by the
+  accent title strip. The prior border-specific content inset was removed, so
+  all panels line up with the header/footer at both edges.
+- The log panel lists `shortSha subject refs` and reloads with the other Git
+  data on open and on refresh. It has its own filter over subject, author,
+  short/full SHA and refs. Enter opens the commit; Esc returns to `/git` when
+  the commit was opened from the panel and to the full log when opened with
+  `L`.
+- The redundant `c` changes binding is gone from the Git key layer and catalog.
+- PTY verification: three panels rendered with two-line collapsed summaries;
+  Tab cycles files → branches → log → files and Shift+Tab reverses; log filter
+  `lib` showed `1/3` and one commit; Enter blurred, Esc cleared back to 3
+  commits; Enter on the selected commit opened its detail and Esc returned to
+  the log panel; `c` did not change the view.
+
+Final three-panel run: package suite **123 pass, 0 fail** (1123 assertions, 44
+files, 16.84s); focused plugin suite **37 pass, 0 fail** (136 assertions).
+`bun run lint`, `bun run type-check` and `git diff --check` are clean.
+
+## Commit file tree and per-file diff (task 3.112)
+
+- The commit view now renders the commit metadata and message followed by a
+  collapsible file tree; it no longer embeds every file diff.
+- Enter on a directory collapses or expands it, Enter on a file opens a new
+  `git-commit-file` view with only that file's patch rendered by the native diff
+  component. Esc returns to the commit tree with the selection preserved, and a
+  second Esc returns to the log panel or full log according to the commit
+  origin. `r` refreshes the commit without resetting the selection when it is
+  the same commit.
+- `buildCommitTree` reuses the shared path-tree builder; `commitDiffChunks` and
+  `commitFilePatch` moved into the pure Git helper module with tests for
+  grouping, collapse, chunk paths, per-file lookup and missing files.
+- PTY verification: the commit view showed the message and `src/`, `lib/`,
+  `b.ts`, `a.ts`, `README.md` rows with per-file +/- counts and no diff bodies;
+  Enter collapsed and expanded `src/`; Enter on `b.ts` opened only the `b.ts`
+  diff; Esc returned to the commit tree, then to the log panel.
+
+Final commit-tree run: package suite **125 pass, 0 fail** (1134 assertions, 44
+files, 12.73s); focused plugin suite **39 pass, 0 fail** (147 assertions).
+`bun run lint` has no warnings; `bun run type-check` and `git diff --check` are
+clean.
+
+## Commit file filter and background (task 3.113)
+
+- The commit file tree has its own `/ filter files` row. `/` focuses it,
+  typing filters paths case-insensitively, Enter returns to the filtered list,
+  arrows move the selection, and Esc clears a non-empty filter or backs out
+  when none is set. Opening a different commit resets the filter.
+- The filter row, commit message and file tree now sit on the raised panel
+  background used by the `/git` panels, with the selected row on the high
+  background.
+- PTY verification: `/` + `README` reduced the tree to `README.md`; Enter
+  blurred, Esc cleared back to the full 3-file tree; Enter on `a.ts` opened its
+  single-file diff; Esc returned to the commit view and a second Esc to `/git`.
+  ANSI capture confirmed the raised background on the filter and list rows.
+
+Final commit-filter run: package suite **126 pass, 0 fail** (1139 assertions, 44
+files, 14.29s); focused plugin suite **40 pass, 0 fail** (152 assertions).
+`bun run lint` has no warnings; `bun run type-check` and `git diff --check` are
+clean.
+
+## Large commit detail result bound (task 3.114)
+
+- Opening large commits from the log failed with HTTP 500
+  `capability-request-failed` on `env_git_commit`. The diagnostic log showed
+  `env_git_commit` errors while the UI displayed that generic message.
+- Root cause: the fourth `capture` argument is a timeout, not an output bound,
+  so the commit diff was only limited by `readBounded`'s 64 KiB stream cap.
+  `readBounded` appended a whole chunk before checking the cap, returning up to
+  two chunks (~131 KiB). The commit detail therefore serialized to ~155 KiB and
+  exceeded the capability transport's 128 KiB result limit, which the HTTP
+  layer reports as `capability-request-failed`.
+- `readBounded` now decodes only the remaining bytes and stops at the cap.
+  Commit details cap the diff at 48 KiB, set `truncated`, and `fitCommitDetail`
+  trims diff, files and body to a 120 KiB serialized budget.
+- A focused test creates a 4,000-line changed file and asserts the diff is at
+  most 48 KiB, the result is at most 120 KiB and `truncated` is set.
+- End-to-end validation with a temporary controller over the real failing
+  commit `customer-fe bd98e596`: `env_git_commit` returned 200 with a
+  49,124-byte diff, 164 files, `truncated: true` and a 70,284-byte response
+  instead of `capability-request-failed`.
+- Package suite **127 pass, 0 fail** (1142 assertions, 44 files, 18.82s);
+  focused plugin suite **40 pass, 0 fail** (152 assertions). Lint and
+  type-check are clean.
+
+Live activation (approved): the launchd service was restarted with
+`launchctl kickstart -k gui/$(id -u)/dev.environment-mcp`. Its graceful
+shutdown stopped the 6 owned containers, and it reported 0 owned resources
+after restart. The previously failing live `env_git_commit` now returns 200
+with a 49,124-byte diff, `truncated: true`, 164 files and a 70,284-byte
+response.

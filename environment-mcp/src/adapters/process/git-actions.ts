@@ -33,13 +33,21 @@ async function readBounded(
 	for (;;) {
 		const { done, value } = await reader.read();
 		if (done) break;
-		bytes += value.byteLength;
-		text += decoder.decode(value, { stream: true });
-		if (bytes > limit) {
+		const remaining = limit - bytes;
+		if (remaining <= 0) {
 			truncated = true;
 			await reader.cancel().catch(() => {});
 			break;
 		}
+		if (value.byteLength > remaining) {
+			text += decoder.decode(value.subarray(0, remaining), { stream: true });
+			bytes += remaining;
+			truncated = true;
+			await reader.cancel().catch(() => {});
+			break;
+		}
+		bytes += value.byteLength;
+		text += decoder.decode(value, { stream: true });
 	}
 	text += decoder.decode();
 	return { text, truncated };
@@ -193,6 +201,52 @@ export async function readGitLog(
 	}
 }
 
+const commitDiffLimit = 48 * 1024;
+const commitResultLimit = 120 * 1024;
+
+function truncateText(value: string, maxBytes: number) {
+	if (maxBytes <= 0) return { text: "", truncated: value.length > 0 };
+	let end = Math.min(value.length, maxBytes);
+	while (end > 0 && Buffer.byteLength(value.slice(0, end)) > maxBytes) end--;
+	return { text: value.slice(0, end), truncated: end < value.length };
+}
+
+/** Keep a commit result below the capability transport limit. Large diffs are
+ * reduced first; pathological file lists or messages are trimmed afterwards. */
+function fitCommitDetail(detail: GitCommitDetail): GitCommitDetail {
+	const size = () => Buffer.byteLength(JSON.stringify(result));
+	if (Buffer.byteLength(JSON.stringify(detail)) <= commitResultLimit)
+		return detail;
+	const result: GitCommitDetail = { ...detail, diff: "", truncated: true };
+	if (size() > commitResultLimit) {
+		const files = detail.files;
+		result.files = [];
+		for (const file of files) {
+			result.files = [...result.files, file];
+			if (size() > commitResultLimit - 1024) {
+				result.files = result.files.slice(0, -1);
+				break;
+			}
+		}
+	}
+	if (size() > commitResultLimit) {
+		const excess = size() - commitResultLimit;
+		const bodyBudget = Math.max(
+			0,
+			Buffer.byteLength(detail.body) - excess - 256,
+		);
+		result.body = truncateText(detail.body, bodyBudget).text;
+	}
+	let budget = Math.max(0, commitResultLimit - size());
+	while (budget > 0) {
+		result.diff = truncateText(detail.diff, budget).text;
+		if (size() <= commitResultLimit) break;
+		budget = Math.floor(budget / 2);
+	}
+	if (size() > commitResultLimit) result.diff = "";
+	return result;
+}
+
 export async function readGitCommit(
 	repository: string,
 	sha: string,
@@ -273,7 +327,8 @@ export async function readGitCommit(
 			if (files.length >= 200) break;
 		}
 		const message = body.trim();
-		return {
+		const diff = truncateText(diffResult.stdout, commitDiffLimit);
+		return fitCommitDetail({
 			sha: full,
 			shortSha,
 			subject: message.split("\n")[0] ?? "",
@@ -283,10 +338,13 @@ export async function readGitCommit(
 			parents: parents.split(" ").filter(Boolean),
 			body: message,
 			files,
-			diff: diffResult.stdout,
+			diff: diff.text,
 			truncated:
-				metadata.truncated || filesResult.truncated || diffResult.truncated,
-		};
+				metadata.truncated ||
+				filesResult.truncated ||
+				diffResult.truncated ||
+				diff.truncated,
+		});
 	} catch {
 		return unavailable();
 	}
@@ -675,6 +733,13 @@ function writeArgs(
 				],
 				timeoutMs: 120_000,
 			};
+		case "branch-create":
+			return { args: ["branch", request.name], timeoutMs: 30_000 };
+		case "push-tag":
+			return {
+				args: ["push", request.remote, `refs/tags/${request.name}`],
+				timeoutMs: 60_000,
+			};
 		case "tag":
 			return {
 				args: request.message
@@ -796,8 +861,12 @@ export async function runGitWrite(
 			output,
 			truncated: result.truncated,
 			...(reason ? { reason } : {}),
-			...(request.action === "push" || request.action === "branch-rename"
-				? { branch: request.action === "push" ? request.branch : request.name }
+			...(request.action === "push" ||
+			request.action === "branch-rename" ||
+			request.action === "branch-create"
+				? {
+						branch: request.action === "push" ? request.branch : request.name,
+					}
 				: {}),
 			...(head ? { head } : {}),
 		};

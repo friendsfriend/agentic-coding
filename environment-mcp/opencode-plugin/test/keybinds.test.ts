@@ -26,6 +26,27 @@ describe("environment keybind catalog", () => {
 		]);
 	});
 
+	test("git advertises pane focus and a pane-level filter", () => {
+		const keys = viewKeybinds("git").map((entry) => entry.key);
+		expect(keys).toEqual(
+			expect.arrayContaining(["Tab", "Shift+Tab", "/", "Enter"]),
+		);
+		expect(keys).not.toContain("c");
+		expect(viewKeybinds("git-commit").map((entry) => entry.key)).toEqual(
+			expect.arrayContaining(["Enter", "r", "Esc", "/"]),
+		);
+		expect(
+			footerKeybinds("git-commit", true).map((entry) => entry.key),
+		).toEqual(["Enter", "Esc"]);
+		expect(viewKeybinds("git-commit-file").map((entry) => entry.key)).toContain(
+			"Esc",
+		);
+		expect(footerKeybinds("git", true).map((entry) => entry.key)).toEqual([
+			"Enter",
+			"Esc",
+		]);
+	});
+
 	test("detail exposes the environment actions", () => {
 		const keys = viewKeybinds("detail").map((entry) => entry.key);
 		expect(keys).toEqual(
