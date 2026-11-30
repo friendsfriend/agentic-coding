@@ -316,6 +316,12 @@ export type ProviderChangeDetail = ProviderChange & {
 	createdAt?: string;
 	updatedAt?: string;
 	mergedAt?: string;
+	mergeable?: boolean;
+	mergeStatus?: string;
+	draft?: boolean;
+	labels?: readonly string[];
+	assignees?: readonly string[];
+	reviewers?: readonly string[];
 };
 
 export type ProviderFile = {
@@ -343,6 +349,7 @@ export type ProviderIssueDetail = ProviderIssue & {
 	body: string;
 	createdAt?: string;
 	updatedAt?: string;
+	assignees?: readonly string[];
 };
 
 export type ProviderDiscussion = {
@@ -1116,6 +1123,34 @@ export function parseProviderChangeDetail(
 		...(text(value.createdAt) ? { createdAt: text(value.createdAt) } : {}),
 		...(text(value.updatedAt) ? { updatedAt: text(value.updatedAt) } : {}),
 		...(text(value.mergedAt) ? { mergedAt: text(value.mergedAt) } : {}),
+		...(typeof value.mergeable === "boolean"
+			? { mergeable: value.mergeable }
+			: {}),
+		...(text(value.mergeStatus)
+			? { mergeStatus: text(value.mergeStatus) }
+			: {}),
+		...(value.draft === true ? { draft: true } : {}),
+		...(values(value.labels).some((label) => typeof label === "string")
+			? {
+					labels: values(value.labels).flatMap((label) =>
+						typeof label === "string" ? [label] : [],
+					),
+				}
+			: {}),
+		...(values(value.assignees).some((person) => typeof person === "string")
+			? {
+					assignees: values(value.assignees).flatMap((person) =>
+						typeof person === "string" ? [person] : [],
+					),
+				}
+			: {}),
+		...(values(value.reviewers).some((person) => typeof person === "string")
+			? {
+					reviewers: values(value.reviewers).flatMap((person) =>
+						typeof person === "string" ? [person] : [],
+					),
+				}
+			: {}),
 	};
 }
 
@@ -1175,6 +1210,13 @@ export function parseProviderIssueDetail(
 		body: text(value.body) ?? "",
 		...(text(value.createdAt) ? { createdAt: text(value.createdAt) } : {}),
 		...(text(value.updatedAt) ? { updatedAt: text(value.updatedAt) } : {}),
+		...(values(value.assignees).some((person) => typeof person === "string")
+			? {
+					assignees: values(value.assignees).flatMap((person) =>
+						typeof person === "string" ? [person] : [],
+					),
+				}
+			: {}),
 	};
 }
 

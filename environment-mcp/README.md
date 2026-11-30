@@ -442,7 +442,8 @@ the enterprise root chain. It exposes six bounded, read-only capabilities:
   workflow runs or pipelines.
 - `env_provider_jobs({provider, repository, pipeline})` lists at most 30 jobs.
 - `env_provider_change({provider, repository, number})` returns one change with
-  body, counts and timestamps; `change_files` returns at most 100 changed files
+  body, counts, timestamps, mergeable state, draft flag and normalized merge
+  status; `change_files` returns at most 100 changed files
   with at most 48 KiB of aggregate patch text; `change_versions` returns at
   most 100 commits/versions.
 - `env_provider_issue(...)` returns one issue with body and timestamps;

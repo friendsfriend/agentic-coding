@@ -2316,3 +2316,24 @@ Plugin focused suite: **31 pass, 0 fail** (114 assertions). `bun run lint` and
 - Backend test covers message body, email, parents, file stats and diff content.
   PTY verification showed a two-file commit with its multi-line body and both
   per-file diffs.
+
+## Provider merge readiness (task 3.102)
+
+- `ProviderChangeDetail` now carries `mergeable`, `mergeStatus` and `draft`.
+  GitHub maps `mergeable`, `mergeable_state` and `draft`; GitLab maps
+  `detailed_merge_status` (falling back to `merge_status`), treating
+  `mergeable`/`can_be_merged` as true, plus `draft`/`work_in_progress`.
+- Change detail renders draft and merge-status badges with success/warning/error
+  tones before the user opens the merge flow.
+- Provider-read tests assert GitHub blocked/draft and GitLab ci_must_pass/draft
+  mapping.
+
+Environment-mcp suite: **116 pass, 0 fail** (1094 assertions, 43 files, 13.43s).
+Plugin focused suite: **31 pass, 0 fail** (114 assertions).
+
+Host note: the Homebrew Node binary currently links a missing
+`libsimdutf.38.dylib` after a simdutf upgrade, so the `bun run lint` and
+`bun run type-check` wrappers abort before running. Lint was verified with the
+native Biome binary and both projects type-checked with `bun
+node_modules/typescript/bin/tsc --noEmit`. Reinstalling Node restores the
+wrappers.

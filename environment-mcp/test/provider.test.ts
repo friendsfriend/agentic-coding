@@ -100,6 +100,12 @@ test("provider reads are bounded, mapped and never expose tokens", async () => {
 				deletions: 1,
 				changed_files: 2,
 				created_at: "2026-01-01T00:00:00Z",
+				mergeable: false,
+				mergeable_state: "blocked",
+				draft: true,
+				labels: [{ name: "bug" }, { name: "triage" }],
+				assignees: [{ login: "alice" }],
+				requested_reviewers: [{ login: "bob" }],
 			});
 		}
 		if (url.includes("/pulls/7/files")) {
@@ -169,6 +175,7 @@ test("provider reads are bounded, mapped and never expose tokens", async () => {
 				html_url: "https://github.com/org/repo/issues/8",
 				body: "issue body",
 				created_at: "2026-01-01T00:00:00Z",
+				assignees: [{ login: "alice" }],
 			});
 		}
 		if (url.includes("/issues")) {
@@ -297,6 +304,12 @@ test("provider reads are bounded, mapped and never expose tokens", async () => {
 		deletions: 1,
 		changedFiles: 2,
 		headSha: "a".repeat(40),
+		mergeable: false,
+		mergeStatus: "blocked",
+		draft: true,
+		labels: ["bug", "triage"],
+		assignees: ["alice"],
+		reviewers: ["bob"],
 	});
 	const files = await api.changeFiles("github-fixture", "org/repo", 7, signal);
 	expect(files).toMatchObject({
@@ -420,6 +433,11 @@ test("GitLab reads use project-scoped paths and merge-request filters", async ()
 				description: "MR body",
 				changes_count: "3",
 				diff_refs: { head_sha: "b".repeat(40) },
+				detailed_merge_status: "ci_must_pass",
+				draft: true,
+				labels: ["bug"],
+				assignees: [{ username: "alice" }],
+				reviewers: [{ username: "bob" }],
 			});
 		if (url.includes("/merge_requests"))
 			return response([
@@ -473,6 +491,7 @@ test("GitLab reads use project-scoped paths and merge-request filters", async ()
 				labels: ["bug"],
 				web_url: "https://gitlab.example/issues/5",
 				description: "issue body",
+				assignees: [{ username: "alice" }],
 			});
 		if (url.includes("/issues"))
 			return response([
@@ -539,6 +558,12 @@ test("GitLab reads use project-scoped paths and merge-request filters", async ()
 		changedFiles: 3,
 		headSha: "b".repeat(40),
 		state: "open",
+		mergeable: false,
+		mergeStatus: "ci_must_pass",
+		draft: true,
+		labels: ["bug"],
+		assignees: ["alice"],
+		reviewers: ["bob"],
 	});
 	const files = await api.changeFiles(
 		"gitlab-fixture",
@@ -563,6 +588,7 @@ test("GitLab reads use project-scoped paths and merge-request filters", async ()
 		title: "issue detail",
 		body: "issue body",
 		labels: ["bug"],
+		assignees: ["alice"],
 	});
 	const issueComments = await api.issueComments(
 		"gitlab-fixture",

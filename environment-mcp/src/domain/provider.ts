@@ -73,6 +73,12 @@ export type ProviderChangeDetail = ProviderChange & {
 	createdAt?: string;
 	updatedAt?: string;
 	mergedAt?: string;
+	mergeable?: boolean;
+	mergeStatus?: string;
+	draft?: boolean;
+	labels?: readonly string[];
+	assignees?: readonly string[];
+	reviewers?: readonly string[];
 };
 
 export type ProviderFile = {
@@ -100,6 +106,7 @@ export type ProviderIssueDetail = ProviderIssue & {
 	body: string;
 	createdAt?: string;
 	updatedAt?: string;
+	assignees?: readonly string[];
 };
 
 export type ProviderDiscussion = {

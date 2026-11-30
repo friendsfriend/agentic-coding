@@ -2542,6 +2542,22 @@ function providerTone(
 	return "muted";
 }
 
+function mergeTone(
+	status: string,
+): "success" | "error" | "warning" | "muted" | "info" {
+	if (["clean", "mergeable", "can_be_merged"].includes(status))
+		return "success";
+	if (
+		["blocked", "not_approved", "ci_must_pass", "unstable", "behind"].includes(
+			status,
+		)
+	)
+		return "warning";
+	if (["dirty", "conflict", "cannot_be_merged", "broken"].includes(status))
+		return "error";
+	return "info";
+}
+
 function ProviderHeader(props: {
 	theme: Theme;
 	title: string;
@@ -3479,6 +3495,66 @@ export function ProviderChangeView(props: {
 					</text>
 				</Show>
 			</box>
+			<Show
+				when={
+					props.change.draft ||
+					props.change.mergeStatus ||
+					props.change.mergeable !== undefined
+				}
+			>
+				<box flexDirection="row" gap={1} height={1}>
+					<Show when={props.change.draft}>
+						<Badge theme={props.theme} label="draft" tone="warning" />
+					</Show>
+					<Show when={props.change.mergeStatus}>
+						<Badge
+							theme={props.theme}
+							label={`merge: ${props.change.mergeStatus}`}
+							tone={mergeTone(props.change.mergeStatus ?? "")}
+						/>
+					</Show>
+					<Show
+						when={
+							!props.change.mergeStatus && props.change.mergeable !== undefined
+						}
+					>
+						<Badge
+							theme={props.theme}
+							label={props.change.mergeable ? "mergeable" : "not mergeable"}
+							tone={props.change.mergeable ? "success" : "warning"}
+						/>
+					</Show>
+				</box>
+			</Show>
+			<Show when={(props.change.labels?.length ?? 0) > 0}>
+				<box flexDirection="row" gap={1} height={1} minWidth={0}>
+					<text fg={props.theme.text.muted} flexShrink={0}>
+						labels
+					</text>
+					<For each={props.change.labels?.slice(0, 8) ?? []}>
+						{(label) => <Badge theme={props.theme} label={label} tone="info" />}
+					</For>
+				</box>
+			</Show>
+			<Show
+				when={
+					(props.change.reviewers?.length ?? 0) > 0 ||
+					(props.change.assignees?.length ?? 0) > 0
+				}
+			>
+				<box flexDirection="row" gap={2} height={1} minWidth={0}>
+					<Show when={(props.change.reviewers?.length ?? 0) > 0}>
+						<text fg={props.theme.text.muted} wrapMode="none" truncate>
+							review {props.change.reviewers?.join(", ")}
+						</text>
+					</Show>
+					<Show when={(props.change.assignees?.length ?? 0) > 0}>
+						<text fg={props.theme.text.muted} wrapMode="none" truncate>
+							assign {props.change.assignees?.join(", ")}
+						</text>
+					</Show>
+				</box>
+			</Show>
 			<scrollbox
 				flexGrow={1}
 				minHeight={0}
@@ -4012,6 +4088,16 @@ export function ProviderIssueView(props: {
 					{(label) => <Badge theme={props.theme} label={label} tone="muted" />}
 				</For>
 			</box>
+			<Show when={(props.issue.assignees?.length ?? 0) > 0}>
+				<box flexDirection="row" gap={1} height={1} minWidth={0}>
+					<text fg={props.theme.text.muted} flexShrink={0}>
+						assign
+					</text>
+					<text fg={props.theme.text.muted} wrapMode="none" truncate>
+						{props.issue.assignees?.join(", ")}
+					</text>
+				</box>
+			</Show>
 			<scrollbox
 				flexGrow={1}
 				minHeight={0}

@@ -257,6 +257,18 @@ function mapJob(type: ProviderType, raw: Record<string, unknown>): ProviderJob {
 	};
 }
 
+function people(type: ProviderType, value: unknown) {
+	return Array.isArray(value)
+		? value.flatMap((entry) => {
+				if (typeof entry === "string") return [entry];
+				if (!entry || typeof entry !== "object") return [];
+				const raw = entry as Record<string, unknown>;
+				const name = type === "github" ? text(raw.login) : text(raw.username);
+				return name ? [name] : [];
+			})
+		: [];
+}
+
 function mapChangeDetail(
 	type: ProviderType,
 	raw: Record<string, unknown>,
@@ -271,9 +283,39 @@ function mapChangeDetail(
 						? parsed
 						: undefined;
 				})();
+	const mergeStatus =
+		type === "github"
+			? text(raw.mergeable_state)
+			: (text(raw.detailed_merge_status) ?? text(raw.merge_status));
+	const mergeable =
+		type === "github"
+			? typeof raw.mergeable === "boolean"
+				? raw.mergeable
+				: undefined
+			: mergeStatus === "mergeable" || mergeStatus === "can_be_merged"
+				? true
+				: mergeStatus
+					? false
+					: undefined;
+	const draft =
+		type === "github"
+			? raw.draft === true
+			: raw.draft === true || raw.work_in_progress === true;
+	const labelNames = labels(raw.labels);
+	const assignees = people(type, raw.assignees);
+	const reviewers = people(
+		type,
+		type === "github" ? raw.requested_reviewers : raw.reviewers,
+	);
 	return {
 		...change,
 		body: type === "github" ? text(raw.body) : text(raw.description),
+		...(mergeable !== undefined ? { mergeable } : {}),
+		...(mergeStatus ? { mergeStatus } : {}),
+		...(draft ? { draft: true } : {}),
+		...(labelNames.length ? { labels: labelNames } : {}),
+		...(assignees.length ? { assignees } : {}),
+		...(reviewers.length ? { reviewers } : {}),
 		...(type === "github" && optionalNumber(raw.additions) !== undefined
 			? { additions: optionalNumber(raw.additions) }
 			: {}),
@@ -309,9 +351,11 @@ function mapIssueDetail(
 	raw: Record<string, unknown>,
 ): ProviderIssueDetail {
 	const issue = mapIssue(type, raw);
+	const assignees = people(type, raw.assignees);
 	return {
 		...issue,
 		body: type === "github" ? text(raw.body) : text(raw.description),
+		...(assignees.length ? { assignees } : {}),
 		...(text(raw.created_at) ? { createdAt: text(raw.created_at) } : {}),
 		...(text(raw.updated_at) ? { updatedAt: text(raw.updated_at) } : {}),
 	};

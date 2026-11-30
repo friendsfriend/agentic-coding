@@ -121,3 +121,4 @@
 - [x] 3.99 Add a GitHub merge-method picker (merge/squash/rebase) and show the exact provider write target on confirmation.
 - [x] 3.100 Add `env_git_log` and a commit-history view with short SHA, subject, author, date and ref badges.
 - [x] 3.101 Add `env_git_commit` and a commit detail view with full message, parents, file stats and per-file native diff.
+- [x] 3.102 Read and display provider merge readiness (draft flag, GitHub mergeable state, GitLab detailed merge status) on change detail.
