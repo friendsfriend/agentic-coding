@@ -47,6 +47,16 @@ function fixture(): EnvironmentCapabilities {
 				repository,
 				commits: [],
 			}),
+			cherryPlan: async (repository, source) => ({
+				repository,
+				source,
+				targetCommits: [],
+				sourceCommits: [],
+				missing: [],
+				present: [],
+				merges: [],
+			}),
+			operation: async () => undefined,
 			commit: async (repository, sha) => ({
 				repository,
 				sha,

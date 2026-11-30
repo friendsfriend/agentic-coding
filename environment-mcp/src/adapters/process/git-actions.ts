@@ -1,12 +1,15 @@
+import fs from "node:fs";
 import type {
 	GitActionOutcome,
 	GitActionRequest,
 	GitBranch,
 	GitBranches,
+	GitCherryPlan,
 	GitCommit,
 	GitCommitDetail,
 	GitCommitFile,
 	GitLog,
+	GitOperationState,
 	GitRemote,
 	GitRemotes,
 	GitStash,
@@ -148,8 +151,9 @@ export async function readGitBranches(
 	}
 }
 
-export async function readGitLog(
+async function readGitLogRef(
 	repository: string,
+	ref: string | undefined,
 	signal: AbortSignal,
 ): Promise<GitLog> {
 	try {
@@ -161,6 +165,7 @@ export async function readGitLog(
 				"50",
 				"--date=iso-strict",
 				"--format=%H%x00%h%x00%an%x00%aI%x00%s%x00%D",
+				...(ref ? [ref] : []),
 			],
 			signal,
 			5000,
@@ -183,7 +188,7 @@ export async function readGitLog(
 			if (!sha || !shortSha) continue;
 			const names = refs
 				.split(",")
-				.map((ref) => ref.trim())
+				.map((name) => name.trim())
 				.filter(Boolean);
 			commits.push({
 				sha,
@@ -198,6 +203,204 @@ export async function readGitLog(
 		return { repository, commits };
 	} catch {
 		return { repository, commits: [], note: "unavailable" };
+	}
+}
+
+export function readGitLog(
+	repository: string,
+	signal: AbortSignal,
+): Promise<GitLog> {
+	return readGitLogRef(repository, undefined, signal);
+}
+
+function gitPath(repository: string, name: string) {
+	const result = Bun.spawnSync(
+		["git", "-C", repository, "rev-parse", "--git-path", name],
+		{ stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+	);
+	if (result.exitCode !== 0) return undefined;
+	const value = result.stdout.toString().trim();
+	if (!value) return undefined;
+	return value.startsWith("/") ? value : `${repository}/${value}`;
+}
+
+function readTodoCommits(repository: string, name: string) {
+	const file = gitPath(repository, name);
+	if (!file) return [];
+	try {
+		return fs
+			.readFileSync(file, "utf8")
+			.split("\n")
+			.map((line) => /^(?:pick|p)\s+([a-f0-9]{7,64})\b/i.exec(line)?.[1])
+			.filter((sha): sha is string => Boolean(sha))
+			.slice(0, 50);
+	} catch {
+		return [];
+	}
+}
+
+export async function readGitOperation(
+	repository: string,
+	signal: AbortSignal,
+): Promise<GitOperationState | undefined> {
+	const rebaseMerge = gitPath(repository, "rebase-merge");
+	const rebaseApply = gitPath(repository, "rebase-apply");
+	const cherryPick = gitPath(repository, "CHERRY_PICK_HEAD");
+	const merge = gitPath(repository, "MERGE_HEAD");
+	let operation: GitOperationState["operation"] | undefined;
+	if (
+		(rebaseMerge && fs.existsSync(rebaseMerge)) ||
+		(rebaseApply && fs.existsSync(rebaseApply))
+	)
+		operation = "rebase";
+	else if (cherryPick && fs.existsSync(cherryPick)) operation = "cherry-pick";
+	else if (merge && fs.existsSync(merge)) operation = "merge";
+	if (!operation) return undefined;
+	try {
+		const [branch, conflicts, status, diff] = await Promise.all([
+			capture(
+				repository,
+				["symbolic-ref", "--short", "-q", "HEAD"],
+				signal,
+				3000,
+			),
+			capture(
+				repository,
+				["diff", "--name-only", "--diff-filter=U", "-z"],
+				signal,
+				5000,
+			),
+			capture(
+				repository,
+				["status", "--porcelain=v2", "--branch"],
+				signal,
+				5000,
+			),
+			capture(
+				repository,
+				["diff", "--no-ext-diff", "--unified=3", "--diff-filter=U"],
+				signal,
+				5000,
+			),
+		]);
+		const rebaseHead =
+			operation === "rebase" ? (rebaseMerge ?? rebaseApply) : undefined;
+		let source: string | undefined;
+		let onto: string | undefined;
+		if (rebaseHead) {
+			try {
+				source = fs
+					.readFileSync(`${rebaseHead}/head-name`, "utf8")
+					.trim()
+					.replace(/^refs\/heads\//, "");
+			} catch {
+				source = undefined;
+			}
+			try {
+				onto = fs.readFileSync(`${rebaseHead}/onto`, "utf8").trim();
+			} catch {
+				onto = undefined;
+			}
+		}
+		return {
+			operation,
+			...(branch.stdout.trim() ? { current: branch.stdout.trim() } : {}),
+			...(source ? { source } : {}),
+			...(onto ? { onto } : {}),
+			commits:
+				operation === "cherry-pick"
+					? readTodoCommits(repository, "sequencer/todo")
+					: operation === "rebase"
+						? readTodoCommits(repository, "rebase-merge/git-rebase-todo")
+						: [],
+			conflicts: conflicts.stdout.split("\0").filter(Boolean),
+			status: truncateText(status.stdout, 16 * 1024).text,
+			diff: truncateText(diff.stdout, 32 * 1024).text,
+			truncated:
+				status.truncated ||
+				diff.truncated ||
+				diff.stdout.length > 32 * 1024 ||
+				status.stdout.length > 16 * 1024,
+		};
+	} catch {
+		return {
+			operation,
+			commits: [],
+			conflicts: [],
+			status: "",
+			diff: "",
+			truncated: false,
+		};
+	}
+}
+
+export async function readGitCherryPlan(
+	repository: string,
+	source: string,
+	signal: AbortSignal,
+): Promise<GitCherryPlan> {
+	const empty = {
+		repository,
+		source,
+		targetCommits: [],
+		sourceCommits: [],
+		missing: [],
+		present: [],
+		merges: [],
+	} as const;
+	try {
+		const current = await capture(
+			repository,
+			["symbolic-ref", "--short", "-q", "HEAD"],
+			signal,
+			3000,
+		);
+		const target = current.stdout.trim();
+		if (!target) return { ...empty, note: "unavailable" };
+		const [targetLog, sourceLog, cherry, merges] = await Promise.all([
+			readGitLogRef(repository, target, signal),
+			readGitLogRef(repository, source, signal),
+			capture(repository, ["cherry", target, source], signal, 10_000),
+			capture(
+				repository,
+				["rev-list", "--merges", `${target}..${source}`],
+				signal,
+				10_000,
+			),
+		]);
+		if (targetLog.note || sourceLog.note || cherry.code !== 0)
+			return { ...empty, target, note: "unavailable" };
+		const missing: string[] = [];
+		const equivalent: string[] = [];
+		for (const line of cherry.stdout.split("\n")) {
+			const match = /^([+-])\s+([a-f0-9]{40,64})\b/.exec(line.trim());
+			if (!match?.[2]) continue;
+			(match[1] === "+" ? missing : equivalent).push(match[2]);
+		}
+		const present = [
+			...new Set([
+				...equivalent,
+				...sourceLog.commits
+					.map((commit) => commit.sha)
+					.filter((sha) => !missing.includes(sha)),
+			]),
+		];
+		return {
+			repository,
+			target,
+			source,
+			targetCommits: targetLog.commits,
+			sourceCommits: sourceLog.commits,
+			missing,
+			present,
+			merges: merges.stdout
+				.split("\n")
+				.map((line) => line.trim())
+				.filter((sha) => /^[a-f0-9]{40,64}$/.test(sha))
+				.slice(0, 50),
+		};
+	} catch {
+		return { ...empty, note: "unavailable" };
 	}
 }
 
@@ -553,6 +756,42 @@ export async function runGitAction(
 	request: GitActionRequest,
 	signal: AbortSignal,
 ): Promise<GitActionOutcome> {
+	if (request.action === "conflict-abort") {
+		const state = await readGitOperation(repository, signal);
+		if (!state)
+			return {
+				repository,
+				action: request.action,
+				status: "refused",
+				output: "",
+				truncated: false,
+				reason: "no-conflict",
+			};
+		const args =
+			state.operation === "cherry-pick"
+				? ["cherry-pick", "--abort"]
+				: state.operation === "rebase"
+					? ["rebase", "--abort"]
+					: ["merge", "--abort"];
+		const result = await capture(repository, args, signal, 60_000);
+		const output = redactRemoteCredentials(
+			[result.stdout, result.stderr]
+				.filter((value) => value.trim())
+				.join("\n")
+				.trim(),
+		);
+		return {
+			repository,
+			action: request.action,
+			status: result.code === 0 ? "completed" : "failed",
+			output,
+			truncated: result.truncated,
+			operation: state.operation,
+			...(result.code === 0
+				? {}
+				: { reason: result.timedOut ? "timeout" : "git-failed" }),
+		};
+	}
 	let args: string[];
 	let timeoutMs: number;
 	switch (request.action) {
@@ -607,6 +846,10 @@ export async function runGitAction(
 			args = ["worktree", "remove", request.path];
 			timeoutMs = 30_000;
 			break;
+		case "cherry-pick":
+			args = ["cherry-pick", "--empty=drop", ...request.commits];
+			timeoutMs = 120_000;
+			break;
 	}
 	try {
 		const result = await capture(repository, args, signal, timeoutMs);
@@ -616,11 +859,16 @@ export async function runGitAction(
 				.join("\n")
 				.trim(),
 		);
-		const reason = result.timedOut
+		let reason = result.timedOut
 			? "timeout"
 			: result.code === 0
 				? undefined
 				: (reasonFrom(output) ?? "git-failed");
+		const state =
+			request.action === "cherry-pick" && result.code !== 0
+				? await readGitOperation(repository, signal)
+				: undefined;
+		if (state?.operation === "cherry-pick") reason = "cherry-pick-conflict";
 		return {
 			repository,
 			action: request.action,
@@ -628,13 +876,18 @@ export async function runGitAction(
 			output,
 			truncated: result.truncated,
 			...(reason ? { reason } : {}),
+			...(state
+				? { operation: state.operation, conflicts: state.conflicts }
+				: {}),
 			...(request.action === "checkout" || request.action === "branch-delete"
 				? { branch: request.branch }
 				: request.action === "worktree-add"
 					? { branch: request.branch, path: request.path }
 					: request.action === "worktree-remove"
 						? { path: request.path }
-						: {}),
+						: request.action === "cherry-pick"
+							? { branch: request.branch }
+							: {}),
 		};
 	} catch {
 		return {
@@ -854,6 +1107,11 @@ export async function runGitWrite(
 			);
 			if (resolved.code === 0) head = resolved.stdout.trim() || undefined;
 		}
+		const conflictState =
+			result.code !== 0 &&
+			(request.action === "rebase" || request.action === "merge")
+				? await readGitOperation(repository, signal)
+				: undefined;
 		return {
 			repository,
 			action: request.action,
@@ -861,6 +1119,12 @@ export async function runGitWrite(
 			output,
 			truncated: result.truncated,
 			...(reason ? { reason } : {}),
+			...(conflictState
+				? {
+						operation: conflictState.operation,
+						conflicts: conflictState.conflicts,
+					}
+				: {}),
 			...(request.action === "push" ||
 			request.action === "branch-rename" ||
 			request.action === "branch-create"

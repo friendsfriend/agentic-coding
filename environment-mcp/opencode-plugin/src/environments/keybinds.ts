@@ -205,6 +205,7 @@ const GIT: readonly Keybind[] = [
 	{ key: "w", action: "worktrees", short: "worktrees" },
 	{ key: "m", action: "remotes", short: "remotes" },
 	{ key: "d", action: "delete branch", short: "delete" },
+	{ key: "c", action: "cherry-pick from branch", short: "cherry-pick" },
 	{ key: "r", action: "refresh git", short: "refresh" },
 	{ key: "Esc", action: "back to application", short: "back" },
 ];
@@ -235,6 +236,25 @@ const GIT_COMMIT: readonly Keybind[] = [
 
 const GIT_COMMIT_FILE: readonly Keybind[] = [
 	{ key: "Esc", action: "back to commit", short: "back" },
+];
+
+const GIT_CHERRY_PICK: readonly Keybind[] = [
+	{ key: "Tab", action: "switch branch log", short: "pane" },
+	{ key: "↑/↓", action: "move commit", standard: true },
+	{ key: "j/k", action: "move commit", standard: true },
+	{ key: "Space", action: "mark commit", short: "mark" },
+	{ key: "Enter", action: "show commit changes", short: "details" },
+	{ key: "c", action: "apply cherry-pick", short: "apply" },
+	{ key: "Esc", action: "back to git", short: "back" },
+];
+
+const GIT_CONFLICT: readonly Keybind[] = [
+	{ key: "↑/↓", action: "choose action", standard: true },
+	{ key: "j/k", action: "choose action", standard: true },
+	{ key: "Enter", action: "run action", short: "run" },
+	{ key: "r", action: "refresh conflict", short: "refresh" },
+	{ key: "x", action: "abort operation", short: "abort" },
+	{ key: "Esc", action: "confirm abort", short: "abort" },
 ];
 
 const TAGS: readonly Keybind[] = [
@@ -500,6 +520,10 @@ export function viewKeybinds(view: EnvironmentView): readonly Keybind[] {
 			return GIT_COMMIT;
 		case "git-commit-file":
 			return GIT_COMMIT_FILE;
+		case "git-cherry-pick":
+			return GIT_CHERRY_PICK;
+		case "git-conflict":
+			return GIT_CONFLICT;
 		case "git-push-remote":
 			return GIT_PUSH_REMOTE;
 		case "tags":

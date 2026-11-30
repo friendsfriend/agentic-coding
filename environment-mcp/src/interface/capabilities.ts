@@ -1484,6 +1484,37 @@ export function createCapabilities(deps: {
 			},
 		),
 		capability(
+			"env_git_operation",
+			"Read in-progress git operation",
+			"Read the in-progress cherry-pick, rebase or merge for one authorized repository: operation, current branch, remaining commits, unmerged paths, bounded porcelain status and a bounded conflict diff. Read-only. Pass session: true for the current working-directory repository.",
+			z.strictObject({
+				repository: z.string().min(1).max(4096),
+				session: z.boolean().default(false),
+			}),
+			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+			async ({ repository, session }, { signal }) => {
+				if (!session && !deps.repositories.includes(repository))
+					throw new OperationRefusal("repository-unauthorized");
+				return (await deps.gitActions.operation(repository, signal)) ?? {};
+			},
+		),
+		capability(
+			"env_git_cherry_plan",
+			"Plan a cherry-pick",
+			"Read the current and selected branch logs plus which selected-branch commits are already present on the current branch, using patch equivalence, and which are merge commits. Read-only. Pass session: true for the current working-directory repository.",
+			z.strictObject({
+				repository: z.string().min(1).max(4096),
+				session: z.boolean().default(false),
+				source: z.string().min(1).max(255),
+			}),
+			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+			async ({ repository, session, source }, { signal }) => {
+				if (!session && !deps.repositories.includes(repository))
+					throw new OperationRefusal("repository-unauthorized");
+				return deps.gitActions.cherryPlan(repository, source, signal);
+			},
+		),
+		capability(
 			"env_git_tags",
 			"List repository tags",
 			"List at most 200 tags with name, object SHA, annotated state, date and subject for one authorized repository. Read-only. Pass session: true for the current working-directory repository.",
@@ -1519,7 +1550,7 @@ export function createCapabilities(deps: {
 			capability(
 				"env_git_action",
 				"Run repository git action",
-				"Run one bounded git action for an authorized repository: fetch, fast-forward-only pull, switch or safely delete a branch, add/remove a linked worktree, add/remove a remote, or stage/unstage one path or all changes. Mutating actions refuse a dirty worktree, the current worktree, branches in use, existing paths and paths inside the repository. Refuses while an operation is in progress. Direct execution; no fetch/pull approval step.",
+				"Run one bounded git action for an authorized repository: fetch, fast-forward-only pull, switch or safely delete a branch, add/remove a linked worktree, add/remove a remote, stage/unstage one path or all changes, cherry-pick selected commits from another branch, or abort an in-progress cherry-pick/rebase/merge. Mutating actions refuse a dirty worktree, the current worktree, branches in use, existing paths and paths inside the repository. Cherry-pick refuses merge commits and commits not on the source branch. Direct execution; no fetch/pull approval step.",
 				z.discriminatedUnion("action", [
 					z.strictObject({
 						repository: z.string().min(1).max(4096),
@@ -1591,6 +1622,21 @@ export function createCapabilities(deps: {
 						session: z.boolean().default(false),
 						action: z.literal("worktree-remove"),
 						path: z.string().min(1).max(4096),
+					}),
+					z.strictObject({
+						repository: z.string().min(1).max(4096),
+						session: z.boolean().default(false),
+						action: z.literal("cherry-pick"),
+						branch: z.string().min(1).max(255),
+						commits: z
+							.array(z.string().regex(/^[a-f0-9]{40,64}$/))
+							.min(1)
+							.max(50),
+					}),
+					z.strictObject({
+						repository: z.string().min(1).max(4096),
+						session: z.boolean().default(false),
+						action: z.literal("conflict-abort"),
 					}),
 				]),
 				{

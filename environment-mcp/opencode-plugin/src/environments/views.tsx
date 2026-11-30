@@ -42,10 +42,12 @@ import {
 	type GitBranch,
 	type GitChange,
 	type GitChanges,
+	type GitCherryPlan,
 	type GitCommit,
 	type GitCommitDetail,
 	type GitDiff,
 	type GitLog,
+	type GitOperationState,
 	type GitRemote,
 	type GitRemotes,
 	type GitStashes,
@@ -5721,6 +5723,531 @@ export function GitCommitFileView(props: {
 					/>
 				</Show>
 			</scrollbox>
+		</box>
+	);
+}
+
+function CherryPaneHeader(props: {
+	theme: Theme;
+	title: string;
+	focused: boolean;
+	count: number;
+}) {
+	const color = () =>
+		props.focused
+			? props.theme.text.action.primary.focused
+			: props.theme.text.muted;
+	return (
+		<box
+			flexDirection="row"
+			gap={1}
+			height={1}
+			flexShrink={0}
+			paddingRight={1}
+			backgroundColor={
+				props.focused
+					? props.theme.background.action.primary.focused
+					: undefined
+			}
+		>
+			<text fg={color()} wrapMode="none">
+				<b>{props.title}</b>
+			</text>
+			<text fg={color()} wrapMode="none" flexGrow={1} />
+			<text fg={color()} wrapMode="none" flexShrink={0}>
+				{props.count}
+			</text>
+		</box>
+	);
+}
+
+function CherryLog(props: {
+	theme: Theme;
+	source: boolean;
+	focused: boolean;
+	commits: readonly GitCommit[];
+	selected: number;
+	missing: ReadonlySet<string>;
+	merges: ReadonlySet<string>;
+	marked: ReadonlySet<string>;
+	onSelect(index: number): void;
+}) {
+	let scroll: ScrollBoxRenderable | undefined;
+	const selectedCommit = () =>
+		props.commits[props.selected] ?? props.commits[0];
+	createEffect(() => {
+		if (!scroll || !selectedCommit()) return;
+		queueMicrotask(() =>
+			scroll?.scrollChildIntoView(`cherry-commit-${props.selected}`),
+		);
+	});
+	const state = (commit: GitCommit) => {
+		if (!props.source) return "target";
+		if (props.merges.has(commit.sha)) return "merge";
+		if (props.missing.has(commit.sha)) return "missing";
+		return "present";
+	};
+	return (
+		<Show
+			when={props.commits.length > 0}
+			fallback={
+				<text fg={props.theme.text.muted}>No commits in this log.</text>
+			}
+		>
+			<scrollbox
+				ref={(value: ScrollBoxRenderable) => {
+					scroll = value;
+				}}
+				flexGrow={1}
+				minHeight={0}
+				horizontalScrollbarOptions={{ visible: false }}
+			>
+				<For each={props.commits}>
+					{(commit, index) => {
+						const selected = () => index() === props.selected;
+						const marked = () => props.marked.has(commit.sha);
+						const kind = () => state(commit);
+						return (
+							<box
+								id={`cherry-commit-${index()}`}
+								flexDirection="row"
+								gap={1}
+								height={1}
+								paddingRight={1}
+								backgroundColor={
+									marked()
+										? props.theme.background.raised.max
+										: selected()
+											? props.theme.background.raised.high
+											: undefined
+								}
+								onMouseUp={() => props.onSelect(index())}
+							>
+								<text
+									fg={
+										selected()
+											? props.theme.text.action.primary.base
+											: props.theme.text.muted
+									}
+									flexShrink={0}
+								>
+									{selected() && props.focused ? "›" : " "}
+								</text>
+								<Show when={props.source}>
+									<text
+										fg={
+											marked()
+												? props.theme.text.feedback.success.base
+												: props.theme.text.muted
+										}
+										flexShrink={0}
+									>
+										{kind() === "missing" ? (marked() ? "✓" : "○") : "·"}
+									</text>
+								</Show>
+								<text fg={props.theme.text.feedback.info.base} flexShrink={0}>
+									{commit.shortSha}
+								</text>
+								<text
+									fg={
+										kind() === "missing"
+											? props.theme.text.feedback.warning.base
+											: selected()
+												? props.theme.text.base
+												: props.theme.text.muted
+									}
+									wrapMode="none"
+									truncate
+									flexGrow={1}
+									minWidth={0}
+								>
+									{commit.subject || "(no subject)"}
+								</text>
+								<Show when={kind() === "present"}>
+									<Badge theme={props.theme} label="present" tone="info" />
+								</Show>
+								<Show when={kind() === "merge"}>
+									<Badge theme={props.theme} label="merge" tone="warning" />
+								</Show>
+								<Show when={kind() === "missing"}>
+									<text fg={props.theme.text.feedback.warning.base}>
+										missing
+									</text>
+								</Show>
+							</box>
+						);
+					}}
+				</For>
+			</scrollbox>
+		</Show>
+	);
+}
+
+function CherryCommitDetail(props: {
+	theme: Theme;
+	detail: GitCommitDetail;
+	rows: readonly CommitTreeRow[];
+	selected: number;
+	file?: { path: string; patch: string };
+	onSelect(index: number): void;
+}) {
+	const syntax = useSyntaxStyle(props.theme);
+	let scroll: ScrollBoxRenderable | undefined;
+	const additions = () =>
+		props.detail.files.reduce(
+			(total, file) => total + (file.additions ?? 0),
+			0,
+		);
+	const deletions = () =>
+		props.detail.files.reduce(
+			(total, file) => total + (file.deletions ?? 0),
+			0,
+		);
+	createEffect(() => {
+		const row = props.rows[props.selected] ?? props.rows[0];
+		if (!scroll || !row || props.file) return;
+		queueMicrotask(() =>
+			scroll?.scrollChildIntoView(`cherry-file-${props.selected}`),
+		);
+	});
+	const lines = () =>
+		Math.max(1, (props.file?.patch ?? "").split("\n").length + 1);
+	return (
+		<box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
+			<box flexDirection="row" gap={1} height={1} minWidth={0}>
+				<text fg={props.theme.text.base} wrapMode="none" flexShrink={0}>
+					<b>{props.detail.shortSha}</b>
+				</text>
+				<text fg={props.theme.text.muted} wrapMode="none" truncate flexGrow={1}>
+					{props.detail.author || "unknown author"}
+				</text>
+				<text fg={props.theme.text.feedback.success.base}>+{additions()}</text>
+				<text fg={props.theme.text.feedback.error.base}>-{deletions()}</text>
+			</box>
+			<Show when={props.file}>
+				{(file) => (
+					<scrollbox
+						flexGrow={1}
+						minHeight={0}
+						horizontalScrollbarOptions={{ visible: false }}
+					>
+						<Show
+							when={file().patch.trim()}
+							fallback={
+								<text fg={props.theme.text.muted}>
+									No textual diff for this file.
+								</text>
+							}
+						>
+							<diff
+								diff={file().patch}
+								view="unified"
+								showLineNumbers
+								filetype={filetypeFor(file().path)}
+								syntaxStyle={syntax}
+								wrapMode="word"
+								fg={props.theme.text.base}
+								contextBg={props.theme.background.base}
+								addedSignColor={props.theme.text.feedback.success.base}
+								removedSignColor={props.theme.text.feedback.error.base}
+								lineNumberFg={props.theme.text.muted}
+								lineNumberBg={props.theme.background.base}
+								height={lines()}
+								width="100%"
+							/>
+						</Show>
+					</scrollbox>
+				)}
+			</Show>
+			<Show when={!props.file}>
+				<scrollbox
+					ref={(value: ScrollBoxRenderable) => {
+						scroll = value;
+					}}
+					flexGrow={1}
+					minHeight={0}
+					horizontalScrollbarOptions={{ visible: false }}
+				>
+					<For each={props.detail.body.split("\n")}>
+						{(line) => (
+							<text fg={props.theme.text.muted} wrapMode="word">
+								{line || " "}
+							</text>
+						)}
+					</For>
+					<For each={props.rows}>
+						{(row, index) => {
+							const selected = () => index() === props.selected;
+							return (
+								<box
+									id={`cherry-file-${index()}`}
+									flexDirection="row"
+									gap={1}
+									height={1}
+									paddingLeft={row.depth * 2}
+									paddingRight={1}
+									backgroundColor={
+										selected() ? props.theme.background.raised.high : undefined
+									}
+									onMouseUp={() => props.onSelect(index())}
+								>
+									<text
+										fg={
+											selected()
+												? props.theme.text.action.primary.base
+												: props.theme.text.muted
+										}
+										flexShrink={0}
+									>
+										{selected() ? "›" : " "}
+									</text>
+									<Show
+										when={row.kind === "dir"}
+										fallback={
+											<>
+												<text
+													fg={
+														selected()
+															? props.theme.text.base
+															: props.theme.text.muted
+													}
+													wrapMode="none"
+													truncate
+													flexGrow={1}
+													minWidth={0}
+												>
+													{row.name}
+												</text>
+												<Show when={row.file?.binary}>
+													<Badge
+														theme={props.theme}
+														label="binary"
+														tone="warning"
+													/>
+												</Show>
+												<Show when={row.file?.additions !== undefined}>
+													<text fg={props.theme.text.feedback.success.base}>
+														+{row.file?.additions ?? 0}
+													</text>
+												</Show>
+												<Show when={row.file?.deletions !== undefined}>
+													<text fg={props.theme.text.feedback.error.base}>
+														-{row.file?.deletions ?? 0}
+													</text>
+												</Show>
+											</>
+										}
+									>
+										<text fg={props.theme.text.muted} flexShrink={0}>
+											{row.expanded ? "▾" : "▸"}
+										</text>
+										<text
+											fg={
+												selected()
+													? props.theme.text.base
+													: props.theme.text.muted
+											}
+											wrapMode="none"
+											truncate
+											flexGrow={1}
+											minWidth={0}
+										>
+											{row.name}/
+										</text>
+										<text fg={props.theme.text.muted} flexShrink={0}>
+											{row.fileCount}
+										</text>
+									</Show>
+								</box>
+							);
+						}}
+					</For>
+				</scrollbox>
+			</Show>
+		</box>
+	);
+}
+
+export function GitCherryPickView(props: {
+	theme: Theme;
+	plan?: GitCherryPlan;
+	marked: ReadonlySet<string>;
+	focus: "target" | "source";
+	targetIndex: number;
+	sourceIndex: number;
+	detailPane?: "target" | "source";
+	detail?: GitCommitDetail;
+	treeRows: readonly CommitTreeRow[];
+	treeIndex: number;
+	file?: { path: string; patch: string };
+	onSelectTarget(index: number): void;
+	onSelectSource(index: number): void;
+	onSelectTree(index: number): void;
+}) {
+	const target = () => props.plan?.target ?? "current";
+	const source = () => props.plan?.source ?? "selected";
+	const missing = () => new Set(props.plan?.missing ?? []);
+	const merges = () => new Set(props.plan?.merges ?? []);
+	const targetCommits = () => props.plan?.targetCommits ?? [];
+	const sourceCommits = () => props.plan?.sourceCommits ?? [];
+	const pane = (which: "target" | "source") => {
+		const detail = () =>
+			props.detailPane === which ? props.detail : undefined;
+		return (
+			<box
+				flexDirection="column"
+				flexGrow={1}
+				flexBasis={0}
+				minWidth={0}
+				minHeight={0}
+			>
+				<CherryPaneHeader
+					theme={props.theme}
+					title={`${which === "target" ? "Current" : "Selected"} · ${which === "target" ? target() : source()}`}
+					focused={props.focus === which}
+					count={
+						which === "target" ? targetCommits().length : sourceCommits().length
+					}
+				/>
+				<Show
+					when={detail()}
+					fallback={
+						<CherryLog
+							theme={props.theme}
+							source={which === "source"}
+							focused={props.focus === which}
+							commits={which === "target" ? targetCommits() : sourceCommits()}
+							selected={
+								which === "target" ? props.targetIndex : props.sourceIndex
+							}
+							missing={missing()}
+							merges={merges()}
+							marked={props.marked}
+							onSelect={
+								which === "target" ? props.onSelectTarget : props.onSelectSource
+							}
+						/>
+					}
+				>
+					{(value) => (
+						<CherryCommitDetail
+							theme={props.theme}
+							detail={value()}
+							rows={props.treeRows}
+							selected={props.treeIndex}
+							file={props.file}
+							onSelect={props.onSelectTree}
+						/>
+					)}
+				</Show>
+			</box>
+		);
+	};
+	return (
+		<box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
+			{pane("target")}
+			{pane("source")}
+		</box>
+	);
+}
+
+export function GitConflictView(props: {
+	theme: Theme;
+	operation?: GitOperationState;
+	action: number;
+	handoff?: string;
+	abortPrompt?: boolean;
+	onSelect(index: number): void;
+}) {
+	const operation = () => props.operation;
+	const actionColor = (index: number) =>
+		props.action === index
+			? props.theme.text.action.primary.base
+			: props.theme.text.muted;
+	return (
+		<box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
+			<box flexDirection="row" gap={1} height={1} minWidth={0}>
+				<text fg={props.theme.text.base} wrapMode="none">
+					<b>Resolve {operation()?.operation ?? "git"} conflict</b>
+				</text>
+				<text fg={props.theme.text.muted} wrapMode="none" truncate flexGrow={1}>
+					{operation()?.current ? `on ${operation()?.current}` : ""}
+					{operation()?.source ? ` · from ${operation()?.source}` : ""}
+					{operation()?.onto ? ` · onto ${operation()?.onto?.slice(0, 8)}` : ""}
+				</text>
+			</box>
+			<Show when={props.handoff}>
+				<text fg={props.theme.text.feedback.info.base} wrapMode="none">
+					Agent working in {props.handoff?.slice(0, 12)} · this view stays open
+					on the right
+				</text>
+			</Show>
+			<scrollbox
+				flexGrow={1}
+				minHeight={0}
+				horizontalScrollbarOptions={{ visible: false }}
+			>
+				<Show when={operation()?.conflicts.length}>
+					<text fg={props.theme.text.base}>Unmerged files</text>
+					<For each={operation()?.conflicts ?? []}>
+						{(file) => (
+							<text fg={props.theme.text.feedback.warning.base} wrapMode="none">
+								{file}
+							</text>
+						)}
+					</For>
+				</Show>
+				<Show when={operation()?.status}>
+					<text fg={props.theme.text.muted} wrapMode="word">
+						{operation()?.status}
+					</text>
+				</Show>
+				<Show when={operation()?.diff}>
+					<text fg={props.theme.text.muted} wrapMode="word">
+						{operation()?.diff}
+					</text>
+				</Show>
+			</scrollbox>
+			<Show when={props.abortPrompt}>
+				<text fg={props.theme.text.feedback.warning.base} wrapMode="none">
+					Abort {operation()?.operation ?? "operation"}? Enter or y confirms ·
+					Esc cancels
+				</text>
+			</Show>
+			<box flexDirection="column" flexShrink={0} gap={0}>
+				<box
+					flexDirection="row"
+					gap={1}
+					height={1}
+					backgroundColor={
+						props.action === 0 ? props.theme.background.raised.high : undefined
+					}
+					onMouseUp={() => props.onSelect(0)}
+				>
+					<text fg={actionColor(0)} flexShrink={0}>
+						{props.action === 0 ? "›" : " "}
+					</text>
+					<text fg={actionColor(0)}>
+						{props.handoff ? "Focus agent session" : "Fix with agent"}
+					</text>
+				</box>
+				<box
+					flexDirection="row"
+					gap={1}
+					height={1}
+					backgroundColor={
+						props.action === 1 ? props.theme.background.raised.high : undefined
+					}
+					onMouseUp={() => props.onSelect(1)}
+				>
+					<text fg={actionColor(1)} flexShrink={0}>
+						{props.action === 1 ? "›" : " "}
+					</text>
+					<text fg={actionColor(1)}>
+						Abort {operation()?.operation ?? "operation"}
+					</text>
+				</box>
+			</box>
 		</box>
 	);
 }

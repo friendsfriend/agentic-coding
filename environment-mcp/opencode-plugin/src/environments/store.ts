@@ -30,10 +30,12 @@ import {
 	type GitBranches,
 	type GitChange,
 	type GitChanges,
+	type GitCherryPlan,
 	type GitCommitDetail,
 	type GitDiff,
 	type GitDiffSide,
 	type GitLog,
+	type GitOperationState,
 	type GitRemote,
 	type GitRemotes,
 	type GitStashes,
@@ -79,6 +81,7 @@ import {
 	tabCounts,
 	targetsFor,
 } from "./model.ts";
+import { clearGitHandoffs, gitHandoff } from "./session.ts";
 import {
 	appendContainerSample,
 	type ContainerSample,
@@ -155,6 +158,29 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		path: string;
 		patch: string;
 	}>();
+	const [cherryPlan, setCherryPlan] = createSignal<GitCherryPlan>();
+	const [cherryMarked, setCherryMarked] = createSignal<ReadonlySet<string>>(
+		new Set(),
+	);
+	const [cherryFocus, setCherryFocus] = createSignal<"target" | "source">(
+		"source",
+	);
+	const [cherryTargetIndex, setCherryTargetIndex] = createSignal(0);
+	const [cherrySourceIndex, setCherrySourceIndex] = createSignal(0);
+	const [cherryDetailPane, setCherryDetailPane] = createSignal<
+		"target" | "source"
+	>();
+	const [cherryDetail, setCherryDetail] = createSignal<GitCommitDetail>();
+	const [cherryTreeIndex, setCherryTreeIndex] = createSignal(0);
+	const [cherryCollapsed, setCherryCollapsed] = createSignal<
+		ReadonlySet<string>
+	>(new Set());
+	const [cherryFile, setCherryFile] = createSignal<{
+		path: string;
+		patch: string;
+	}>();
+	const [gitOperation, setGitOperation] = createSignal<GitOperationState>();
+	const [conflictHandoff, setConflictHandoff] = createSignal<string>();
 	const [tags, setTags] = createSignal<GitTags>();
 	const [tagIndex, setTagIndex] = createSignal(0);
 	const [stashes, setStashes] = createSignal<GitStashes>();
@@ -444,6 +470,41 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const selectedCommitRow = createMemo(
 		() => commitTreeRows()[commitFileIndex()] ?? commitTreeRows()[0],
 	);
+	const cherryTargetCommits = createMemo(
+		() => cherryPlan()?.targetCommits ?? [],
+	);
+	const cherrySourceCommits = createMemo(
+		() => cherryPlan()?.sourceCommits ?? [],
+	);
+	const cherryMissing = createMemo(() => new Set(cherryPlan()?.missing ?? []));
+	const cherryMerges = createMemo(() => new Set(cherryPlan()?.merges ?? []));
+	const cherryTargetSelected = createMemo(
+		() =>
+			cherryTargetCommits()[cherryTargetIndex()] ?? cherryTargetCommits()[0],
+	);
+	const cherrySourceSelected = createMemo(
+		() =>
+			cherrySourceCommits()[cherrySourceIndex()] ?? cherrySourceCommits()[0],
+	);
+	const cherrySelectedCommit = createMemo(() =>
+		cherryFocus() === "source"
+			? cherrySourceSelected()
+			: cherryTargetSelected(),
+	);
+	const cherryTreeRows = createMemo(() =>
+		buildCommitTree(cherryDetail()?.files ?? [], cherryCollapsed()),
+	);
+	const selectedCherryRow = createMemo(
+		() => cherryTreeRows()[cherryTreeIndex()] ?? cherryTreeRows()[0],
+	);
+	const markedCherryCommits = createMemo(() => {
+		const marked = cherryMarked();
+		return [...cherrySourceCommits()]
+			.reverse()
+			.filter((commit) => marked.has(commit.sha));
+	});
+	const canMarkCherry = (commit: { sha: string }) =>
+		cherryMissing().has(commit.sha) && !cherryMerges().has(commit.sha);
 	const selectedWorktree = createMemo(
 		() => worktrees()?.worktrees[worktreeIndex()] ?? worktrees()?.worktrees[0],
 	);
@@ -610,6 +671,22 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	createEffect(() => {
 		const count = commitTreeRows().length;
 		setCommitFileIndex((current) => Math.min(current, Math.max(0, count - 1)));
+	});
+	createEffect(() => {
+		const count = cherryTargetCommits().length;
+		setCherryTargetIndex((current) =>
+			Math.min(current, Math.max(0, count - 1)),
+		);
+	});
+	createEffect(() => {
+		const count = cherrySourceCommits().length;
+		setCherrySourceIndex((current) =>
+			Math.min(current, Math.max(0, count - 1)),
+		);
+	});
+	createEffect(() => {
+		const count = cherryTreeRows().length;
+		setCherryTreeIndex((current) => Math.min(current, Math.max(0, count - 1)));
 	});
 	const activeApps = createMemo(() => {
 		const map = new Map<string, { action?: string }>();
@@ -1049,6 +1126,15 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setBusy(false);
 		}
 	};
+	const currentGitOperation = async () => {
+		const app = selectedApp();
+		if (!app) return undefined;
+		try {
+			return await client.gitOperation(app.repository, sessionMode());
+		} catch {
+			return undefined;
+		}
+	};
 	const loadGitView = async (app: EnvironmentApp) => {
 		setSessionApp(undefined);
 		setSessionMode(false);
@@ -1070,6 +1156,9 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setChanges(nextChanges);
 			setGitLog(nextLog);
 			await loadGit([app.repository]);
+			const operation = await currentGitOperation();
+			setGitOperation(operation);
+			applyGitHandoff(operation);
 			setBranchIndex(0);
 			setWorktreeIndex(0);
 			setChangeIndex(0);
@@ -1078,7 +1167,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setGitCollapsed(new Set<string>());
 			setGitFocus("files");
 			setDiffOrigin("git");
-			setView("git");
+			setView(operation ? "git-conflict" : "git");
 		} catch (reason) {
 			fail(reason);
 		} finally {
@@ -1122,6 +1211,11 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setRemotes(nextRemotes);
 			setChanges(nextChanges);
 			setGitLog(nextLog);
+			const operation = await client
+				.gitOperation(directory, true)
+				.catch(() => undefined);
+			setGitOperation(operation);
+			applyGitHandoff(operation);
 			setBranchIndex(0);
 			setWorktreeIndex(0);
 			setRemoteIndex(0);
@@ -1131,7 +1225,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setGitCollapsed(new Set<string>());
 			setGitFocus("files");
 			setDiffOrigin("git");
-			setView("git");
+			setView(operation ? "git-conflict" : "git");
 			if (nextBranches.note === "unavailable")
 				setMessage(`No git repository at ${directory}`);
 		} catch (reason) {
@@ -1151,6 +1245,9 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setWorktrees(undefined);
 		setGitLog(undefined);
 		setGitOutcome(undefined);
+		setGitOperation(undefined);
+		setConflictHandoff(undefined);
+		clearCherryPick();
 	};
 	const fetchGit = () => void runAction({ action: "fetch" });
 	const pullGit = () => void runAction({ action: "pull" });
@@ -1501,6 +1598,256 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		});
 		setView("git-commit-file");
 	};
+	const clearCherryPick = () => {
+		setCherryPlan(undefined);
+		setCherryMarked(new Set<string>());
+		setCherryDetail(undefined);
+		setCherryDetailPane(undefined);
+		setCherryFile(undefined);
+	};
+	const openCherryPick = async () => {
+		const app = selectedApp();
+		const source = selectedBranch()?.name;
+		if (!app || !source) return;
+		if (source === branches()?.current) {
+			setMessage("Select a different branch to cherry-pick from.");
+			setError("Select a different branch to cherry-pick from.");
+			return;
+		}
+		setBusy(true);
+		setError(undefined);
+		setMessage(undefined);
+		try {
+			const plan = await client.gitCherryPlan(
+				app.repository,
+				source,
+				sessionMode(),
+			);
+			if (plan.note) {
+				fail(new Error("Cherry-pick plan unavailable."));
+				return;
+			}
+			setCherryPlan(plan);
+			setCherryMarked(new Set<string>());
+			setCherryTargetIndex(0);
+			setCherrySourceIndex(0);
+			setCherryFocus("source");
+			setCherryDetail(undefined);
+			setCherryDetailPane(undefined);
+			setCherryFile(undefined);
+			setView("git-cherry-pick");
+		} catch (reason) {
+			fail(reason);
+		} finally {
+			setBusy(false);
+		}
+	};
+	const exitCherryPick = () => {
+		clearCherryPick();
+		setView("git");
+	};
+	const moveCherrySelection = (delta: number) => {
+		if (cherryDetailPane()) return;
+		if (cherryFocus() === "source") {
+			const count = cherrySourceCommits().length;
+			if (!count) return;
+			setCherrySourceIndex((current) =>
+				Math.min(count - 1, Math.max(0, current + delta)),
+			);
+			return;
+		}
+		const count = cherryTargetCommits().length;
+		if (!count) return;
+		setCherryTargetIndex((current) =>
+			Math.min(count - 1, Math.max(0, current + delta)),
+		);
+	};
+	const toggleCherryFocus = () =>
+		setCherryFocus((current) => (current === "source" ? "target" : "source"));
+	const toggleCherryMark = () => {
+		if (cherryFocus() !== "source") return;
+		const commit = cherrySourceSelected();
+		if (!commit || !canMarkCherry(commit)) return;
+		const next = new Set(cherryMarked());
+		if (next.has(commit.sha)) next.delete(commit.sha);
+		else next.add(commit.sha);
+		setCherryMarked(next);
+	};
+	const openCherryCommit = async () => {
+		const app = selectedApp();
+		const commit = cherrySelectedCommit();
+		if (!app || !commit) return;
+		setBusy(true);
+		setError(undefined);
+		try {
+			setCherryDetail(
+				await client.gitCommit(app.repository, commit.sha, sessionMode()),
+			);
+			setCherryDetailPane(cherryFocus());
+			setCherryTreeIndex(0);
+			setCherryCollapsed(new Set<string>());
+			setCherryFile(undefined);
+		} catch (reason) {
+			fail(reason);
+		} finally {
+			setBusy(false);
+		}
+	};
+	const moveCherryTree = (delta: number) => {
+		if (cherryFile()) return;
+		const count = cherryTreeRows().length;
+		if (!count) return;
+		setCherryTreeIndex((current) =>
+			Math.min(count - 1, Math.max(0, current + delta)),
+		);
+	};
+	const toggleCherryDirectory = () => {
+		if (cherryFile()) return;
+		const row = selectedCherryRow();
+		if (row?.kind !== "dir") return;
+		const next = new Set(cherryCollapsed());
+		if (next.has(row.path)) next.delete(row.path);
+		else next.add(row.path);
+		setCherryCollapsed(next);
+		const rows = buildCommitTree(cherryDetail()?.files ?? [], next);
+		setCherryTreeIndex((current) =>
+			Math.min(current, Math.max(0, rows.length - 1)),
+		);
+	};
+	const openCherryDetailFile = () => {
+		if (cherryFile()) return;
+		const row = selectedCherryRow();
+		if (!row) return;
+		if (row.kind === "dir") {
+			toggleCherryDirectory();
+			return;
+		}
+		if (!row.file) return;
+		setCherryFile({
+			path: row.file.path,
+			patch: commitFilePatch(cherryDetail()?.diff ?? "", row.file.path) ?? "",
+		});
+	};
+	const closeCherryDetail = () => {
+		if (cherryFile()) {
+			setCherryFile(undefined);
+			return;
+		}
+		setCherryDetail(undefined);
+		setCherryDetailPane(undefined);
+	};
+	const applyGitHandoff = (operation: GitOperationState | undefined) => {
+		const app = selectedApp();
+		if (!app || !operation) {
+			if (app) clearGitHandoffs(app.repository);
+			setConflictHandoff(undefined);
+			return;
+		}
+		setConflictHandoff(gitHandoff(app.repository, operation.operation));
+	};
+	const selectCherryTarget = (index: number) => {
+		setCherryTargetIndex(index);
+		setCherryFocus("target");
+		if (cherryDetailPane() && cherryDetailPane() !== "target")
+			closeCherryDetail();
+	};
+	const selectCherrySource = (index: number) => {
+		setCherrySourceIndex(index);
+		setCherryFocus("source");
+		if (cherryDetailPane() && cherryDetailPane() !== "source")
+			closeCherryDetail();
+	};
+	const openGitConflict = async (): Promise<boolean> => {
+		const app = selectedApp();
+		if (!app) return false;
+		const operation = await client.gitOperation(app.repository, sessionMode());
+		if (!operation) {
+			clearGitHandoffs(app.repository);
+			setGitOperation(undefined);
+			setConflictHandoff(undefined);
+			return false;
+		}
+		setGitOperation(operation);
+		applyGitHandoff(operation);
+		setView("git-conflict");
+		return true;
+	};
+	const applyCherryPick = async () => {
+		const app = selectedApp();
+		const plan = cherryPlan();
+		if (!app || !plan) return;
+		const commits = markedCherryCommits().map((commit) => commit.sha);
+		if (!commits.length) {
+			setMessage("Mark at least one commit to cherry-pick.");
+			return;
+		}
+		setBusy(true);
+		setError(undefined);
+		try {
+			const outcome = await client.gitAction(
+				app.repository,
+				{ action: "cherry-pick", branch: plan.source, commits },
+				sessionMode(),
+			);
+			if (outcome.status === "completed") {
+				clearCherryPick();
+				setMessage(
+					`${commits.length} commit${commits.length === 1 ? "" : "s"} cherry-picked`,
+				);
+				if (sessionMode()) await loadSessionGit(app.repository);
+				else await loadGitView(app);
+				return;
+			}
+			if (outcome.operation || outcome.reason === "cherry-pick-conflict") {
+				if (await openGitConflict()) return;
+			}
+			fail(outcome.reason ?? "Cherry-pick failed.");
+		} catch (reason) {
+			fail(reason);
+		} finally {
+			setBusy(false);
+		}
+	};
+	const refreshGitConflict = async () => {
+		if (await openGitConflict()) return;
+		const app = selectedApp();
+		if (!app) return;
+		clearGitHandoffs(app.repository);
+		setConflictHandoff(undefined);
+		clearCherryPick();
+		if (sessionMode()) await loadSessionGit(app.repository);
+		else await loadGitView(app);
+	};
+	const abortGitConflict = async () => {
+		if (!gitOperation()) return;
+		const app = selectedApp();
+		if (!app) return;
+		setBusy(true);
+		setError(undefined);
+		try {
+			const outcome = await client.gitAction(
+				app.repository,
+				{ action: "conflict-abort" },
+				sessionMode(),
+			);
+			if (outcome.status !== "completed") {
+				fail(outcome.reason ?? "Abort failed.");
+				return;
+			}
+			clearGitHandoffs(app.repository);
+			setGitOperation(undefined);
+			setConflictHandoff(undefined);
+			clearCherryPick();
+			setMessage(`${outcome.operation ?? "git"} aborted`);
+			if (sessionMode()) await loadSessionGit(app.repository);
+			else await loadGitView(app);
+		} catch (reason) {
+			fail(reason);
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	const loadTags = async () => {
 		const app = selectedApp();
 		if (!app) return;
@@ -1879,6 +2226,11 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			}
 			setGitWriteOutcome(outcome);
 			setGitWriteStage("completed");
+			if (
+				outcome.outcome.status !== "completed" &&
+				(outcome.outcome.operation || outcome.outcome.conflicts?.length)
+			)
+				await openGitConflict();
 			if (outcome.outcome.status === "completed") {
 				setMessage(`${outcome.outcome.action} completed`);
 			} else {
@@ -3570,6 +3922,12 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	};
 
 	const back = () => {
+		if (view() === "git-cherry-pick") {
+			clearCherryPick();
+			setView("git");
+			return true;
+		}
+		if (view() === "git-conflict") return true;
 		if (view() === "table") return false;
 		if (view() === "detail") {
 			setView("table");
@@ -3913,6 +4271,11 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 						),
 					),
 				);
+				if (view() === "git") {
+					const operation = await currentGitOperation();
+					setGitOperation(operation);
+					if (operation) setView("git-conflict");
+				}
 				setGitFileIndex((current) =>
 					Math.min(
 						current,
@@ -4101,6 +4464,48 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setCommitQuery,
 		commitFilterFocused,
 		setCommitFilterFocused,
+		cherryPlan,
+		cherryMarked,
+		cherryFocus,
+		setCherryFocus,
+		cherryTargetIndex,
+		setCherryTargetIndex,
+		cherrySourceIndex,
+		setCherrySourceIndex,
+		cherryTargetCommits,
+		cherrySourceCommits,
+		cherryMissing,
+		cherryMerges,
+		cherryTargetSelected,
+		cherrySourceSelected,
+		selectCherryTarget,
+		selectCherrySource,
+		cherrySelectedCommit,
+		cherryDetailPane,
+		cherryDetail,
+		cherryTreeRows,
+		selectedCherryRow,
+		cherryTreeIndex,
+		setCherryTreeIndex,
+		cherryFile,
+		markedCherryCommits,
+		canMarkCherry,
+		openCherryPick,
+		exitCherryPick,
+		moveCherrySelection,
+		toggleCherryFocus,
+		toggleCherryMark,
+		openCherryCommit,
+		moveCherryTree,
+		toggleCherryDirectory,
+		openCherryDetailFile,
+		closeCherryDetail,
+		applyCherryPick,
+		gitOperation,
+		conflictHandoff,
+		setConflictHandoff,
+		refreshGitConflict,
+		abortGitConflict,
 		selectCommitFile,
 		moveCommitFile,
 		openCommitFile,

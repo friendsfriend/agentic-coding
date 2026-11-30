@@ -41,3 +41,28 @@ export function takeSessionProviderRequest() {
 	if (current) setProviderRequest(undefined);
 	return current;
 }
+
+const gitHandoffs = new Map<string, string>();
+
+const handoffKey = (repository: string, operation: string) =>
+	`${repository}\0${operation}`;
+
+export function setGitHandoff(
+	repository: string,
+	operation: string,
+	sessionID: string,
+) {
+	gitHandoffs.set(handoffKey(repository, operation), sessionID);
+}
+
+export function gitHandoff(
+	repository: string,
+	operation: string,
+): string | undefined {
+	return gitHandoffs.get(handoffKey(repository, operation));
+}
+
+export function clearGitHandoffs(repository: string) {
+	for (const key of gitHandoffs.keys())
+		if (key.startsWith(`${repository}\0`)) gitHandoffs.delete(key);
+}

@@ -4,8 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import {
 	readGitBranches,
+	readGitCherryPlan,
 	readGitCommit,
 	readGitLog,
+	readGitOperation,
 	readGitRemotes,
 	readGitWorktrees,
 } from "../src/adapters/process/git-actions.ts";
@@ -862,6 +864,110 @@ test("bounds large commit details below the capability result limit", async () =
 		expect(Buffer.byteLength(JSON.stringify(detail))).toBeLessThanOrEqual(
 			120 * 1024,
 		);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("plans and applies cherry-picks, then aborts a conflict cleanly", async () => {
+	const root = fs.realpathSync(
+		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-git-cherry-pick-")),
+	);
+	const repository = path.join(root, "repo");
+	const git = (cwd: string, ...args: string[]) => {
+		const child = Bun.spawnSync(["git", "-C", cwd, ...args], {
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		if (child.exitCode !== 0)
+			throw new Error(`git ${args.join(" ")} failed: ${child.stderr}`);
+		return child.stdout.toString().trim();
+	};
+	const signal = new AbortController().signal;
+	const service = createGitActionService();
+	try {
+		git(root, "init", "--initial-branch=main", repository);
+		git(repository, "config", "user.name", "Fixture");
+		git(repository, "config", "user.email", "fixture@example.invalid");
+		fs.writeFileSync(path.join(repository, "shared.txt"), "base\n");
+		git(repository, "add", "shared.txt");
+		git(repository, "commit", "--quiet", "-m", "base");
+		git(repository, "switch", "--quiet", "-c", "feature");
+		fs.writeFileSync(path.join(repository, "feature.txt"), "feature\n");
+		git(repository, "add", "feature.txt");
+		git(repository, "commit", "--quiet", "-m", "feature work");
+		const featureSha = git(repository, "rev-parse", "HEAD");
+		git(repository, "switch", "--quiet", "main");
+
+		const plan = await readGitCherryPlan(repository, "feature", signal);
+		expect(plan.target).toBe("main");
+		expect(plan.missing).toContain(featureSha);
+		expect(plan.sourceCommits[0]?.sha).toBe(featureSha);
+
+		const applied = await service.run(
+			repository,
+			{ action: "cherry-pick", branch: "feature", commits: [featureSha] },
+			signal,
+		);
+		expect(applied.status).toBe("completed");
+		expect(fs.readFileSync(path.join(repository, "feature.txt"), "utf8")).toBe(
+			"feature\n",
+		);
+		const after = await readGitCherryPlan(repository, "feature", signal);
+		expect(after.missing).not.toContain(featureSha);
+		expect(after.present).toContain(featureSha);
+
+		git(repository, "switch", "--quiet", "feature");
+		fs.writeFileSync(path.join(repository, "shared.txt"), "feature\n");
+		git(repository, "commit", "--quiet", "-am", "feature conflict");
+		const conflictSha = git(repository, "rev-parse", "HEAD");
+		git(repository, "switch", "--quiet", "main");
+		fs.writeFileSync(path.join(repository, "shared.txt"), "main\n");
+		git(repository, "commit", "--quiet", "-am", "main conflict");
+
+		const conflicted = await service.run(
+			repository,
+			{ action: "cherry-pick", branch: "feature", commits: [conflictSha] },
+			signal,
+		);
+		expect(conflicted).toMatchObject({
+			status: "failed",
+			reason: "cherry-pick-conflict",
+			operation: "cherry-pick",
+			conflicts: ["shared.txt"],
+		});
+		const operation = await readGitOperation(repository, signal);
+		expect(operation?.operation).toBe("cherry-pick");
+		expect(operation?.conflicts).toContain("shared.txt");
+		expect(operation?.diff).toContain("<<<<<<<");
+
+		const aborted = await service.run(
+			repository,
+			{ action: "conflict-abort" },
+			signal,
+		);
+		expect(aborted.status).toBe("completed");
+		expect(await readGitOperation(repository, signal)).toBeUndefined();
+		expect(git(repository, "status", "--porcelain")).toBe("");
+
+		git(repository, "switch", "--quiet", "feature");
+		git(repository, "switch", "--quiet", "-c", "side");
+		fs.writeFileSync(path.join(repository, "side.txt"), "side\n");
+		git(repository, "add", "side.txt");
+		git(repository, "commit", "--quiet", "-m", "side work");
+		git(repository, "switch", "--quiet", "feature");
+		git(repository, "merge", "--quiet", "--no-ff", "-m", "merge side", "side");
+		const mergeSha = git(repository, "rev-parse", "HEAD");
+		git(repository, "switch", "--quiet", "main");
+		const refusedMerge = await service.run(
+			repository,
+			{ action: "cherry-pick", branch: "feature", commits: [mergeSha] },
+			signal,
+		);
+		expect(refusedMerge).toMatchObject({
+			status: "refused",
+			reason: "merge-commit",
+		});
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}

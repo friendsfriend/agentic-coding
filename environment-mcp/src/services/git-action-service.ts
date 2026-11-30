@@ -3,8 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import {
 	readGitBranches,
+	readGitCherryPlan,
 	readGitCommit,
 	readGitLog,
+	readGitOperation,
 	readGitRemotes,
 	readGitStashes,
 	readGitTags,
@@ -201,6 +203,12 @@ export function createGitActionService(): GitActionPort {
 		log(repository, signal) {
 			return readGitLog(repository, signal);
 		},
+		cherryPlan(repository, source, signal) {
+			return readGitCherryPlan(repository, source, signal);
+		},
+		operation(repository, signal) {
+			return readGitOperation(repository, signal);
+		},
 		commit(repository, sha, signal) {
 			return readGitCommit(repository, sha, signal);
 		},
@@ -248,9 +256,83 @@ export function createGitActionService(): GitActionPort {
 						return refused(repository, request.action, "dirty-worktree");
 					return await runGitAction(repository, request, signal);
 				}
+				if (request.action === "conflict-abort")
+					return await runGitAction(repository, request, signal);
 				const branches = await readGitBranches(repository, signal);
 				if (branches.note)
 					return refused(repository, request.action, "unavailable");
+				if (request.action === "cherry-pick") {
+					if (await readGitOperation(repository, signal))
+						return refused(repository, request.action, "operation-in-progress");
+					const source = branches.branches.find(
+						(branch) => branch.name === request.branch,
+					);
+					if (!source)
+						return refused(repository, request.action, "branch-not-found");
+					if (source.current)
+						return refused(repository, request.action, "current-branch");
+					if (
+						!request.commits.length ||
+						request.commits.length > 50 ||
+						request.commits.some((sha) => !/^[a-f0-9]{40,64}$/.test(sha))
+					)
+						return refused(
+							repository,
+							request.action,
+							"commit-selection-invalid",
+						);
+					const changes = await readGitChanges(context.root, signal);
+					if (changes.note)
+						return refused(repository, request.action, "unavailable");
+					if (changes.changes.length > 0)
+						return refused(repository, request.action, "dirty-worktree");
+					const listed = Bun.spawnSync(
+						[
+							"git",
+							"-C",
+							repository,
+							"rev-list",
+							"--reverse",
+							"--topo-order",
+							request.branch,
+						],
+						{ stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+					);
+					if (listed.exitCode !== 0)
+						return refused(repository, request.action, "branch-not-found");
+					const wanted = new Set(request.commits);
+					const ordered = listed.stdout
+						.toString()
+						.split("\n")
+						.map((line) => line.trim())
+						.filter((sha) => wanted.has(sha));
+					if (ordered.length !== wanted.size)
+						return refused(repository, request.action, "commit-not-in-branch");
+					for (const sha of ordered) {
+						const parents = Bun.spawnSync(
+							[
+								"git",
+								"-C",
+								repository,
+								"rev-list",
+								"--parents",
+								"-n",
+								"1",
+								sha,
+							],
+							{ stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+						);
+						const count =
+							(parents.stdout.toString().trim().split(/\s+/).length || 1) - 1;
+						if (count !== 1)
+							return refused(repository, request.action, "merge-commit");
+					}
+					return await runGitAction(
+						repository,
+						{ action: "cherry-pick", branch: request.branch, commits: ordered },
+						signal,
+					);
+				}
 				if (request.action === "checkout") {
 					const target = branches.branches.find(
 						(branch) => branch.name === request.branch,

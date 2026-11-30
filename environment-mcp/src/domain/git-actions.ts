@@ -63,6 +63,30 @@ export type GitLog = {
 	note?: "unavailable";
 };
 
+export type GitCherryPlan = {
+	repository: string;
+	target?: string;
+	source: string;
+	targetCommits: readonly GitCommit[];
+	sourceCommits: readonly GitCommit[];
+	missing: readonly string[];
+	present: readonly string[];
+	merges: readonly string[];
+	note?: "unavailable";
+};
+
+export type GitOperationState = {
+	operation: "cherry-pick" | "rebase" | "merge";
+	current?: string;
+	source?: string;
+	onto?: string;
+	commits: readonly string[];
+	conflicts: readonly string[];
+	status: string;
+	diff: string;
+	truncated: boolean;
+};
+
 export type GitRemote = {
 	name: string;
 	fetchUrl: string;
@@ -92,7 +116,13 @@ export type GitActionRequest =
 			branch: string;
 			create: boolean;
 	  }
-	| { action: "worktree-remove"; path: string };
+	| { action: "worktree-remove"; path: string }
+	| {
+			action: "cherry-pick";
+			branch: string;
+			commits: readonly string[];
+	  }
+	| { action: "conflict-abort" };
 
 export type GitTag = {
 	name: string;
@@ -178,6 +208,8 @@ export type GitActionOutcome = {
 	branch?: string;
 	path?: string;
 	head?: string;
+	operation?: GitOperationState["operation"];
+	conflicts?: readonly string[];
 };
 
 export interface GitActionPort {
@@ -185,6 +217,15 @@ export interface GitActionPort {
 	worktrees(repository: string, signal: AbortSignal): Promise<GitWorktrees>;
 	remotes(repository: string, signal: AbortSignal): Promise<GitRemotes>;
 	log(repository: string, signal: AbortSignal): Promise<GitLog>;
+	cherryPlan(
+		repository: string,
+		source: string,
+		signal: AbortSignal,
+	): Promise<GitCherryPlan>;
+	operation(
+		repository: string,
+		signal: AbortSignal,
+	): Promise<GitOperationState | undefined>;
 	commit(
 		repository: string,
 		sha: string,

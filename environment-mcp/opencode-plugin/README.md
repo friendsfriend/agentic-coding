@@ -94,6 +94,21 @@ the optional `environment-config-editing` skill.
   commits all changes, `s` stashes, `S` lists stashes, `M` merges the selected
   branch into the current branch, `B` rebases the current branch onto the
   selected one, `d` safely deletes the selected branch and `m` opens remotes.
+- **Cherry-pick** — `c` in the branch panel opens a two-pane picker: the current
+  branch log on top and the selected branch log below, each 50% of the height.
+  `Tab`
+  switches pane; `Space` marks source commits that are missing from the current
+  branch using patch equivalence (already-present and merge commits are not
+  markable), `Enter` shows the commit message and file tree in that pane
+  (`Enter` on a file shows its diff, `Esc` back), and `c` applies the marked
+  commits oldest-first without `-x`. A conflict opens a two-option view:
+  `Fix with agent` creates a new OpenCode session in the repository with the
+  operation, branches, status and bounded conflict diff, then finishes the
+  cherry-pick/rebase including tests (never pushes); `Abort` discards the
+  operation. `Esc` asks before aborting, and closing the panel before handoff
+  aborts. After handoff the new session is focused with the environment panel
+  reopened on the right and the agent owns the operation; `r` refreshes the
+  conflict state. Rebase conflicts use the same view.
   Writes show an exact target and digest, then require `y`;
   ordinary push never forces, force push requires an upstream and local
   remote-tracking ref and binds that SHA into the confirmation digest, and

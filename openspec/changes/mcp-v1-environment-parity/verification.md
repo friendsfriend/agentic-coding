@@ -2589,3 +2589,53 @@ shutdown stopped the 6 owned containers, and it reported 0 owned resources
 after restart. The previously failing live `env_git_commit` now returns 200
 with a 49,124-byte diff, `truncated: true`, 164 files and a 70,284-byte
 response.
+
+## Cherry-pick picker and conflict handoff (tasks 3.115-3.117)
+
+- New read capabilities: `env_git_cherry_plan` returns both branch logs,
+  patch-equivalent `present` commits, `missing` commits and merge commits;
+  `env_git_operation` returns an in-progress cherry-pick/rebase/merge with
+  current/source branches, remaining commits, unmerged paths, bounded status
+  and a bounded conflict-marker diff.
+- New direct actions: `cherry-pick` validates a clean worktree, a non-current
+  source branch, 1-50 full SHAs, source ancestry and non-merge commits, orders
+  the selection oldest-first and applies it with `--empty=drop`; `conflict-abort`
+  aborts the detected cherry-pick, rebase or merge. Rebase write outcomes now
+  carry the operation and conflict paths.
+- `/git` branch panel `c` opens a vertically stacked 50/50 current/selected log
+  picker. Missing
+  source commits use the warning color, present/merge commits are muted and
+  unmarkable, marked commits use the highest raised background and check mark.
+  `Space` marks, `Tab` switches, `Enter` opens the commit message + file tree in
+  that pane, `Enter` on a file opens its diff, `c` applies, `Esc` steps back.
+- Conflicts show a two-option Fix with agent / Abort view for both cherry-pick
+  and rebase. `Esc` or `x` switches to an inline "Enter or y confirms" abort
+  prompt; closing the panel before handoff auto-aborts. The agent handoff uses
+  the host `client.session.create`/`prompt`, sets a module-level handoff marker,
+  focuses the new session tab, reopens the environment panel with the repo and
+  keeps the two-option view on the right; `r` refreshes and returns to `/git`
+  once the operation is gone. The prompt includes the operation, branches,
+  remaining commits, unmerged paths, porcelain status and the bounded conflict
+  diff, with full-autonomy instructions (resolve, stage, continue, test, never
+  push).
+- Backend tests cover plan presence, successful apply, patch-equivalence after
+  apply, conflict detection/abort and merge-commit refusal. The plugin has a
+  prompt test and keybind catalog assertions.
+- PTY verification covered the picker, missing/present markers, Space marking,
+  oldest-first successful apply, in-pane commit tree and file diff, cherry-pick
+  conflict + inline abort and rebase conflict + inline abort. The live agent
+  session/model handoff was not exercised to avoid a real model call; the
+  session-create/prompt/navigation wiring is type-checked against the host API.
+
+Final cherry-pick run: package suite **130 pass, 0 fail** (1176 assertions, 45
+files, 16.35s); focused plugin suite **42 pass, 0 fail** (163 assertions).
+`bun run lint` has no warnings; `bun run type-check` and `git diff --check` are
+clean.
+
+Live activation: the launchd service was restarted again with 0 owned
+resources and now serves `env_git_operation`, `env_git_cherry_plan` and the new
+`cherry-pick`/`conflict-abort` actions; `env_git_operation` returned 200 for a
+real repository. A live agent session handoff was not run because it would make
+a real model call; the plugin uses the host's documented
+`client.session.create`/`prompt` plus `ui.tabs`/`ui.panel` APIs, covered by
+type-checking and the prompt unit test.

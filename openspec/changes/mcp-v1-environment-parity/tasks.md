@@ -134,3 +134,6 @@
 - [x] 3.112 Show a commit file tree in the commit view and open a single file diff on Enter, reusing the commit diff split and tree helpers.
 - [x] 3.113 Add a `/` filter and a raised panel background to the commit file tree.
 - [x] 3.114 Bound large Git commit details below the 128 KiB capability result limit so opening them no longer returns `capability-request-failed`.
+- [x] 3.115 Add the cherry-pick plan/apply/abort backend with patch-equivalence presence, merge-commit refusal and conflict state.
+- [x] 3.116 Add the two-pane cherry-pick picker with marking, missing/present highlighting, in-pane commit details and oldest-first apply.
+- [x] 3.117 Add the two-option conflict view for cherry-pick and rebase with agent handoff through the OpenCode client, environment panel reopening and abort-on-close-before-handoff.

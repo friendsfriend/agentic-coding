@@ -7,6 +7,7 @@ import {
 	type GitActionRequest,
 	type GitBranches,
 	type GitChanges,
+	type GitCherryPlan,
 	type GitDiff,
 	type GitDiffSide,
 	type GitRemotes,
@@ -24,9 +25,11 @@ import {
 	parseGitAction,
 	parseGitBranches,
 	parseGitChanges,
+	parseGitCherryPlan,
 	parseGitCommitDetail,
 	parseGitDiff,
 	parseGitLog,
+	parseGitOperation,
 	parseGitRemotes,
 	parseGitStashes,
 	parseGitStatuses,
@@ -856,6 +859,29 @@ export class EnvironmentMcpClient {
 	async gitLog(repository: string, session = false) {
 		return parseGitLog(
 			await this.invoke("env_git_log", {
+				repository,
+				...(session ? { session: true } : {}),
+			}),
+		);
+	}
+
+	async gitCherryPlan(
+		repository: string,
+		source: string,
+		session = false,
+	): Promise<GitCherryPlan> {
+		return parseGitCherryPlan(
+			await this.invoke("env_git_cherry_plan", {
+				repository,
+				source,
+				...(session ? { session: true } : {}),
+			}),
+		);
+	}
+
+	async gitOperation(repository: string, session = false) {
+		return parseGitOperation(
+			await this.invoke("env_git_operation", {
 				repository,
 				...(session ? { session: true } : {}),
 			}),

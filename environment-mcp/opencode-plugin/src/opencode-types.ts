@@ -112,6 +112,14 @@ export type ToastOptions = {
 
 export type Dialog = {
 	show(render: () => JSX.Element, onClose?: () => void): void;
+	confirm(options: {
+		readonly title: string;
+		readonly message: string;
+		readonly label?: {
+			readonly confirm?: string;
+			readonly cancel?: string;
+		};
+	}): Promise<boolean | undefined>;
 	set(options: {
 		readonly size?: "medium" | "large" | "xlarge";
 		readonly centered?: boolean;
@@ -143,6 +151,18 @@ export type Context = {
 	readonly options: Readonly<Record<string, unknown>>;
 	readonly app: { readonly version: string; readonly channel: string };
 	readonly theme: Theme;
+	readonly client?: {
+		readonly session: {
+			create(input: {
+				readonly location: { readonly directory: string };
+				readonly title?: string;
+			}): Promise<{ readonly id: string }>;
+			prompt(input: {
+				readonly sessionID: string;
+				readonly text: string;
+			}): Promise<unknown>;
+		};
+	};
 	readonly keymap: {
 		layer(input: () => KeymapLayer): void;
 		dispatch(id: string, input?: string): void;
@@ -154,6 +174,10 @@ export type Context = {
 			register(page: Page): () => void;
 			navigate(destination: Destination): void;
 			current(): Route;
+		};
+		readonly tabs?: {
+			open(sessionID: string): boolean;
+			focus(sessionID: string): boolean;
 		};
 		readonly panel: {
 			open(

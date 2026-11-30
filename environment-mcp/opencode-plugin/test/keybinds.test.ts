@@ -31,7 +31,12 @@ describe("environment keybind catalog", () => {
 		expect(keys).toEqual(
 			expect.arrayContaining(["Tab", "Shift+Tab", "/", "Enter"]),
 		);
-		expect(keys).not.toContain("c");
+		expect(keys).toContain("c");
+		expect(
+			viewKeybinds("git").some(
+				(entry) => entry.key === "c" && entry.action.includes("cherry-pick"),
+			),
+		).toBe(true);
 		expect(viewKeybinds("git-commit").map((entry) => entry.key)).toEqual(
 			expect.arrayContaining(["Enter", "r", "Esc", "/"]),
 		);
@@ -40,6 +45,12 @@ describe("environment keybind catalog", () => {
 		).toEqual(["Enter", "Esc"]);
 		expect(viewKeybinds("git-commit-file").map((entry) => entry.key)).toContain(
 			"Esc",
+		);
+		expect(viewKeybinds("git-cherry-pick").map((entry) => entry.key)).toEqual(
+			expect.arrayContaining(["Tab", "Space", "Enter", "c", "Esc"]),
+		);
+		expect(viewKeybinds("git-conflict").map((entry) => entry.key)).toEqual(
+			expect.arrayContaining(["Enter", "x", "Esc"]),
 		);
 		expect(footerKeybinds("git", true).map((entry) => entry.key)).toEqual([
 			"Enter",

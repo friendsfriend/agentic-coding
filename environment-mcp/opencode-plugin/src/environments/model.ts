@@ -110,7 +110,13 @@ export type GitActionRequest =
 			branch: string;
 			create: boolean;
 	  }
-	| { action: "worktree-remove"; path: string };
+	| { action: "worktree-remove"; path: string }
+	| {
+			action: "cherry-pick";
+			branch: string;
+			commits: readonly string[];
+	  }
+	| { action: "conflict-abort" };
 
 export type GitCommit = {
 	sha: string;
@@ -142,6 +148,30 @@ export type GitLog = {
 	repository: string;
 	commits: readonly GitCommit[];
 	note?: string;
+};
+
+export type GitCherryPlan = {
+	repository: string;
+	target?: string;
+	source: string;
+	targetCommits: readonly GitCommit[];
+	sourceCommits: readonly GitCommit[];
+	missing: readonly string[];
+	present: readonly string[];
+	merges: readonly string[];
+	note?: string;
+};
+
+export type GitOperationState = {
+	operation: "cherry-pick" | "rebase" | "merge";
+	current?: string;
+	source?: string;
+	onto?: string;
+	commits: readonly string[];
+	conflicts: readonly string[];
+	status: string;
+	diff: string;
+	truncated: boolean;
 };
 
 export type GitTags = {
@@ -551,6 +581,8 @@ export type GitActionOutcome = {
 	branch?: string;
 	path?: string;
 	head?: string;
+	operation?: "cherry-pick" | "rebase" | "merge";
+	conflicts?: readonly string[];
 };
 
 export type GitChangeKind =
@@ -728,6 +760,8 @@ export type EnvironmentView =
 	| "git-log"
 	| "git-commit"
 	| "git-commit-file"
+	| "git-cherry-pick"
+	| "git-conflict"
 	| "tags"
 	| "tag-add"
 	| "stashes"
@@ -1720,6 +1754,91 @@ export function parseGitAction(raw: Record<string, unknown>): GitActionOutcome {
 		...(text(raw.branch) ? { branch: text(raw.branch) } : {}),
 		...(text(raw.path) ? { path: text(raw.path) } : {}),
 		...(text(raw.head) ? { head: text(raw.head) } : {}),
+		...(raw.operation === "cherry-pick" ||
+		raw.operation === "rebase" ||
+		raw.operation === "merge"
+			? { operation: raw.operation }
+			: {}),
+		...(Array.isArray(raw.conflicts)
+			? {
+					conflicts: raw.conflicts.filter(
+						(value): value is string => typeof value === "string",
+					),
+				}
+			: {}),
+	};
+}
+
+export function parseGitCherryPlan(
+	raw: Record<string, unknown>,
+): GitCherryPlan {
+	const commits = (value: unknown) =>
+		values(value).flatMap((entry) => {
+			const item = record(entry);
+			const sha = item ? text(item.sha) : undefined;
+			const shortSha = item ? text(item.shortSha) : undefined;
+			if (!item || !sha || !shortSha) return [];
+			return [
+				{
+					sha,
+					shortSha,
+					subject: text(item.subject) ?? "",
+					author: text(item.author) ?? "",
+					...(text(item.date) ? { date: text(item.date) } : {}),
+					...(Array.isArray(item.refs)
+						? {
+								refs: item.refs.filter(
+									(ref): ref is string => typeof ref === "string",
+								),
+							}
+						: {}),
+				},
+			];
+		});
+	const strings = (value: unknown) =>
+		Array.isArray(value)
+			? value.filter((entry): entry is string => typeof entry === "string")
+			: [];
+	return {
+		repository: text(raw.repository) ?? "",
+		...(text(raw.target) ? { target: text(raw.target) } : {}),
+		source: text(raw.source) ?? "",
+		targetCommits: commits(raw.targetCommits),
+		sourceCommits: commits(raw.sourceCommits),
+		missing: strings(raw.missing),
+		present: strings(raw.present),
+		merges: strings(raw.merges),
+		...(text(raw.note) ? { note: text(raw.note) } : {}),
+	};
+}
+
+export function parseGitOperation(
+	raw: Record<string, unknown>,
+): GitOperationState | undefined {
+	if (
+		raw.operation !== "cherry-pick" &&
+		raw.operation !== "rebase" &&
+		raw.operation !== "merge"
+	)
+		return undefined;
+	return {
+		operation: raw.operation,
+		...(text(raw.current) ? { current: text(raw.current) } : {}),
+		...(text(raw.source) ? { source: text(raw.source) } : {}),
+		...(text(raw.onto) ? { onto: text(raw.onto) } : {}),
+		commits: Array.isArray(raw.commits)
+			? raw.commits.filter(
+					(entry): entry is string => typeof entry === "string",
+				)
+			: [],
+		conflicts: Array.isArray(raw.conflicts)
+			? raw.conflicts.filter(
+					(entry): entry is string => typeof entry === "string",
+				)
+			: [],
+		status: text(raw.status) ?? "",
+		diff: text(raw.diff) ?? "",
+		truncated: boolean(raw.truncated) ?? false,
 	};
 }
 

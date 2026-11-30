@@ -2,6 +2,7 @@
 import type { InputRenderable } from "@opentui/core";
 import {
 	createEffect,
+	createSignal,
 	For,
 	Match,
 	onCleanup,
@@ -17,8 +18,11 @@ import {
 } from "../client.ts";
 import type { Context, PanelInput, Theme } from "../opencode-types.ts";
 import { EnvironmentMcpClient } from "./client.ts";
+import { gitConflictPrompt } from "./git-conflict.ts";
 import { type EnvironmentTab, TAB_LABELS, TAB_ORDER } from "./model.ts";
 import {
+	requestSessionGit,
+	setGitHandoff,
 	takeSessionGitRequest,
 	takeSessionProviderRequest,
 } from "./session.ts";
@@ -37,8 +41,10 @@ import {
 	ConfigWriteView,
 	ContainerStatsView,
 	DiffView,
+	GitCherryPickView,
 	GitCommitFileView,
 	GitCommitView,
+	GitConflictView,
 	GitLogView,
 	GitPushRemoteView,
 	GitView,
@@ -253,6 +259,8 @@ export function EnvironmentPage(props: {
 		(store.view() === "config-write" && store.configStage() === "edit");
 	const viewOwnsTab = () =>
 		store.view() === "git" ||
+		store.view() === "git-cherry-pick" ||
+		store.view() === "git-conflict" ||
 		store.view() === "tag-add" ||
 		store.view() === "remote-add" ||
 		store.view() === "worktree-add" ||
@@ -274,6 +282,20 @@ export function EnvironmentPage(props: {
 	})();
 	const eventsController = new AbortController();
 	const store = createEnvironmentStore(client);
+	const [conflictAction, setConflictAction] = createSignal(0);
+	const [abortPrompt, setAbortPrompt] = createSignal(false);
+	createEffect(() => {
+		if (store.view() === "git-conflict") {
+			setConflictAction(0);
+			setAbortPrompt(false);
+		}
+	});
+	createEffect(() => {
+		if (store.view() !== "git-conflict") return;
+		onCleanup(() => {
+			if (!store.conflictHandoff()) void store.abortGitConflict();
+		});
+	});
 	createEffect(() => {
 		const gitRequest = takeSessionGitRequest();
 		if (gitRequest) void store.loadSessionGit(gitRequest.directory);
@@ -448,6 +470,78 @@ export function EnvironmentPage(props: {
 		}
 		store.back();
 	};
+	const cherryBack = () => {
+		if (store.cherryFile() || store.cherryDetailPane()) {
+			store.closeCherryDetail();
+			return;
+		}
+		store.exitCherryPick();
+	};
+	const fixGitConflict = async () => {
+		const app = store.selectedApp();
+		const operation = store.gitOperation();
+		if (!app || !operation) return;
+		const existing = store.conflictHandoff();
+		if (existing) {
+			props.context.ui.tabs?.focus(existing);
+			requestSessionGit(app.repository);
+			props.context.ui.panel.open("environment", { presentation: "panel" });
+			return;
+		}
+		const host = props.context.client;
+		if (!host) {
+			props.context.ui.toast.show({
+				title: "Agent handoff unavailable",
+				message: "The OpenCode session client is not exposed to this plugin.",
+				variant: "error",
+			});
+			await store.abortGitConflict();
+			return;
+		}
+		try {
+			const session = await host.session.create({
+				location: { directory: app.repository },
+				title: `Resolve ${operation.operation} conflicts · ${app.id}`,
+			});
+			await host.session.prompt({
+				sessionID: session.id,
+				text: gitConflictPrompt(app.repository, operation),
+			});
+			setGitHandoff(app.repository, operation.operation, session.id);
+			store.setConflictHandoff(session.id);
+			props.context.ui.tabs?.open(session.id);
+			props.context.ui.tabs?.focus(session.id);
+			requestSessionGit(app.repository);
+			if (
+				!props.context.ui.panel.open("environment", {
+					presentation: "panel",
+				})
+			)
+				props.context.ui.toast.show({
+					title: "Agent started",
+					message:
+						"Open the environment panel for the new session to keep watching.",
+					variant: "warning",
+				});
+		} catch (reason) {
+			props.context.ui.toast.show({
+				title: "Agent handoff failed",
+				message: errorMessage(reason),
+				variant: "error",
+			});
+			await store.abortGitConflict();
+		}
+	};
+	const requestAbortConflict = () => setAbortPrompt(true);
+	const executeAbortConflict = async () => {
+		setAbortPrompt(false);
+		await store.abortGitConflict();
+	};
+	const runConflictAction = () => {
+		if (abortPrompt()) return executeAbortConflict();
+		if (conflictAction() === 0) return fixGitConflict();
+		requestAbortConflict();
+	};
 	const openHelp = () => {
 		props.context.ui.dialog.set({ size: "large" });
 		props.context.ui.dialog.show(() => (
@@ -526,6 +620,10 @@ export function EnvironmentPage(props: {
 			return `${store.gitLog()?.commits.length ?? 0} commits`;
 		if (store.view() === "git-commit")
 			return `commit ${store.gitCommitDetail()?.shortSha ?? ""}`;
+		if (store.view() === "git-cherry-pick")
+			return `${store.cherryPlan()?.source ?? ""} → ${store.cherryPlan()?.target ?? ""} · ${store.cherryMarked().size} marked`;
+		if (store.view() === "git-conflict")
+			return `${store.gitOperation()?.operation ?? "git"} conflict · ${store.gitOperation()?.conflicts.length ?? 0} files`;
 		if (store.view() === "git-commit-file")
 			return `${store.gitCommitDetail()?.shortSha ?? ""} · ${store.commitFile()?.path ?? ""}`;
 		if (store.view() === "git-push-remote")
@@ -560,6 +658,8 @@ export function EnvironmentPage(props: {
 				store.view() === "git-log" ||
 				store.view() === "git-commit" ||
 				store.view() === "git-commit-file" ||
+				store.view() === "git-cherry-pick" ||
+				store.view() === "git-conflict" ||
 				store.view() === "git-push-remote" ||
 				store.view() === "tags" ||
 				store.view() === "tag-add" ||
@@ -1930,6 +2030,13 @@ export function EnvironmentPage(props: {
 				run: () => store.deleteSelectedBranch(),
 			},
 			{
+				bind: "c",
+				title: "Cherry-pick from selected branch",
+				group: "Environments",
+				enabled: () => store.gitFocus() === "branches",
+				run: () => void store.openCherryPick(),
+			},
+			{
 				bind: "r",
 				title: "Refresh git",
 				group: "Environments",
@@ -2144,6 +2251,128 @@ export function EnvironmentPage(props: {
 				group: "Environments",
 				run: () => {
 					store.back();
+				},
+			},
+		],
+	}));
+	props.context.keymap.layer(() => ({
+		priority: 1100,
+		enabled: () => active() && store.view() === "git-cherry-pick",
+		commands: [
+			{
+				bind: "tab",
+				title: "Switch branch log",
+				group: "Environments",
+				enabled: () => !store.cherryDetailPane(),
+				run: store.toggleCherryFocus,
+			},
+			{
+				bind: "up,k",
+				title: "Previous commit",
+				group: "Environments",
+				enabled: () => !store.cherryFile(),
+				run: () =>
+					store.cherryDetailPane()
+						? store.moveCherryTree(-1)
+						: store.moveCherrySelection(-1),
+			},
+			{
+				bind: "down,j",
+				title: "Next commit",
+				group: "Environments",
+				enabled: () => !store.cherryFile(),
+				run: () =>
+					store.cherryDetailPane()
+						? store.moveCherryTree(1)
+						: store.moveCherrySelection(1),
+			},
+			{
+				bind: "space",
+				title: "Mark commit",
+				group: "Environments",
+				enabled: () => !store.cherryDetailPane(),
+				run: store.toggleCherryMark,
+			},
+			{
+				bind: "enter",
+				title: "Show commit changes",
+				group: "Environments",
+				run: () =>
+					store.cherryDetailPane()
+						? store.openCherryDetailFile()
+						: void store.openCherryCommit(),
+			},
+			{
+				bind: "c",
+				title: "Apply cherry-pick",
+				group: "Environments",
+				enabled: () => !store.cherryDetailPane(),
+				run: () => void store.applyCherryPick(),
+			},
+			{
+				bind: "escape",
+				title: "Back",
+				group: "Environments",
+				run: cherryBack,
+			},
+		],
+	}));
+	props.context.keymap.layer(() => ({
+		priority: 1100,
+		enabled: () => active() && store.view() === "git-conflict",
+		commands: [
+			{
+				bind: "up,k",
+				title: "Choose fix",
+				group: "Environments",
+				enabled: () => !abortPrompt(),
+				run: () => {
+					setConflictAction(0);
+				},
+			},
+			{
+				bind: "down,j",
+				title: "Choose abort",
+				group: "Environments",
+				enabled: () => !abortPrompt(),
+				run: () => {
+					setConflictAction(1);
+				},
+			},
+			{
+				bind: "enter",
+				title: "Run action",
+				group: "Environments",
+				run: runConflictAction,
+			},
+			{
+				bind: "r",
+				title: "Refresh conflict",
+				group: "Environments",
+				enabled: () => !abortPrompt(),
+				run: () => void store.refreshGitConflict(),
+			},
+			{
+				bind: "y",
+				title: "Confirm abort",
+				group: "Environments",
+				enabled: () => abortPrompt(),
+				run: () => void executeAbortConflict(),
+			},
+			{
+				bind: "x",
+				title: "Abort operation",
+				group: "Environments",
+				enabled: () => !abortPrompt(),
+				run: requestAbortConflict,
+			},
+			{
+				bind: "escape",
+				title: "Confirm abort",
+				group: "Environments",
+				run: () => {
+					if (abortPrompt()) setAbortPrompt(false);
+					else requestAbortConflict();
 				},
 			},
 		],
@@ -3175,6 +3404,38 @@ export function EnvironmentPage(props: {
 							remotes={store.gitPushRemotes()}
 							selected={store.gitPushIndex()}
 							onSelect={store.moveGitPushRemote}
+						/>
+					</Match>
+					<Match when={store.view() === "git-cherry-pick"}>
+						<GitCherryPickView
+							theme={theme}
+							plan={store.cherryPlan()}
+							marked={store.cherryMarked()}
+							focus={store.cherryFocus()}
+							targetIndex={store.cherryTargetIndex()}
+							sourceIndex={store.cherrySourceIndex()}
+							detailPane={store.cherryDetailPane()}
+							detail={store.cherryDetail()}
+							treeRows={store.cherryTreeRows()}
+							treeIndex={store.cherryTreeIndex()}
+							file={store.cherryFile()}
+							onSelectTarget={store.selectCherryTarget}
+							onSelectSource={store.selectCherrySource}
+							onSelectTree={store.setCherryTreeIndex}
+						/>
+					</Match>
+					<Match when={store.view() === "git-conflict"}>
+						<GitConflictView
+							theme={theme}
+							operation={store.gitOperation()}
+							action={conflictAction()}
+							handoff={store.conflictHandoff()}
+							abortPrompt={abortPrompt()}
+							onSelect={(index) => {
+								if (abortPrompt()) return;
+								if (index === 1) requestAbortConflict();
+								else setConflictAction(0);
+							}}
 						/>
 					</Match>
 					<Match when={store.view() === "git-commit"}>
