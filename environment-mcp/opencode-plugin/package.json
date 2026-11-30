@@ -8,6 +8,8 @@
 		"./tui": "./tui.tsx"
 	},
 	"scripts": {
+		"lint": "../node_modules/.bin/biome check .",
+		"format": "../node_modules/.bin/biome check --write .",
 		"type-check": "tsc --noEmit",
 		"test": "bun test"
 	},

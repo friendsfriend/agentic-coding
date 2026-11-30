@@ -180,6 +180,8 @@ function writeTarget(request: GitWriteRequest) {
 	if (request.action === "remote-set-url") return request.name;
 	if (request.action === "commit") return "staged changes";
 	if (request.action === "commit-all") return "all changes";
+	if (request.action === "commit-paths")
+		return `${request.paths.length} marked ${request.paths.length === 1 ? "file" : "files"}`;
 	if (request.action === "stash") return "working tree";
 	if (request.action === "rebase-abort") return "current rebase";
 	return request.branch;
@@ -509,6 +511,8 @@ export function createGitActionService(): GitActionPort {
 						outcome.status === "completed" &&
 						(request.action === "branch-rename" ||
 							request.action === "commit" ||
+							request.action === "commit-all" ||
+							request.action === "commit-paths" ||
 							request.action === "merge" ||
 							request.action === "rebase")
 					) {
@@ -623,6 +627,7 @@ async function validateWrite(
 	if (
 		request.action === "commit" ||
 		request.action === "commit-all" ||
+		request.action === "commit-paths" ||
 		request.action === "stash"
 	) {
 		const changes = await readGitChanges(root, signal);
@@ -630,6 +635,33 @@ async function validateWrite(
 		if (request.action === "commit") {
 			if (!changes.changes.some((change) => change.staged))
 				return "nothing-staged";
+			return undefined;
+		}
+		if (request.action === "commit-paths") {
+			if (
+				!request.paths.length ||
+				request.paths.length > 256 ||
+				new Set(request.paths).size !== request.paths.length ||
+				!request.message.trim()
+			)
+				return "commit-selection-invalid";
+			const byPath = new Map(
+				changes.changes.map((change) => [change.path, change]),
+			);
+			for (const file of request.paths) {
+				if (
+					!file ||
+					file.startsWith("/") ||
+					file.includes("\0") ||
+					file.includes("\n") ||
+					file.includes("\r") ||
+					file.split("/").includes("..")
+				)
+					return "path-invalid";
+				const change = byPath.get(file);
+				if (!change) return "path-not-found";
+				if (change.kind === "conflicted") return "unresolved-conflicts";
+			}
 			return undefined;
 		}
 		if (changes.changes.length === 0)

@@ -120,6 +120,9 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const [gitCollapsed, setGitCollapsed] = createSignal<ReadonlySet<string>>(
 		new Set(),
 	);
+	const [gitMarked, setGitMarked] = createSignal<ReadonlySet<string>>(
+		new Set(),
+	);
 	const [diffOrigin, setDiffOrigin] = createSignal<"changes" | "git">(
 		"changes",
 	);
@@ -449,6 +452,12 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const selectedGitRow = createMemo(
 		() => gitTreeRows()[gitFileIndex()] ?? gitTreeRows()[0],
 	);
+	const gitMarkedPaths = createMemo(() => {
+		const changed = new Set(
+			(changes()?.changes ?? []).map((change) => change.path),
+		);
+		return [...gitMarked()].filter((path) => changed.has(path)).sort();
+	});
 	const filteredBranches = createMemo(() =>
 		filterBranches(branches()?.branches ?? [], branchQuery()),
 	);
@@ -663,6 +672,15 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	createEffect(() => {
 		const count = gitTreeRows().length;
 		setGitFileIndex((current) => Math.min(current, Math.max(0, count - 1)));
+	});
+	createEffect(() => {
+		const changed = new Set(
+			(changes()?.changes ?? []).map((change) => change.path),
+		);
+		setGitMarked((current) => {
+			const next = new Set([...current].filter((path) => changed.has(path)));
+			return next.size === current.size ? current : next;
+		});
 	});
 	createEffect(() => {
 		const count = filteredCommits().length;
@@ -1165,6 +1183,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setGitFileIndex(0);
 			setGitLogIndex(0);
 			setGitCollapsed(new Set<string>());
+			setGitMarked(new Set<string>());
 			setGitFocus("files");
 			setDiffOrigin("git");
 			setView(operation ? "git-conflict" : "git");
@@ -1223,6 +1242,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setGitFileIndex(0);
 			setGitLogIndex(0);
 			setGitCollapsed(new Set<string>());
+			setGitMarked(new Set<string>());
 			setGitFocus("files");
 			setDiffOrigin("git");
 			setView(operation ? "git-conflict" : "git");
@@ -1304,6 +1324,29 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			Math.min(current, Math.max(0, rows.length - 1)),
 		);
 	};
+	const toggleGitMark = () => {
+		const row = selectedGitRow();
+		if (!row) return;
+		const paths =
+			row.kind === "dir"
+				? (changes()?.changes ?? [])
+						.filter(
+							(change) =>
+								change.path === row.path ||
+								change.path.startsWith(`${row.path}/`),
+						)
+						.map((change) => change.path)
+				: [row.path];
+		if (!paths.length) return;
+		const next = new Set(gitMarked());
+		const all = paths.every((path) => next.has(path));
+		for (const path of paths) {
+			if (all) next.delete(path);
+			else next.add(path);
+		}
+		setGitMarked(next);
+	};
+	const clearGitMarks = () => setGitMarked(new Set<string>());
 	const openGitFile = async (change: GitChange) => {
 		const app = selectedApp();
 		if (!app) return;
@@ -1929,6 +1972,10 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			return body ? { action: "commit", message: body } : undefined;
 		if (request.action === "commit-all")
 			return body ? { action: "commit-all", message: body } : undefined;
+		if (request.action === "commit-paths")
+			return body
+				? { action: "commit-paths", paths: request.paths, message: body }
+				: undefined;
 		if (request.action === "stash")
 			return { action: "stash", ...(body ? { message: body } : {}) };
 		return request;
@@ -1961,6 +2008,17 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setGitWriteStage(editable ? "edit" : "confirm");
 		setView("git-write");
 		if (!editable) await previewGitWrite();
+	};
+	const commitWithMessage = async (
+		action: "commit" | "commit-all" | "commit-paths",
+		message: string,
+		paths: readonly string[] = [],
+	) => {
+		const request =
+			action === "commit-paths"
+				? { action, paths, message: "" }
+				: { action, message: "" };
+		await startGitWrite(request, "git", false, message);
 	};
 	const beginTagAdd = (origin: EnvironmentView) => {
 		setTagOrigin(origin);
@@ -2154,7 +2212,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		} else if (action === "stash") {
 			request = { action };
 			editable = true;
-		} else {
+		} else if (action === "merge" || action === "rebase") {
 			if (!branch) return;
 			if (branch.current) {
 				setMessage("Select a different branch first.");
@@ -2226,13 +2284,18 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			}
 			setGitWriteOutcome(outcome);
 			setGitWriteStage("completed");
+			const action = gitWriteRequest()?.action;
 			if (
 				outcome.outcome.status !== "completed" &&
 				(outcome.outcome.operation || outcome.outcome.conflicts?.length)
 			)
 				await openGitConflict();
 			if (outcome.outcome.status === "completed") {
-				setMessage(`${outcome.outcome.action} completed`);
+				setMessage(
+					action === "commit-paths"
+						? "marked files committed"
+						: `${outcome.outcome.action} completed`,
+				);
 			} else {
 				const text = gitReason(outcome.outcome.reason, outcome.outcome.status);
 				setMessage(text);
@@ -2245,7 +2308,13 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			]);
 			if (!sessionMode()) void loadGit([app.repository]);
 			if (changes()) void refreshChanges();
-			const action = gitWriteRequest()?.action;
+			if (
+				outcome.outcome.status === "completed" &&
+				(action === "commit" ||
+					action === "commit-all" ||
+					action === "commit-paths")
+			)
+				setGitMarked(new Set<string>());
 			if (action === "tag" || action === "tag-delete") void refreshTags();
 			if (
 				action === "stash" ||
@@ -4441,6 +4510,10 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		selectGitFile,
 		selectGitBranch,
 		gitCollapsed,
+		gitMarked,
+		gitMarkedPaths,
+		toggleGitMark,
+		clearGitMarks,
 		gitTreeRows,
 		selectedGitRow,
 		cycleGitFocus,
@@ -4448,6 +4521,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		moveGitSelection,
 		openGitRow,
 		gitWriteRequest,
+		gitWriteOrigin,
 		gitWriteBody,
 		gitWriteStage,
 		gitWriteDigest,
@@ -4530,6 +4604,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setTagField,
 		setGitWriteBody,
 		beginGitWrite,
+		commitWithMessage,
 		beginGitPush,
 		moveGitPushRemote,
 		chooseGitPushRemote,

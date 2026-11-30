@@ -221,6 +221,11 @@ export type GitWriteRequest =
 	| { action: "remote-set-url"; name: string; url: string }
 	| { action: "commit"; message: string }
 	| { action: "commit-all"; message: string }
+	| {
+			action: "commit-paths";
+			paths: readonly string[];
+			message: string;
+	  }
 	| { action: "stash"; message?: string }
 	| { action: "merge"; branch: string }
 	| { action: "rebase"; branch: string }

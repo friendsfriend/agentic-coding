@@ -90,8 +90,11 @@ the optional `environment-config-editing` skill.
   exact lease, `X` aborts an in-progress
   rebase, `L` opens the full commit history, `t` creates a tag (message optional
   for an annotated tag), `T`
-  lists tags, `R` renames the selected branch, `C` commits staged changes, `A`
-  commits all changes, `s` stashes, `S` lists stashes, `M` merges the selected
+  lists tags, `R` renames the selected branch, `Space` marks changed files or
+  directories (marked rows get a green background, a muted green for a
+  partially marked directory), and `C` commits the marked files or all changes
+  when none are marked. `s` stashes,
+  `S` lists stashes, `M` merges the selected
   branch into the current branch, `B` rebases the current branch onto the
   selected one, `d` safely deletes the selected branch and `m` opens remotes.
 - **Cherry-pick** — `c` in the branch panel opens a two-pane picker: the current
@@ -102,14 +105,17 @@ the optional `environment-config-editing` skill.
   markable), `Enter` shows the commit message and file tree in that pane
   (`Enter` on a file shows its diff, `Esc` back), and `c` applies the marked
   commits oldest-first without `-x`. A conflict opens a two-option view:
-  `Fix with agent` creates a new OpenCode session in the repository with the
-  operation, branches, status and bounded conflict diff, then finishes the
-  cherry-pick/rebase including tests (never pushes); `Abort` discards the
-  operation. `Esc` asks before aborting, and closing the panel before handoff
-  aborts. After handoff the new session is focused with the environment panel
-  reopened on the right and the agent owns the operation; `r` refreshes the
-  conflict state. Rebase conflicts use the same view.
-  Writes show an exact target and digest, then require `y`;
+  The conflict decision opens in a modal dialog: `Fix with agent` creates a new
+  OpenCode session in the repository with the operation, branches, status and
+  bounded conflict diff, then finishes the cherry-pick/rebase including tests
+  (never pushes); `Abort` discards the operation. Dismissing the dialog falls
+  back to the inline actions. `Esc` asks before aborting, and closing the panel
+  before handoff aborts. After handoff the new session is focused with the
+  environment panel reopened on the right and the agent owns the operation; `r`
+  refreshes the conflict state. Rebase conflicts use the same view.
+  Git writes open a modal preview with the exact target and digest; its `Run`
+  action executes the confirmed write. Commit messages are collected in a modal
+  prompt first, then the same write-confirmation modal appears.
   ordinary push never forces, force push requires an upstream and local
   remote-tracking ref and binds that SHA into the confirmation digest, and
   merge/rebase require a clean worktree. `<leader>G` opens the same view

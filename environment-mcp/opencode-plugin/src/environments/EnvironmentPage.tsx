@@ -16,7 +16,12 @@ import {
 	errorMessage,
 	failingApi,
 } from "../client.ts";
-import type { Context, PanelInput, Theme } from "../opencode-types.ts";
+import type {
+	Context,
+	KeymapLayer,
+	PanelInput,
+	Theme,
+} from "../opencode-types.ts";
 import { EnvironmentMcpClient } from "./client.ts";
 import { gitConflictPrompt } from "./git-conflict.ts";
 import { type EnvironmentTab, TAB_LABELS, TAB_ORDER } from "./model.ts";
@@ -284,6 +289,13 @@ export function EnvironmentPage(props: {
 	const store = createEnvironmentStore(client);
 	const [conflictAction, setConflictAction] = createSignal(0);
 	const [abortPrompt, setAbortPrompt] = createSignal(false);
+	const [dialogOpen, setDialogOpen] = createSignal(false);
+	const [conflictDialogShown, setConflictDialogShown] = createSignal(false);
+	const layer = (input: () => KeymapLayer) =>
+		props.context.keymap.layer(() => {
+			const value = input();
+			return dialogOpen() ? { ...value, enabled: false } : value;
+		});
 	createEffect(() => {
 		if (store.view() === "git-conflict") {
 			setConflictAction(0);
@@ -542,6 +554,141 @@ export function EnvironmentPage(props: {
 		if (conflictAction() === 0) return fixGitConflict();
 		requestAbortConflict();
 	};
+	const openGitWriteDialog = async () => {
+		if (dialogOpen()) return;
+		const request = store.gitWriteRequest();
+		const digest = store.gitWriteDigest();
+		if (!request || !digest) return;
+		setDialogOpen(true);
+		store.setView(store.gitWriteOrigin());
+		const target = store.gitWriteTarget();
+		const marked =
+			request.action === "commit-paths"
+				? `${request.paths.length} marked ${request.paths.length === 1 ? "file" : "files"}`
+				: undefined;
+		const fallback =
+			request.action === "commit"
+				? "staged changes"
+				: request.action === "commit-all"
+					? "all changes"
+					: request.action === "commit-paths"
+						? marked
+						: request.action === "stash"
+							? "working tree"
+							: request.action === "rebase-abort"
+								? "current rebase"
+								: "branch" in request
+									? request.branch
+									: "name" in request
+										? request.name
+										: request.action;
+		const label = target && target !== request.action ? target : fallback;
+		const title =
+			request.action === "commit"
+				? "commit staged changes"
+				: request.action === "commit-all"
+					? "commit all changes"
+					: request.action === "commit-paths"
+						? "commit marked files"
+						: request.action;
+		props.context.ui.dialog.set({ size: "large", centered: true });
+		const confirmed = await props.context.ui.dialog.confirm({
+			title: `Confirm ${title}`,
+			message: [
+				`Target: ${label}`,
+				"No git command has run.",
+				`Digest: ${digest}`,
+			].join("\n\n"),
+			label: { confirm: "Run", cancel: "Cancel" },
+		});
+		if (confirmed) await store.confirmGitWrite();
+		setDialogOpen(false);
+	};
+	const openCommitPrompt = async () => {
+		if (dialogOpen()) return;
+		const marked = store.gitMarkedPaths();
+		const action = marked.length ? "commit-paths" : "commit-all";
+		const label = marked.length
+			? `${marked.length} marked ${marked.length === 1 ? "file" : "files"}`
+			: "all changes";
+		setDialogOpen(true);
+		props.context.ui.dialog.set({ size: "medium", centered: true });
+		try {
+			for (;;) {
+				const message = await props.context.ui.dialog.prompt({
+					title: marked.length ? `Commit ${label}` : "Commit all changes",
+					description: `Message for ${label}.`,
+					placeholder: "Commit message",
+				});
+				if (message === undefined) return;
+				const trimmed = message.trim();
+				if (!trimmed) {
+					props.context.ui.toast.show({
+						variant: "warning",
+						message: "Commit message is required.",
+					});
+					continue;
+				}
+				setDialogOpen(false);
+				await store.commitWithMessage(action, trimmed, marked);
+				return;
+			}
+		} finally {
+			setDialogOpen(false);
+		}
+	};
+	const openConflictDialog = async () => {
+		if (dialogOpen() || conflictDialogShown()) return;
+		const operation = store.gitOperation();
+		if (!operation) return;
+		setConflictDialogShown(true);
+		setDialogOpen(true);
+		props.context.ui.dialog.set({ size: "large", centered: true });
+		const fix = await props.context.ui.dialog.confirm({
+			title: `Resolve ${operation.operation} conflict`,
+			message: [
+				operation.current ? `Current: ${operation.current}` : "",
+				operation.source ? `Source: ${operation.source}` : "",
+				operation.onto ? `Onto: ${operation.onto.slice(0, 8)}` : "",
+				operation.conflicts.length
+					? `Unmerged files:\n${operation.conflicts.map((path) => `- ${path}`).join("\n")}`
+					: "",
+				"Start a new OpenCode session to resolve the conflicts and finish the operation?",
+			]
+				.filter(Boolean)
+				.join("\n\n"),
+			label: { confirm: "Fix with agent", cancel: "Abort operation" },
+		});
+		if (fix) {
+			await fixGitConflict();
+			setDialogOpen(false);
+			return;
+		}
+		const abort = await props.context.ui.dialog.confirm({
+			title: `Abort ${operation.operation}?`,
+			message: "The unresolved operation state will be discarded.",
+			label: { confirm: "Abort", cancel: "Keep resolving" },
+		});
+		setDialogOpen(false);
+		if (abort) await store.abortGitConflict();
+	};
+	createEffect(() => {
+		if (store.view() !== "git-conflict") setConflictDialogShown(false);
+	});
+	createEffect(() => {
+		if (dialogOpen()) return;
+		if (
+			store.view() === "git-write" &&
+			store.gitWriteStage() === "confirm" &&
+			store.gitWriteDigest()
+		)
+			void openGitWriteDialog();
+	});
+	createEffect(() => {
+		if (dialogOpen() || conflictDialogShown()) return;
+		if (store.view() === "git-conflict" && store.gitOperation())
+			void openConflictDialog();
+	});
 	const openHelp = () => {
 		props.context.ui.dialog.set({ size: "large" });
 		props.context.ui.dialog.show(() => (
@@ -720,9 +867,9 @@ export function EnvironmentPage(props: {
 		void store.load();
 	});
 
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
-		enabled: active,
+		enabled: () => active() && !dialogOpen(),
 		commands: [
 			{ bind: "escape", title: "Back", group: "Environments", run: back },
 			{
@@ -742,7 +889,7 @@ export function EnvironmentPage(props: {
 		],
 	}));
 
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () =>
 			active() &&
@@ -795,7 +942,7 @@ export function EnvironmentPage(props: {
 		],
 	}));
 
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () =>
 			active() &&
@@ -826,7 +973,7 @@ export function EnvironmentPage(props: {
 		],
 	}));
 
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () =>
 			active() && store.view() === "table" && store.searchFocused(),
@@ -846,7 +993,7 @@ export function EnvironmentPage(props: {
 		],
 	}));
 
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () =>
 			active() && store.view() === "table" && !store.searchFocused(),
@@ -885,7 +1032,7 @@ export function EnvironmentPage(props: {
 		],
 	}));
 
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.providerFilterFocused(),
 		commands: [
@@ -897,7 +1044,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.providerRepoSearchFocused(),
 		commands: [
@@ -909,7 +1056,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "providers",
 		commands: [
@@ -950,7 +1097,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "provider-repos",
 		commands: [
@@ -991,7 +1138,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () =>
 			active() &&
@@ -1064,7 +1211,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "provider-pipelines",
 		commands: [
@@ -1131,7 +1278,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "provider-jobs",
 		commands: [
@@ -1172,7 +1319,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "provider-change",
 		commands: [
@@ -1244,7 +1391,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "provider-issue",
 		commands: [
@@ -1284,7 +1431,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "provider-versions",
 		commands: [
@@ -1302,7 +1449,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "provider-issue-comments",
 		commands: [
@@ -1330,7 +1477,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "provider-change-files",
 		commands: [
@@ -1354,7 +1501,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "provider-change-discussions",
 		commands: [
@@ -1392,7 +1539,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "clusters",
 		commands: [
@@ -1416,7 +1563,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "cluster-namespace",
 		commands: [
@@ -1462,7 +1609,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "cluster-resources",
 		commands: [
@@ -1522,7 +1669,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "cluster-events",
 		commands: [
@@ -1552,7 +1699,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () =>
 			active() &&
@@ -1585,7 +1732,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "cluster-pod-containers",
 		commands: [
@@ -1621,7 +1768,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "provider-merge",
 		commands: [
@@ -1653,7 +1800,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () =>
 			active() &&
@@ -1676,7 +1823,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () =>
 			active() &&
@@ -1699,7 +1846,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "targets",
 		commands: [
@@ -1729,7 +1876,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "config-write",
 		commands: [
@@ -1769,7 +1916,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "detail",
 		commands: [
@@ -1860,7 +2007,7 @@ export function EnvironmentPage(props: {
 		],
 	}));
 
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "operation",
 		commands: [
@@ -1873,7 +2020,7 @@ export function EnvironmentPage(props: {
 		],
 	}));
 
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1100,
 		enabled: () =>
 			active() && store.view() === "git" && !store.gitFilterFocused(),
@@ -1883,6 +2030,13 @@ export function EnvironmentPage(props: {
 				title: "Filter focused pane",
 				group: "Environments",
 				run: focusGitFilter,
+			},
+			{
+				bind: "space",
+				title: "Mark change",
+				group: "Environments",
+				enabled: () => store.gitFocus() === "files",
+				run: store.toggleGitMark,
 			},
 			{
 				bind: "tab",
@@ -1964,15 +2118,9 @@ export function EnvironmentPage(props: {
 			},
 			{
 				bind: "shift+c",
-				title: "Commit staged changes",
+				title: "Commit marked or all changes",
 				group: "Environments",
-				run: () => void store.beginGitWrite("commit", "git"),
-			},
-			{
-				bind: "shift+a",
-				title: "Commit all changes",
-				group: "Environments",
-				run: () => void store.beginGitWrite("commit-all", "git"),
+				run: () => void openCommitPrompt(),
 			},
 			{
 				bind: "shift+t",
@@ -2044,7 +2192,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "worktrees",
 		commands: [
@@ -2086,7 +2234,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1100,
 		enabled: () =>
 			active() && store.view() === "git" && store.gitFilterFocused(),
@@ -2135,7 +2283,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "remotes",
 		commands: [
@@ -2177,7 +2325,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () =>
 			active() &&
@@ -2200,10 +2348,11 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () =>
 			active() &&
+			!dialogOpen() &&
 			store.view() === "git-write" &&
 			store.gitWriteStage() === "confirm",
 		commands: [
@@ -2223,7 +2372,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "git-push-remote",
 		commands: [
@@ -2255,7 +2404,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1100,
 		enabled: () => active() && store.view() === "git-cherry-pick",
 		commands: [
@@ -2317,9 +2466,9 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1100,
-		enabled: () => active() && store.view() === "git-conflict",
+		enabled: () => active() && store.view() === "git-conflict" && !dialogOpen(),
 		commands: [
 			{
 				bind: "up,k",
@@ -2377,7 +2526,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () =>
 			active() && store.view() === "git-commit" && !store.commitFilterFocused(),
@@ -2420,7 +2569,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1100,
 		enabled: () =>
 			active() && store.view() === "git-commit" && store.commitFilterFocused(),
@@ -2451,7 +2600,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "git-commit-file",
 		commands: [
@@ -2465,7 +2614,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "git-log",
 		commands: [
@@ -2503,7 +2652,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "tags",
 		commands: [
@@ -2553,7 +2702,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "tag-add",
 		commands: [
@@ -2573,7 +2722,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "stashes",
 		commands: [
@@ -2623,7 +2772,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "remote-add",
 		commands: [
@@ -2635,7 +2784,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "worktree-add",
 		commands: [
@@ -2647,7 +2796,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "changes",
 		commands: [
@@ -2695,7 +2844,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => active() && store.view() === "diff",
 		commands: [
@@ -2713,7 +2862,7 @@ export function EnvironmentPage(props: {
 			},
 		],
 	}));
-	props.context.keymap.layer(() => ({
+	layer(() => ({
 		priority: 1000,
 		enabled: () => Boolean(props.panel?.focused) && !filtering(),
 		commands: [
@@ -3325,6 +3474,7 @@ export function EnvironmentPage(props: {
 							theme={theme}
 							changes={store.changes()}
 							treeRows={store.gitTreeRows()}
+							markedFiles={store.gitMarked()}
 							fileMatches={store.filteredChanges().length}
 							selectedFile={store.gitFileIndex()}
 							focus={store.gitFocus()}

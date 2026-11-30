@@ -932,10 +932,17 @@ function writeReason(action: GitWriteRequest["action"], output: string) {
 		return "force-lease-stale";
 	if (action === "rebase-abort" && /no rebase in progress/i.test(output))
 		return "no-rebase";
-	if (action === "commit" && /nothing to commit|no changes added/i.test(output))
+	if (
+		(action === "commit" ||
+			action === "commit-all" ||
+			action === "commit-paths") &&
+		/nothing to commit|no changes added|nothing added to commit/i.test(output)
+	)
 		return "nothing-to-commit";
 	if (
-		action === "commit" &&
+		(action === "commit" ||
+			action === "commit-all" ||
+			action === "commit-paths") &&
 		/Please tell me who you are|Author identity unknown/i.test(output)
 	)
 		return "identity-missing";
@@ -1030,6 +1037,11 @@ function writeArgs(
 		case "commit":
 		case "commit-all":
 			return { args: ["commit", "-m", request.message], timeoutMs: 60_000 };
+		case "commit-paths":
+			return {
+				args: ["commit", "-m", request.message, "--", ...request.paths],
+				timeoutMs: 60_000,
+			};
 		case "stash":
 			return {
 				args: [
@@ -1057,8 +1069,15 @@ export async function runGitWrite(
 	signal: AbortSignal,
 ): Promise<GitActionOutcome> {
 	try {
-		if (request.action === "commit-all") {
-			const staged = await capture(repository, ["add", "-A"], signal, 30_000);
+		if (request.action === "commit-all" || request.action === "commit-paths") {
+			const staged = await capture(
+				repository,
+				request.action === "commit-paths"
+					? ["add", "-A", "--", ...request.paths]
+					: ["add", "-A"],
+				signal,
+				30_000,
+			);
 			if (staged.code !== 0) {
 				const output = redactRemoteCredentials(staged.stderr.trim());
 				return {
@@ -1096,7 +1115,9 @@ export async function runGitWrite(
 				: (writeReason(request.action, output) ?? "git-failed");
 		let head: string | undefined;
 		if (
-			(request.action === "commit" || request.action === "commit-all") &&
+			(request.action === "commit" ||
+				request.action === "commit-all" ||
+				request.action === "commit-paths") &&
 			result.code === 0
 		) {
 			const resolved = await capture(

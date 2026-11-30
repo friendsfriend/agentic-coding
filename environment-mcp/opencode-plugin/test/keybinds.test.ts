@@ -32,6 +32,9 @@ describe("environment keybind catalog", () => {
 			expect.arrayContaining(["Tab", "Shift+Tab", "/", "Enter"]),
 		);
 		expect(keys).toContain("c");
+		expect(keys).toContain("Space");
+		expect(keys).toContain("C");
+		expect(keys).not.toContain("A");
 		expect(
 			viewKeybinds("git").some(
 				(entry) => entry.key === "c" && entry.action.includes("cherry-pick"),

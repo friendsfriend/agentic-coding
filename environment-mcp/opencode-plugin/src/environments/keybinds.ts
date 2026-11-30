@@ -196,8 +196,8 @@ const GIT: readonly Keybind[] = [
 	{ key: "L", action: "commit history", short: "log" },
 	{ key: "n", action: "create branch", short: "new branch" },
 	{ key: "R", action: "rename branch", short: "rename" },
-	{ key: "C", action: "commit staged changes", short: "commit" },
-	{ key: "A", action: "commit all changes", short: "commit all" },
+	{ key: "Space", action: "mark change", short: "mark" },
+	{ key: "C", action: "commit marked or all changes", short: "commit" },
 	{ key: "s", action: "stash changes", short: "stash" },
 	{ key: "S", action: "list stashes", short: "stashes" },
 	{ key: "M", action: "merge branch", short: "merge" },
@@ -285,7 +285,6 @@ const STASHES: readonly Keybind[] = [
 
 const GIT_WRITE: readonly Keybind[] = [
 	{ key: "Enter", action: "preview write", short: "preview" },
-	{ key: "y", action: "confirm write", short: "confirm" },
 	{ key: "Esc", action: "cancel", short: "cancel" },
 ];
 

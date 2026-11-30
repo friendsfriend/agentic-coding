@@ -2623,19 +2623,65 @@ response.
   prompt test and keybind catalog assertions.
 - PTY verification covered the picker, missing/present markers, Space marking,
   oldest-first successful apply, in-pane commit tree and file diff, cherry-pick
-  conflict + inline abort and rebase conflict + inline abort. The live agent
-  session/model handoff was not exercised to avoid a real model call; the
-  session-create/prompt/navigation wiring is type-checked against the host API.
+  conflict + inline abort and rebase conflict + inline abort.
+- A controlled live handoff in a scratch rebase conflict created the agent
+  session, kept the environment panel open on the right, and the agent resolved
+  `shared.txt`, continued the rebase and left `main` clean with the rebased
+  commit. The scratch instance, service and session were removed afterwards.
+- The git-write preview and conflict decisions now use host modal dialogs; all
+  plugin key layers are disabled while a dialog is open so the host dialog owns
+  the keys.
 
 Final cherry-pick run: package suite **130 pass, 0 fail** (1176 assertions, 45
-files, 16.35s); focused plugin suite **42 pass, 0 fail** (163 assertions).
+files, 15.96s); focused plugin suite **42 pass, 0 fail** (163 assertions).
 `bun run lint` has no warnings; `bun run type-check` and `git diff --check` are
 clean.
 
 Live activation: the launchd service was restarted again with 0 owned
 resources and now serves `env_git_operation`, `env_git_cherry_plan` and the new
 `cherry-pick`/`conflict-abort` actions; `env_git_operation` returned 200 for a
-real repository. A live agent session handoff was not run because it would make
-a real model call; the plugin uses the host's documented
-`client.session.create`/`prompt` plus `ui.tabs`/`ui.panel` APIs, covered by
-type-checking and the prompt unit test.
+real repository. A controlled live handoff in a scratch repo was exercised: the
+new session resolved the conflict, continued the rebase and left the branch
+clean; the scratch session and service were removed.
+
+## Commit message modal (task 3.118)
+
+- `C` and `A` now open a modal prompt for the commit message before any git
+  command runs. Submitting a non-empty message opens the standard git-write
+  confirmation modal with the exact target and digest; `Run` commits and
+  `Cancel` leaves the working tree untouched. Empty submissions show a warning
+  and reopen the prompt.
+- PTY verification: the prompt appeared over the git view, `test commit` was
+  entered, the confirmation modal showed the digest, and `Run` created the
+  commit (`1d002ae test commit`) with a clean worktree.
+- Package suite **130 pass, 0 fail** (1176 assertions, 45 files, 16.73s);
+  focused plugin suite **42 pass, 0 fail** (163 assertions). Lint and
+  type-check are clean.
+
+## Marked-file commits (task 3.119)
+
+- The Changes tree shows marks as a green row background instead of a glyph
+  column: the success color for a marked file or fully marked directory, and
+  the muted success color for a partially marked directory. Space toggles the
+  selected file, or all changed files under the selected directory; marks are
+  pruned when paths leave the change list. The pane header shows the marked
+  count.
+- `C` opens the commit-message modal for marked files via a new `commit-paths`
+  write; when nothing is marked it defaults to `commit-all`. The separate
+  Shift+A key and its catalog entry are removed. Partial commits stage only
+  the marked paths, commit those pathspecs, and leave other staged or unstaged
+  changes untouched.
+- Backend test: two modified files plus one untracked file; marking two paths
+  commits exactly those (`a.txt`, `c.txt`) and leaves `b.txt` modified.
+- PTY verification: marking the `src/` directory marked its file, the prompt
+  read `Commit 1 marked file`, the confirmation executed, and only
+  `src/a.txt` was committed; `C` with no marks then prompted `Commit all
+  changes` and committed the rest. The footer no longer shows `A`.
+
+Final marked-commit run: package suite **131 pass, 0 fail** (1184 assertions,
+45 files, 16.90s); focused plugin suite **42 pass, 0 fail** (166 assertions).
+Lint and type-check are clean.
+
+Color-mark verification: ANSI capture showed marked rows with background
+`48;2;166;227;161` and dark text, unmarked rows on the normal raised background,
+and no mark glyph column.

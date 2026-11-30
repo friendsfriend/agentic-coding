@@ -120,6 +120,12 @@ export type Dialog = {
 			readonly cancel?: string;
 		};
 	}): Promise<boolean | undefined>;
+	prompt(options: {
+		readonly title: string;
+		readonly description?: string;
+		readonly placeholder?: string;
+		readonly value?: string;
+	}): Promise<string | undefined>;
 	set(options: {
 		readonly size?: "medium" | "large" | "xlarge";
 		readonly centered?: boolean;

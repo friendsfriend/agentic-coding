@@ -137,3 +137,4 @@
 - [x] 3.115 Add the cherry-pick plan/apply/abort backend with patch-equivalence presence, merge-commit refusal and conflict state.
 - [x] 3.116 Add the two-pane cherry-pick picker with marking, missing/present highlighting, in-pane commit details and oldest-first apply.
 - [x] 3.117 Add the two-option conflict view for cherry-pick and rebase with agent handoff through the OpenCode client, environment panel reopening and abort-on-close-before-handoff.
+- [x] 3.119 Add partial Git commits: Space marks files/tree nodes, C commits marked paths or defaults to all changes, and remove the separate commit-all key.

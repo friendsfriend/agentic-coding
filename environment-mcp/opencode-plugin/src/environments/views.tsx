@@ -112,10 +112,15 @@ function Badge(props: {
 	theme: Theme;
 	label: string;
 	tone: "success" | "error" | "warning" | "muted" | "info";
+	dark?: boolean;
 }) {
 	return (
 		<text
-			fg={toneColor(props.theme, props.tone)}
+			fg={
+				props.dark
+					? props.theme.background.base
+					: toneColor(props.theme, props.tone)
+			}
 			wrapMode="none"
 			flexShrink={0}
 		>
@@ -861,6 +866,7 @@ export function GitView(props: {
 	theme: Theme;
 	changes?: GitChanges;
 	treeRows: readonly GitTreeRow[];
+	markedFiles: ReadonlySet<string>;
 	fileMatches: number;
 	selectedFile: number;
 	fileQuery: string;
@@ -925,6 +931,38 @@ export function GitView(props: {
 		if (props.outcome?.status === "refused") return "warning" as const;
 		return "error" as const;
 	};
+	const pathsUnder = (path: string) =>
+		(props.changes?.changes ?? [])
+			.filter(
+				(change) => change.path === path || change.path.startsWith(`${path}/`),
+			)
+			.map((change) => change.path);
+	const markState = (row: GitTreeRow) => {
+		const paths = row.kind === "dir" ? pathsUnder(row.path) : [row.path];
+		const marked = paths.filter((path) => props.markedFiles.has(path)).length;
+		if (!marked) return "none" as const;
+		if (marked === paths.length) return "all" as const;
+		return "some" as const;
+	};
+	const marked = (row: GitTreeRow) => markState(row) !== "none";
+	const rowBackground = (row: GitTreeRow, selected: boolean) =>
+		markState(row) === "all"
+			? props.theme.text.feedback.success.base
+			: markState(row) === "some"
+				? props.theme.text.feedback.success.muted
+				: selected
+					? props.theme.background.raised.high
+					: undefined;
+	const rowText = (row: GitTreeRow, selected: boolean) =>
+		marked(row)
+			? props.theme.background.base
+			: selected
+				? props.theme.text.base
+				: props.theme.text.muted;
+	const markedCount = () =>
+		[...props.markedFiles].filter((path) =>
+			(props.changes?.changes ?? []).some((change) => change.path === path),
+		).length;
 	const fileCount = () => {
 		const total = props.changes?.changes.length ?? props.fileMatches;
 		return props.fileQuery.trim()
@@ -999,7 +1037,14 @@ export function GitView(props: {
 					theme={props.theme}
 					title="Changes"
 					focused={props.focus === "files"}
-					context={props.changes?.truncated ? "truncated" : ""}
+					context={
+						[
+							props.changes?.truncated ? "truncated" : "",
+							markedCount() ? `${markedCount()} marked` : "",
+						]
+							.filter(Boolean)
+							.join(" · ") || undefined
+					}
 					count={fileCount()}
 				/>
 				<Show
@@ -1058,18 +1103,16 @@ export function GitView(props: {
 											height={1}
 											paddingLeft={row.depth * 2}
 											paddingRight={1}
-											backgroundColor={
-												selected()
-													? props.theme.background.raised.high
-													: undefined
-											}
+											backgroundColor={rowBackground(row, selected())}
 											onMouseUp={() => props.onSelectFile(index())}
 										>
 											<text
 												fg={
-													selected()
-														? props.theme.text.action.primary.base
-														: props.theme.text.muted
+													marked(row)
+														? props.theme.background.base
+														: selected()
+															? props.theme.text.action.primary.base
+															: props.theme.text.muted
 												}
 												flexShrink={0}
 											>
@@ -1080,22 +1123,22 @@ export function GitView(props: {
 												fallback={
 													<>
 														<text
-															fg={toneColor(
-																props.theme,
-																row.change
-																	? changeTone(row.change.kind)
-																	: "muted",
-															)}
+															fg={
+																marked(row)
+																	? props.theme.background.base
+																	: toneColor(
+																			props.theme,
+																			row.change
+																				? changeTone(row.change.kind)
+																				: "muted",
+																		)
+															}
 															flexShrink={0}
 														>
 															{row.change ? changeGlyph(row.change.kind) : " "}
 														</text>
 														<text
-															fg={
-																selected()
-																	? props.theme.text.base
-																	: props.theme.text.muted
-															}
+															fg={rowText(row, selected())}
 															wrapMode="none"
 															truncate
 															flexGrow={1}
@@ -1108,6 +1151,7 @@ export function GitView(props: {
 																theme={props.theme}
 																label="staged"
 																tone="success"
+																dark={marked(row)}
 															/>
 														</Show>
 														<Show when={row.change?.worktree}>
@@ -1115,20 +1159,17 @@ export function GitView(props: {
 																theme={props.theme}
 																label="worktree"
 																tone="warning"
+																dark={marked(row)}
 															/>
 														</Show>
 													</>
 												}
 											>
-												<text fg={props.theme.text.muted} flexShrink={0}>
+												<text fg={rowText(row, selected())} flexShrink={0}>
 													{row.expanded ? "▾" : "▸"}
 												</text>
 												<text
-													fg={
-														selected()
-															? props.theme.text.base
-															: props.theme.text.muted
-													}
+													fg={rowText(row, selected())}
 													wrapMode="none"
 													truncate
 													flexGrow={1}
@@ -1136,7 +1177,7 @@ export function GitView(props: {
 												>
 													{row.name}/
 												</text>
-												<text fg={props.theme.text.muted} flexShrink={0}>
+												<text fg={rowText(row, selected())} flexShrink={0}>
 													{row.fileCount}
 												</text>
 											</Show>
@@ -6754,6 +6795,7 @@ function gitWriteLabel(action: GitWriteRequest["action"] | undefined) {
 	if (action === "remote-set-url") return "Update remote URL";
 	if (action === "commit") return "Commit staged changes";
 	if (action === "commit-all") return "Commit all changes";
+	if (action === "commit-paths") return "Commit marked files";
 	if (action === "stash") return "Stash changes";
 	if (action === "merge") return "Merge branch";
 	if (action === "rebase") return "Rebase branch";
@@ -6769,7 +6811,7 @@ function gitWriteInput(action: GitWriteRequest["action"] | undefined) {
 		return { label: "New name", placeholder: "new-branch" };
 	if (action === "remote-set-url")
 		return { label: "URL", placeholder: "git@example.invalid:org/repo.git" };
-	if (action === "commit" || action === "commit-all")
+	if (action === "commit-paths")
 		return { label: "Message", placeholder: "commit message" };
 	if (action === "stash")
 		return { label: "Message", placeholder: "optional stash message" };
@@ -6781,6 +6823,8 @@ function gitWriteHint(action: GitWriteRequest["action"] | undefined) {
 		return "Only staged changes are committed. Stage paths in Changes first. Enter previews the exact intent digest.";
 	if (action === "commit-all")
 		return "All changes are staged and committed. Enter previews the exact intent digest.";
+	if (action === "commit-paths")
+		return "Only marked paths are staged and committed. Enter previews the exact intent digest.";
 	if (action === "push")
 		return "No force push is used. Enter previews the exact intent digest.";
 	if (action === "push-force")

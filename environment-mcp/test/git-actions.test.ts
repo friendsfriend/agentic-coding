@@ -973,6 +973,67 @@ test("plans and applies cherry-picks, then aborts a conflict cleanly", async () 
 	}
 });
 
+test("commits only marked paths", async () => {
+	const root = fs.realpathSync(
+		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-git-commit-paths-")),
+	);
+	const repository = path.join(root, "repo");
+	const git = (cwd: string, ...args: string[]) => {
+		const child = Bun.spawnSync(["git", "-C", cwd, ...args], {
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		if (child.exitCode !== 0)
+			throw new Error(`git ${args.join(" ")} failed: ${child.stderr}`);
+		return child.stdout.toString().trim();
+	};
+	const signal = new AbortController().signal;
+	const service = createGitActionService();
+	try {
+		git(root, "init", "--initial-branch=main", repository);
+		git(repository, "config", "user.name", "Fixture");
+		git(repository, "config", "user.email", "fixture@example.invalid");
+		fs.writeFileSync(path.join(repository, "a.txt"), "a\n");
+		fs.writeFileSync(path.join(repository, "b.txt"), "b\n");
+		git(repository, "add", ".");
+		git(repository, "commit", "--quiet", "-m", "base");
+		fs.writeFileSync(path.join(repository, "a.txt"), "a changed\n");
+		fs.writeFileSync(path.join(repository, "b.txt"), "b changed\n");
+		fs.writeFileSync(path.join(repository, "c.txt"), "c new\n");
+
+		const request = {
+			action: "commit-paths" as const,
+			paths: ["a.txt", "c.txt"],
+			message: "only marked",
+		};
+		const preview = await service.write(
+			repository,
+			request,
+			"marked",
+			undefined,
+			signal,
+		);
+		expect(preview.status).toBe("confirmation-required");
+		if (preview.status !== "confirmation-required") return;
+		const result = await service.write(
+			repository,
+			request,
+			"marked",
+			preview.digest,
+			signal,
+		);
+		expect(result.status).toBe("completed");
+		if (result.status !== "completed") return;
+		expect(result.outcome.status).toBe("completed");
+		expect(git(repository, "show", "--name-only", "--format=", "HEAD")).toBe(
+			"a.txt\nc.txt",
+		);
+		expect(git(repository, "status", "--porcelain")).toBe("M b.txt");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("creates branches and pushes tags", async () => {
 	const root = fs.realpathSync(
 		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-git-branch-tag-")),
