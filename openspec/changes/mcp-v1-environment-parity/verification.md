@@ -2876,3 +2876,32 @@ Lint and type-check are clean.
 Final in-header filter run: package suite **138 pass, 0 fail** (1225
 assertions, 45 files, 21.03s); focused plugin suite **46 pass, 0 fail** (186
 assertions). Lint and type-check are clean.
+
+## Push passphrase prompt (task 3.132)
+
+- Push, force-push and push-tag failures now distinguish
+  `passphrase-required` from generic authentication failures. The UI opens a
+  custom modal with a masked input; typed characters render as `*`, and the
+  actual value is kept only in the dialog component.
+- A retry uses a fresh request ID with the same confirmation digest. The
+  passphrase is excluded from the digest, write cache, outcome, messages and
+  journal. The backend writes it to a 0600 file inside a 0700 temporary
+  directory and exposes only that path to a private `SSH_ASKPASS` helper; the
+  directory is removed when the push finishes.
+- Wrong passphrases clear the input, keep the dialog open and show
+  `Passphrase rejected. Try again.`; correct passphrases close the dialog.
+  `Esc` cancels and restores the Git key layers.
+- PTY verification with a fake SSH remote rendered `*****` for a wrong
+  passphrase, then `******` for the correct one, with no secret on screen.
+  The askpass log recorded success, the modal closed, and `Esc` cancelled a
+  reopened prompt. The service log, state and repository contained no secret.
+
+Final passphrase run: package suite **140 pass, 0 fail** (1233 assertions, 45
+files, 18.00s); focused plugin suite **46 pass, 0 fail** (186 assertions).
+Lint and type-check are clean.
+
+Live passphrase schema check: after rebuilding and restarting
+`dev.environment-mcp`, `env_git_write` accepted a push request with a
+`passphrase`, returned `confirmation-required` and did not include the value in
+the result. The restart found 4 owned resources before shutdown and stopped
+them; owned resources were 0 afterwards.

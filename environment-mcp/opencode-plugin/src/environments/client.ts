@@ -933,6 +933,7 @@ export class EnvironmentMcpClient {
 		session: boolean,
 		requestId: string,
 		confirm?: string,
+		passphrase?: string,
 	): Promise<GitWriteOutcome | undefined> {
 		return parseGitWriteOutcome(
 			await this.invoke("env_git_write", {
@@ -941,6 +942,7 @@ export class EnvironmentMcpClient {
 				...request,
 				requestId,
 				...(confirm ? { confirm } : {}),
+				...(passphrase ? { passphrase } : {}),
 			}),
 		);
 	}

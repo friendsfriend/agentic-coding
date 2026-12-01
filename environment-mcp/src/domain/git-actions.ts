@@ -178,6 +178,7 @@ export type GitWriteRequest =
 			branch: string;
 			remote: string;
 			setUpstream: boolean;
+			passphrase?: string;
 	  }
 	| {
 			action: "push-force";
@@ -185,9 +186,10 @@ export type GitWriteRequest =
 			remote: string;
 			/** Resolved from the local remote-tracking ref; never client-supplied. */
 			lease?: string;
+			passphrase?: string;
 	  }
 	| { action: "branch-create"; name: string }
-	| { action: "push-tag"; name: string; remote: string }
+	| { action: "push-tag"; name: string; remote: string; passphrase?: string }
 	| { action: "tag"; name: string; message?: string }
 	| { action: "tag-delete"; name: string }
 	| { action: "stash-pop"; index: number }

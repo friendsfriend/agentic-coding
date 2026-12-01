@@ -94,7 +94,8 @@ the optional `environment-config-editing` skill.
   counts. `f` fetches,
   `p` pulls fast-forward-only,
   `P` pushes (choosing a remote when several exist), `F` force-pushes with an
-  exact lease, `X` aborts an in-progress
+  exact lease, and a push that needs an SSH key passphrase opens a masked
+  one-time prompt (the secret is never stored or shown), `X` aborts an in-progress
   rebase, `L` opens the full commit history, `t` creates a tag (message optional
   for an annotated tag), `T`
   lists tags, `R` renames the selected branch, `Space` marks changed files or

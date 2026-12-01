@@ -155,8 +155,10 @@ function resolveForceLease(repository: string, remote: string, branch: string) {
 }
 
 function writeDigest(repository: string, request: GitWriteRequest) {
+	const stable: Record<string, unknown> = { ...request };
+	delete stable.passphrase;
 	return createHash("sha256")
-		.update(JSON.stringify([repository, request]))
+		.update(JSON.stringify([repository, stable]))
 		.digest("hex");
 }
 

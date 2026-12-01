@@ -150,3 +150,4 @@
 - [x] 3.129 Color summary tokens by change type: `~` yellow, `+` green and `-` red.
 - [x] 3.130 Remove the grey total from directory/root rows and the duplicated counts from the Changes header.
 - [x] 3.131 Move each Git panel filter into its header, with `/` replacing the header, Enter returning to the list and Esc clearing back to the normal header.
+- [x] 3.132 Add a masked one-time SSH passphrase modal for pushes, with ephemeral askpass and retry/cancel.

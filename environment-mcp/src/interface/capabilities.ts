@@ -97,6 +97,11 @@ export function createCapabilities(deps: {
 		.string()
 		.regex(/^[a-f0-9]{64}$/)
 		.optional();
+	const gitPassphrase = z
+		.string()
+		.min(1)
+		.max(1024)
+		.refine((value) => !/[\0\r\n]/.test(value));
 	const providerScope = z.enum(["change", "issue"]);
 	const providerDiscussionId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 	const providerLabels = z
@@ -1685,7 +1690,7 @@ export function createCapabilities(deps: {
 			capability(
 				"env_git_write",
 				"Run guarded git write",
-				"Preview and confirm one Git write for an authorized repository: push a branch or tag, force-push with an exact lease, create a branch, create a lightweight or annotated tag, delete a tag, rename a branch, update a remote URL, commit staged changes, all changes or selected changed paths, stash, pop/apply/drop a stash, merge, rebase, or abort a rebase. The first call returns the exact intent digest without running git; repeat with that digest to execute. Force push requires an existing upstream and local remote-tracking ref. Merge/rebase require a clean worktree. Replayed confirmations are cached per process. Direct execution after confirmation.",
+				"Preview and confirm one Git write for an authorized repository: push a branch or tag, force-push with an exact lease, create a branch, create a lightweight or annotated tag, delete a tag, rename a branch, update a remote URL, commit staged changes, all changes or selected changed paths, stash, pop/apply/drop a stash, merge, rebase, or abort a rebase. The first call returns the exact intent digest without running git; repeat with that digest to execute. Force push requires an existing upstream and local remote-tracking ref. Push actions may carry an optional SSH key passphrase supplied by the UI; it is used once through a private askpass helper, excluded from the digest and never stored. Merge/rebase require a clean worktree. Replayed confirmations are cached per process. Direct execution after confirmation.",
 				z.discriminatedUnion("action", [
 					z.strictObject({
 						repository: z.string().min(1).max(4096),
@@ -1699,6 +1704,7 @@ export function createCapabilities(deps: {
 						branch: z.string().min(1).max(255),
 						remote: z.string().min(1).max(255),
 						setUpstream: z.boolean().default(false),
+						passphrase: gitPassphrase.optional(),
 					}),
 					z.strictObject({
 						repository: z.string().min(1).max(4096),
@@ -1711,6 +1717,7 @@ export function createCapabilities(deps: {
 						action: z.literal("push-force"),
 						branch: z.string().min(1).max(255),
 						remote: z.string().min(1).max(255),
+						passphrase: gitPassphrase.optional(),
 					}),
 					z.strictObject({
 						repository: z.string().min(1).max(4096),
@@ -1734,6 +1741,7 @@ export function createCapabilities(deps: {
 						action: z.literal("push-tag"),
 						name: z.string().min(1).max(255),
 						remote: z.string().min(1).max(255),
+						passphrase: gitPassphrase.optional(),
 					}),
 					z.strictObject({
 						repository: z.string().min(1).max(4096),

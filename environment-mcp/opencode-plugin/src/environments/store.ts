@@ -142,6 +142,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		"edit" | "confirm" | "completed"
 	>("confirm");
 	const [gitWriteOutcome, setGitWriteOutcome] = createSignal<GitWriteOutcome>();
+	const [gitPassphraseRequired, setGitPassphraseRequired] = createSignal(false);
 	const [gitWriteOrigin, setGitWriteOrigin] =
 		createSignal<EnvironmentView>("git");
 	const [gitLog, setGitLog] = createSignal<GitLog>();
@@ -1050,6 +1051,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setBranches(undefined);
 		setWorktrees(undefined);
 		setGitOutcome(undefined);
+		setGitPassphraseRequired(false);
 		setChanges(undefined);
 		setDiff(undefined);
 		setChangeIndex(0);
@@ -1163,6 +1165,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				"Force push requires an upstream and a fetched remote-tracking ref",
 			"force-lease-stale": "The remote moved since the last fetch; fetch first",
 			"no-rebase": "No rebase is in progress",
+			"passphrase-required": "SSH key passphrase required",
 			"authentication-required": "The remote requires credentials",
 			"remote-unavailable": "The remote is unavailable",
 			"identity-missing": "Configure git user.name and user.email first",
@@ -1181,6 +1184,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setBusy(true);
 		setError(undefined);
 		setGitOutcome(undefined);
+		setGitPassphraseRequired(false);
 		try {
 			const outcome = await client.gitAction(
 				app.repository,
@@ -1251,6 +1255,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setBusy(true);
 		setError(undefined);
 		setGitOutcome(undefined);
+		setGitPassphraseRequired(false);
 		try {
 			const [nextChanges, nextLog, nextTags, nextReflog] = await Promise.all([
 				client.gitChanges(app.repository, sessionMode()),
@@ -1307,6 +1312,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setBranches(undefined);
 		setWorktrees(undefined);
 		setGitOutcome(undefined);
+		setGitPassphraseRequired(false);
 		setChanges(undefined);
 		setGitLog(undefined);
 		setDiff(undefined);
@@ -1378,6 +1384,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setWorktrees(undefined);
 		setGitLog(undefined);
 		setGitOutcome(undefined);
+		setGitPassphraseRequired(false);
 		setGitOperation(undefined);
 		setConflictHandoff(undefined);
 		clearCherryPick();
@@ -2144,7 +2151,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			return { action: "stash", ...(body ? { message: body } : {}) };
 		return request;
 	};
-	const gitWriteCall = async (confirm?: string) => {
+	const gitWriteCall = async (confirm?: string, passphrase?: string) => {
 		const app = selectedApp();
 		const request = currentGitWriteRequest();
 		if (!app || !request) return undefined;
@@ -2154,6 +2161,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			sessionMode(),
 			gitWriteRequestId(),
 			confirm,
+			passphrase,
 		);
 	};
 	const startGitWrite = async (
@@ -2168,6 +2176,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setGitWriteDigest(undefined);
 		setGitWriteTarget(undefined);
 		setGitWriteOutcome(undefined);
+		setGitPassphraseRequired(false);
 		setGitWriteOrigin(origin);
 		setGitWriteStage(editable ? "edit" : "confirm");
 		setView("git-write");
@@ -2447,6 +2456,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				setGitWriteDigest(outcome.digest);
 				setGitWriteTarget(outcome.intent.target);
 				setGitWriteStage("confirm");
+				setGitPassphraseRequired(false);
 				setMessage("The remote-tracking ref moved; review the new lease.");
 				return;
 			}
@@ -2458,13 +2468,19 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				(outcome.outcome.operation || outcome.outcome.conflicts?.length)
 			)
 				await openGitConflict();
-			if (outcome.outcome.status === "completed") {
+			if (outcome.outcome.reason === "passphrase-required") {
+				setGitPassphraseRequired(true);
+				setMessage("SSH key passphrase required.");
+				setError(undefined);
+			} else if (outcome.outcome.status === "completed") {
+				setGitPassphraseRequired(false);
 				setMessage(
 					action === "commit-paths"
 						? "marked files committed"
 						: `${outcome.outcome.action} completed`,
 				);
 			} else {
+				setGitPassphraseRequired(false);
 				const text = gitReason(outcome.outcome.reason, outcome.outcome.status);
 				setMessage(text);
 				setError(text);
@@ -2493,6 +2509,65 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				void refreshStashes();
 		} catch (reason) {
 			fail(reason);
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const retryPushWithPassphrase = async (
+		passphrase: string,
+	): Promise<string | undefined> => {
+		const app = selectedApp();
+		const request = currentGitWriteRequest();
+		const digest = gitWriteDigest();
+		if (!app || !request || !digest) return undefined;
+		if (
+			request.action !== "push" &&
+			request.action !== "push-force" &&
+			request.action !== "push-tag"
+		)
+			return undefined;
+		setBusy(true);
+		setError(undefined);
+		try {
+			setGitWriteRequestId(crypto.randomUUID());
+			const outcome = await gitWriteCall(digest, passphrase);
+			if (!outcome) return "The service returned an invalid response.";
+			if (outcome.status === "confirmation-required") {
+				setGitWriteDigest(outcome.digest);
+				setGitWriteTarget(outcome.intent.target);
+				setGitPassphraseRequired(false);
+				return "The remote moved; review the push again.";
+			}
+			setGitWriteOutcome(outcome);
+			setGitWriteStage("completed");
+			if (outcome.outcome.reason === "passphrase-required") {
+				setGitPassphraseRequired(true);
+				return "Passphrase rejected. Try again.";
+			}
+			setGitPassphraseRequired(false);
+			if (outcome.outcome.status === "completed") {
+				setMessage(`${outcome.outcome.action} completed`);
+				setError(undefined);
+			} else {
+				const text = gitReason(outcome.outcome.reason, outcome.outcome.status);
+				setMessage(text);
+				setError(text);
+			}
+			await Promise.all([
+				loadBranches(app),
+				loadWorktrees(app),
+				loadRemotes(app),
+			]);
+			if (!sessionMode()) void loadGit([app.repository]);
+			if (changes()) void refreshChanges();
+			return undefined;
+		} catch (reason) {
+			const text = errorMessage(reason);
+			setError(text);
+			setMessage(text);
+			setGitPassphraseRequired(false);
+			return undefined;
 		} finally {
 			setBusy(false);
 		}
@@ -4708,6 +4783,8 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		gitWriteDigest,
 		gitWriteTarget,
 		gitWriteOutcome,
+		gitPassphraseRequired,
+		setGitPassphraseRequired,
 		gitLog,
 		gitReflog,
 		gitLogIndex,
@@ -4817,6 +4894,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		unstageAllChanges,
 		previewGitWrite,
 		confirmGitWrite,
+		retryPushWithPassphrase,
 		sessionMode,
 		executionWorktree,
 		providers,

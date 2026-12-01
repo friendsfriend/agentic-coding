@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type {
 	GitActionOutcome,
 	GitActionRequest,
@@ -64,6 +66,7 @@ async function capture(
 	args: readonly string[],
 	signal: AbortSignal,
 	timeoutMs: number,
+	extraEnv?: Record<string, string>,
 ) {
 	const timeout = AbortSignal.timeout(timeoutMs);
 	const combined = AbortSignal.any([signal, timeout]);
@@ -75,6 +78,7 @@ async function capture(
 			...process.env,
 			GIT_PAGER: "cat",
 			GIT_TERMINAL_PROMPT: "0",
+			...(extraEnv ?? {}),
 		},
 	});
 	const stop = () => child.kill("SIGKILL");
@@ -819,6 +823,40 @@ function redactRemoteCredentials(value: string) {
 	return value.replace(/(https?:\/\/)[^/@\s]+@/gi, "$1");
 }
 
+function redactSecret(value: string, secret: string | undefined) {
+	return secret ? value.split(secret).join("[REDACTED]") : value;
+}
+
+/** Build a private, one-shot SSH askpass helper. The passphrase is written to
+ * a 0600 file inside a 0700 temporary directory and is never placed in argv. */
+export function createSshAskpass(passphrase: string) {
+	const directory = fs.mkdtempSync(path.join(os.tmpdir(), "env-mcp-askpass-"));
+	fs.chmodSync(directory, 0o700);
+	const passphraseFile = path.join(directory, "passphrase");
+	fs.writeFileSync(passphraseFile, passphrase, { mode: 0o600 });
+	fs.chmodSync(passphraseFile, 0o600);
+	const script = path.join(directory, "askpass.sh");
+	fs.writeFileSync(script, '#!/bin/sh\ncat "$ENV_MCP_SSH_PASSPHRASE_FILE"\n', {
+		mode: 0o700,
+	});
+	fs.chmodSync(script, 0o700);
+	return {
+		env: {
+			SSH_ASKPASS: script,
+			SSH_ASKPASS_REQUIRE: "force",
+			DISPLAY: process.env.DISPLAY || ":0",
+			ENV_MCP_SSH_PASSPHRASE_FILE: passphraseFile,
+		},
+		cleanup: () => {
+			try {
+				fs.rmSync(directory, { recursive: true, force: true });
+			} catch {
+				// The temporary directory remains private to the service user.
+			}
+		},
+	};
+}
+
 function reasonFrom(output: string) {
 	if (
 		/already checked out at|is already checked out|already used by worktree/i.test(
@@ -1007,6 +1045,8 @@ export async function runGitAction(
 }
 
 function writeReason(action: GitWriteRequest["action"], output: string) {
+	const pushAction =
+		action === "push" || action === "push-force" || action === "push-tag";
 	if (action === "merge" && /CONFLICT|Automatic merge failed/i.test(output))
 		return "merge-conflict";
 	if (
@@ -1015,14 +1055,21 @@ function writeReason(action: GitWriteRequest["action"], output: string) {
 	)
 		return "rebase-conflict";
 	if (
-		action === "push" &&
+		pushAction &&
+		/Enter passphrase|incorrect passphrase|passphrase.*(?:key|supplied)|Permission denied \(publickey\)|No such device or address|Load key .*passphrase/i.test(
+			output,
+		)
+	)
+		return "passphrase-required";
+	if (
+		pushAction &&
 		/Authentication failed|Permission denied|could not read Username|terminal prompts disabled/i.test(
 			output,
 		)
 	)
 		return "authentication-required";
 	if (
-		action === "push" &&
+		pushAction &&
 		/does not appear to be a git repository|Could not read from remote/i.test(
 			output,
 		)
@@ -1206,12 +1253,27 @@ export async function runGitWrite(
 				reason: "force-lease-missing",
 			};
 		const { args, timeoutMs } = writeArgs(request, lease);
-		const result = await capture(repository, args, signal, timeoutMs);
-		const output = redactRemoteCredentials(
-			[result.stdout, result.stderr]
-				.filter((value) => value.trim())
-				.join("\n")
-				.trim(),
+		const passphrase =
+			request.action === "push" ||
+			request.action === "push-force" ||
+			request.action === "push-tag"
+				? request.passphrase
+				: undefined;
+		const askpass = passphrase ? createSshAskpass(passphrase) : undefined;
+		let result: Awaited<ReturnType<typeof capture>>;
+		try {
+			result = await capture(repository, args, signal, timeoutMs, askpass?.env);
+		} finally {
+			askpass?.cleanup();
+		}
+		const output = redactSecret(
+			redactRemoteCredentials(
+				[result.stdout, result.stderr]
+					.filter((value) => value.trim())
+					.join("\n")
+					.trim(),
+			),
+			passphrase,
 		);
 		const reason = result.timedOut
 			? "timeout"

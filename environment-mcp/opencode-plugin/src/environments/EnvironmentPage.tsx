@@ -56,6 +56,7 @@ import {
 	GitCommitView,
 	GitConflictView,
 	GitLogView,
+	GitPassphraseDialog,
 	GitPushRemoteView,
 	GitView,
 	GitWriteView,
@@ -616,6 +617,29 @@ export function EnvironmentPage(props: {
 		if (confirmed) await store.confirmGitWrite();
 		setDialogOpen(false);
 	};
+	const closeGitPassphraseDialog = () => {
+		setDialogOpen(false);
+		store.setGitPassphraseRequired(false);
+		props.context.ui.dialog.clear();
+	};
+	const openGitPassphraseDialog = () => {
+		if (dialogOpen()) return;
+		setDialogOpen(true);
+		props.context.ui.dialog.set({ size: "medium", centered: true });
+		props.context.ui.dialog.show(
+			() => (
+				<GitPassphraseDialog
+					theme={theme}
+					onSubmit={store.retryPushWithPassphrase}
+					onClose={closeGitPassphraseDialog}
+				/>
+			),
+			() => {
+				setDialogOpen(false);
+				store.setGitPassphraseRequired(false);
+			},
+		);
+	};
 	const openCommitPrompt = async () => {
 		if (dialogOpen()) return;
 		const marked = store.gitMarkedPaths();
@@ -698,6 +722,10 @@ export function EnvironmentPage(props: {
 			gitWriteNeedsConfirmation(request.action)
 		)
 			void openGitWriteDialog();
+	});
+	createEffect(() => {
+		if (!store.gitPassphraseRequired() || dialogOpen()) return;
+		openGitPassphraseDialog();
 	});
 	createEffect(() => {
 		if (dialogOpen() || conflictDialogShown()) return;

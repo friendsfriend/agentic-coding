@@ -8486,6 +8486,90 @@ function HelpSectionView(props: { theme: Theme; section: HelpSection }) {
 	);
 }
 
+export function GitPassphraseDialog(props: {
+	theme: Theme;
+	onClose(): void;
+	onSubmit(passphrase: string): Promise<string | undefined>;
+}) {
+	const [value, setValue] = createSignal("");
+	const [error, setError] = createSignal<string>();
+	const [busy, setBusy] = createSignal(false);
+	let input: InputRenderable | undefined;
+	const masked = () => "*".repeat(value().length);
+	onMount(() => queueMicrotask(() => input?.focus()));
+	const submit = async () => {
+		if (busy()) return;
+		const passphrase = value();
+		if (!passphrase) {
+			setError("Passphrase is required.");
+			return;
+		}
+		setBusy(true);
+		setError(undefined);
+		try {
+			const message = await props.onSubmit(passphrase);
+			if (message) {
+				setValue("");
+				setError(message);
+				queueMicrotask(() => input?.focus());
+				return;
+			}
+			setValue("");
+			props.onClose();
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<box flexDirection="column" gap={1}>
+			<box flexDirection="row" justifyContent="space-between">
+				<text fg={props.theme.text.base}>
+					<b>SSH passphrase</b>
+				</text>
+				<text fg={props.theme.text.muted}>esc cancel</text>
+			</box>
+			<text fg={props.theme.text.muted} wrapMode="word">
+				The push needs the passphrase for your SSH key. It is used once for this
+				push and never stored.
+			</text>
+			<box position="relative" height={1} minWidth={0}>
+				<input
+					ref={(value: InputRenderable) => {
+						input = value;
+					}}
+					value={value()}
+					focused={!busy()}
+					maxLength={1024}
+					backgroundColor={props.theme.background.base}
+					focusedBackgroundColor={props.theme.background.base}
+					textColor={props.theme.background.base}
+					focusedTextColor={props.theme.background.base}
+					placeholderColor={props.theme.background.base}
+					cursorColor={props.theme.background.base}
+					onInput={setValue}
+					onSubmit={() => void submit()}
+					flexGrow={1}
+				/>
+				<text
+					position="absolute"
+					left={0}
+					top={0}
+					zIndex={1}
+					fg={value() ? props.theme.text.base : props.theme.text.muted}
+					wrapMode="none"
+					onMouseUp={() => input?.focus()}
+				>
+					{value() ? masked() : "passphrase"}
+				</text>
+			</box>
+			<Show when={error()}>
+				<text fg={props.theme.text.feedback.error.base}>{error()}</text>
+			</Show>
+			<text fg={props.theme.text.muted}>Enter retry · Esc cancel</text>
+		</box>
+	);
+}
+
 export function HelpDialog(props: {
 	context: Context;
 	theme: Theme;

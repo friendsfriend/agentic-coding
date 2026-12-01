@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+	createSshAskpass,
 	readGitBranches,
 	readGitCherryPlan,
 	readGitCommit,
@@ -13,6 +14,75 @@ import {
 	readGitWorktrees,
 } from "../src/adapters/process/git-actions.ts";
 import { createGitActionService } from "../src/services/git-action-service.ts";
+
+test("creates a private one-shot SSH askpass helper", () => {
+	const askpass = createSshAskpass("correct horse battery staple");
+	try {
+		expect(
+			fs.statSync(askpass.env.ENV_MCP_SSH_PASSPHRASE_FILE).mode & 0o777,
+		).toBe(0o600);
+		const child = Bun.spawnSync([askpass.env.SSH_ASKPASS], {
+			env: { ...process.env, ...askpass.env },
+			stdout: "pipe",
+			stderr: "ignore",
+		});
+		expect(child.exitCode).toBe(0);
+		expect(child.stdout.toString()).toBe("correct horse battery staple");
+	} finally {
+		askpass.cleanup();
+	}
+	expect(fs.existsSync(askpass.env.ENV_MCP_SSH_PASSPHRASE_FILE)).toBe(false);
+});
+
+test("excludes a push passphrase from the confirmation digest", async () => {
+	const repository = fs.mkdtempSync(
+		path.join(os.tmpdir(), "mcp-git-passphrase-"),
+	);
+	const signal = new AbortController().signal;
+	const service = createGitActionService();
+	try {
+		Bun.spawnSync(["git", "-C", repository, "init", "--quiet", "-b", "main"], {
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+		const withSecret = await service.write(
+			repository,
+			{
+				action: "push",
+				branch: "main",
+				remote: "origin",
+				setUpstream: false,
+				passphrase: "secret",
+			},
+			"passphrase-with-secret",
+			undefined,
+			signal,
+		);
+		const withoutSecret = await service.write(
+			repository,
+			{
+				action: "push",
+				branch: "main",
+				remote: "origin",
+				setUpstream: false,
+			},
+			"passphrase-without-secret",
+			undefined,
+			signal,
+		);
+		expect(withSecret.status).toBe("confirmation-required");
+		expect(withoutSecret.status).toBe("confirmation-required");
+		if (
+			withSecret.status !== "confirmation-required" ||
+			withoutSecret.status !== "confirmation-required"
+		)
+			return;
+		expect(withSecret.digest).toBe(withoutSecret.digest);
+		expect(JSON.stringify(withSecret)).not.toContain("secret");
+	} finally {
+		fs.rmSync(repository, { recursive: true, force: true });
+	}
+});
 
 test("git actions guard dirty state, switch branches and manage worktrees", async () => {
 	const root = fs.realpathSync(
