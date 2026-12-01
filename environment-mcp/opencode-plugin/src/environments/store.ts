@@ -143,6 +143,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	>("confirm");
 	const [gitWriteOutcome, setGitWriteOutcome] = createSignal<GitWriteOutcome>();
 	const [gitPassphraseRequired, setGitPassphraseRequired] = createSignal(false);
+	const [gitForcePushOffer, setGitForcePushOffer] = createSignal(false);
 	const [gitWriteOrigin, setGitWriteOrigin] =
 		createSignal<EnvironmentView>("git");
 	const [gitLog, setGitLog] = createSignal<GitLog>();
@@ -1052,6 +1053,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setWorktrees(undefined);
 		setGitOutcome(undefined);
 		setGitPassphraseRequired(false);
+		setGitForcePushOffer(false);
 		setChanges(undefined);
 		setDiff(undefined);
 		setChangeIndex(0);
@@ -1187,6 +1189,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setError(undefined);
 		setGitOutcome(undefined);
 		setGitPassphraseRequired(false);
+		setGitForcePushOffer(false);
 		try {
 			const outcome = await client.gitAction(
 				app.repository,
@@ -1258,6 +1261,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setError(undefined);
 		setGitOutcome(undefined);
 		setGitPassphraseRequired(false);
+		setGitForcePushOffer(false);
 		try {
 			const [nextChanges, nextLog, nextTags, nextReflog] = await Promise.all([
 				client.gitChanges(app.repository, sessionMode()),
@@ -1315,6 +1319,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setWorktrees(undefined);
 		setGitOutcome(undefined);
 		setGitPassphraseRequired(false);
+		setGitForcePushOffer(false);
 		setChanges(undefined);
 		setGitLog(undefined);
 		setDiff(undefined);
@@ -1387,6 +1392,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setGitLog(undefined);
 		setGitOutcome(undefined);
 		setGitPassphraseRequired(false);
+		setGitForcePushOffer(false);
 		setGitOperation(undefined);
 		setConflictHandoff(undefined);
 		clearCherryPick();
@@ -2202,6 +2208,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		origin: EnvironmentView,
 		editable = false,
 		body = "",
+		forceOffer = false,
 	) => {
 		setGitWriteRequest(request);
 		setGitWriteBody(body);
@@ -2210,6 +2217,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setGitWriteTarget(undefined);
 		setGitWriteOutcome(undefined);
 		setGitPassphraseRequired(false);
+		setGitForcePushOffer(forceOffer);
 		setGitWriteOrigin(origin);
 		setGitWriteStage(editable ? "edit" : "confirm");
 		setView("git-write");
@@ -2230,6 +2238,40 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				? { action, paths, message: "" }
 				: { action, message: "" };
 		await startGitWrite(request, "git", false, message);
+	};
+	const maybeOfferForcePush = async (
+		outcome: GitActionOutcome,
+		request: GitWriteRequest | undefined,
+	) => {
+		if (
+			request?.action !== "push" ||
+			outcome.status !== "failed" ||
+			outcome.reason !== "push-rejected"
+		)
+			return false;
+		const branch = (branches()?.branches ?? []).find(
+			(entry) => entry.name === request.branch,
+		);
+		if (!branch || branch.upstream !== `${request.remote}/${request.branch}`)
+			return false;
+		await startGitWrite(
+			{ action: "push-force", branch: request.branch, remote: request.remote },
+			"git",
+			false,
+			"",
+			true,
+		);
+		if (gitWriteDigest()) return true;
+		setGitForcePushOffer(false);
+		setGitWriteStage("completed");
+		setView("git");
+		return false;
+	};
+	const dismissForcePushOffer = () => {
+		setGitForcePushOffer(false);
+		setGitWriteStage("completed");
+		setMessage("Force push cancelled.");
+		setError(undefined);
 	};
 	const beginTagAdd = (origin: EnvironmentView) => {
 		setTagOrigin(origin);
@@ -2488,6 +2530,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const confirmGitWrite = async () => {
 		const digest = gitWriteDigest();
 		const app = selectedApp();
+		const request = gitWriteRequest();
 		if (!digest || !app) return;
 		setBusy(true);
 		setError(undefined);
@@ -2504,15 +2547,21 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			}
 			setGitWriteOutcome(outcome);
 			setGitWriteStage("completed");
-			const action = gitWriteRequest()?.action;
+			const action = request?.action;
 			if (
 				outcome.outcome.status !== "completed" &&
 				(outcome.outcome.operation || outcome.outcome.conflicts?.length)
 			)
 				await openGitConflict();
+			const forceOffered =
+				outcome.outcome.reason === "push-rejected" &&
+				(await maybeOfferForcePush(outcome.outcome, request));
 			if (outcome.outcome.reason === "passphrase-required") {
 				setGitPassphraseRequired(true);
 				setMessage("SSH key passphrase required.");
+				setError(undefined);
+			} else if (forceOffered) {
+				setMessage("Push rejected; review force push.");
 				setError(undefined);
 			} else if (outcome.outcome.status === "completed") {
 				setGitPassphraseRequired(false);
@@ -2594,7 +2643,13 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				return "Passphrase rejected. Try again.";
 			}
 			setGitPassphraseRequired(false);
-			if (outcome.outcome.status === "completed") {
+			const forceOffered =
+				outcome.outcome.reason === "push-rejected" &&
+				(await maybeOfferForcePush(outcome.outcome, request));
+			if (forceOffered) {
+				setMessage("Push rejected; review force push.");
+				setError(undefined);
+			} else if (outcome.outcome.status === "completed") {
 				setMessage(`${outcome.outcome.action} completed`);
 				setError(undefined);
 			} else {
@@ -4833,6 +4888,8 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		gitWriteOutcome,
 		gitPassphraseRequired,
 		setGitPassphraseRequired,
+		gitForcePushOffer,
+		setGitForcePushOffer,
 		gitLog,
 		gitReflog,
 		gitLogIndex,
@@ -4943,6 +5000,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		previewGitWrite,
 		confirmGitWrite,
 		retryPushWithPassphrase,
+		dismissForcePushOffer,
 		sessionMode,
 		executionWorktree,
 		providers,

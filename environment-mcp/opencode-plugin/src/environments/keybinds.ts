@@ -7,6 +7,8 @@ export type Keybind = {
 	readonly standard?: boolean;
 };
 
+export type GitPanel = "files" | "branches" | "log";
+
 const HELP: Keybind = { key: "?", action: "help", short: "help" };
 
 const SEARCH: readonly Keybind[] = [
@@ -179,38 +181,63 @@ const DIFF: readonly Keybind[] = [
 	{ key: "Esc", action: "back to changes", short: "back" },
 ];
 
-const GIT: readonly Keybind[] = [
+const GIT_COMMON: readonly Keybind[] = [
 	{ key: "Tab", action: "switch pane", short: "pane" },
 	{ key: "Shift+Tab", action: "switch pane reverse", short: "pane" },
 	{ key: "/", action: "filter focused pane", short: "filter" },
 	{ key: "↑/↓", action: "move item", standard: true },
 	{ key: "j/k", action: "move item", standard: true },
-	{ key: "Enter", action: "open item", short: "open" },
+	{ key: "r", action: "refresh git", short: "refresh" },
+	{ key: "Esc", action: "back to application", short: "back" },
+];
+
+const GIT_FILES: readonly Keybind[] = [
+	{ key: "Enter", action: "open diff or toggle directory", short: "open" },
+	{ key: "Space", action: "mark change", short: "mark" },
+	{ key: "c", action: "commit marked or all changes", short: "commit" },
+	{ key: "a", action: "amend last commit", short: "amend" },
+	{ key: "s", action: "stash changes", short: "stash" },
+	{ key: "S", action: "list stashes", short: "stashes" },
+];
+
+const GIT_BRANCHES: readonly Keybind[] = [
+	{ key: "Enter", action: "checkout or open", short: "open" },
 	{ key: "f", action: "fetch", short: "fetch" },
 	{ key: "p", action: "pull fast-forward", short: "pull" },
 	{ key: "P", action: "push branch or tag", short: "push" },
-	{ key: "F", action: "force push with lease", short: "force push" },
-	{ key: "X", action: "abort rebase", short: "abort rebase" },
+	{ key: "x", action: "abort rebase", short: "abort rebase" },
 	{ key: "t", action: "create tag", short: "tag" },
-	{ key: "T", action: "list tags", short: "tags" },
-	{ key: "L", action: "commit history", short: "log" },
+	{ key: "l", action: "tags", short: "tags" },
 	{ key: "n", action: "create branch", short: "new branch" },
-	{ key: "R", action: "rename branch", short: "rename" },
-	{ key: "Space", action: "mark change", short: "mark" },
+	{ key: "e", action: "rename branch", short: "rename" },
 	{ key: "[", action: "previous pane tab", short: "prev tab" },
 	{ key: "]", action: "next pane tab", short: "next tab" },
-	{ key: "C", action: "commit marked or all changes", short: "commit" },
-	{ key: "A", action: "amend last commit", short: "amend" },
-	{ key: "s", action: "stash changes", short: "stash" },
-	{ key: "S", action: "list stashes", short: "stashes" },
-	{ key: "M", action: "merge branch", short: "merge" },
-	{ key: "B", action: "rebase onto branch", short: "rebase" },
+	{ key: "m", action: "merge branch", short: "merge" },
+	{ key: "b", action: "rebase onto branch", short: "rebase" },
 	{ key: "w", action: "worktrees", short: "worktrees" },
-	{ key: "m", action: "remotes", short: "remotes" },
+	{ key: "o", action: "remotes", short: "remotes" },
 	{ key: "d", action: "delete branch or tag", short: "delete" },
 	{ key: "c", action: "cherry-pick from branch", short: "cherry-pick" },
-	{ key: "r", action: "refresh git", short: "refresh" },
-	{ key: "Esc", action: "back to application", short: "back" },
+];
+
+const GIT_LOG_PANE: readonly Keybind[] = [
+	{ key: "Enter", action: "open commit", short: "open" },
+	{ key: "[", action: "previous pane tab", short: "prev tab" },
+	{ key: "]", action: "next pane tab", short: "next tab" },
+	{ key: "L", action: "commit history", short: "log" },
+];
+
+const GIT_PANELS: Readonly<Record<GitPanel, readonly Keybind[]>> = {
+	files: [...GIT_COMMON, ...GIT_FILES],
+	branches: [...GIT_COMMON, ...GIT_BRANCHES],
+	log: [...GIT_COMMON, ...GIT_LOG_PANE],
+};
+
+const GIT: readonly Keybind[] = [
+	...GIT_COMMON,
+	...GIT_FILES,
+	...GIT_BRANCHES,
+	...GIT_LOG_PANE,
 ];
 
 const GIT_LOG: readonly Keybind[] = [
@@ -580,15 +607,22 @@ export function viewKeybinds(view: EnvironmentView): readonly Keybind[] {
 	}
 }
 
+export function gitPanelKeybinds(panel: GitPanel): readonly Keybind[] {
+	return GIT_PANELS[panel];
+}
+
 export function footerKeybinds(
 	view: EnvironmentView,
 	searchFocused = false,
+	gitPanel?: GitPanel,
 ): readonly Keybind[] {
 	if (
 		(view === "table" || view === "git" || view === "git-commit") &&
 		searchFocused
 	)
 		return SEARCH.filter((entry) => !entry.standard);
+	if (view === "git" && gitPanel)
+		return GIT_PANELS[gitPanel].filter((entry) => !entry.standard);
 	return viewKeybinds(view).filter((entry) => !entry.standard);
 }
 
@@ -632,8 +666,20 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
 		],
 	},
 	{
-		title: "Git",
-		entries: [...GIT, ...WORKTREES, ...WORKTREE_ADD, ...REMOTES, ...REMOTE_ADD],
+		title: "Git changes",
+		entries: GIT_PANELS.files,
+	},
+	{
+		title: "Git branches",
+		entries: GIT_PANELS.branches,
+	},
+	{
+		title: "Git log",
+		entries: GIT_PANELS.log,
+	},
+	{
+		title: "Git worktrees and remotes",
+		entries: [...WORKTREES, ...WORKTREE_ADD, ...REMOTES, ...REMOTE_ADD],
 	},
 	{ title: "Changes", entries: [...CHANGES, ...DIFF] },
 	{

@@ -87,33 +87,30 @@ the optional `environment-config-editing` skill.
   and Reflog tabs; `[` and `]` cycle the active panel's tabs.
   The Local tab lists only local branches. Enter on a remote branch creates a
   local tracking branch and checks it out. The Tags tab lists tags; `t` creates
-  a tag, `P` pushes the selected tag and `d` deletes it. `T` focuses the Tags
+  a tag, `P` pushes the selected tag and `d` deletes it. `l` focuses the Tags
   tab.
   Filters are independent, so change, branch and commit filters can stay active
   together. The header keeps the current branch and change/branch/worktree
-  counts. `f` fetches,
-  `p` pulls fast-forward-only,
-  `P` pushes (choosing a remote when several exist), `F` force-pushes with an
-  exact lease, and a push that needs an SSH key passphrase opens a masked
-  one-time prompt (the secret is never stored or shown), `X` aborts an in-progress
-  rebase, `L` opens the full commit history, `t` creates a tag (message optional
-  for an annotated tag), `T`
-  lists tags, `R` renames the selected branch, `Space` marks changed files or
-  directories (marked rows get a green background, a muted green for a
-  partially marked directory), and `C` commits the marked files or all changes
-  when none are marked. `Shift+A` amends the last commit with the same
-  marked/all selection and a message prefilled from the current subject. The change tree starts with a `/` root row that shows
-  the `~modified +added -deleted` summary and total change count, and marks
-  every changed file with one `Space`; in a linked worktree the root reads
-  `/ (worktree)`. Directory and root rows show only the file-count summary
-  (`~modified +added -deleted`); file rows show added/deleted line counts
+  counts. Keybindings and the footer follow the focused panel:
+  Changes uses `Space` to mark, `c` to commit, `a` to amend, `s` to stash and
+  `S` to list stashes. Branches uses `Enter` to check out, `f` fetch, `p` pull
+  fast-forward-only, `P` push (choosing a remote when several exist), `x`
+  abort an in-progress rebase, `t` create a
+  tag (message optional for an annotated tag), `l` open Tags, `n` create a
+  branch, `e` rename, `m` merge, `b` rebase, `o` remotes, `d` delete, `c`
+  cherry-pick and `w` worktrees. Log uses `Enter` to open a commit
+  and `L` for full commit history. `[`/`]` cycle the focused panel's tabs.
+  `Tab`/`Shift+Tab`, `/`, `r` and `Esc` are shared. A push that needs an SSH
+  key passphrase opens a masked one-time prompt; the secret is never stored or
+  shown.
+  The change tree starts with a `/` root row that shows the
+  `~modified +added -deleted` summary, and marks every changed file with one
+  `Space`; in a linked worktree the root reads `/ (worktree)`. Directory and
+  root rows show only the file-count summary (`~modified +added -deleted`); file rows show added/deleted line counts
   (`+N -M`), falling back to the file-count summary when line stats are
   unavailable. Summary tokens are colored by kind: `~` yellow, `+` green and
   `-` red. The Changes header does not repeat those counts. Staged paths add a
-  `staged` badge. `s` stashes,
-  `S` lists stashes, `M` merges the selected
-  branch into the current branch, `B` rebases the current branch onto the
-  selected one, `d` safely deletes the selected branch and `m` opens remotes.
+  `staged` badge.
 - **Cherry-pick** — `c` in the branch panel opens a two-pane picker: the current
   branch log on top and the selected branch log below, each 50% of the height.
   `Tab`
@@ -130,11 +127,12 @@ the optional `environment-config-editing` skill.
   before handoff aborts. After handoff the new session is focused with the
   environment panel reopened on the right and the agent owns the operation; `r`
   refreshes the conflict state. Rebase conflicts use the same view.
-  Only force push, rebase, tag delete and stash drop open the digest
-  confirmation modal. Commits, ordinary push, merge, branch/remote changes,
-  tag create/push and stash pop/apply run directly after any input prompt.
-  Commit messages are collected in a modal prompt first.
-  ordinary push never forces, force push requires an upstream and local
+  Only a rejected push's force-push offer, rebase, tag delete and stash drop
+  open the digest confirmation modal. Commits, ordinary push, merge,
+  branch/remote changes, tag create/push and stash pop/apply run directly after
+  any input prompt. Commit messages are collected in a modal prompt first.
+  An ordinary push never forces. If the remote rejects it, the panel offers a
+  force push with lease; force push requires an upstream and local
   remote-tracking ref and binds that SHA into the confirmation digest, and
   merge/rebase require a clean worktree. `<leader>G` opens the same view
   directly for the agent cwd, hiding the environment tabs; `Esc` closes it.
@@ -173,7 +171,7 @@ the optional `environment-config-editing` skill.
   `HEAD@{n}` selectors. `Enter` opens the selected commit's full message,
   parents, file stats and a per-file native diff. `L` opens the full commit
   history view.
-- **Tags** — `T` lists lightweight and annotated tags with subject/date; `t`
+- **Tags** — `l` lists lightweight and annotated tags with subject/date; `t`
   creates a tag (message optional), `P` pushes it to a chosen remote, `d`
   deletes the selected tag. Delete uses the digest confirmation; create and
   push run directly.

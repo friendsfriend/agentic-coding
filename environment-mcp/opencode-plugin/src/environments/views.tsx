@@ -30,7 +30,12 @@ import {
 	gitChangeSummary,
 	pathsForGitRow,
 } from "./git-tree.ts";
-import { footerKeybinds, HELP_SECTIONS, type HelpSection } from "./keybinds.ts";
+import {
+	footerKeybinds,
+	type GitPanel,
+	HELP_SECTIONS,
+	type HelpSection,
+} from "./keybinds.ts";
 import { providerMarkdown } from "./markdown.ts";
 import {
 	actionGlyph,
@@ -8410,6 +8415,7 @@ export function StatusBar(props: {
 	searchFocused?: boolean;
 	busy?: boolean;
 	panel?: PanelInput;
+	gitPanel?: GitPanel;
 }) {
 	const color = () => {
 		if (props.tone === "error") return props.theme.text.feedback.error.base;
@@ -8442,7 +8448,9 @@ export function StatusBar(props: {
 				</Show>
 			</box>
 			<box flexDirection="row" flexWrap="wrap" columnGap={2}>
-				<For each={footerKeybinds(props.view, props.searchFocused)}>
+				<For
+					each={footerKeybinds(props.view, props.searchFocused, props.gitPanel)}
+				>
 					{(entry) => (
 						<text wrapMode="none" flexShrink={0}>
 							<span style={{ fg: props.theme.text.base }}>{entry.key}</span>{" "}

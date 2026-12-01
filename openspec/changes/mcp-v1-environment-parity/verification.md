@@ -2944,3 +2944,64 @@ Live amend schema check: after restarting `dev.environment-mcp` with 0 owned
 resources, `env_git_write` accepted `commit-amend`, returned
 `confirmation-required` with target `all changes (amend)` and a digest, and
 owned resources remained 0.
+
+## Panel-specific Git keys (task 3.135)
+
+- The single Git keymap layer is now three mutually exclusive layers keyed by
+  `gitFocus`: Changes, Branches and Log. Shared keys are Tab/Shift+Tab, `/`,
+  arrows, `r` and the global Esc; all other keys are panel-specific.
+- Changes owns Space/C/Shift+A/s/Shift+S; Branches owns fetch/pull/push,
+  force-push, rebase abort, tags, branch create/rename/delete, merge, rebase,
+  worktrees, remotes and cherry-pick; Log owns Enter, `[`/`]` and `L`.
+- `footerKeybinds` and the status bar now select the catalog from the focused
+  panel, so the footer changes with Tab focus.
+- Keybind tests assert the three distinct sets and footers.
+- PTY verification: Changes footer showed
+  `Enter open · Space mark · C commit · A amend · s stash · S stashes`;
+  Branches showed `f fetch · p pull · P push · F force push · X abort rebase ·
+  t tag · T tags · n new branch · R rename · [ prev tab · ] next tab · M merge ·
+  B rebase · w worktrees · m remotes · d delete · c cherry-pick`; Log showed
+  `Enter open · [ prev tab · ] next tab · L log`. Pressing `L` in Changes did
+  nothing, while `L` in Log opened the full commit history. `[`/`]` still
+  switched branch tabs and Log/Reflog.
+
+Final panel-keys run: package suite **142 pass, 0 fail** (1264 assertions, 45
+files, 17.70s); focused plugin suite **47 pass, 0 fail** (204 assertions).
+Lint and type-check are clean.
+
+## Lowercase Git keys (task 3.136)
+
+- Changes now commits on `c` and amends on `a`; the shifted `C`/`A` bindings
+  and footer entries are gone.
+- Branches now uses `x` abort rebase, `l` tags, `e` rename, `m` merge, `b`
+  rebase and `o` remotes. `t` remains create-tag, `P`/`F` remain push/force
+  push because `p`/`f` are pull/fetch.
+- Keybind and footer tests assert the new sets and the `c` action differs by
+  panel (commit in Changes, cherry-pick in Branches).
+- PTY verification: Changes footer showed `c commit · a amend`; `c` opened the
+  commit prompt and `a` opened the prefilled amend prompt. Branches footer
+  showed `x abort rebase · t tag · l tags · n new branch · e rename · m merge ·
+  b rebase · w worktrees · o remotes`; `l` opened the Tags tab and `o` opened
+  Remotes.
+
+Final lowercase-keys run: package suite **142 pass, 0 fail** (1274 assertions,
+45 files, 17.88s); focused plugin suite **47 pass, 0 fail** (214 assertions).
+Lint and type-check are clean.
+
+## Push-then-force offer (task 3.137)
+
+- `P` performs a normal push only. The direct `F` force-push binding and footer
+  entry are removed.
+- When a normal push fails with `push-rejected` and the branch upstream matches
+  the pushed remote/branch, the panel previews a force push with lease and
+  opens the existing digest confirmation modal with the message that the
+  normal push was rejected. Cancelling leaves the branch untouched and reports
+  `Force push cancelled.` The passphrase retry path uses the same offer.
+- PTY verification against a diverged local remote: `P` showed
+  `Confirm force push with lease`, target `main`, the rejection message and the
+  digest; `Esc` cancelled with `Force push cancelled.`; `F` had no effect and
+  was absent from the footer.
+
+Final push-offer run: package suite **142 pass, 0 fail** (1274 assertions, 45
+files, 17.89s); focused plugin suite **47 pass, 0 fail** (214 assertions).
+Lint and type-check are clean.

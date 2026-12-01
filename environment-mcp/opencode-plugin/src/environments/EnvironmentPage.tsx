@@ -572,6 +572,7 @@ export function EnvironmentPage(props: {
 		const request = store.gitWriteRequest();
 		const digest = store.gitWriteDigest();
 		if (!request || !digest) return;
+		const forceOffer = store.gitForcePushOffer();
 		setDialogOpen(true);
 		store.setView(store.gitWriteOrigin());
 		const target = store.gitWriteTarget();
@@ -596,8 +597,9 @@ export function EnvironmentPage(props: {
 										? request.name
 										: request.action;
 		const label = target && target !== request.action ? target : fallback;
-		const title =
-			request.action === "commit"
+		const title = forceOffer
+			? "force push with lease"
+			: request.action === "commit"
 				? "commit staged changes"
 				: request.action === "commit-all"
 					? "commit all changes"
@@ -608,13 +610,19 @@ export function EnvironmentPage(props: {
 		const confirmed = await props.context.ui.dialog.confirm({
 			title: `Confirm ${title}`,
 			message: [
+				...(forceOffer ? ["The normal push was rejected by the remote."] : []),
 				`Target: ${label}`,
 				"No git command has run.",
 				`Digest: ${digest}`,
 			].join("\n\n"),
-			label: { confirm: "Run", cancel: "Cancel" },
+			label: {
+				confirm: forceOffer ? "Force push" : "Run",
+				cancel: "Cancel",
+			},
 		});
 		if (confirmed) await store.confirmGitWrite();
+		else if (forceOffer) store.dismissForcePushOffer();
+		store.setGitForcePushOffer(false);
 		setDialogOpen(false);
 	};
 	const closeGitPassphraseDialog = () => {
@@ -2086,67 +2094,104 @@ export function EnvironmentPage(props: {
 		],
 	}));
 
+	const gitCommonCommands = () => [
+		{
+			bind: "/",
+			title: "Filter focused pane",
+			group: "Environments",
+			run: focusGitFilter,
+		},
+		{
+			bind: "tab",
+			title: "Next git pane",
+			group: "Environments",
+			run: () => store.cycleGitFocus(),
+		},
+		{
+			bind: "shift+tab",
+			title: "Previous git pane",
+			group: "Environments",
+			run: () => store.cycleGitFocus(true),
+		},
+		{
+			bind: "up,k",
+			title: "Previous item",
+			group: "Environments",
+			run: () => store.moveGitSelection(-1),
+		},
+		{
+			bind: "down,j",
+			title: "Next item",
+			group: "Environments",
+			run: () => store.moveGitSelection(1),
+		},
+		{
+			bind: "r",
+			title: "Refresh git",
+			group: "Environments",
+			run: () => void store.refresh(),
+		},
+	];
+
 	layer(() => ({
 		priority: 1100,
 		enabled: () =>
-			active() && store.view() === "git" && !store.gitFilterFocused(),
+			active() &&
+			store.view() === "git" &&
+			!store.gitFilterFocused() &&
+			store.gitFocus() === "files",
 		commands: [
+			...gitCommonCommands(),
 			{
-				bind: "/",
-				title: "Filter focused pane",
+				bind: "enter",
+				title: "Open diff or toggle directory",
 				group: "Environments",
-				run: focusGitFilter,
+				run: () => void store.openGitRow(),
 			},
 			{
 				bind: "space",
 				title: "Mark change",
 				group: "Environments",
-				enabled: () => store.gitFocus() === "files",
 				run: store.toggleGitMark,
 			},
 			{
-				bind: "[",
-				title: "Previous pane tab",
+				bind: "c",
+				title: "Commit marked or all changes",
 				group: "Environments",
-				enabled: () =>
-					store.gitFocus() === "branches" || store.gitFocus() === "log",
-				run: () => store.cycleGitTab(true),
+				run: () => void openCommitPrompt(),
 			},
 			{
-				bind: "]",
-				title: "Next pane tab",
+				bind: "a",
+				title: "Amend last commit",
 				group: "Environments",
-				enabled: () =>
-					store.gitFocus() === "branches" || store.gitFocus() === "log",
-				run: () => store.cycleGitTab(),
+				run: () => void openCommitPrompt(true),
 			},
 			{
-				bind: "tab",
-				title: "Next git pane",
+				bind: "s",
+				title: "Stash changes",
 				group: "Environments",
-				run: () => store.cycleGitFocus(),
+				run: () => void store.beginGitWrite("stash", "git"),
 			},
 			{
-				bind: "shift+tab",
-				title: "Previous git pane",
+				bind: "shift+s",
+				title: "Stashes",
 				group: "Environments",
-				run: () => store.cycleGitFocus(true),
+				run: () => void store.loadStashes(),
 			},
-			{
-				bind: "up,k",
-				title: "Previous item",
-				group: "Environments",
-				run: () => store.moveGitSelection(-1),
-			},
-			{
-				bind: "down,j",
-				title: "Next item",
-				group: "Environments",
-				run: () => store.moveGitSelection(1),
-			},
+		],
+	}));
+	layer(() => ({
+		priority: 1100,
+		enabled: () =>
+			active() &&
+			store.view() === "git" &&
+			!store.gitFilterFocused() &&
+			store.gitFocus() === "branches",
+		commands: [
+			...gitCommonCommands(),
 			{
 				bind: "enter",
-				title: "Open item",
+				title: "Checkout or open",
 				group: "Environments",
 				run: () => void store.openGitRow(),
 			},
@@ -2166,24 +2211,15 @@ export function EnvironmentPage(props: {
 				bind: "shift+p",
 				title: "Push branch or tag",
 				group: "Environments",
-				enabled: () =>
-					!(store.gitFocus() === "branches" && store.branchTab() === "remote"),
+				enabled: () => store.branchTab() !== "remote",
 				run: () => {
-					if (store.gitFocus() === "branches" && store.branchTab() === "tags")
+					if (store.branchTab() === "tags")
 						void store.beginGitPush("tag", "git");
 					else void store.beginGitPush("branch", "git");
 				},
 			},
 			{
-				bind: "shift+f",
-				title: "Force push with lease",
-				group: "Environments",
-				enabled: () =>
-					!(store.gitFocus() === "branches" && store.branchTab() !== "local"),
-				run: () => void store.beginGitWrite("push-force", "git"),
-			},
-			{
-				bind: "shift+x",
+				bind: "x",
 				title: "Abort rebase",
 				group: "Environments",
 				run: () => void store.beginGitWrite("rebase-abort", "git"),
@@ -2195,72 +2231,48 @@ export function EnvironmentPage(props: {
 				run: () => void store.beginGitWrite("tag", "git"),
 			},
 			{
+				bind: "l",
+				title: "Tags",
+				group: "Environments",
+				run: () => store.setBranchTab("tags"),
+			},
+			{
 				bind: "n",
 				title: "Create branch",
 				group: "Environments",
 				run: () => void store.beginGitWrite("branch-create", "git"),
 			},
 			{
-				bind: "shift+r",
+				bind: "e",
 				title: "Rename branch",
 				group: "Environments",
-				enabled: () =>
-					store.gitFocus() !== "branches" || store.branchTab() === "local",
+				enabled: () => store.branchTab() === "local",
 				run: () => void store.beginGitWrite("branch-rename", "git"),
 			},
 			{
-				bind: "shift+c",
-				title: "Commit marked or all changes",
+				bind: "[",
+				title: "Previous branch tab",
 				group: "Environments",
-				run: () => void openCommitPrompt(),
+				run: () => store.cycleBranchTab(true),
 			},
 			{
-				bind: "shift+a",
-				title: "Amend last commit",
+				bind: "]",
+				title: "Next branch tab",
 				group: "Environments",
-				run: () => void openCommitPrompt(true),
+				run: () => store.cycleBranchTab(),
 			},
 			{
-				bind: "shift+t",
-				title: "Tags",
-				group: "Environments",
-				run: () => {
-					store.setGitFocus("branches");
-					store.setBranchTab("tags");
-				},
-			},
-			{
-				bind: "shift+l",
-				title: "Commit history",
-				group: "Environments",
-				run: () => void store.loadGitLog(),
-			},
-			{
-				bind: "shift+s",
-				title: "Stashes",
-				group: "Environments",
-				run: () => void store.loadStashes(),
-			},
-			{
-				bind: "s",
-				title: "Stash changes",
-				group: "Environments",
-				run: () => void store.beginGitWrite("stash", "git"),
-			},
-			{
-				bind: "shift+m",
+				bind: "m",
 				title: "Merge branch into current",
 				group: "Environments",
-				enabled: () =>
-					store.gitFocus() !== "branches" || store.branchTab() === "local",
+				enabled: () => store.branchTab() === "local",
 				run: () => void store.beginGitWrite("merge", "git"),
 			},
 			{
-				bind: "shift+b",
+				bind: "b",
 				title: "Rebase current onto branch",
 				group: "Environments",
-				enabled: () =>
-					store.gitFocus() !== "branches" || store.branchTab() === "local",
+				enabled: () => store.branchTab() === "local",
 				run: () => void store.beginGitWrite("rebase", "git"),
 			},
 			{
@@ -2270,7 +2282,7 @@ export function EnvironmentPage(props: {
 				run: () => store.setView("worktrees"),
 			},
 			{
-				bind: "m",
+				bind: "o",
 				title: "Remotes",
 				group: "Environments",
 				run: () => store.setView("remotes"),
@@ -2280,8 +2292,7 @@ export function EnvironmentPage(props: {
 				title: "Delete branch or tag",
 				group: "Environments",
 				enabled: () =>
-					store.gitFocus() === "branches" &&
-					(store.branchTab() === "local" || store.branchTab() === "tags"),
+					store.branchTab() === "local" || store.branchTab() === "tags",
 				run: () => {
 					if (store.branchTab() === "tags") store.deleteSelectedTag();
 					else store.deleteSelectedBranch();
@@ -2291,15 +2302,43 @@ export function EnvironmentPage(props: {
 				bind: "c",
 				title: "Cherry-pick from selected branch",
 				group: "Environments",
-				enabled: () =>
-					store.gitFocus() === "branches" && store.branchTab() === "local",
+				enabled: () => store.branchTab() === "local",
 				run: () => void store.openCherryPick(),
 			},
+		],
+	}));
+	layer(() => ({
+		priority: 1100,
+		enabled: () =>
+			active() &&
+			store.view() === "git" &&
+			!store.gitFilterFocused() &&
+			store.gitFocus() === "log",
+		commands: [
+			...gitCommonCommands(),
 			{
-				bind: "r",
-				title: "Refresh git",
+				bind: "enter",
+				title: "Open commit",
 				group: "Environments",
-				run: () => void store.refresh(),
+				run: () => void store.openGitRow(),
+			},
+			{
+				bind: "[",
+				title: "Previous log tab",
+				group: "Environments",
+				run: () => store.cycleLogTab(),
+			},
+			{
+				bind: "]",
+				title: "Next log tab",
+				group: "Environments",
+				run: () => store.cycleLogTab(),
+			},
+			{
+				bind: "shift+l",
+				title: "Commit history",
+				group: "Environments",
+				run: () => void store.loadGitLog(),
 			},
 		],
 	}));
@@ -3897,6 +3936,7 @@ export function EnvironmentPage(props: {
 				message={message()}
 				tone={tone()}
 				right={right()}
+				gitPanel={store.view() === "git" ? store.gitFocus() : undefined}
 				searchFocused={
 					store.view() === "git"
 						? store.gitFilterFocused()

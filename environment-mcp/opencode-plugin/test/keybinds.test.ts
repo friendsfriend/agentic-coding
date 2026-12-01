@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	footerKeybinds,
+	gitPanelKeybinds,
 	HELP_SECTIONS,
 	viewKeybinds,
 } from "../src/environments/keybinds.ts";
@@ -26,6 +27,73 @@ describe("environment keybind catalog", () => {
 		]);
 	});
 
+	test("git panels expose different actions and footers", () => {
+		const files = gitPanelKeybinds("files").map((entry) => entry.key);
+		expect(files).toEqual(
+			expect.arrayContaining(["Enter", "Space", "c", "a", "s", "S"]),
+		);
+		expect(files).not.toContain("P");
+		expect(files).not.toContain("d");
+		expect(files).not.toContain("L");
+		expect(
+			gitPanelKeybinds("files").find((entry) => entry.key === "c")?.action,
+		).toContain("commit");
+
+		const branches = gitPanelKeybinds("branches").map((entry) => entry.key);
+		expect(branches).toEqual(
+			expect.arrayContaining([
+				"Enter",
+				"f",
+				"p",
+				"P",
+				"x",
+				"t",
+				"l",
+				"n",
+				"e",
+				"m",
+				"b",
+				"o",
+				"d",
+				"c",
+				"[",
+				"]",
+			]),
+		);
+		expect(branches).not.toContain("C");
+		expect(branches).not.toContain("A");
+		expect(branches).not.toContain("Space");
+		expect(
+			gitPanelKeybinds("branches").find((entry) => entry.key === "c")?.action,
+		).toContain("cherry-pick");
+
+		const log = gitPanelKeybinds("log").map((entry) => entry.key);
+		expect(log).toEqual(expect.arrayContaining(["Enter", "[", "]", "L"]));
+		expect(log).not.toContain("P");
+		expect(log).not.toContain("C");
+
+		const filesFooter = footerKeybinds("git", false, "files").map(
+			(entry) => entry.key,
+		);
+		expect(filesFooter).toContain("c");
+		expect(filesFooter).not.toContain("P");
+		expect(filesFooter).not.toContain("↑/↓");
+
+		const branchesFooter = footerKeybinds("git", false, "branches").map(
+			(entry) => entry.key,
+		);
+		expect(branchesFooter).toEqual(
+			expect.arrayContaining(["P", "x", "l", "e", "m", "b", "o"]),
+		);
+		expect(branchesFooter).not.toContain("C");
+
+		const logFooter = footerKeybinds("git", false, "log").map(
+			(entry) => entry.key,
+		);
+		expect(logFooter).toContain("L");
+		expect(logFooter).not.toContain("P");
+	});
+
 	test("git advertises pane focus and a pane-level filter", () => {
 		const keys = viewKeybinds("git").map((entry) => entry.key);
 		expect(keys).toEqual(
@@ -33,11 +101,19 @@ describe("environment keybind catalog", () => {
 		);
 		expect(keys).toContain("c");
 		expect(keys).toContain("Space");
-		expect(keys).toContain("C");
-		expect(keys).toContain("A");
+		expect(keys).toContain("c");
+		expect(keys).toContain("a");
 		expect(keys).toContain("[");
 		expect(keys).toContain("]");
-		expect(keys).toContain("T");
+		expect(keys).toContain("l");
+		expect(keys).toContain("e");
+		expect(keys).toContain("m");
+		expect(keys).toContain("b");
+		expect(keys).toContain("x");
+		expect(keys).toContain("o");
+		expect(keys).not.toContain("C");
+		expect(keys).not.toContain("A");
+		expect(keys).not.toContain("T");
 		expect(
 			viewKeybinds("git").some(
 				(entry) => entry.key === "c" && entry.action.includes("cherry-pick"),

@@ -153,3 +153,6 @@
 - [x] 3.132 Add a masked one-time SSH passphrase modal for pushes, with ephemeral askpass and retry/cancel.
 - [x] 3.133 Align the SSH passphrase modal with the native prompt: raised input line, `esc` label and right-aligned Retry button.
 - [x] 3.134 Add `Shift+A` commit amend with prefilled message, marked/all staging and log refreshes.
+- [x] 3.135 Split Git keybindings and footer actions by focused panel (Changes, Branches, Log).
+- [x] 3.136 Simplify Git panel keys: Changes uses `c`/`a`; Branches uses `x`/`l`/`e`/`m`/`b`/`o` instead of shifted variants.
+- [x] 3.137 Make `P` try a normal push first and offer a leased force push confirmation only after rejection; remove the direct `F` binding.
