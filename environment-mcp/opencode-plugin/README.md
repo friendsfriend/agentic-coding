@@ -79,9 +79,16 @@ the optional `environment-config-editing` skill.
   Enter on a commit opens its file tree; Enter there opens the selected file's
   diff and Esc returns to the tree, then to the panels. The commit file tree
   has its own `/` filter and a raised panel background. Each
-  panel has its own `/` filter; `/` always edits the filter of the focused
-  panel, `Enter` returns to the filtered list and `Esc` clears the focused
-  panel's filter whenever one is set (otherwise `Esc` backs out as usual).
+  panel has its own `/` filter; `/` replaces the focused panel's header with
+  the filter input, `Enter` moves focus back to the filtered list and `Esc`
+  clears the filter and restores the normal header. With an active query the
+  header keeps the filter text until it is cleared.
+  The Branches panel has Local, Remote and Tags tabs, and the Log panel has Log
+  and Reflog tabs; `[` and `]` cycle the active panel's tabs.
+  The Local tab lists only local branches. Enter on a remote branch creates a
+  local tracking branch and checks it out. The Tags tab lists tags; `t` creates
+  a tag, `P` pushes the selected tag and `d` deletes it. `T` focuses the Tags
+  tab.
   Filters are independent, so change, branch and commit filters can stay active
   together. The header keeps the current branch and change/branch/worktree
   counts. `f` fetches,
@@ -93,7 +100,15 @@ the optional `environment-config-editing` skill.
   lists tags, `R` renames the selected branch, `Space` marks changed files or
   directories (marked rows get a green background, a muted green for a
   partially marked directory), and `C` commits the marked files or all changes
-  when none are marked. `s` stashes,
+  when none are marked. The change tree starts with a `/` root row that shows
+  the `~modified +added -deleted` summary and total change count, and marks
+  every changed file with one `Space`; in a linked worktree the root reads
+  `/ (worktree)`. Directory and root rows show only the file-count summary
+  (`~modified +added -deleted`); file rows show added/deleted line counts
+  (`+N -M`), falling back to the file-count summary when line stats are
+  unavailable. Summary tokens are colored by kind: `~` yellow, `+` green and
+  `-` red. The Changes header does not repeat those counts. Staged paths add a
+  `staged` badge. `s` stashes,
   `S` lists stashes, `M` merges the selected
   branch into the current branch, `B` rebases the current branch onto the
   selected one, `d` safely deletes the selected branch and `m` opens remotes.
@@ -113,9 +128,10 @@ the optional `environment-config-editing` skill.
   before handoff aborts. After handoff the new session is focused with the
   environment panel reopened on the right and the agent owns the operation; `r`
   refreshes the conflict state. Rebase conflicts use the same view.
-  Git writes open a modal preview with the exact target and digest; its `Run`
-  action executes the confirmed write. Commit messages are collected in a modal
-  prompt first, then the same write-confirmation modal appears.
+  Only force push, rebase, tag delete and stash drop open the digest
+  confirmation modal. Commits, ordinary push, merge, branch/remote changes,
+  tag create/push and stash pop/apply run directly after any input prompt.
+  Commit messages are collected in a modal prompt first.
   ordinary push never forces, force push requires an upstream and local
   remote-tracking ref and binds that SHA into the confirmation digest, and
   merge/rebase require a clean worktree. `<leader>G` opens the same view
@@ -150,17 +166,21 @@ the optional `environment-config-editing` skill.
   directory's provider lists directly. All read views support `/`
   filtering where applicable and use the same raised environment-style header.
   Tokens are never shown.
-- **Commit history** — `L` lists the current branch's last 50 commits with
-  short SHA, subject, author, date and ref badges. `Enter` opens the commit's
-  full message, parents, file stats and a per-file native diff.
+- **Commit history** — the Log panel has Log and Reflog tabs. Log lists the
+  current branch's last 50 commits; Reflog lists the current HEAD reflog with
+  `HEAD@{n}` selectors. `Enter` opens the selected commit's full message,
+  parents, file stats and a per-file native diff. `L` opens the full commit
+  history view.
 - **Tags** — `T` lists lightweight and annotated tags with subject/date; `t`
   creates a tag (message optional), `P` pushes it to a chosen remote, `d`
-  deletes the selected tag. All use the preview-confirm flow.
+  deletes the selected tag. Delete uses the digest confirmation; create and
+  push run directly.
 - **Stashes** — `S` lists stashes with index, branch, message and date; `p`
-  pops, `a` applies, and `d` drops the selected stash with confirmation.
+  pops, `a` applies, and `d` drops the selected stash; drop uses the digest
+  confirmation.
 - **Remotes** — sanitized fetch/push URLs; `a` adds a remote (credential-bearing
-  HTTP URLs are refused), `e` updates the selected remote URL through the
-  preview-confirm flow, `x` removes the selected remote.
+  HTTP URLs are refused), `e` updates the selected remote URL, and `x` removes
+  the selected remote; both run directly.
 - **Worktrees** — current/locked/prunable linked worktrees; `a` opens the
   worktree form with editable path and branch fields (`Tab` switches), an
   existing/new branch badge, and creates a new branch when the name is not

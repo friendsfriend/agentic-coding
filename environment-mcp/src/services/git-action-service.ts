@@ -7,6 +7,7 @@ import {
 	readGitCommit,
 	readGitLog,
 	readGitOperation,
+	readGitReflog,
 	readGitRemotes,
 	readGitStashes,
 	readGitTags,
@@ -205,6 +206,9 @@ export function createGitActionService(): GitActionPort {
 		log(repository, signal) {
 			return readGitLog(repository, signal);
 		},
+		reflog(repository, signal) {
+			return readGitReflog(repository, signal);
+		},
 		cherryPlan(repository, source, signal) {
 			return readGitCherryPlan(repository, source, signal);
 		},
@@ -366,6 +370,40 @@ export function createGitActionService(): GitActionPort {
 					if (target.current)
 						return refused(repository, request.action, "current-branch");
 					return await runGitAction(repository, request, signal);
+				}
+				if (request.action === "checkout-remote") {
+					if (branches.remoteNote)
+						return refused(repository, request.action, "unavailable");
+					const remoteBranch = branches.remoteBranches.find(
+						(branch) => branch.name === request.branch,
+					);
+					if (!remoteBranch)
+						return refused(
+							repository,
+							request.action,
+							"remote-branch-not-found",
+						);
+					const local = remoteBranch.branch;
+					if (!local || local.startsWith("-"))
+						return refused(repository, request.action, "branch-invalid");
+					if (branches.branches.some((branch) => branch.name === local))
+						return refused(repository, request.action, "branch-exists");
+					const check = Bun.spawnSync(
+						["git", "-C", repository, "check-ref-format", "--branch", local],
+						{ stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+					);
+					if (check.exitCode !== 0)
+						return refused(repository, request.action, "branch-invalid");
+					const changes = await readGitChanges(context.root, signal);
+					if (changes.note)
+						return refused(repository, request.action, "unavailable");
+					if (changes.changes.length > 0)
+						return refused(repository, request.action, "dirty-worktree");
+					return await runGitAction(
+						repository,
+						{ action: "checkout-remote", branch: request.branch, local },
+						signal,
+					);
 				}
 				if (request.action === "remote-add") {
 					if (!validRemoteName(request.name) || !validRemoteUrl(request.url))

@@ -7,11 +7,19 @@ export type GitBranch = {
 	gone?: boolean;
 };
 
+export type GitRemoteBranch = {
+	name: string;
+	remote: string;
+	branch: string;
+};
+
 export type GitBranches = {
 	repository: string;
 	branches: readonly GitBranch[];
+	remoteBranches: readonly GitRemoteBranch[];
 	current?: string;
 	note?: "unavailable";
+	remoteNote?: "unavailable";
 };
 
 export type GitWorktree = {
@@ -20,6 +28,7 @@ export type GitWorktree = {
 	branch?: string;
 	detached: boolean;
 	bare: boolean;
+	main: boolean;
 	current: boolean;
 	locked?: string;
 	prunable?: string;
@@ -63,6 +72,16 @@ export type GitLog = {
 	note?: "unavailable";
 };
 
+export type GitReflogEntry = GitCommit & {
+	selector: string;
+};
+
+export type GitReflog = {
+	repository: string;
+	entries: readonly GitReflogEntry[];
+	note?: "unavailable";
+};
+
 export type GitCherryPlan = {
 	repository: string;
 	target?: string;
@@ -103,6 +122,7 @@ export type GitActionRequest =
 	| { action: "fetch" }
 	| { action: "pull" }
 	| { action: "checkout"; branch: string }
+	| { action: "checkout-remote"; branch: string; local?: string }
 	| { action: "branch-delete"; branch: string }
 	| { action: "remote-add"; name: string; url: string }
 	| { action: "remote-remove"; name: string }
@@ -222,6 +242,7 @@ export interface GitActionPort {
 	worktrees(repository: string, signal: AbortSignal): Promise<GitWorktrees>;
 	remotes(repository: string, signal: AbortSignal): Promise<GitRemotes>;
 	log(repository: string, signal: AbortSignal): Promise<GitLog>;
+	reflog(repository: string, signal: AbortSignal): Promise<GitReflog>;
 	cherryPlan(
 		repository: string,
 		source: string,

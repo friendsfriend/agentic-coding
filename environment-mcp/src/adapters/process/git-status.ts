@@ -7,6 +7,7 @@ import {
 	type GitDiffSide,
 	type GitRepositoryStatus,
 	parseGitChangesOutput,
+	parseGitNumstatOutput,
 	parseGitStatusOutput,
 	unknownGitStatus,
 } from "../../domain/git-status.ts";
@@ -173,6 +174,105 @@ function safeRelativePath(value: string) {
 	)
 		return undefined;
 	return value;
+}
+
+function readUntrackedLineStat(
+	root: string,
+	prefix: string,
+	relative: string,
+	limit: number,
+): { additions: number; size: number } | undefined {
+	const safe = safeRelativePath(relative);
+	if (!safe) return undefined;
+	const absolute = path.join(root, prefix, safe);
+	try {
+		const stat = fs.lstatSync(absolute);
+		if (!stat.isFile() || stat.size > limit) return undefined;
+		const buffer = fs.readFileSync(absolute);
+		if (buffer.includes(0)) return undefined;
+		let additions = 0;
+		for (const byte of buffer) if (byte === 0x0a) additions += 1;
+		if (buffer.length > 0 && buffer[buffer.length - 1] !== 0x0a) additions += 1;
+		return { additions, size: stat.size };
+	} catch {
+		return undefined;
+	}
+}
+
+/** Read changes with added/deleted line counts for UI display. Internal git
+ * actions keep using readGitChanges so writes do not pay for numstat. */
+export async function readGitChangesWithStats(
+	repository: string,
+	signal: AbortSignal,
+): Promise<GitChanges> {
+	const changes = await readGitChanges(repository, signal);
+	if (changes.note || !changes.changes.length) return changes;
+	try {
+		const [unstaged, staged] = await Promise.all([
+			runGit(
+				repository,
+				["diff", "--numstat", "-z", "--no-ext-diff"],
+				signal,
+				3000,
+				changesLimit,
+			),
+			runGit(
+				repository,
+				["diff", "--cached", "--numstat", "-z", "--no-ext-diff"],
+				signal,
+				3000,
+				changesLimit,
+			),
+		]);
+		const { root, prefix } = gitPathContext(repository);
+		const stats = new Map<string, { additions: number; deletions: number }>();
+		const collect = (output: string) => {
+			if (!output) return;
+			for (const stat of parseGitNumstatOutput(output)) {
+				const relative = prefix ? stripPrefix(stat.path, prefix) : stat.path;
+				if (!relative) continue;
+				const current = stats.get(relative);
+				stats.set(relative, {
+					additions: (current?.additions ?? 0) + stat.additions,
+					deletions: (current?.deletions ?? 0) + stat.deletions,
+				});
+			}
+		};
+		if (!unstaged.timedOut) collect(unstaged.text);
+		if (!staged.timedOut) collect(staged.text);
+		const untrackedFileLimit = 64 * 1024;
+		let untrackedBudget = 2 * 1024 * 1024;
+		let untrackedCount = 0;
+		const enriched = changes.changes.map((change) => {
+			const stat = stats.get(change.path);
+			if (stat) return { ...change, ...stat };
+			if (
+				change.kind === "untracked" &&
+				untrackedCount < 50 &&
+				untrackedBudget > 0
+			) {
+				const untracked = readUntrackedLineStat(
+					root,
+					prefix,
+					change.path,
+					Math.min(untrackedFileLimit, untrackedBudget),
+				);
+				if (untracked) {
+					untrackedCount += 1;
+					untrackedBudget -= untracked.size;
+					return {
+						...change,
+						additions: untracked.additions,
+						deletions: 0,
+					};
+				}
+			}
+			return change;
+		});
+		return { ...changes, changes: enriched };
+	} catch {
+		return changes;
+	}
 }
 
 export async function readGitDiff(

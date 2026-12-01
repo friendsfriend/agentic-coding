@@ -24,7 +24,12 @@ import type {
 } from "../opencode-types.ts";
 import { EnvironmentMcpClient } from "./client.ts";
 import { gitConflictPrompt } from "./git-conflict.ts";
-import { type EnvironmentTab, TAB_LABELS, TAB_ORDER } from "./model.ts";
+import {
+	type EnvironmentTab,
+	gitWriteNeedsConfirmation,
+	TAB_LABELS,
+	TAB_ORDER,
+} from "./model.ts";
 import {
 	requestSessionGit,
 	setGitHandoff,
@@ -356,14 +361,15 @@ export function EnvironmentPage(props: {
 	const focusGitFilter = () => {
 		if (store.view() !== "git") return;
 		store.setGitFilterFocused(true);
-		const input = () =>
-			store.gitFocus() === "files"
-				? fileFilterInput
-				: store.gitFocus() === "branches"
-					? branchFilterInput
-					: logFilterInput;
-		if (input()) input()?.focus();
-		else queueMicrotask(() => input()?.focus());
+		queueMicrotask(() => {
+			const input =
+				store.gitFocus() === "files"
+					? fileFilterInput
+					: store.gitFocus() === "branches"
+						? branchFilterInput
+						: logFilterInput;
+			input?.focus();
+		});
 	};
 	const blurGitFilter = () => {
 		store.setGitFilterFocused(false);
@@ -454,14 +460,20 @@ export function EnvironmentPage(props: {
 				clearGitFilter();
 				return;
 			}
-			if (store.gitFilterFocused()) blurGitFilter();
+			if (store.gitFilterFocused()) {
+				blurGitFilter();
+				return;
+			}
 		}
 		if (store.view() === "git-commit") {
 			if (store.commitQuery().trim()) {
 				clearCommitFilter();
 				return;
 			}
-			if (store.commitFilterFocused()) blurCommitFilter();
+			if (store.commitFilterFocused()) {
+				blurCommitFilter();
+				return;
+			}
 		}
 		if (store.providerFilterFocused()) {
 			clearProviderFilter();
@@ -677,10 +689,13 @@ export function EnvironmentPage(props: {
 	});
 	createEffect(() => {
 		if (dialogOpen()) return;
+		const request = store.gitWriteRequest();
 		if (
 			store.view() === "git-write" &&
 			store.gitWriteStage() === "confirm" &&
-			store.gitWriteDigest()
+			store.gitWriteDigest() &&
+			request &&
+			gitWriteNeedsConfirmation(request.action)
 		)
 			void openGitWriteDialog();
 	});
@@ -2039,6 +2054,22 @@ export function EnvironmentPage(props: {
 				run: store.toggleGitMark,
 			},
 			{
+				bind: "[",
+				title: "Previous pane tab",
+				group: "Environments",
+				enabled: () =>
+					store.gitFocus() === "branches" || store.gitFocus() === "log",
+				run: () => store.cycleGitTab(true),
+			},
+			{
+				bind: "]",
+				title: "Next pane tab",
+				group: "Environments",
+				enabled: () =>
+					store.gitFocus() === "branches" || store.gitFocus() === "log",
+				run: () => store.cycleGitTab(),
+			},
+			{
 				bind: "tab",
 				title: "Next git pane",
 				group: "Environments",
@@ -2082,14 +2113,22 @@ export function EnvironmentPage(props: {
 			},
 			{
 				bind: "shift+p",
-				title: "Push branch",
+				title: "Push branch or tag",
 				group: "Environments",
-				run: () => void store.beginGitPush("branch", "git"),
+				enabled: () =>
+					!(store.gitFocus() === "branches" && store.branchTab() === "remote"),
+				run: () => {
+					if (store.gitFocus() === "branches" && store.branchTab() === "tags")
+						void store.beginGitPush("tag", "git");
+					else void store.beginGitPush("branch", "git");
+				},
 			},
 			{
 				bind: "shift+f",
 				title: "Force push with lease",
 				group: "Environments",
+				enabled: () =>
+					!(store.gitFocus() === "branches" && store.branchTab() !== "local"),
 				run: () => void store.beginGitWrite("push-force", "git"),
 			},
 			{
@@ -2114,6 +2153,8 @@ export function EnvironmentPage(props: {
 				bind: "shift+r",
 				title: "Rename branch",
 				group: "Environments",
+				enabled: () =>
+					store.gitFocus() !== "branches" || store.branchTab() === "local",
 				run: () => void store.beginGitWrite("branch-rename", "git"),
 			},
 			{
@@ -2126,7 +2167,10 @@ export function EnvironmentPage(props: {
 				bind: "shift+t",
 				title: "Tags",
 				group: "Environments",
-				run: () => void store.loadTags(),
+				run: () => {
+					store.setGitFocus("branches");
+					store.setBranchTab("tags");
+				},
 			},
 			{
 				bind: "shift+l",
@@ -2150,12 +2194,16 @@ export function EnvironmentPage(props: {
 				bind: "shift+m",
 				title: "Merge branch into current",
 				group: "Environments",
+				enabled: () =>
+					store.gitFocus() !== "branches" || store.branchTab() === "local",
 				run: () => void store.beginGitWrite("merge", "git"),
 			},
 			{
 				bind: "shift+b",
 				title: "Rebase current onto branch",
 				group: "Environments",
+				enabled: () =>
+					store.gitFocus() !== "branches" || store.branchTab() === "local",
 				run: () => void store.beginGitWrite("rebase", "git"),
 			},
 			{
@@ -2172,16 +2220,22 @@ export function EnvironmentPage(props: {
 			},
 			{
 				bind: "d",
-				title: "Delete branch",
+				title: "Delete branch or tag",
 				group: "Environments",
-				enabled: () => store.gitFocus() === "branches",
-				run: () => store.deleteSelectedBranch(),
+				enabled: () =>
+					store.gitFocus() === "branches" &&
+					(store.branchTab() === "local" || store.branchTab() === "tags"),
+				run: () => {
+					if (store.branchTab() === "tags") store.deleteSelectedTag();
+					else store.deleteSelectedBranch();
+				},
 			},
 			{
 				bind: "c",
 				title: "Cherry-pick from selected branch",
 				group: "Environments",
-				enabled: () => store.gitFocus() === "branches",
+				enabled: () =>
+					store.gitFocus() === "branches" && store.branchTab() === "local",
 				run: () => void store.openCherryPick(),
 			},
 			{
@@ -3475,25 +3529,41 @@ export function EnvironmentPage(props: {
 							changes={store.changes()}
 							treeRows={store.gitTreeRows()}
 							markedFiles={store.gitMarked()}
-							fileMatches={store.filteredChanges().length}
+							worktree={store.inWorktree()}
 							selectedFile={store.gitFileIndex()}
 							focus={store.gitFocus()}
 							fileQuery={store.fileQuery()}
 							branches={store.filteredBranches()}
 							branchTotal={store.branches()?.branches.length ?? 0}
+							remoteBranches={store.filteredRemoteBranches()}
+							remoteTotal={store.branches()?.remoteBranches.length ?? 0}
+							branchTab={store.branchTab()}
 							selectedBranch={store.branchIndex()}
+							selectedRemote={store.remoteBranchIndex()}
+							tags={store.tags()}
+							tagList={store.filteredTags()}
+							tagTotal={store.tags()?.tags.length ?? 0}
+							selectedTag={store.tagIndex()}
 							branchQuery={store.branchQuery()}
 							branchNote={store.branches()?.note}
+							remoteNote={store.branches()?.remoteNote}
 							log={store.gitLog()}
 							commits={store.filteredCommits()}
+							reflog={store.gitReflog()}
+							reflogRows={store.filteredReflog()}
+							logTab={store.logTab()}
 							logMatches={store.filteredCommits().length}
 							selectedCommit={store.gitLogIndex()}
+							selectedReflog={store.reflogIndex()}
 							logQuery={store.logQuery()}
 							outcome={store.gitOutcome()}
 							filterFocused={store.gitFilterFocused()}
 							onSelectFile={store.selectGitFile}
 							onSelectBranch={store.selectGitBranch}
+							onSelectRemote={store.setRemoteBranchIndex}
+							onSelectTag={store.setTagIndex}
 							onSelectCommit={store.selectGitLog}
+							onSelectReflog={store.setReflogIndex}
 							onFileQuery={store.setFileQuery}
 							onBranchQuery={store.setBranchQuery}
 							onLogQuery={store.setLogQuery}

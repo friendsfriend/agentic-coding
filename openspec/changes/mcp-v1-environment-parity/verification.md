@@ -2678,10 +2678,201 @@ clean; the scratch session and service were removed.
   `src/a.txt` was committed; `C` with no marks then prompted `Commit all
   changes` and committed the rest. The footer no longer shows `A`.
 
-Final marked-commit run: package suite **131 pass, 0 fail** (1184 assertions,
-45 files, 16.90s); focused plugin suite **42 pass, 0 fail** (166 assertions).
+Final selective-confirmation run: package suite **131 pass, 0 fail** (1184
+assertions, 45 files, 16.19s); focused plugin suite **42 pass, 0 fail** (166
+assertions).
 Lint and type-check are clean.
 
 Color-mark verification: ANSI capture showed marked rows with background
 `48;2;166;227;161` and dark text, unmarked rows on the normal raised background,
 and no mark glyph column.
+
+## Selective Git write confirmation (task 3.120)
+
+- The Git write digest preview still runs for every write, but the modal only
+  opens for force push, rebase, tag delete and stash drop. Other writes
+  auto-confirm the digest and execute directly: commits (including marked
+  paths), ordinary push, merge, branch/remote changes, tag create/push and
+  stash pop/apply.
+- PTY verification: `C` opened the commit-message prompt only; submitting the
+  message committed immediately with no second modal (`27c9752 direct commit`)
+  and returned to `/git`. The rebase confirmation path remains modal.
+
+## Remote branches and branch tabs (task 3.121)
+
+- `env_git_branches` now returns bounded remote-tracking branches with
+  `origin/name` refs, separate from the local-only `branches` list. Symbolic
+  remote HEAD refs are excluded. A new `checkout-remote` action validates the
+  remote ref, refuses when the local short name already exists, requires a
+  clean worktree and runs `git switch --track -c <local> <remote>`.
+- The Branches pane has Local, Remote and Tags tabs. `[` and `]` cycle them;
+  each tab has its own count, filter placeholder and selection, and the filter
+  query resets on a tab change. The local tab lists only local branches; the
+  remote tab lists remote-tracking branches; the tag tab lists tags with
+  annotated markers and subject, and supports `t`, `P` and `d`.
+- Backend test: a clone with `origin/feature` but no local `feature`;
+  `checkout-remote` creates `feature` with upstream `origin/feature`, and a
+  second attempt refuses with `branch-exists`.
+- PTY verification: `[Local] Remote Tags` rendered, `]` showed
+  `origin/feature`/`origin/main`, `]` again showed tag `v1`, and Enter on
+  `origin/feature` switched to the Local tab with `feature` current and
+  tracking `origin/feature`.
+
+Final remote/tabs run: package suite **132 pass, 0 fail** (1191 assertions,
+45 files, 15.93s); focused plugin suite **42 pass, 0 fail** (169 assertions).
+Lint and type-check are clean.
+
+## Reflog Log tab (task 3.122)
+
+- New read capability `env_git_reflog` returns at most 50 current-HEAD reflog
+  entries with `HEAD@{n}` selectors, full/short SHA, subject, author and date.
+- The Log panel now has `[Log]` and `Reflog` tabs. `[`/`]` cycle the active
+  pane's tabs (branches or log), Enter opens the selected reflog commit detail,
+  Esc returns to the Reflog tab, and filtering uses the same log query.
+- PTY verification: `[Log] Reflog` rendered, `]` switched to
+  `Log [Reflog]` with `HEAD@{0}`/`HEAD@{1}` entries, Enter opened the commit
+  detail, and Esc returned to the Reflog tab. The selector format was changed
+  from date-bearing to numeric `HEAD@{n}` after the first run.
+
+Final reflog run: package suite **132 pass, 0 fail** (1200 assertions, 45
+files, 16.18s); focused plugin suite **42 pass, 0 fail** (169 assertions).
+Lint and type-check are clean. The live service was restarted and
+`env_git_reflog` returned 50 entries with `HEAD@{0}`/`HEAD@{1}` selectors for
+the `agentic-coding` repository.
+
+## Change-tree root row (task 3.123)
+
+- The Changes tree starts with a `/` root directory row. Its children are one
+  level deeper, the root shows the change count, and `Space` on the root marks
+  every changed file. Collapsing the root (`Enter`) hides all descendants while
+  keeping the count.
+- Worktree entries now carry `main`, so the root label reads `/ (worktree)`
+  when the current checkout is a linked worktree rather than the main worktree.
+- Per-file `worktree` badges were renamed to `unstaged` to avoid confusing the
+  index/worktree state with the repository's worktree type.
+- Local tests cover the root row, root collapse, paths for root/directory/file
+  marking, and the main/linked worktree flags.
+
+Final root-row run: package suite **133 pass, 0 fail** (1207 assertions, 45
+files, 16.50s); focused plugin suite **43 pass, 0 fail** (174 assertions).
+Lint and type-check are clean.
+
+PTY verification in a linked worktree: the Changes tree rendered
+`▾ / (worktree)   2` above `M base.txt` and `A new.txt` (both `unstaged`);
+one `Space` press changed the header to `Changes 2 marked`, and a second press
+cleared it. The live worktree API reported `main`/`current` flags as
+`linked (false/true)` and `main (true/false)`.
+
+## Change summary (task 3.124)
+
+- The file-status summary is computed independently of worktree state and
+  rendered as `~modified +added -deleted` (plus `!conflicted`), with untracked
+  files counted as added.
+- The Git Changes pane header, the `/` root row and the flat Changes view
+  header all show the summary; the root keeps the total change count.
+- PTY verification with one modified, one added, one deleted and one untracked
+  path rendered `Changes ~1 +2 -1   4` and `▾ /   ~1 +2 -1 4`; a `Space`
+  press then showed `~1 +2 -1 · 4 marked`.
+
+Final summary run: package suite **134 pass, 0 fail** (1209 assertions, 45
+files, 18.66s); focused plugin suite **44 pass, 0 fail** (176 assertions).
+Lint and type-check are clean.
+
+## Row state labels (task 3.125)
+
+- The `unstaged` badge was removed from file rows; it repeated on most files
+  and obscured the change summary. A `staged` badge remains only on paths with
+  index changes, and the Changes header now carries the staged count next to
+  the `~modified +added -deleted` summary.
+- The flat Changes view likewise no longer appends `unstaged` to every row.
+
+## Per-file change type (task 3.126)
+
+- File rows now use the right column for the change type: `modified`, `added`,
+  `deleted`, `untracked`, `renamed`, `copied` or `conflicted`. A staged path
+  adds a `staged` badge; there is no repeated `unstaged` label.
+- The flat Changes view uses the same label plus `· staged` where applicable.
+- PTY verification showed `A added.txt  staged`, `D deleted.txt  staged`,
+  `M modified.txt  modified` and `A untracked.txt  untracked`.
+
+## Per-row change counts (task 3.127)
+
+- `buildGitTree` now carries `GitChangeCounts` on every row. Directory and root
+  counts aggregate descendants; file rows count their single change.
+- Every row renders the same `~modified +added -deleted` summary used by the
+  header, with `!conflicted` when present. Staged paths keep a `staged` badge.
+- PTY verification with `README.md` and `src/a.ts` modified, `src/new.ts` added,
+  `src/old.ts` deleted and `untracked.txt` untracked rendered root
+  `~2 +2 -1`, `src/` `~1 +1 -1`, files `~1`/`+1`/`-1`, and the header
+  `~2 +2 -1 · 2 staged`.
+
+Final per-row counts run: package suite **135 pass, 0 fail** (1214 assertions,
+45 files, 18.27s); focused plugin suite **45 pass, 0 fail** (181 assertions).
+Lint and type-check are clean.
+
+## Per-file line counts (task 3.128)
+
+- `env_git_changes` now enriches changes with bounded `additions`/`deletions`
+  from staged and unstaged `git diff --numstat -z`, merging both sides and
+  excluding binary entries. Untracked regular files are counted directly with
+  per-file and total size caps. Internal git writes continue to use the
+  stat-free `readGitChanges`.
+- File rows render `+N -M`; directory and root rows keep the file-count
+  `~modified +added -deleted` summary. Files without line stats fall back to the
+  file-count variant.
+- PTY verification rendered root `~2 +2 -1`, `src/` `~1 +1 -1`, and file rows
+  `a.ts +2 -0`, `new.ts +2 -0 staged`, `old.ts +0 -1 staged`,
+  `README.md +1 -0`, `untracked.txt +3 -0`.
+
+Final line-stats run: package suite **138 pass, 0 fail** (1225 assertions, 45
+files, 16.22s); focused plugin suite **46 pass, 0 fail** (186 assertions).
+Lint and type-check are clean.
+
+Live check: after rebuilding and restarting `dev.environment-mcp`,
+`env_git_changes` returned 24 changes for `agentic-coding`, all with
+`additions`/`deletions`; the service reported 0 owned resources.
+
+## Summary colors (task 3.129)
+
+- Summary tokens are rendered separately and colored by kind: `~modified`
+  yellow, `+added` green, `-deleted` red and `!conflicted` red. File line
+  counts use green for `+` and red for `-`; marked rows keep the dark-on-green
+  treatment.
+- PTY ANSI capture confirmed the root `~2`/`+2`/`-1`, directory `~1`/`+1`/`-1`
+  and file `+2`/`-0` tokens use distinct yellow, green and red foregrounds.
+
+Final color run: package suite **138 pass, 0 fail** (1225 assertions, 45 files,
+18.50s); focused plugin suite **46 pass, 0 fail** (186 assertions). Lint and
+type-check are clean.
+
+## Cleaner counts (task 3.130)
+
+- Directory and root rows no longer show the grey total file count; they show
+  only the colored `~modified +added -deleted` summary. File rows keep line
+  counts and the optional `staged` badge.
+- The Changes panel header no longer repeats the summary, staged count or total;
+  it is just `Changes` unless there is a truncated or marked context.
+- PTY verification rendered `Changes` alone, root `~2 +2 -1`, `src/`
+  `~1 +1 -1`, and file rows `+2 -0`, `+2 -0 staged`, `+0 -1 staged`,
+  `+1 -0`, `+3 -0`.
+
+Final cleaner-counts run: package suite **138 pass, 0 fail** (1225 assertions,
+45 files, 16.20s); focused plugin suite **46 pass, 0 fail** (186 assertions).
+Lint and type-check are clean.
+
+## In-header filters (task 3.131)
+
+- The separate filter row under the Changes, Branches and Log headers is gone.
+  Pressing `/` replaces the focused panel's header with the filter input; the
+  input spans the header line.
+- `Enter` moves focus back to the list while keeping the query active and the
+  filter text in the header. `Esc` clears the query and restores the normal
+  header without leaving the Git view.
+- PTY verification: Changes header `Changes` → `/ filter changes` → `/ README`
+  (filtered tree) → `Enter` then `Down` moved selection into the filtered file
+  → `Esc` restored `Changes`. Branches and Log showed the same
+  header replacement and reset behavior.
+
+Final in-header filter run: package suite **138 pass, 0 fail** (1225
+assertions, 45 files, 21.03s); focused plugin suite **46 pass, 0 fail** (186
+assertions). Lint and type-check are clean.

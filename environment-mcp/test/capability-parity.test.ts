@@ -34,6 +34,7 @@ function fixture(): EnvironmentCapabilities {
 			branches: async (repository) => ({
 				repository,
 				branches: [],
+				remoteBranches: [],
 			}),
 			worktrees: async (repository) => ({
 				repository,
@@ -46,6 +47,10 @@ function fixture(): EnvironmentCapabilities {
 			log: async (repository) => ({
 				repository,
 				commits: [],
+			}),
+			reflog: async (repository) => ({
+				repository,
+				entries: [],
 			}),
 			cherryPlan: async (repository, source) => ({
 				repository,

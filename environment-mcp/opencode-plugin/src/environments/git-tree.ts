@@ -6,6 +6,7 @@ export type GitTreeRow = {
 	path: string;
 	depth: number;
 	fileCount: number;
+	counts: GitChangeCounts;
 	change?: GitChange;
 	expanded?: boolean;
 };
@@ -123,28 +124,127 @@ export function buildGitTree(
 	changes: readonly GitChange[],
 	collapsed: ReadonlySet<string> = new Set(),
 ): GitTreeRow[] {
-	return buildTreeRows(
+	if (!changes.length) return [];
+	const countsByPath = new Map<string, GitChangeCounts>();
+	for (const change of changes) {
+		const segments = change.path.split("/").filter(Boolean);
+		let prefix = "";
+		for (const segment of segments) {
+			prefix = prefix ? `${prefix}/${segment}` : segment;
+			addGitChange(countsByPath, prefix, change);
+		}
+	}
+	const rows: GitTreeRow[] = buildTreeRows(
 		changes.map((change) => ({ path: change.path, value: change })),
 		collapsed,
-	).map((row) =>
-		row.kind === "dir"
+	).map((row) => {
+		const counts = countsByPath.get(row.path) ?? emptyGitChangeCounts();
+		return row.kind === "dir"
 			? {
 					kind: "dir",
 					name: row.name,
 					path: row.path,
-					depth: row.depth,
+					depth: row.depth + 1,
 					fileCount: row.fileCount,
+					counts,
 					expanded: row.expanded,
 				}
 			: {
 					kind: "file",
 					name: row.name,
 					path: row.path,
-					depth: row.depth,
+					depth: row.depth + 1,
 					fileCount: row.fileCount,
+					counts,
 					change: row.value,
-				},
-	);
+				};
+	});
+	const root: GitTreeRow = {
+		kind: "dir",
+		name: "/",
+		path: "",
+		depth: 0,
+		fileCount: changes.length,
+		counts: countGitChanges(changes),
+		expanded: !collapsed.has(""),
+	};
+	return root.expanded ? [root, ...rows] : [root];
+}
+
+export function pathsForGitRow(
+	changes: readonly GitChange[],
+	row: GitTreeRow,
+): readonly string[] {
+	if (row.kind === "file") return [row.path];
+	if (!row.path) return changes.map((change) => change.path);
+	return changes
+		.filter(
+			(change) =>
+				change.path === row.path || change.path.startsWith(`${row.path}/`),
+		)
+		.map((change) => change.path);
+}
+
+export type GitChangeCounts = {
+	modified: number;
+	added: number;
+	deleted: number;
+	conflicted: number;
+};
+
+function emptyGitChangeCounts(): GitChangeCounts {
+	return { modified: 0, added: 0, deleted: 0, conflicted: 0 };
+}
+
+function addChangeToCounts(counts: GitChangeCounts, change: GitChange) {
+	if (change.kind === "deleted") counts.deleted += 1;
+	else if (change.kind === "added" || change.kind === "untracked")
+		counts.added += 1;
+	else if (change.kind === "conflicted") counts.conflicted += 1;
+	else counts.modified += 1;
+}
+
+function addGitChange(
+	countsByPath: Map<string, GitChangeCounts>,
+	path: string,
+	change: GitChange,
+) {
+	const counts = countsByPath.get(path) ?? emptyGitChangeCounts();
+	addChangeToCounts(counts, change);
+	countsByPath.set(path, counts);
+}
+
+export function countGitChanges(
+	changes: readonly GitChange[],
+): GitChangeCounts {
+	const counts = emptyGitChangeCounts();
+	for (const change of changes) addChangeToCounts(counts, change);
+	return counts;
+}
+
+export function formatGitChangeCounts(counts: GitChangeCounts): string {
+	return [
+		counts.modified ? `~${counts.modified}` : "",
+		counts.added ? `+${counts.added}` : "",
+		counts.deleted ? `-${counts.deleted}` : "",
+		counts.conflicted ? `!${counts.conflicted}` : "",
+	]
+		.filter(Boolean)
+		.join(" ");
+}
+
+export function gitChangeLineSummary(change: GitChange): string {
+	const parts = [
+		change.additions !== undefined ? `+${change.additions}` : "",
+		change.deletions !== undefined ? `-${change.deletions}` : "",
+	].filter(Boolean);
+	return parts.length
+		? parts.join(" ")
+		: formatGitChangeCounts(countGitChanges([change]));
+}
+
+export function gitChangeSummary(changes: readonly GitChange[]): string {
+	return formatGitChangeCounts(countGitChanges(changes));
 }
 
 export function buildCommitTree(

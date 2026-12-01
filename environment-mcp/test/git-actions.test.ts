@@ -8,6 +8,7 @@ import {
 	readGitCommit,
 	readGitLog,
 	readGitOperation,
+	readGitReflog,
 	readGitRemotes,
 	readGitWorktrees,
 } from "../src/adapters/process/git-actions.ts";
@@ -79,6 +80,14 @@ test("git actions guard dirty state, switch branches and manage worktrees", asyn
 		expect(worktrees.worktrees.map((entry) => entry.path)).toEqual([
 			repository,
 			linked,
+		]);
+		expect(worktrees.worktrees.map((entry) => entry.main)).toEqual([
+			true,
+			false,
+		]);
+		expect(worktrees.worktrees.map((entry) => entry.current)).toEqual([
+			true,
+			false,
 		]);
 		fs.writeFileSync(path.join(linked, "dirty.txt"), "dirty\n");
 		const dirtyRemoval = await service.run(
@@ -817,6 +826,9 @@ test("reads current-branch commit history with refs", async () => {
 		expect(detail.diff).toContain("-one");
 		expect(detail.diff).toContain("+two");
 		expect(detail.truncated).toBe(false);
+		const reflog = await readGitReflog(repository, signal);
+		expect(reflog.entries.length).toBeGreaterThanOrEqual(2);
+		expect(reflog.entries[0]?.selector).toStartWith("HEAD@{");
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
@@ -967,6 +979,80 @@ test("plans and applies cherry-picks, then aborts a conflict cleanly", async () 
 		expect(refusedMerge).toMatchObject({
 			status: "refused",
 			reason: "merge-commit",
+		});
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("lists remote branches and checks out a local tracking branch", async () => {
+	const root = fs.realpathSync(
+		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-git-remote-branches-")),
+	);
+	const remote = path.join(root, "remote.git");
+	const repository = path.join(root, "repo");
+	const git = (cwd: string, ...args: string[]) => {
+		const child = Bun.spawnSync(["git", "-C", cwd, ...args], {
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		if (child.exitCode !== 0)
+			throw new Error(`git ${args.join(" ")} failed: ${child.stderr}`);
+		return child.stdout.toString().trim();
+	};
+	const signal = new AbortController().signal;
+	const service = createGitActionService();
+	try {
+		fs.mkdirSync(remote);
+		git(remote, "init", "--bare", "--initial-branch=main");
+		git(root, "init", "--initial-branch=main", repository);
+		git(repository, "config", "user.name", "Fixture");
+		git(repository, "config", "user.email", "fixture@example.invalid");
+		fs.writeFileSync(path.join(repository, "file.txt"), "base\n");
+		git(repository, "add", "file.txt");
+		git(repository, "commit", "--quiet", "-m", "base");
+		git(repository, "remote", "add", "origin", remote);
+		git(repository, "push", "--quiet", "-u", "origin", "main");
+		git(repository, "switch", "--quiet", "-c", "feature");
+		fs.writeFileSync(path.join(repository, "feature.txt"), "feature\n");
+		git(repository, "add", "feature.txt");
+		git(repository, "commit", "--quiet", "-m", "feature");
+		git(repository, "push", "--quiet", "-u", "origin", "feature");
+		git(repository, "switch", "--quiet", "main");
+		git(repository, "branch", "--quiet", "-D", "feature");
+
+		const branches = await readGitBranches(repository, signal);
+		expect(branches.branches.map((branch) => branch.name)).toEqual(["main"]);
+		expect(branches.remoteBranches.map((branch) => branch.name)).toContain(
+			"origin/feature",
+		);
+		expect(branches.remoteBranches.map((branch) => branch.name)).not.toContain(
+			"origin/HEAD",
+		);
+
+		const outcome = await service.run(
+			repository,
+			{ action: "checkout-remote", branch: "origin/feature" },
+			signal,
+		);
+		expect(outcome.status).toBe("completed");
+		const after = await readGitBranches(repository, signal);
+		expect(after.current).toBe("feature");
+		expect(
+			after.branches.find((branch) => branch.name === "feature"),
+		).toMatchObject({
+			current: true,
+			upstream: "origin/feature",
+		});
+
+		const again = await service.run(
+			repository,
+			{ action: "checkout-remote", branch: "origin/feature" },
+			signal,
+		);
+		expect(again).toMatchObject({
+			status: "refused",
+			reason: "branch-exists",
 		});
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });

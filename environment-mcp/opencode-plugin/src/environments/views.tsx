@@ -21,7 +21,15 @@ import {
 	mergeBuildOutput,
 	parseBuildOutput,
 } from "./build.ts";
-import type { CommitTreeRow, GitTreeRow } from "./git-tree.ts";
+import {
+	type CommitTreeRow,
+	countGitChanges,
+	type GitChangeCounts,
+	type GitTreeRow,
+	gitChangeLineSummary,
+	gitChangeSummary,
+	pathsForGitRow,
+} from "./git-tree.ts";
 import { footerKeybinds, HELP_SECTIONS, type HelpSection } from "./keybinds.ts";
 import { providerMarkdown } from "./markdown.ts";
 import {
@@ -48,10 +56,14 @@ import {
 	type GitDiff,
 	type GitLog,
 	type GitOperationState,
+	type GitReflog,
+	type GitReflogEntry,
 	type GitRemote,
+	type GitRemoteBranch,
 	type GitRemotes,
 	type GitStashes,
 	type GitStatus,
+	type GitTag,
 	type GitTags,
 	type GitWorktrees,
 	type GitWriteOutcome,
@@ -610,6 +622,91 @@ function changeTone(
 	return "warning";
 }
 
+function ChangeSummaryText(props: {
+	theme: Theme;
+	counts: GitChangeCounts;
+	marked?: boolean;
+}) {
+	const tokens = () =>
+		[
+			{
+				label: `~${props.counts.modified}`,
+				tone: "warning" as const,
+				visible: props.counts.modified > 0,
+			},
+			{
+				label: `+${props.counts.added}`,
+				tone: "success" as const,
+				visible: props.counts.added > 0,
+			},
+			{
+				label: `-${props.counts.deleted}`,
+				tone: "error" as const,
+				visible: props.counts.deleted > 0,
+			},
+			{
+				label: `!${props.counts.conflicted}`,
+				tone: "error" as const,
+				visible: props.counts.conflicted > 0,
+			},
+		].filter((token) => token.visible);
+	return (
+		<box flexDirection="row" gap={1} flexShrink={0}>
+			<For each={tokens()}>
+				{(token) => (
+					<text
+						fg={
+							props.marked
+								? props.theme.background.base
+								: toneColor(props.theme, token.tone)
+						}
+						wrapMode="none"
+					>
+						{token.label}
+					</text>
+				)}
+			</For>
+		</box>
+	);
+}
+
+function ChangeLineSummaryText(props: {
+	theme: Theme;
+	change: GitChange;
+	marked?: boolean;
+}) {
+	const hasLineStats = () =>
+		props.change.additions !== undefined ||
+		props.change.deletions !== undefined;
+	const color = (tone: "success" | "error") =>
+		props.marked ? props.theme.background.base : toneColor(props.theme, tone);
+	return (
+		<Show
+			when={hasLineStats()}
+			fallback={
+				<ChangeSummaryText
+					theme={props.theme}
+					counts={countGitChanges([props.change])}
+					marked={props.marked}
+				/>
+			}
+		>
+			<box flexDirection="row" gap={1} flexShrink={0}>
+				<Show when={props.change.additions !== undefined}>
+					<text fg={color("success")} wrapMode="none">
+						+{props.change.additions}
+					</text>
+				</Show>
+				<Show when={props.change.deletions !== undefined}>
+					<text fg={color("error")} wrapMode="none">
+						-{props.change.deletions}
+					</text>
+				</Show>
+			</box>
+		</Show>
+	);
+}
+
 export function ChangesView(props: {
 	theme: Theme;
 	app: EnvironmentApp;
@@ -639,6 +736,11 @@ export function ChangesView(props: {
 				</text>
 				<Show when={props.changes.truncated}>
 					<Badge theme={props.theme} label="truncated" tone="warning" />
+				</Show>
+				<Show when={gitChangeSummary(props.changes.changes)}>
+					<text fg={props.theme.text.muted} wrapMode="none" flexShrink={0}>
+						{gitChangeSummary(props.changes.changes)}
+					</text>
 				</Show>
 				<text fg={props.theme.text.muted} wrapMode="none" flexShrink={0}>
 					{props.changes.changes.length}
@@ -729,18 +831,21 @@ export function ChangesView(props: {
 											← {change.originalPath}
 										</text>
 									</Show>
-									<text
-										fg={props.theme.text.muted}
-										wrapMode="none"
-										flexShrink={0}
-									>
-										{[
-											change.staged ? "staged" : "",
-											change.worktree ? "worktree" : "",
-										]
-											.filter(Boolean)
-											.join(" · ")}
-									</text>
+									<box flexDirection="row" gap={1} flexShrink={0}>
+										<ChangeLineSummaryText
+											theme={props.theme}
+											change={change}
+										/>
+										<Show when={change.staged}>
+											<text
+												fg={props.theme.text.muted}
+												wrapMode="none"
+												flexShrink={0}
+											>
+												staged
+											</text>
+										</Show>
+									</box>
 								</box>
 							);
 						}}
@@ -830,7 +935,7 @@ function GitPaneHeader(props: {
 	title: string;
 	focused: boolean;
 	context?: string;
-	count: string;
+	count?: string;
 }) {
 	const color = () =>
 		props.focused
@@ -855,9 +960,11 @@ function GitPaneHeader(props: {
 			<text fg={color()} wrapMode="none" flexGrow={1}>
 				{props.context ?? ""}
 			</text>
-			<text fg={color()} wrapMode="none" flexShrink={0}>
-				{props.count}
-			</text>
+			<Show when={props.count}>
+				<text fg={color()} wrapMode="none" flexShrink={0}>
+					{props.count}
+				</text>
+			</Show>
 		</box>
 	);
 }
@@ -867,25 +974,41 @@ export function GitView(props: {
 	changes?: GitChanges;
 	treeRows: readonly GitTreeRow[];
 	markedFiles: ReadonlySet<string>;
-	fileMatches: number;
+	worktree: boolean;
 	selectedFile: number;
 	fileQuery: string;
 	branches: readonly GitBranch[];
 	branchTotal: number;
+	remoteBranches: readonly GitRemoteBranch[];
+	remoteTotal: number;
+	branchTab: "local" | "remote" | "tags";
 	selectedBranch: number;
+	selectedRemote: number;
+	tags?: GitTags;
+	tagList: readonly GitTag[];
+	tagTotal: number;
+	selectedTag: number;
 	branchQuery: string;
 	branchNote?: string;
+	remoteNote?: string;
 	log?: GitLog;
 	commits: readonly GitCommit[];
+	reflog?: GitReflog;
+	reflogRows: readonly GitReflogEntry[];
+	logTab: "log" | "reflog";
 	logMatches: number;
 	selectedCommit: number;
+	selectedReflog: number;
 	logQuery: string;
 	focus: "files" | "branches" | "log";
 	outcome?: GitActionOutcome;
 	filterFocused: boolean;
 	onSelectFile(index: number): void;
 	onSelectBranch(index: number): void;
+	onSelectRemote(index: number): void;
+	onSelectTag(index: number): void;
 	onSelectCommit(index: number): void;
+	onSelectReflog(index: number): void;
 	onFileQuery(value: string): void;
 	onBranchQuery(value: string): void;
 	onLogQuery(value: string): void;
@@ -898,13 +1021,22 @@ export function GitView(props: {
 }) {
 	let fileScroll: ScrollBoxRenderable | undefined;
 	let branchScroll: ScrollBoxRenderable | undefined;
+	let remoteScroll: ScrollBoxRenderable | undefined;
+	let tagScroll: ScrollBoxRenderable | undefined;
 	let logScroll: ScrollBoxRenderable | undefined;
+	let reflogScroll: ScrollBoxRenderable | undefined;
 	const selectedFile = () =>
 		props.treeRows[props.selectedFile] ?? props.treeRows[0];
 	const selectedBranch = () =>
 		props.branches[props.selectedBranch] ?? props.branches[0];
 	const selectedLog = () =>
 		props.commits[props.selectedCommit] ?? props.commits[0];
+	const selectedReflog = () =>
+		props.reflogRows[props.selectedReflog] ?? props.reflogRows[0];
+	const selectedRemoteBranch = () =>
+		props.remoteBranches[props.selectedRemote] ?? props.remoteBranches[0];
+	const selectedTag = () =>
+		props.tagList[props.selectedTag] ?? props.tagList[0];
 	createEffect(() => {
 		const row = selectedFile();
 		if (!fileScroll || !row) return;
@@ -913,6 +1045,7 @@ export function GitView(props: {
 		);
 	});
 	createEffect(() => {
+		if (props.branchTab !== "local") return;
 		const branch = selectedBranch();
 		if (!branchScroll || !branch) return;
 		queueMicrotask(() =>
@@ -920,10 +1053,37 @@ export function GitView(props: {
 		);
 	});
 	createEffect(() => {
+		if (props.branchTab !== "remote") return;
+		const branch = selectedRemoteBranch();
+		if (!remoteScroll || !branch) return;
+		queueMicrotask(() =>
+			remoteScroll?.scrollChildIntoView(
+				`remote-branch-${props.selectedRemote}`,
+			),
+		);
+	});
+	createEffect(() => {
+		if (props.branchTab !== "tags") return;
+		const tag = selectedTag();
+		if (!tagScroll || !tag) return;
+		queueMicrotask(() =>
+			tagScroll?.scrollChildIntoView(`branch-tag-${props.selectedTag}`),
+		);
+	});
+	createEffect(() => {
+		if (props.logTab !== "log") return;
 		const commit = selectedLog();
 		if (!logScroll || !commit) return;
 		queueMicrotask(() =>
 			logScroll?.scrollChildIntoView(`git-log-${props.selectedCommit}`),
+		);
+	});
+	createEffect(() => {
+		if (props.logTab !== "reflog") return;
+		const entry = selectedReflog();
+		if (!reflogScroll || !entry) return;
+		queueMicrotask(() =>
+			reflogScroll?.scrollChildIntoView(`git-reflog-${props.selectedReflog}`),
 		);
 	});
 	const outcomeTone = () => {
@@ -931,14 +1091,10 @@ export function GitView(props: {
 		if (props.outcome?.status === "refused") return "warning" as const;
 		return "error" as const;
 	};
-	const pathsUnder = (path: string) =>
-		(props.changes?.changes ?? [])
-			.filter(
-				(change) => change.path === path || change.path.startsWith(`${path}/`),
-			)
-			.map((change) => change.path);
+	const pathsUnder = (row: GitTreeRow) =>
+		pathsForGitRow(props.changes?.changes ?? [], row);
 	const markState = (row: GitTreeRow) => {
-		const paths = row.kind === "dir" ? pathsUnder(row.path) : [row.path];
+		const paths = pathsUnder(row);
 		const marked = paths.filter((path) => props.markedFiles.has(path)).length;
 		if (!marked) return "none" as const;
 		if (marked === paths.length) return "all" as const;
@@ -963,17 +1119,26 @@ export function GitView(props: {
 		[...props.markedFiles].filter((path) =>
 			(props.changes?.changes ?? []).some((change) => change.path === path),
 		).length;
-	const fileCount = () => {
-		const total = props.changes?.changes.length ?? props.fileMatches;
-		return props.fileQuery.trim()
-			? `${props.fileMatches}/${total}`
-			: String(total);
-	};
-	const branchCount = () =>
-		props.branchQuery.trim()
+	const branchCount = () => {
+		if (props.branchTab === "remote")
+			return props.branchQuery.trim()
+				? `${props.remoteBranches.length}/${props.remoteTotal}`
+				: String(props.remoteTotal);
+		if (props.branchTab === "tags")
+			return props.branchQuery.trim()
+				? `${props.tagList.length}/${props.tagTotal}`
+				: String(props.tagTotal);
+		return props.branchQuery.trim()
 			? `${props.branches.length}/${props.branchTotal}`
 			: String(props.branchTotal);
+	};
 	const logCount = () => {
+		if (props.logTab === "reflog") {
+			const total = props.reflog?.entries.length ?? props.reflogRows.length;
+			return props.logQuery.trim()
+				? `${props.reflogRows.length}/${total}`
+				: String(total);
+		}
 		const total = props.log?.commits.length ?? props.commits.length;
 		return props.logQuery.trim()
 			? `${props.logMatches}/${total}`
@@ -981,18 +1146,38 @@ export function GitView(props: {
 	};
 	const withQuery = (query: string, text: string) =>
 		query.trim() ? `/${query.trim()} · ${text}` : text;
+	const changeSummary = () => gitChangeSummary(props.changes?.changes ?? []);
 	const fileSummary = () => {
 		const row = selectedFile();
+		const root = props.worktree ? "/ (worktree)" : "/";
 		const text = row
 			? row.kind === "dir"
-				? `${row.name}/ · ${row.fileCount} ${row.fileCount === 1 ? "file" : "files"}`
-				: `${row.change ? changeGlyph(row.change.kind) : "?"} ${row.path}`
+				? `${row.path ? `${row.name}/` : root}${changeSummary() ? ` · ${changeSummary()}` : ""}`
+				: `${row.change ? changeGlyph(row.change.kind) : "?"} ${row.path}${row.change ? ` · ${gitChangeLineSummary(row.change)}` : ""}`
 			: props.changes?.note === "unavailable"
 				? "Change list unavailable."
 				: "No working-tree changes.";
 		return withQuery(props.fileQuery, text);
 	};
 	const branchSummary = () => {
+		if (props.branchTab === "remote") {
+			const branch = selectedRemoteBranch();
+			const text = branch
+				? `${branch.name} · remote`
+				: props.remoteNote === "unavailable"
+					? "Remote branches unavailable."
+					: "No remote branches.";
+			return withQuery(props.branchQuery, text);
+		}
+		if (props.branchTab === "tags") {
+			const tag = selectedTag();
+			const text = tag
+				? `${tag.name}${tag.annotated ? " · annotated" : ""}`
+				: props.tags?.note === "unavailable"
+					? "Tags unavailable."
+					: "No tags.";
+			return withQuery(props.branchQuery, text);
+		}
 		const branch = selectedBranch();
 		const text = branch
 			? `${branch.name}${branch.current ? " · current" : ""}${branch.upstream ? ` · ${branch.upstream}` : ""}`
@@ -1002,6 +1187,15 @@ export function GitView(props: {
 		return withQuery(props.branchQuery, text);
 	};
 	const logSummary = () => {
+		if (props.logTab === "reflog") {
+			const entry = selectedReflog();
+			const text = entry
+				? `${entry.selector} · ${entry.shortSha} ${entry.subject || "(no subject)"}`
+				: props.reflog?.note === "unavailable"
+					? "Reflog unavailable."
+					: "No reflog entries.";
+			return withQuery(props.logQuery, text);
+		}
 		const commit = selectedLog();
 		const text = commit
 			? `${commit.shortSha} ${commit.subject || "(no subject)"}`
@@ -1033,31 +1227,25 @@ export function GitView(props: {
 				minHeight={0}
 				backgroundColor={props.theme.background.raised.base}
 			>
-				<GitPaneHeader
-					theme={props.theme}
-					title="Changes"
-					focused={props.focus === "files"}
-					context={
-						[
-							props.changes?.truncated ? "truncated" : "",
-							markedCount() ? `${markedCount()} marked` : "",
-						]
-							.filter(Boolean)
-							.join(" · ") || undefined
-					}
-					count={fileCount()}
-				/>
 				<Show
-					when={props.focus === "files"}
+					when={
+						props.fileQuery.trim().length > 0 ||
+						(props.focus === "files" && props.filterFocused)
+					}
 					fallback={
-						<text
-							fg={props.theme.text.muted}
-							wrapMode="none"
-							truncate
-							paddingRight={1}
-						>
-							{fileSummary()}
-						</text>
+						<GitPaneHeader
+							theme={props.theme}
+							title="Changes"
+							focused={props.focus === "files"}
+							context={
+								[
+									props.changes?.truncated ? "truncated" : "",
+									markedCount() ? `${markedCount()} marked` : "",
+								]
+									.filter(Boolean)
+									.join(" · ") || undefined
+							}
+						/>
 					}
 				>
 					<FilterRow
@@ -1071,6 +1259,20 @@ export function GitView(props: {
 						onFocus={props.onFilterFocus}
 						onBlur={props.onFilterBlur}
 					/>
+				</Show>
+				<Show
+					when={props.focus === "files"}
+					fallback={
+						<text
+							fg={props.theme.text.muted}
+							wrapMode="none"
+							truncate
+							paddingRight={1}
+						>
+							{fileSummary()}
+						</text>
+					}
+				>
 					<Show
 						when={props.treeRows.length > 0}
 						fallback={
@@ -1146,19 +1348,29 @@ export function GitView(props: {
 														>
 															{row.name}
 														</text>
+														<Show
+															when={row.change}
+															fallback={
+																<ChangeSummaryText
+																	theme={props.theme}
+																	counts={row.counts}
+																	marked={marked(row)}
+																/>
+															}
+														>
+															{(change) => (
+																<ChangeLineSummaryText
+																	theme={props.theme}
+																	change={change()}
+																	marked={marked(row)}
+																/>
+															)}
+														</Show>
 														<Show when={row.change?.staged}>
 															<Badge
 																theme={props.theme}
 																label="staged"
 																tone="success"
-																dark={marked(row)}
-															/>
-														</Show>
-														<Show when={row.change?.worktree}>
-															<Badge
-																theme={props.theme}
-																label="worktree"
-																tone="warning"
 																dark={marked(row)}
 															/>
 														</Show>
@@ -1175,11 +1387,17 @@ export function GitView(props: {
 													flexGrow={1}
 													minWidth={0}
 												>
-													{row.name}/
+													{row.path === ""
+														? props.worktree
+															? "/ (worktree)"
+															: "/"
+														: `${row.name}/`}
 												</text>
-												<text fg={rowText(row, selected())} flexShrink={0}>
-													{row.fileCount}
-												</text>
+												<ChangeSummaryText
+													theme={props.theme}
+													counts={row.counts}
+													marked={marked(row)}
+												/>
 											</Show>
 										</box>
 									);
@@ -1198,13 +1416,107 @@ export function GitView(props: {
 				minHeight={0}
 				backgroundColor={props.theme.background.raised.base}
 			>
-				<GitPaneHeader
-					theme={props.theme}
-					title="Branches"
-					focused={props.focus === "branches"}
-					context={props.branchNote === "unavailable" ? "unavailable" : ""}
-					count={branchCount()}
-				/>
+				<Show
+					when={
+						!(
+							props.branchQuery.trim().length > 0 ||
+							(props.focus === "branches" && props.filterFocused)
+						)
+					}
+				>
+					<box
+						flexDirection="row"
+						gap={1}
+						height={1}
+						flexShrink={0}
+						paddingRight={1}
+						backgroundColor={
+							props.focus === "branches"
+								? props.theme.background.action.primary.focused
+								: undefined
+						}
+					>
+						<text
+							fg={
+								props.focus === "branches"
+									? props.theme.text.action.primary.focused
+									: props.theme.text.muted
+							}
+							wrapMode="none"
+						>
+							<b>Branches</b>
+						</text>
+						<For each={["local", "remote", "tags"] as const}>
+							{(tab) => {
+								const active = () => props.branchTab === tab;
+								const label =
+									tab === "local"
+										? "Local"
+										: tab === "remote"
+											? "Remote"
+											: "Tags";
+								return (
+									<text
+										fg={
+											props.focus === "branches"
+												? props.theme.text.action.primary.focused
+												: active()
+													? props.theme.text.base
+													: props.theme.text.muted
+										}
+										wrapMode="none"
+									>
+										{active() ? `[${label}]` : label}
+									</text>
+								);
+							}}
+						</For>
+						<text
+							fg={
+								props.focus === "branches"
+									? props.theme.text.action.primary.focused
+									: props.theme.text.muted
+							}
+							wrapMode="none"
+							flexGrow={1}
+						/>
+						<text
+							fg={
+								props.focus === "branches"
+									? props.theme.text.action.primary.focused
+									: props.theme.text.muted
+							}
+							wrapMode="none"
+							flexShrink={0}
+						>
+							{branchCount()}
+						</text>
+					</box>
+				</Show>
+				<Show
+					when={
+						props.branchQuery.trim().length > 0 ||
+						(props.focus === "branches" && props.filterFocused)
+					}
+				>
+					<FilterRow
+						theme={props.theme}
+						value={props.branchQuery}
+						focused={props.filterFocused && props.focus === "branches"}
+						placeholder={
+							props.branchTab === "remote"
+								? "filter remote branches"
+								: props.branchTab === "tags"
+									? "filter tags"
+									: "filter local branches"
+						}
+						onInput={props.onBranchQuery}
+						onSubmit={props.onFilterSubmit}
+						onRef={props.onBranchFilterRef}
+						onFocus={props.onFilterFocus}
+						onBlur={props.onFilterBlur}
+					/>
+				</Show>
 				<Show
 					when={props.focus === "branches"}
 					fallback={
@@ -1218,116 +1530,258 @@ export function GitView(props: {
 						</text>
 					}
 				>
-					<FilterRow
-						theme={props.theme}
-						value={props.branchQuery}
-						focused={props.filterFocused && props.focus === "branches"}
-						placeholder="filter branches"
-						onInput={props.onBranchQuery}
-						onSubmit={props.onFilterSubmit}
-						onRef={props.onBranchFilterRef}
-						onFocus={props.onFilterFocus}
-						onBlur={props.onFilterBlur}
-					/>
-					<Show
-						when={props.branches.length > 0}
-						fallback={
-							<text fg={props.theme.text.muted}>
-								{props.branchQuery.trim()
-									? `No branch matches “${props.branchQuery.trim()}”.`
-									: props.branchNote === "unavailable"
-										? "Branches unavailable."
-										: "No local branches."}
-							</text>
-						}
-					>
-						<scrollbox
-							ref={(value: ScrollBoxRenderable) => {
-								branchScroll = value;
-							}}
-							flexGrow={1}
-							minHeight={0}
-							horizontalScrollbarOptions={{ visible: false }}
+					<Show when={props.branchTab === "local"}>
+						<Show
+							when={props.branches.length > 0}
+							fallback={
+								<text fg={props.theme.text.muted}>
+									{props.branchQuery.trim()
+										? `No branch matches “${props.branchQuery.trim()}”.`
+										: props.branchNote === "unavailable"
+											? "Branches unavailable."
+											: "No local branches."}
+								</text>
+							}
 						>
-							<For each={props.branches}>
-								{(branch, index) => {
-									const selected = () => index() === props.selectedBranch;
-									return (
-										<box
-											id={`branch-${index()}`}
-											flexDirection="row"
-											gap={1}
-											height={1}
-											paddingRight={1}
-											backgroundColor={
-												selected()
-													? props.theme.background.raised.high
-													: undefined
-											}
-											onMouseUp={() => props.onSelectBranch(index())}
-										>
-											<text
-												fg={
+							<scrollbox
+								ref={(value: ScrollBoxRenderable) => {
+									branchScroll = value;
+								}}
+								flexGrow={1}
+								minHeight={0}
+								horizontalScrollbarOptions={{ visible: false }}
+							>
+								<For each={props.branches}>
+									{(branch, index) => {
+										const selected = () => index() === props.selectedBranch;
+										return (
+											<box
+												id={`branch-${index()}`}
+												flexDirection="row"
+												gap={1}
+												height={1}
+												paddingRight={1}
+												backgroundColor={
 													selected()
-														? props.theme.text.action.primary.base
-														: props.theme.text.muted
+														? props.theme.background.raised.high
+														: undefined
 												}
-												flexShrink={0}
+												onMouseUp={() => props.onSelectBranch(index())}
 											>
-												{selected() ? "›" : " "}
-											</text>
-											<text
-												fg={
-													selected()
-														? props.theme.text.base
-														: props.theme.text.muted
-												}
-												wrapMode="none"
-												truncate
-												flexGrow={1}
-												minWidth={0}
-											>
-												{branch.name}
-											</text>
-											<Show when={branch.upstream}>
 												<text
-													fg={props.theme.text.muted}
+													fg={
+														selected()
+															? props.theme.text.action.primary.base
+															: props.theme.text.muted
+													}
+													flexShrink={0}
+												>
+													{selected() ? "›" : " "}
+												</text>
+												<text
+													fg={
+														selected()
+															? props.theme.text.base
+															: props.theme.text.muted
+													}
+													wrapMode="none"
+													truncate
+													flexGrow={1}
+													minWidth={0}
+												>
+													{branch.name}
+												</text>
+												<Show when={branch.upstream}>
+													<text
+														fg={props.theme.text.muted}
+														wrapMode="none"
+														truncate
+														flexShrink={0}
+													>
+														{branch.upstream}
+													</text>
+												</Show>
+												<Show when={branch.ahead > 0}>
+													<text fg={props.theme.text.feedback.success.base}>
+														↑{branch.ahead}
+													</text>
+												</Show>
+												<Show when={branch.behind > 0}>
+													<text fg={props.theme.text.feedback.warning.base}>
+														↓{branch.behind}
+													</text>
+												</Show>
+												<Show when={branch.current}>
+													<Badge
+														theme={props.theme}
+														label="current"
+														tone="success"
+													/>
+												</Show>
+												<Show when={branch.gone}>
+													<Badge
+														theme={props.theme}
+														label="gone"
+														tone="warning"
+													/>
+												</Show>
+											</box>
+										);
+									}}
+								</For>
+							</scrollbox>
+						</Show>
+					</Show>
+					<Show when={props.branchTab === "remote"}>
+						<Show
+							when={props.remoteBranches.length > 0}
+							fallback={
+								<text fg={props.theme.text.muted}>
+									{props.branchQuery.trim()
+										? `No remote branch matches “${props.branchQuery.trim()}”.`
+										: props.remoteNote === "unavailable"
+											? "Remote branches unavailable."
+											: "No remote branches."}
+								</text>
+							}
+						>
+							<scrollbox
+								ref={(value: ScrollBoxRenderable) => {
+									remoteScroll = value;
+								}}
+								flexGrow={1}
+								minHeight={0}
+								horizontalScrollbarOptions={{ visible: false }}
+							>
+								<For each={props.remoteBranches}>
+									{(branch, index) => {
+										const selected = () => index() === props.selectedRemote;
+										return (
+											<box
+												id={`remote-branch-${index()}`}
+												flexDirection="row"
+												gap={1}
+												height={1}
+												paddingRight={1}
+												backgroundColor={
+													selected()
+														? props.theme.background.raised.high
+														: undefined
+												}
+												onMouseUp={() => props.onSelectRemote(index())}
+											>
+												<text
+													fg={
+														selected()
+															? props.theme.text.action.primary.base
+															: props.theme.text.muted
+													}
+													flexShrink={0}
+												>
+													{selected() ? "›" : " "}
+												</text>
+												<text
+													fg={
+														selected()
+															? props.theme.text.base
+															: props.theme.text.muted
+													}
+													wrapMode="none"
+													truncate
+													flexGrow={1}
+													minWidth={0}
+												>
+													{branch.name}
+												</text>
+											</box>
+										);
+									}}
+								</For>
+							</scrollbox>
+						</Show>
+					</Show>
+					<Show when={props.branchTab === "tags"}>
+						<Show
+							when={props.tagList.length > 0}
+							fallback={
+								<text fg={props.theme.text.muted}>
+									{props.branchQuery.trim()
+										? `No tag matches “${props.branchQuery.trim()}”.`
+										: props.tags?.note === "unavailable"
+											? "Tags unavailable."
+											: "No tags."}
+								</text>
+							}
+						>
+							<scrollbox
+								ref={(value: ScrollBoxRenderable) => {
+									tagScroll = value;
+								}}
+								flexGrow={1}
+								minHeight={0}
+								horizontalScrollbarOptions={{ visible: false }}
+							>
+								<For each={props.tagList}>
+									{(tag, index) => {
+										const selected = () => index() === props.selectedTag;
+										return (
+											<box
+												id={`branch-tag-${index()}`}
+												flexDirection="row"
+												gap={1}
+												height={1}
+												paddingRight={1}
+												backgroundColor={
+													selected()
+														? props.theme.background.raised.high
+														: undefined
+												}
+												onMouseUp={() => props.onSelectTag(index())}
+											>
+												<text
+													fg={
+														selected()
+															? props.theme.text.action.primary.base
+															: props.theme.text.muted
+													}
+													flexShrink={0}
+												>
+													{selected() ? "›" : " "}
+												</text>
+												<text
+													fg={
+														selected()
+															? props.theme.text.base
+															: props.theme.text.muted
+													}
 													wrapMode="none"
 													truncate
 													flexShrink={0}
 												>
-													{branch.upstream}
+													{tag.name}
 												</text>
-											</Show>
-											<Show when={branch.ahead > 0}>
-												<text fg={props.theme.text.feedback.success.base}>
-													↑{branch.ahead}
+												<Show when={tag.annotated}>
+													<Badge
+														theme={props.theme}
+														label="annotated"
+														tone="warning"
+													/>
+												</Show>
+												<text
+													fg={props.theme.text.muted}
+													wrapMode="none"
+													truncate
+													flexGrow={1}
+													minWidth={0}
+												>
+													{tag.subject ?? ""}
 												</text>
-											</Show>
-											<Show when={branch.behind > 0}>
-												<text fg={props.theme.text.feedback.warning.base}>
-													↓{branch.behind}
-												</text>
-											</Show>
-											<Show when={branch.current}>
-												<Badge
-													theme={props.theme}
-													label="current"
-													tone="success"
-												/>
-											</Show>
-											<Show when={branch.gone}>
-												<Badge
-													theme={props.theme}
-													label="gone"
-													tone="warning"
-												/>
-											</Show>
-										</box>
-									);
-								}}
-							</For>
-						</scrollbox>
+											</box>
+										);
+									}}
+								</For>
+							</scrollbox>
+						</Show>
 					</Show>
 				</Show>
 			</box>
@@ -1340,13 +1794,98 @@ export function GitView(props: {
 				minHeight={0}
 				backgroundColor={props.theme.background.raised.base}
 			>
-				<GitPaneHeader
-					theme={props.theme}
-					title="Log"
-					focused={props.focus === "log"}
-					context={props.log?.note === "unavailable" ? "unavailable" : ""}
-					count={logCount()}
-				/>
+				<Show
+					when={
+						!(
+							props.logQuery.trim().length > 0 ||
+							(props.focus === "log" && props.filterFocused)
+						)
+					}
+				>
+					<box
+						flexDirection="row"
+						gap={1}
+						height={1}
+						flexShrink={0}
+						paddingRight={1}
+						backgroundColor={
+							props.focus === "log"
+								? props.theme.background.action.primary.focused
+								: undefined
+						}
+					>
+						<text
+							fg={
+								props.focus === "log"
+									? props.theme.text.action.primary.focused
+									: props.theme.text.muted
+							}
+							wrapMode="none"
+						>
+							<b>Log</b>
+						</text>
+						<For each={["log", "reflog"] as const}>
+							{(tab) => {
+								const active = () => props.logTab === tab;
+								const label = tab === "log" ? "Log" : "Reflog";
+								return (
+									<text
+										fg={
+											props.focus === "log"
+												? props.theme.text.action.primary.focused
+												: active()
+													? props.theme.text.base
+													: props.theme.text.muted
+										}
+										wrapMode="none"
+									>
+										{active() ? `[${label}]` : label}
+									</text>
+								);
+							}}
+						</For>
+						<text
+							fg={
+								props.focus === "log"
+									? props.theme.text.action.primary.focused
+									: props.theme.text.muted
+							}
+							wrapMode="none"
+							flexGrow={1}
+						/>
+						<text
+							fg={
+								props.focus === "log"
+									? props.theme.text.action.primary.focused
+									: props.theme.text.muted
+							}
+							wrapMode="none"
+							flexShrink={0}
+						>
+							{logCount()}
+						</text>
+					</box>
+				</Show>
+				<Show
+					when={
+						props.logQuery.trim().length > 0 ||
+						(props.focus === "log" && props.filterFocused)
+					}
+				>
+					<FilterRow
+						theme={props.theme}
+						value={props.logQuery}
+						focused={props.filterFocused && props.focus === "log"}
+						placeholder={
+							props.logTab === "reflog" ? "filter reflog" : "filter commits"
+						}
+						onInput={props.onLogQuery}
+						onSubmit={props.onFilterSubmit}
+						onRef={props.onLogFilterRef}
+						onFocus={props.onFilterFocus}
+						onBlur={props.onFilterBlur}
+					/>
+				</Show>
 				<Show
 					when={props.focus === "log"}
 					fallback={
@@ -1360,99 +1899,180 @@ export function GitView(props: {
 						</text>
 					}
 				>
-					<FilterRow
-						theme={props.theme}
-						value={props.logQuery}
-						focused={props.filterFocused && props.focus === "log"}
-						placeholder="filter commits"
-						onInput={props.onLogQuery}
-						onSubmit={props.onFilterSubmit}
-						onRef={props.onLogFilterRef}
-						onFocus={props.onFilterFocus}
-						onBlur={props.onFilterBlur}
-					/>
-					<Show
-						when={props.commits.length > 0}
-						fallback={
-							<text fg={props.theme.text.muted}>
-								{props.logQuery.trim()
-									? `No commit matches “${props.logQuery.trim()}”.`
-									: props.log?.note === "unavailable"
-										? "Commit history unavailable."
-										: "No commits."}
-							</text>
-						}
-					>
-						<scrollbox
-							ref={(value: ScrollBoxRenderable) => {
-								logScroll = value;
-							}}
-							flexGrow={1}
-							minHeight={0}
-							horizontalScrollbarOptions={{ visible: false }}
+					<Show when={props.logTab === "log"}>
+						<Show
+							when={props.commits.length > 0}
+							fallback={
+								<text fg={props.theme.text.muted}>
+									{props.logQuery.trim()
+										? `No commit matches “${props.logQuery.trim()}”.`
+										: props.log?.note === "unavailable"
+											? "Commit history unavailable."
+											: "No commits."}
+								</text>
+							}
 						>
-							<For each={props.commits}>
-								{(commit, index) => {
-									const selected = () => index() === props.selectedCommit;
-									return (
-										<box
-											id={`git-log-${index()}`}
-											flexDirection="row"
-											gap={1}
-											height={1}
-											paddingRight={1}
-											backgroundColor={
-												selected()
-													? props.theme.background.raised.high
-													: undefined
-											}
-											onMouseUp={() => props.onSelectCommit(index())}
-										>
-											<text
-												fg={
+							<scrollbox
+								ref={(value: ScrollBoxRenderable) => {
+									logScroll = value;
+								}}
+								flexGrow={1}
+								minHeight={0}
+								horizontalScrollbarOptions={{ visible: false }}
+							>
+								<For each={props.commits}>
+									{(commit, index) => {
+										const selected = () => index() === props.selectedCommit;
+										return (
+											<box
+												id={`git-log-${index()}`}
+												flexDirection="row"
+												gap={1}
+												height={1}
+												paddingRight={1}
+												backgroundColor={
 													selected()
-														? props.theme.text.action.primary.base
-														: props.theme.text.muted
+														? props.theme.background.raised.high
+														: undefined
 												}
-												flexShrink={0}
+												onMouseUp={() => props.onSelectCommit(index())}
 											>
-												{selected() ? "›" : " "}
-											</text>
-											<text
-												fg={props.theme.text.feedback.info.base}
-												flexShrink={0}
-											>
-												{commit.shortSha}
-											</text>
-											<text
-												fg={
+												<text
+													fg={
+														selected()
+															? props.theme.text.action.primary.base
+															: props.theme.text.muted
+													}
+													flexShrink={0}
+												>
+													{selected() ? "›" : " "}
+												</text>
+												<text
+													fg={props.theme.text.feedback.info.base}
+													flexShrink={0}
+												>
+													{commit.shortSha}
+												</text>
+												<text
+													fg={
+														selected()
+															? props.theme.text.base
+															: props.theme.text.muted
+													}
+													wrapMode="none"
+													truncate
+													flexGrow={1}
+													minWidth={0}
+												>
+													{commit.subject || "(no subject)"}
+												</text>
+												<Show when={commit.refs && commit.refs.length > 0}>
+													<text
+														fg={props.theme.text.muted}
+														wrapMode="none"
+														truncate
+														flexShrink={1}
+														maxWidth={24}
+													>
+														{commit.refs?.[0]}
+													</text>
+												</Show>
+											</box>
+										);
+									}}
+								</For>
+							</scrollbox>
+						</Show>
+					</Show>
+					<Show when={props.logTab === "reflog"}>
+						<Show
+							when={props.reflogRows.length > 0}
+							fallback={
+								<text fg={props.theme.text.muted}>
+									{props.logQuery.trim()
+										? `No reflog entry matches “${props.logQuery.trim()}”.`
+										: props.reflog?.note === "unavailable"
+											? "Reflog unavailable."
+											: "No reflog entries."}
+								</text>
+							}
+						>
+							<scrollbox
+								ref={(value: ScrollBoxRenderable) => {
+									reflogScroll = value;
+								}}
+								flexGrow={1}
+								minHeight={0}
+								horizontalScrollbarOptions={{ visible: false }}
+							>
+								<For each={props.reflogRows}>
+									{(entry, index) => {
+										const selected = () => index() === props.selectedReflog;
+										return (
+											<box
+												id={`git-reflog-${index()}`}
+												flexDirection="row"
+												gap={1}
+												height={1}
+												paddingRight={1}
+												backgroundColor={
 													selected()
-														? props.theme.text.base
-														: props.theme.text.muted
+														? props.theme.background.raised.high
+														: undefined
 												}
-												wrapMode="none"
-												truncate
-												flexGrow={1}
-												minWidth={0}
+												onMouseUp={() => props.onSelectReflog(index())}
 											>
-												{commit.subject || "(no subject)"}
-											</text>
-											<Show when={commit.refs && commit.refs.length > 0}>
+												<text
+													fg={
+														selected()
+															? props.theme.text.action.primary.base
+															: props.theme.text.muted
+													}
+													flexShrink={0}
+												>
+													{selected() ? "›" : " "}
+												</text>
 												<text
 													fg={props.theme.text.muted}
 													wrapMode="none"
-													truncate
-													flexShrink={1}
-													maxWidth={24}
+													flexShrink={0}
 												>
-													{commit.refs?.[0]}
+													{entry.selector}
 												</text>
-											</Show>
-										</box>
-									);
-								}}
-							</For>
-						</scrollbox>
+												<text
+													fg={props.theme.text.feedback.info.base}
+													flexShrink={0}
+												>
+													{entry.shortSha}
+												</text>
+												<text
+													fg={
+														selected()
+															? props.theme.text.base
+															: props.theme.text.muted
+													}
+													wrapMode="none"
+													truncate
+													flexGrow={1}
+													minWidth={0}
+												>
+													{entry.subject || "(no reflog subject)"}
+												</text>
+												<Show when={entry.date}>
+													<text
+														fg={props.theme.text.muted}
+														wrapMode="none"
+														flexShrink={0}
+													>
+														{formatTimestamp(Date.parse(entry.date ?? ""))}
+													</text>
+												</Show>
+											</box>
+										);
+									}}
+								</For>
+							</scrollbox>
+						</Show>
 					</Show>
 				</Show>
 			</box>
@@ -3125,7 +3745,7 @@ function FilterRow(props: {
 	onBlur(): void;
 }) {
 	return (
-		<box flexDirection="row" gap={1} height={1} flexShrink={0}>
+		<box flexDirection="row" gap={1} height={1} flexShrink={0} paddingRight={1}>
 			<text fg={props.theme.text.muted} flexShrink={0}>
 				/
 			</text>

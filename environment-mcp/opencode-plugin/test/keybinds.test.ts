@@ -34,6 +34,9 @@ describe("environment keybind catalog", () => {
 		expect(keys).toContain("c");
 		expect(keys).toContain("Space");
 		expect(keys).toContain("C");
+		expect(keys).toContain("[");
+		expect(keys).toContain("]");
+		expect(keys).toContain("T");
 		expect(keys).not.toContain("A");
 		expect(
 			viewKeybinds("git").some(

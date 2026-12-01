@@ -29,6 +29,8 @@ export type GitChange = {
 	kind: GitChangeKind;
 	staged: boolean;
 	worktree: boolean;
+	additions?: number;
+	deletions?: number;
 };
 
 export type GitChanges = {
@@ -163,6 +165,44 @@ function changeKind(xy: string, type: string): GitChangeKind {
 	if (x === "A" || y === "A") return "added";
 	return "modified";
 }
+
+/** Parse NUL-delimited `git diff --numstat -z` records. Rename/copy entries
+ * carry an empty path followed by the old and new paths. Binary entries are
+ * omitted because they have no line counts. */
+export function parseGitNumstatOutput(output: string): GitLineStat[] {
+	const stats: GitLineStat[] = [];
+	const fields = output.split("\0");
+	for (let index = 0; index < fields.length; index += 1) {
+		const field = fields[index];
+		if (!field) continue;
+		const firstTab = field.indexOf("\t");
+		if (firstTab < 0) continue;
+		const secondTab = field.indexOf("\t", firstTab + 1);
+		if (secondTab < 0) continue;
+		const additionsText = field.slice(0, firstTab);
+		const deletionsText = field.slice(firstTab + 1, secondTab);
+		let entryPath = field.slice(secondTab + 1);
+		if (!entryPath) {
+			const oldPath = fields[index + 1];
+			const newPath = fields[index + 2];
+			if (!oldPath || !newPath) continue;
+			entryPath = newPath;
+			index += 2;
+		}
+		if (additionsText === "-" || deletionsText === "-") continue;
+		const additions = Number.parseInt(additionsText, 10);
+		const deletions = Number.parseInt(deletionsText, 10);
+		if (!Number.isFinite(additions) || !Number.isFinite(deletions)) continue;
+		stats.push({ path: entryPath, additions, deletions });
+	}
+	return stats;
+}
+
+export type GitLineStat = {
+	path: string;
+	additions: number;
+	deletions: number;
+};
 
 /** Parse NUL-delimited `git status --porcelain=v2 --branch -z` records. Only
  * paths, status classes and index/worktree presence are retained. */

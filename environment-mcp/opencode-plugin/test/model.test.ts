@@ -249,6 +249,8 @@ describe("environment model", () => {
 					kind: "modified",
 					staged: false,
 					worktree: true,
+					additions: 3,
+					deletions: 1,
 				},
 				{
 					path: "src/b.ts",
@@ -260,6 +262,7 @@ describe("environment model", () => {
 			],
 		});
 		expect(changes.changes).toHaveLength(2);
+		expect(changes.changes[0]).toMatchObject({ additions: 3, deletions: 1 });
 		expect(changes.changes[1]?.originalPath).toBe("src/old.ts");
 		const diff = parseGitDiff({
 			repository: "/repo",

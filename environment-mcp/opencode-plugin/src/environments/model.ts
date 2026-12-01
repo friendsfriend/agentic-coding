@@ -97,6 +97,7 @@ export type GitActionRequest =
 	| { action: "fetch" }
 	| { action: "pull" }
 	| { action: "checkout"; branch: string }
+	| { action: "checkout-remote"; branch: string }
 	| { action: "branch-delete"; branch: string }
 	| { action: "remote-add"; name: string; url: string }
 	| { action: "remote-remove"; name: string }
@@ -174,15 +175,27 @@ export type GitOperationState = {
 	truncated: boolean;
 };
 
+export type GitTag = {
+	name: string;
+	sha: string;
+	annotated: boolean;
+	date?: string;
+	subject?: string;
+};
+
+export type GitReflogEntry = GitCommit & {
+	selector: string;
+};
+
+export type GitReflog = {
+	repository: string;
+	entries: readonly GitReflogEntry[];
+	note?: string;
+};
+
 export type GitTags = {
 	repository: string;
-	tags: readonly {
-		name: string;
-		sha: string;
-		annotated: boolean;
-		date?: string;
-		subject?: string;
-	}[];
+	tags: readonly GitTag[];
 	note?: string;
 };
 
@@ -231,6 +244,17 @@ export type GitWriteRequest =
 	| { action: "rebase"; branch: string }
 	| { action: "rebase-abort" };
 
+export function gitWriteNeedsConfirmation(
+	action: GitWriteRequest["action"],
+): boolean {
+	return (
+		action === "push-force" ||
+		action === "rebase" ||
+		action === "tag-delete" ||
+		action === "stash-drop"
+	);
+}
+
 export type GitWriteOutcome =
 	| {
 			status: "confirmation-required";
@@ -256,11 +280,19 @@ export type GitBranch = {
 	gone?: boolean;
 };
 
+export type GitRemoteBranch = {
+	name: string;
+	remote: string;
+	branch: string;
+};
+
 export type GitBranches = {
 	repository: string;
 	branches: readonly GitBranch[];
+	remoteBranches: readonly GitRemoteBranch[];
 	current?: string;
 	note?: string;
+	remoteNote?: string;
 };
 
 export type GitWorktree = {
@@ -269,6 +301,7 @@ export type GitWorktree = {
 	branch?: string;
 	detached: boolean;
 	bare: boolean;
+	main: boolean;
 	current: boolean;
 	locked?: string;
 	prunable?: string;
@@ -605,6 +638,8 @@ export type GitChange = {
 	kind: GitChangeKind;
 	staged: boolean;
 	worktree: boolean;
+	additions?: number;
+	deletions?: number;
 };
 
 export type GitChanges = {
@@ -967,8 +1002,17 @@ export function parseGitBranches(raw: Record<string, unknown>): GitBranches {
 				},
 			];
 		}),
+		remoteBranches: values(raw.remoteBranches).flatMap((entry) => {
+			const value = record(entry);
+			const name = value ? text(value.name) : undefined;
+			const remote = value ? text(value.remote) : undefined;
+			const branch = value ? text(value.branch) : undefined;
+			if (!value || !name || !remote || !branch) return [];
+			return [{ name, remote, branch }];
+		}),
 		...(text(raw.current) ? { current: text(raw.current) } : {}),
 		...(text(raw.note) ? { note: text(raw.note) } : {}),
+		...(text(raw.remoteNote) ? { remoteNote: text(raw.remoteNote) } : {}),
 	};
 }
 
@@ -986,6 +1030,7 @@ export function parseGitWorktrees(raw: Record<string, unknown>): GitWorktrees {
 					...(text(value.branch) ? { branch: text(value.branch) } : {}),
 					detached: boolean(value.detached) ?? false,
 					bare: boolean(value.bare) ?? false,
+					main: boolean(value.main) ?? false,
 					current: boolean(value.current) ?? false,
 					...(text(value.locked) ? { locked: text(value.locked) } : {}),
 					...(text(value.prunable) ? { prunable: text(value.prunable) } : {}),
@@ -1638,6 +1683,30 @@ export function parseGitLog(raw: Record<string, unknown>): GitLog {
 	};
 }
 
+export function parseGitReflog(raw: Record<string, unknown>): GitReflog {
+	return {
+		repository: text(raw.repository) ?? "",
+		entries: values(raw.entries).flatMap((entry) => {
+			const value = record(entry);
+			const sha = value ? text(value.sha) : undefined;
+			const shortSha = value ? text(value.shortSha) : undefined;
+			const selector = value ? text(value.selector) : undefined;
+			if (!value || !sha || !shortSha || !selector) return [];
+			return [
+				{
+					sha,
+					shortSha,
+					selector,
+					subject: text(value.subject) ?? "",
+					author: text(value.author) ?? "",
+					...(text(value.date) ? { date: text(value.date) } : {}),
+				},
+			];
+		}),
+		...(text(raw.note) ? { note: text(raw.note) } : {}),
+	};
+}
+
 export function parseGitCommitDetail(
 	raw: Record<string, unknown>,
 ): GitCommitDetail {
@@ -1864,6 +1933,12 @@ export function parseGitChange(raw: unknown): GitChange | undefined {
 		kind,
 		staged: boolean(value.staged) ?? false,
 		worktree: boolean(value.worktree) ?? false,
+		...(number(value.additions) !== undefined
+			? { additions: number(value.additions) }
+			: {}),
+		...(number(value.deletions) !== undefined
+			? { deletions: number(value.deletions) }
+			: {}),
 	};
 }
 

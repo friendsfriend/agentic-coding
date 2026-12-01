@@ -138,3 +138,15 @@
 - [x] 3.116 Add the two-pane cherry-pick picker with marking, missing/present highlighting, in-pane commit details and oldest-first apply.
 - [x] 3.117 Add the two-option conflict view for cherry-pick and rebase with agent handoff through the OpenCode client, environment panel reopening and abort-on-close-before-handoff.
 - [x] 3.119 Add partial Git commits: Space marks files/tree nodes, C commits marked paths or defaults to all changes, and remove the separate commit-all key.
+- [x] 3.120 Restrict the Git write confirmation modal to force push, rebase, tag delete and stash drop; auto-confirm other writes after the digest preview.
+- [x] 3.121 Add remote-branch listing and tracking checkout, plus Local/Remote/Tags tabs in the Branches pane cycled with `[`/`]`.
+- [x] 3.122 Add a Reflog tab to the Git Log panel with `[`/`]` tab cycling and commit opening.
+- [x] 3.123 Add a `/` root row to the Git change tree with a worktree marker, total change count and mark-all behavior.
+- [x] 3.124 Show a `~modified +added -deleted` change summary in the tree root and Changes headers.
+- [x] 3.125 Remove the repetitive `unstaged` row badge and keep staged counts in the Changes header.
+- [x] 3.126 Show the per-file change type in the tree right column instead of a repeated stage label.
+- [x] 3.127 Show the `~modified +added -deleted` summary on every change-tree row, aggregated per directory.
+- [x] 3.128 Show added/deleted line counts on file rows while keeping file-count summaries on directories and the root.
+- [x] 3.129 Color summary tokens by change type: `~` yellow, `+` green and `-` red.
+- [x] 3.130 Remove the grey total from directory/root rows and the duplicated counts from the Changes header.
+- [x] 3.131 Move each Git panel filter into its header, with `/` replacing the header, Enter returning to the list and Esc clearing back to the normal header.

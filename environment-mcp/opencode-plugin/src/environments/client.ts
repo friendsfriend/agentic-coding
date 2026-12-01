@@ -10,6 +10,7 @@ import {
 	type GitCherryPlan,
 	type GitDiff,
 	type GitDiffSide,
+	type GitReflog,
 	type GitRemotes,
 	type GitStatus,
 	type GitWorktrees,
@@ -30,6 +31,7 @@ import {
 	parseGitDiff,
 	parseGitLog,
 	parseGitOperation,
+	parseGitReflog,
 	parseGitRemotes,
 	parseGitStashes,
 	parseGitStatuses,
@@ -859,6 +861,15 @@ export class EnvironmentMcpClient {
 	async gitLog(repository: string, session = false) {
 		return parseGitLog(
 			await this.invoke("env_git_log", {
+				repository,
+				...(session ? { session: true } : {}),
+			}),
+		);
+	}
+
+	async gitReflog(repository: string, session = false): Promise<GitReflog> {
+		return parseGitReflog(
+			await this.invoke("env_git_reflog", {
 				repository,
 				...(session ? { session: true } : {}),
 			}),

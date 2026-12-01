@@ -1,5 +1,6 @@
 import {
 	readGitChanges,
+	readGitChangesWithStats,
 	readGitDiff,
 	readGitStatus,
 } from "../adapters/process/git-status.ts";
@@ -10,7 +11,7 @@ const concurrency = 8;
 export function createGitStatusService(): GitStatusPort {
 	return {
 		changes(repository, signal) {
-			return readGitChanges(repository, signal);
+			return readGitChangesWithStats(repository, signal);
 		},
 		async diff(repository, path, signal, side: GitDiffSide = "all") {
 			const changes = await readGitChanges(repository, signal);

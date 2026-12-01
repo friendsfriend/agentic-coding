@@ -1351,7 +1351,7 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_changes",
 			"List repository changes",
-			"List bounded changed paths and their staged/worktree status for one authorized repository. Read-only: no diff contents, fetch, checkout, stage or commit. Pass session: true for the current working-directory repository.",
+			"List bounded changed paths with staged/worktree status and added/deleted line counts where available for one authorized repository. Read-only: no diff contents, fetch, checkout, stage or commit. Pass session: true for the current working-directory repository.",
 			z.strictObject({
 				repository: z.string().min(1).max(4096),
 				session: z.boolean().default(false),
@@ -1410,7 +1410,7 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_branches",
 			"List repository branches",
-			"List bounded local branches with the current marker, upstream and ahead/behind counts for one authorized repository. Read-only. Pass session: true for the current working-directory repository, which is not restricted to the configured allowlist.",
+			"List bounded local branches with the current marker, upstream and ahead/behind counts, plus bounded remote-tracking branches with remote and branch names, for one authorized repository. Read-only. Pass session: true for the current working-directory repository, which is not restricted to the configured allowlist.",
 			z.strictObject({
 				repository: z.string().min(1).max(4096),
 				session: z.boolean().default(false),
@@ -1425,7 +1425,7 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_worktrees",
 			"List repository worktrees",
-			"List bounded linked worktrees with branch, HEAD, current/locked/prunable state for one authorized repository. Read-only. Pass session: true for the current working-directory repository, which is not restricted to the configured allowlist.",
+			"List bounded linked worktrees with branch, HEAD, main/current/locked/prunable state for one authorized repository. Read-only. Pass session: true for the current working-directory repository, which is not restricted to the configured allowlist.",
 			z.strictObject({
 				repository: z.string().min(1).max(4096),
 				session: z.boolean().default(false),
@@ -1465,6 +1465,21 @@ export function createCapabilities(deps: {
 				if (!session && !deps.repositories.includes(repository))
 					throw new OperationRefusal("repository-unauthorized");
 				return deps.gitActions.log(repository, signal);
+			},
+		),
+		capability(
+			"env_git_reflog",
+			"List repository reflog",
+			"List at most 50 current-HEAD reflog entries with selector, full/short SHA, subject, author and date for one authorized repository. Read-only. Pass session: true for the current working-directory repository.",
+			z.strictObject({
+				repository: z.string().min(1).max(4096),
+				session: z.boolean().default(false),
+			}),
+			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+			async ({ repository, session }, { signal }) => {
+				if (!session && !deps.repositories.includes(repository))
+					throw new OperationRefusal("repository-unauthorized");
+				return deps.gitActions.reflog(repository, signal);
 			},
 		),
 		capability(
@@ -1550,7 +1565,7 @@ export function createCapabilities(deps: {
 			capability(
 				"env_git_action",
 				"Run repository git action",
-				"Run one bounded git action for an authorized repository: fetch, fast-forward-only pull, switch or safely delete a branch, add/remove a linked worktree, add/remove a remote, stage/unstage one path or all changes, cherry-pick selected commits from another branch, or abort an in-progress cherry-pick/rebase/merge. Mutating actions refuse a dirty worktree, the current worktree, branches in use, existing paths and paths inside the repository. Cherry-pick refuses merge commits and commits not on the source branch. Direct execution; no fetch/pull approval step.",
+				"Run one bounded git action for an authorized repository: fetch, fast-forward-only pull, switch a local branch, create a local tracking branch from a remote branch, safely delete a branch, add/remove a linked worktree, add/remove a remote, stage/unstage one path or all changes, cherry-pick selected commits from another branch, or abort an in-progress cherry-pick/rebase/merge. Mutating actions refuse a dirty worktree, the current worktree, branches in use, existing paths and paths inside the repository. Cherry-pick refuses merge commits and commits not on the source branch. Direct execution; no fetch/pull approval step.",
 				z.discriminatedUnion("action", [
 					z.strictObject({
 						repository: z.string().min(1).max(4096),
@@ -1567,6 +1582,12 @@ export function createCapabilities(deps: {
 						session: z.boolean().default(false),
 						action: z.literal("checkout"),
 						branch: z.string().min(1).max(255),
+					}),
+					z.strictObject({
+						repository: z.string().min(1).max(4096),
+						session: z.boolean().default(false),
+						action: z.literal("checkout-remote"),
+						branch: z.string().min(1).max(512),
 					}),
 					z.strictObject({
 						repository: z.string().min(1).max(4096),

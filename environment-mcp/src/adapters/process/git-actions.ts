@@ -10,7 +10,10 @@ import type {
 	GitCommitFile,
 	GitLog,
 	GitOperationState,
+	GitReflog,
+	GitReflogEntry,
 	GitRemote,
+	GitRemoteBranch,
 	GitRemotes,
 	GitStash,
 	GitStashes,
@@ -99,7 +102,7 @@ export async function readGitBranches(
 	signal: AbortSignal,
 ): Promise<GitBranches> {
 	try {
-		const [listed, current] = await Promise.all([
+		const [listed, current, remoteListed] = await Promise.all([
 			capture(
 				repository,
 				[
@@ -116,9 +119,24 @@ export async function readGitBranches(
 				signal,
 				3000,
 			),
+			capture(
+				repository,
+				[
+					"for-each-ref",
+					"--format=%(refname:short)%00%(symref)",
+					"refs/remotes",
+				],
+				signal,
+				5000,
+			),
 		]);
 		if (listed.timedOut || (listed.code !== 0 && !listed.stdout))
-			return { repository, branches: [], note: "unavailable" };
+			return {
+				repository,
+				branches: [],
+				remoteBranches: [],
+				note: "unavailable",
+			};
 		const currentName = current.code === 0 ? current.stdout.trim() : undefined;
 		const branches: GitBranch[] = [];
 		for (const line of listed.stdout.split("\n")) {
@@ -141,13 +159,40 @@ export async function readGitBranches(
 			if (left.current !== right.current) return left.current ? -1 : 1;
 			return left.name.localeCompare(right.name);
 		});
+		const remoteBranches: GitRemoteBranch[] = [];
+		const remoteAvailable =
+			!remoteListed.timedOut &&
+			(remoteListed.code === 0 || !!remoteListed.stdout);
+		if (remoteAvailable) {
+			for (const line of remoteListed.stdout.split("\n")) {
+				if (!line) continue;
+				const [name = "", symref = ""] = line.split("\0");
+				if (!name || symref) continue;
+				const slash = name.indexOf("/");
+				if (slash <= 0 || slash === name.length - 1) continue;
+				remoteBranches.push({
+					name,
+					remote: name.slice(0, slash),
+					branch: name.slice(slash + 1),
+				});
+				if (remoteBranches.length >= 200) break;
+			}
+			remoteBranches.sort((left, right) => left.name.localeCompare(right.name));
+		}
 		return {
 			repository,
 			branches,
+			remoteBranches,
 			...(currentName ? { current: currentName } : {}),
+			...(remoteAvailable ? {} : { remoteNote: "unavailable" }),
 		};
 	} catch {
-		return { repository, branches: [], note: "unavailable" };
+		return {
+			repository,
+			branches: [],
+			remoteBranches: [],
+			note: "unavailable",
+		};
 	}
 }
 
@@ -211,6 +256,48 @@ export function readGitLog(
 	signal: AbortSignal,
 ): Promise<GitLog> {
 	return readGitLogRef(repository, undefined, signal);
+}
+
+export async function readGitReflog(
+	repository: string,
+	signal: AbortSignal,
+): Promise<GitReflog> {
+	try {
+		const listed = await capture(
+			repository,
+			[
+				"reflog",
+				"show",
+				"--date=iso-strict",
+				"--format=%H%x00%h%x00%gs%x00%cd%x00%an",
+				"-n",
+				"50",
+			],
+			signal,
+			5000,
+		);
+		if (listed.timedOut || (listed.code !== 0 && !listed.stdout))
+			return { repository, entries: [], note: "unavailable" };
+		const entries: GitReflogEntry[] = [];
+		for (const line of listed.stdout.split("\n")) {
+			if (!line) continue;
+			const [sha = "", shortSha = "", subject = "", date = "", author = ""] =
+				line.split("\0");
+			if (!sha || !shortSha) continue;
+			entries.push({
+				sha,
+				shortSha,
+				selector: `HEAD@{${entries.length}}`,
+				subject,
+				author,
+				...(date ? { date } : {}),
+			});
+			if (entries.length >= 50) break;
+		}
+		return { repository, entries };
+	} catch {
+		return { repository, entries: [], note: "unavailable" };
+	}
 }
 
 function gitPath(repository: string, name: string) {
@@ -574,6 +661,7 @@ export async function readGitWorktrees(
 				path: "",
 				detached: false,
 				bare: false,
+				main: worktrees.length === 0,
 				current: false,
 			};
 			for (const line of block.split("\n")) {
@@ -807,6 +895,16 @@ export async function runGitAction(
 			args = ["switch", request.branch];
 			timeoutMs = 30_000;
 			break;
+		case "checkout-remote":
+			args = [
+				"switch",
+				"--track",
+				"-c",
+				request.local ?? request.branch.split("/").slice(1).join("/"),
+				request.branch,
+			];
+			timeoutMs = 30_000;
+			break;
 		case "branch-delete":
 			args = ["branch", "-d", request.branch];
 			timeoutMs = 30_000;
@@ -879,8 +977,15 @@ export async function runGitAction(
 			...(state
 				? { operation: state.operation, conflicts: state.conflicts }
 				: {}),
-			...(request.action === "checkout" || request.action === "branch-delete"
-				? { branch: request.branch }
+			...(request.action === "checkout" ||
+			request.action === "checkout-remote" ||
+			request.action === "branch-delete"
+				? {
+						branch:
+							request.action === "checkout-remote"
+								? (request.local ?? request.branch)
+								: request.branch,
+					}
 				: request.action === "worktree-add"
 					? { branch: request.branch, path: request.path }
 					: request.action === "worktree-remove"

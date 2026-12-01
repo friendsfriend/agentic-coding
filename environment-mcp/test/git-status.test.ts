@@ -4,11 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import {
 	readGitChanges,
+	readGitChangesWithStats,
 	readGitDiff,
 	readGitStatus,
 } from "../src/adapters/process/git-status.ts";
 import {
 	parseGitChangesOutput,
+	parseGitNumstatOutput,
 	parseGitStatusOutput,
 } from "../src/domain/git-status.ts";
 
@@ -73,6 +75,64 @@ test("parses changed paths, kinds and rename originals", () => {
 	);
 	expect(limited.changes).toHaveLength(2);
 	expect(limited.truncated).toBe(true);
+});
+
+test("parses numstat counts, renames and binary entries", () => {
+	expect(
+		parseGitNumstatOutput(
+			"2\t1\tmodified.txt\u0000-\t-\timage.bin\u00000\t1\tdeleted.txt\u00000\t0\t\u0000old.txt\u0000renamed.txt\u0000",
+		),
+	).toEqual([
+		{ path: "modified.txt", additions: 2, deletions: 1 },
+		{ path: "deleted.txt", additions: 0, deletions: 1 },
+		{ path: "renamed.txt", additions: 0, deletions: 0 },
+	]);
+});
+
+test("reads tracked and untracked line stats for changes", async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-git-stats-"));
+	const signal = new AbortController().signal;
+	const git = (...args: string[]) => {
+		const child = Bun.spawnSync(["git", "-C", root, ...args], {
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+		if (child.exitCode !== 0) throw new Error("Fixture Git failed");
+	};
+	try {
+		git("init", "--quiet", "-b", "main");
+		git("config", "user.name", "Fixture");
+		git("config", "user.email", "fixture@example.invalid");
+		fs.writeFileSync(path.join(root, "modified.txt"), "one\n");
+		fs.writeFileSync(path.join(root, "deleted.txt"), "gone\n");
+		git("add", ".");
+		git("commit", "--quiet", "-m", "initial");
+		fs.writeFileSync(path.join(root, "modified.txt"), "one\ntwo\n");
+		git("rm", "--quiet", "deleted.txt");
+		fs.writeFileSync(path.join(root, "staged.txt"), "a\nb\n");
+		git("add", "staged.txt");
+		fs.writeFileSync(path.join(root, "untracked.txt"), "u1\nu2\n");
+
+		const plain = await readGitChanges(root, signal);
+		expect(
+			plain.changes.find((entry) => entry.path === "modified.txt")?.additions,
+		).toBeUndefined();
+		const changes = await readGitChangesWithStats(root, signal);
+		expect(
+			changes.changes.find((entry) => entry.path === "modified.txt"),
+		).toMatchObject({ additions: 1, deletions: 0 });
+		expect(
+			changes.changes.find((entry) => entry.path === "staged.txt"),
+		).toMatchObject({ additions: 2, deletions: 0 });
+		expect(
+			changes.changes.find((entry) => entry.path === "deleted.txt"),
+		).toMatchObject({ additions: 0, deletions: 1 });
+		expect(
+			changes.changes.find((entry) => entry.path === "untracked.txt"),
+		).toMatchObject({ additions: 2, deletions: 0 });
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
 });
 
 test("reads a real repository without mutating it", async () => {
