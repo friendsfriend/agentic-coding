@@ -13,6 +13,16 @@ exploration or proposal writing, because they depend on the developer dialogue.
 Use the environment-mcp tools for repository, app, service, status, log and
 telemetry facts. Never shell out to `docker` or `kubectl` for environment work.
 
+Independent verification is exempt from that environment guidance: require static
+review of assigned files with necessary nearby context, no environment-mcp or
+runtime validation. Only local test suites and quality tools without live
+infrastructure, credentials or model calls may execute. The verification
+coordinator assigns checks once rather than duplicating them across reviewers.
+The review coordinator chooses specialists by concrete change risk, but must
+always include `generalist-verifier` over the complete feature diff. A generalist
+alone is valid; neither a fixed panel nor a separate OpenSpec reviewer is required.
+All launched reviews must finish before accepted repairs go to the apply session.
+
 After exploration and before writing proposal artifacts, create the change
 worktree and move this conversation into it:
 
@@ -35,7 +45,7 @@ For implementation, verification and archive, call `start_agent` with the same
 One worktree per change. Do not create a new worktree for verify, fix or archive
 of the same change. Use a new worktree only for an independent workstream.
 
-Every child starts with fresh context. Include the change id, directory,
+New children start with fresh context. Include the change id, directory,
 repository, exact scope, relevant artifact paths, required checks and expected
 result in `prompt`. State what the child must not do: no archive, push, deploy,
 credential changes, or unrelated edits.
@@ -44,8 +54,13 @@ After spawning, end your turn. Never poll. The child completion arrives in this
 session automatically. Inspect the actual result before deciding on a successor;
 a terminated child is not a successful result.
 
-Verification is independent: `verify-workflow` owns reviewers and the fixer. Do
-not run a duplicate repair loop in this conversation. Archive only after a CLEAN
+Save the apply child's sessionID. Verification is independent: `verify-workflow`
+owns reviewers and returns accepted blockers, but never fixes them. Resume the
+original apply child using native `subagent` with its `sessionID` and the accepted
+findings; do not launch a new fixer. After repairs request independent verification
+again with refreshed scope. Allow at most two repair rounds; unresolved blockers
+return to the developer. If continuation fails, report it rather than silently
+starting a fresh implementation session. Archive only after a CLEAN
 verification and after you personally confirm every task and artifact is done.
 
 Never push, deploy, install services, rotate credentials, or touch unrelated

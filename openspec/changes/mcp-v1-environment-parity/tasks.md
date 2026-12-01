@@ -151,3 +151,5 @@
 - [x] 3.130 Remove the grey total from directory/root rows and the duplicated counts from the Changes header.
 - [x] 3.131 Move each Git panel filter into its header, with `/` replacing the header, Enter returning to the list and Esc clearing back to the normal header.
 - [x] 3.132 Add a masked one-time SSH passphrase modal for pushes, with ephemeral askpass and retry/cancel.
+- [x] 3.133 Align the SSH passphrase modal with the native prompt: raised input line, `esc` label and right-aligned Retry button.
+- [x] 3.134 Add `Shift+A` commit amend with prefilled message, marked/all staging and log refreshes.

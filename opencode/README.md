@@ -43,14 +43,15 @@ Existing `/opsx-*` commands and older agent definitions are left untouched;
 | --- | --- | --- | --- |
 | `openspec` | primary | `opencode-go/deepseek-v4.1-flash` | Orchestrator; explore/propose, worktree, delegate |
 | `openspec-apply` | subagent | `opencode-go/deepseek-v4.1-flash` | Implement the change tasks |
-| `verify-workflow` | subagent | `opencode-go/deepseek-v4.1-flash` | Independent review/fix/re-review coordinator |
-| `openspec-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Spec and task conformance |
-| `code-quality-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Correctness, failure paths, test quality |
-| `security-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Security and trust boundaries |
-| `performance-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Performance and resource regressions |
-| `migration-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Migration and compatibility |
-| `concurrency-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Concurrency and ordering |
-| `openspec-fixer` | subagent | `opencode-go/deepseek-v4.1-flash` | Fix accepted findings only |
+| `verify-workflow` | subagent | `opencode-go/deepseek-v4.1-flash` | Independent review and accepted findings |
+| `generalist-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Mandatory holistic correctness, requirements, integration and tests |
+| `security-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Optional attack paths and trust boundaries |
+| `reliability-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Optional state, concurrency, ownership and failures |
+| `compatibility-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Optional supported contracts and existing data |
+| `performance-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Optional cost amplification and resource bounds |
+| `accessibility-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Optional static interaction/keyboard/focus/accessibility review |
+| `openspec-verifier`, `code-quality-verifier`, `migration-verifier`, `concurrency-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Legacy standalone reviewers; not the automatic roster |
+| `openspec-fixer` | subagent | `opencode-go/deepseek-v4.1-flash` | Legacy standalone fixer; not used by the native workflow |
 | `openspec-archive` | subagent | `opencode-go/deepseek-v4.1-flash` | Sync specs and archive |
 
 Models are hardcoded in the agent frontmatter. The initial default is the
@@ -87,7 +88,57 @@ independent workstream.
 verification, apply and archive skills were adapted from
 `agentic-coding-v2/skills` to remove v2-only `catalog`, `start_task`,
 `feature_worktree`, `request_review`, `schedule_skill`, `topicId`, `requestId`,
-`profile` and `workspace` concepts. The verifier skills are copied unchanged.
+`profile` and `workspace` concepts. The native verifier skills additionally enforce
+the static-review boundary below.
+
+### Verification scope
+
+`verify-workflow` is the review orchestrator. It always includes
+`generalist-verifier` over the complete feature diff (also after repairs), and
+chooses zero or more specialists for concrete risk questions. Generalist-only is
+valid. No fixed panel, no specialist quota, and no automatic OpenSpec reviewer:
+requirements, task truth and test adequacy remain with the generalist. Each
+selected specialist gets a reason, question and exact paths. All launched reviews
+must finish before consolidation or repair instructions; no streaming fixes.
+
+Reviewers load the shared `static-review` contract plus their role skill. Findings
+need a code-backed trigger, violated contract, impact and counterevidence check.
+Severity is not confidence; an empty review is valid. Leaf PASS/FINDINGS/BLOCKED
+results feed the coordinator's CLEAN/BLOCKED gate rather than self-certifying
+runtime correctness. The full prompt rationale, source links and role selection
+are in [Reviewer design and research](docs/reviewer-design.md).
+
+When updating an existing symlink installation, rerun the agent/skill install
+loops above so the new agents and `static-review`/role skills become available.
+The older standalone reviewer definitions are retained for explicit callers.
+
+Reviewers read assigned changes and only necessary nearby context, report defects
+introduced by those changes, then stop. Verification does not use environment-mcp,
+browsers, running apps, service logs/telemetry or live infrastructure, even for
+read-only investigation. Manual runtime validation, smoke tests, stress probes
+and benchmarks are out of scope.
+
+Local test suites and quality tools (lint, type-check, build, OpenSpec validation)
+are the only execution exceptions, and must not require live infrastructure,
+credentials or model calls. The coordinator assigns each check to one owner and
+reuses results for the same checkout instead of every reviewer repeating them;
+affected checks run again after fixes. Runtime-only requirements are reported as
+evidence limits or returned to the caller if they prevent a CLEAN verdict.
+
+This boundary is instruction-based; the agents still inherit default permissions,
+so this is not a tool-level sandbox. No live verification pilot was run for this
+policy change.
+
+### Repair ownership
+
+The orchestrator saves the original apply child's `sessionID`. Verification
+returns accepted blockers without spawning a fixer. The orchestrator resumes that
+same apply session through native `subagent` continuation (`sessionID`), preserving
+implementation context, then requests independent re-review with fresh reviewers.
+There are at most two repair rounds. Missing/unavailable sessions are reported,
+not silently replaced with a fresh fixer. The legacy `openspec-fixer` definition
+remains available for explicit standalone use. This continuation path has not
+been exercised in a live pilot.
 
 ## Verified
 

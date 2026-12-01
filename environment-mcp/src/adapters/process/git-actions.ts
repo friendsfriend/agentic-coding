@@ -1085,16 +1085,25 @@ function writeReason(action: GitWriteRequest["action"], output: string) {
 	if (action === "rebase-abort" && /no rebase in progress/i.test(output))
 		return "no-rebase";
 	if (
+		(action === "commit-amend" || action === "commit-amend-paths") &&
+		/nothing to amend|no commit to amend/i.test(output)
+	)
+		return "nothing-to-amend";
+	if (
 		(action === "commit" ||
 			action === "commit-all" ||
-			action === "commit-paths") &&
+			action === "commit-paths" ||
+			action === "commit-amend" ||
+			action === "commit-amend-paths") &&
 		/nothing to commit|no changes added|nothing added to commit/i.test(output)
 	)
 		return "nothing-to-commit";
 	if (
 		(action === "commit" ||
 			action === "commit-all" ||
-			action === "commit-paths") &&
+			action === "commit-paths" ||
+			action === "commit-amend" ||
+			action === "commit-amend-paths") &&
 		/Please tell me who you are|Author identity unknown/i.test(output)
 	)
 		return "identity-missing";
@@ -1194,6 +1203,12 @@ function writeArgs(
 				args: ["commit", "-m", request.message, "--", ...request.paths],
 				timeoutMs: 60_000,
 			};
+		case "commit-amend":
+		case "commit-amend-paths":
+			return {
+				args: ["commit", "--amend", "-m", request.message],
+				timeoutMs: 60_000,
+			};
 		case "stash":
 			return {
 				args: [
@@ -1221,12 +1236,15 @@ export async function runGitWrite(
 	signal: AbortSignal,
 ): Promise<GitActionOutcome> {
 	try {
-		if (request.action === "commit-all" || request.action === "commit-paths") {
+		const stagesAll =
+			request.action === "commit-all" || request.action === "commit-amend";
+		const stagesPaths =
+			request.action === "commit-paths" ||
+			request.action === "commit-amend-paths";
+		if (stagesAll || stagesPaths) {
 			const staged = await capture(
 				repository,
-				request.action === "commit-paths"
-					? ["add", "-A", "--", ...request.paths]
-					: ["add", "-A"],
+				stagesPaths ? ["add", "-A", "--", ...request.paths] : ["add", "-A"],
 				signal,
 				30_000,
 			);
@@ -1284,7 +1302,9 @@ export async function runGitWrite(
 		if (
 			(request.action === "commit" ||
 				request.action === "commit-all" ||
-				request.action === "commit-paths") &&
+				request.action === "commit-paths" ||
+				request.action === "commit-amend" ||
+				request.action === "commit-amend-paths") &&
 			result.code === 0
 		) {
 			const resolved = await capture(

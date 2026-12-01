@@ -10,6 +10,11 @@ run in child agents.
 Use the environment-mcp tools for repository, app, service, status, log and
 telemetry facts. Do not shell out to `docker` or `kubectl`.
 
+This environment guidance does not apply to independent verification. Verifiers
+review assigned files statically and must not use environment-mcp or perform
+runtime validation. Only local test suites and quality tools without live
+infrastructure, credentials or model calls are permitted execution exceptions.
+
 ## Worktree
 
 Use one feature worktree per change. Create it after exploration and before
@@ -68,6 +73,9 @@ start_agent({
 
 The child completion arrives in this conversation. Never poll.
 
+Save the returned apply `sessionID`; it is the implementation session to resume
+for any accepted verification fixes. Do not replace it with a new fixer session.
+
 ## 4. Independent verification
 
 Inspect the apply result; failure is not completion. Then spawn:
@@ -78,16 +86,50 @@ start_agent({
   description: "Verify <change-id>",
   directory: "<same worktree>",
   prompt: "Verify the OpenSpec change <id> in <directory> against its
-           requirements, artifacts and implementation. Own independent review,
-           fix and re-review. Report CLEAN or BLOCKED with real check results.
-           No archive or push."
+           requirements, artifacts and implementation. Always include a holistic
+           generalist-verifier over the complete diff; decide which optional
+           specialists add value based on concrete risks. A generalist alone is
+           valid; do not launch a fixed panel or require a separate spec reviewer.
+           Wait for every launched reviewer before returning accepted fixes.
+           Own independent review and report CLEAN or BLOCKED with real check
+           results. Return exact
+           accepted findings and repair scope; do not spawn a fixer or apply agent.
+           Static review only, with necessary nearby file context. No
+           environment-mcp, browser, running-app or live-infrastructure access,
+           smoke tests or benchmarks. Assign local tests and quality checks
+           once; report runtime evidence limits. No archive or push."
 })
 ```
 
-End your turn. `verify-workflow` owns the reviewer lenses and the fixer. Do not
-run a duplicate repair loop here.
+End your turn. `verify-workflow` owns the independent reviewer lenses, not repairs.
 
 ## 5. Read the verification outcome
+
+If verification returns accepted, actionable blockers, resume the original apply
+session with the native `subagent` tool's `sessionID` continuation:
+
+```text
+subagent({
+  agent: "openspec-apply",
+  sessionID: "<saved apply sessionID>",
+  description: "Fix accepted verification findings",
+  prompt: "Repair only these accepted findings for <change-id> in <same worktree>:
+           <exact findings, paths, violated requirements and repair scope>.
+           Reuse your implementation context; inspect current files for intervening
+           edits. Run focused tests and required local quality checks and report
+           each finding addressed or blocked with exact outcomes. No runtime
+           validation, environment-mcp, archive, push or unrelated edits."
+})
+```
+
+End your turn and wait for completion. Then request independent verification
+again in the same worktree, including the repair result and refreshed diff/scope;
+always include a fresh generalist over the complete current diff and reassess
+optional specialists for affected/new risks. Do not treat the apply agent's report
+as independent verification. Allow at most two repair rounds. If the saved session
+is missing or cannot be resumed, report the blocker rather than silently spawning
+a fresh fixer. Scope/architecture decisions and exhausted repair rounds return to
+the developer.
 
 Proceed only on a CLEAN result backed by independent review and required checks.
 A BLOCKED outcome, failed child, unresolved decision or missing evidence stays

@@ -239,6 +239,12 @@ export type GitWriteRequest =
 			paths: readonly string[];
 			message: string;
 	  }
+	| { action: "commit-amend"; message: string }
+	| {
+			action: "commit-amend-paths";
+			paths: readonly string[];
+			message: string;
+	  }
 	| { action: "stash"; message?: string }
 	| { action: "merge"; branch: string }
 	| { action: "rebase"; branch: string }

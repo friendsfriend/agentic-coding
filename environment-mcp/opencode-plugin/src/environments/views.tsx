@@ -7416,6 +7416,9 @@ function gitWriteLabel(action: GitWriteRequest["action"] | undefined) {
 	if (action === "commit") return "Commit staged changes";
 	if (action === "commit-all") return "Commit all changes";
 	if (action === "commit-paths") return "Commit marked files";
+	if (action === "commit-amend") return "Amend last commit";
+	if (action === "commit-amend-paths")
+		return "Amend last commit with marked files";
 	if (action === "stash") return "Stash changes";
 	if (action === "merge") return "Merge branch";
 	if (action === "rebase") return "Rebase branch";
@@ -7433,6 +7436,8 @@ function gitWriteInput(action: GitWriteRequest["action"] | undefined) {
 		return { label: "URL", placeholder: "git@example.invalid:org/repo.git" };
 	if (action === "commit-paths")
 		return { label: "Message", placeholder: "commit message" };
+	if (action === "commit-amend" || action === "commit-amend-paths")
+		return { label: "Message", placeholder: "amended commit message" };
 	if (action === "stash")
 		return { label: "Message", placeholder: "optional stash message" };
 	return { label: "Value", placeholder: "" };
@@ -7445,6 +7450,10 @@ function gitWriteHint(action: GitWriteRequest["action"] | undefined) {
 		return "All changes are staged and committed. Enter previews the exact intent digest.";
 	if (action === "commit-paths")
 		return "Only marked paths are staged and committed. Enter previews the exact intent digest.";
+	if (action === "commit-amend")
+		return "All changes are staged and the last commit is amended. Enter previews the exact intent digest.";
+	if (action === "commit-amend-paths")
+		return "Only marked paths are staged and the last commit is amended. Enter previews the exact intent digest.";
 	if (action === "push")
 		return "No force push is used. Enter previews the exact intent digest.";
 	if (action === "push-force")
@@ -8526,13 +8535,17 @@ export function GitPassphraseDialog(props: {
 				<text fg={props.theme.text.base}>
 					<b>SSH passphrase</b>
 				</text>
-				<text fg={props.theme.text.muted}>esc cancel</text>
+				<text fg={props.theme.text.muted}>esc</text>
 			</box>
 			<text fg={props.theme.text.muted} wrapMode="word">
-				The push needs the passphrase for your SSH key. It is used once for this
-				push and never stored.
+				Passphrase for your SSH key. Used once, never stored.
 			</text>
-			<box position="relative" height={1} minWidth={0}>
+			<box
+				position="relative"
+				height={1}
+				minWidth={0}
+				backgroundColor={props.theme.background.raised.base}
+			>
 				<input
 					ref={(value: InputRenderable) => {
 						input = value;
@@ -8540,12 +8553,12 @@ export function GitPassphraseDialog(props: {
 					value={value()}
 					focused={!busy()}
 					maxLength={1024}
-					backgroundColor={props.theme.background.base}
-					focusedBackgroundColor={props.theme.background.base}
-					textColor={props.theme.background.base}
-					focusedTextColor={props.theme.background.base}
-					placeholderColor={props.theme.background.base}
-					cursorColor={props.theme.background.base}
+					backgroundColor={props.theme.background.raised.base}
+					focusedBackgroundColor={props.theme.background.raised.base}
+					textColor={props.theme.background.raised.base}
+					focusedTextColor={props.theme.background.raised.base}
+					placeholderColor={props.theme.background.raised.base}
+					cursorColor={props.theme.background.raised.base}
 					onInput={setValue}
 					onSubmit={() => void submit()}
 					flexGrow={1}
@@ -8559,13 +8572,25 @@ export function GitPassphraseDialog(props: {
 					wrapMode="none"
 					onMouseUp={() => input?.focus()}
 				>
-					{value() ? masked() : "passphrase"}
+					{value() ? `${masked()}${busy() ? "" : "▌"}` : "SSH key passphrase"}
 				</text>
 			</box>
 			<Show when={error()}>
 				<text fg={props.theme.text.feedback.error.base}>{error()}</text>
 			</Show>
-			<text fg={props.theme.text.muted}>Enter retry · Esc cancel</text>
+			<box flexDirection="row" justifyContent="flex-end">
+				<box
+					backgroundColor={props.theme.background.raised.max}
+					paddingLeft={1}
+					paddingRight={1}
+					height={1}
+					onMouseUp={() => void submit()}
+				>
+					<text fg={props.theme.text.action.primary.base} wrapMode="none">
+						{busy() ? "Retrying…" : "Retry"}
+					</text>
+				</box>
+			</box>
 		</box>
 	);
 }

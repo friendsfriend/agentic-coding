@@ -15,6 +15,122 @@ import {
 } from "../src/adapters/process/git-actions.ts";
 import { createGitActionService } from "../src/services/git-action-service.ts";
 
+test("amends the last commit with all changes and message-only edits", async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-git-amend-"));
+	const signal = new AbortController().signal;
+	const service = createGitActionService();
+	const git = (...args: string[]) => {
+		const child = Bun.spawnSync(["git", "-C", root, ...args], {
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+		if (child.exitCode !== 0) throw new Error("Fixture Git failed");
+	};
+	try {
+		git("init", "--quiet", "-b", "main");
+		git("config", "user.name", "Fixture");
+		git("config", "user.email", "fixture@example.invalid");
+		fs.writeFileSync(path.join(root, "file.txt"), "one\n");
+		git("add", ".");
+		git("commit", "--quiet", "-m", "initial subject");
+		fs.writeFileSync(path.join(root, "file.txt"), "one\ntwo\n");
+		fs.writeFileSync(path.join(root, "new.txt"), "new\n");
+
+		const preview = await service.write(
+			root,
+			{ action: "commit-amend", message: "amended subject" },
+			"amend-all",
+			undefined,
+			signal,
+		);
+		expect(preview.status).toBe("confirmation-required");
+		if (preview.status !== "confirmation-required") return;
+		const amended = await service.write(
+			root,
+			{ action: "commit-amend", message: "amended subject" },
+			"amend-all",
+			preview.digest,
+			signal,
+		);
+		expect(amended.status).toBe("completed");
+		if (amended.status !== "completed") return;
+		expect(amended.outcome.status).toBe("completed");
+		expect(
+			Bun.spawnSync([
+				"git",
+				"-C",
+				root,
+				"status",
+				"--porcelain",
+			]).stdout.toString(),
+		).toBe("");
+		let log = await readGitLog(root, signal);
+		expect(log.commits).toHaveLength(1);
+		expect(log.commits[0]?.subject).toBe("amended subject");
+
+		const messagePreview = await service.write(
+			root,
+			{ action: "commit-amend", message: "message only" },
+			"amend-message",
+			undefined,
+			signal,
+		);
+		if (messagePreview.status !== "confirmation-required") return;
+		const messageOnly = await service.write(
+			root,
+			{ action: "commit-amend", message: "message only" },
+			"amend-message",
+			messagePreview.digest,
+			signal,
+		);
+		expect(messageOnly.status).toBe("completed");
+		log = await readGitLog(root, signal);
+		expect(log.commits).toHaveLength(1);
+		expect(log.commits[0]?.subject).toBe("message only");
+
+		fs.writeFileSync(path.join(root, "file.txt"), "one\ntwo\nthree\n");
+		fs.writeFileSync(path.join(root, "new.txt"), "changed\n");
+		const pathsPreview = await service.write(
+			root,
+			{
+				action: "commit-amend-paths",
+				paths: ["file.txt"],
+				message: "path amend",
+			},
+			"amend-paths",
+			undefined,
+			signal,
+		);
+		if (pathsPreview.status !== "confirmation-required") return;
+		const pathsAmended = await service.write(
+			root,
+			{
+				action: "commit-amend-paths",
+				paths: ["file.txt"],
+				message: "path amend",
+			},
+			"amend-paths",
+			pathsPreview.digest,
+			signal,
+		);
+		expect(pathsAmended.status).toBe("completed");
+		expect(
+			Bun.spawnSync([
+				"git",
+				"-C",
+				root,
+				"status",
+				"--porcelain",
+			]).stdout.toString(),
+		).toBe(" M new.txt\n");
+		log = await readGitLog(root, signal);
+		expect(log.commits).toHaveLength(1);
+		expect(log.commits[0]?.subject).toBe("path amend");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("creates a private one-shot SSH askpass helper", () => {
 	const askpass = createSshAskpass("correct horse battery staple");
 	try {

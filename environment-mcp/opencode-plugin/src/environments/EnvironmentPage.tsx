@@ -640,10 +640,24 @@ export function EnvironmentPage(props: {
 			},
 		);
 	};
-	const openCommitPrompt = async () => {
+	const openCommitPrompt = async (amend = false) => {
 		if (dialogOpen()) return;
+		const latest = store.gitLog()?.commits[0];
+		if (amend && !latest) {
+			props.context.ui.toast.show({
+				variant: "warning",
+				message: "There is no commit to amend.",
+			});
+			return;
+		}
 		const marked = store.gitMarkedPaths();
-		const action = marked.length ? "commit-paths" : "commit-all";
+		const action = marked.length
+			? amend
+				? "commit-amend-paths"
+				: "commit-paths"
+			: amend
+				? "commit-amend"
+				: "commit-all";
 		const label = marked.length
 			? `${marked.length} marked ${marked.length === 1 ? "file" : "files"}`
 			: "all changes";
@@ -652,9 +666,18 @@ export function EnvironmentPage(props: {
 		try {
 			for (;;) {
 				const message = await props.context.ui.dialog.prompt({
-					title: marked.length ? `Commit ${label}` : "Commit all changes",
-					description: `Message for ${label}.`,
+					title: amend
+						? marked.length
+							? `Amend last commit with ${label}`
+							: "Amend last commit"
+						: marked.length
+							? `Commit ${label}`
+							: "Commit all changes",
+					description: amend
+						? "New message for the last commit."
+						: `Message for ${label}.`,
 					placeholder: "Commit message",
+					...(amend && latest ? { value: latest.subject } : {}),
 				});
 				if (message === undefined) return;
 				const trimmed = message.trim();
@@ -2190,6 +2213,12 @@ export function EnvironmentPage(props: {
 				title: "Commit marked or all changes",
 				group: "Environments",
 				run: () => void openCommitPrompt(),
+			},
+			{
+				bind: "shift+a",
+				title: "Amend last commit",
+				group: "Environments",
+				run: () => void openCommitPrompt(true),
 			},
 			{
 				bind: "shift+t",

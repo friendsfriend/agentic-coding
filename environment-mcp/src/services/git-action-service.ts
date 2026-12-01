@@ -185,6 +185,9 @@ function writeTarget(request: GitWriteRequest) {
 	if (request.action === "commit-all") return "all changes";
 	if (request.action === "commit-paths")
 		return `${request.paths.length} marked ${request.paths.length === 1 ? "file" : "files"}`;
+	if (request.action === "commit-amend") return "all changes (amend)";
+	if (request.action === "commit-amend-paths")
+		return `${request.paths.length} marked ${request.paths.length === 1 ? "file" : "files"} (amend)`;
 	if (request.action === "stash") return "working tree";
 	if (request.action === "rebase-abort") return "current rebase";
 	return request.branch;
@@ -553,6 +556,8 @@ export function createGitActionService(): GitActionPort {
 							request.action === "commit" ||
 							request.action === "commit-all" ||
 							request.action === "commit-paths" ||
+							request.action === "commit-amend" ||
+							request.action === "commit-amend-paths" ||
 							request.action === "merge" ||
 							request.action === "rebase")
 					) {
@@ -668,6 +673,8 @@ async function validateWrite(
 		request.action === "commit" ||
 		request.action === "commit-all" ||
 		request.action === "commit-paths" ||
+		request.action === "commit-amend" ||
+		request.action === "commit-amend-paths" ||
 		request.action === "stash"
 	) {
 		const changes = await readGitChanges(root, signal);
@@ -677,7 +684,10 @@ async function validateWrite(
 				return "nothing-staged";
 			return undefined;
 		}
-		if (request.action === "commit-paths") {
+		if (
+			request.action === "commit-paths" ||
+			request.action === "commit-amend-paths"
+		) {
 			if (
 				!request.paths.length ||
 				request.paths.length > 256 ||
@@ -703,6 +713,9 @@ async function validateWrite(
 				if (change.kind === "conflicted") return "unresolved-conflicts";
 			}
 			return undefined;
+		}
+		if (request.action === "commit-amend") {
+			return request.message.trim() ? undefined : "commit-selection-invalid";
 		}
 		if (changes.changes.length === 0)
 			return request.action === "commit-all"

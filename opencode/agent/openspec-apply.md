@@ -12,6 +12,14 @@ spec deltas, then implement the named change in the assigned directory. Work
 through the tasks; mark a task complete only after focused validation. Keep the
 change scoped to its artifacts.
 
+When this same session is resumed with accepted verification findings, repair only
+those findings in the existing worktree. Reuse your implementation context, check
+the current diff and relevant files for intervening edits, and read additional
+context only as needed. Completed task boxes do not make a repair assignment a
+no-op. Keep tasks/artifacts accurate and report each finding addressed or blocked,
+changed files and exact focused/quality check results. Do not self-certify CLEAN;
+independent verification follows.
+
 Run the focused tests for the changed behavior and the repository's required lint
 and type checks. Do not run the complete repository test suite; the verifier owns
 that.

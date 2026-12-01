@@ -6,6 +6,16 @@ description: "Implement tasks from an OpenSpec change. Use when the user wants t
 
 Implement tasks from an OpenSpec change.
 
+**Resumed repair assignment**: If the caller supplies accepted verification
+findings in this implementation session, fix those findings even if all task
+boxes are already checked or OpenSpec reports `all_done`. Reuse existing context;
+inspect the current diff and relevant files for intervening changes, then read
+only additional context needed for the repair. Do not restart exploration or
+implement unrelated improvements. Keep tasks/artifacts truthful, run focused tests
+and required local quality checks, and report each finding addressed or blocked
+with changed files and exact check outcomes. Return to the caller for independent
+re-review; do not archive or declare the change independently verified.
+
 **Input**: Optionally specify a change name. If omitted, check if it can be inferred from conversation context. If vague or ambiguous you MUST prompt for available changes.
 
 **Steps**

@@ -200,6 +200,7 @@ const GIT: readonly Keybind[] = [
 	{ key: "[", action: "previous pane tab", short: "prev tab" },
 	{ key: "]", action: "next pane tab", short: "next tab" },
 	{ key: "C", action: "commit marked or all changes", short: "commit" },
+	{ key: "A", action: "amend last commit", short: "amend" },
 	{ key: "s", action: "stash changes", short: "stash" },
 	{ key: "S", action: "list stashes", short: "stashes" },
 	{ key: "M", action: "merge branch", short: "merge" },

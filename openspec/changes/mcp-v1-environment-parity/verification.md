@@ -2905,3 +2905,42 @@ Live passphrase schema check: after rebuilding and restarting
 `passphrase`, returned `confirmation-required` and did not include the value in
 the result. The restart found 4 owned resources before shutdown and stopped
 them; owned resources were 0 afterwards.
+
+## Passphrase modal polish (task 3.133)
+
+- The passphrase dialog now matches the native prompt: raised modal surface,
+  title plus `esc`, one-line description, input line on the raised background
+  and a right-aligned `Retry` button in the same position as the native
+  `Submit` action.
+- Masked input renders `*` with a visible block cursor; the hidden input text
+  uses the raised background color so no raw characters appear.
+- PTY comparison against the native commit prompt confirmed matching modal
+  background, padding, title row and bottom-right action.
+
+Final passphrase-modal polish run: package suite **140 pass, 0 fail** (1233
+assertions, 45 files, 18.64s); focused plugin suite **46 pass, 0 fail** (186
+assertions). Lint and type-check are clean.
+
+## Commit amend (task 3.134)
+
+- New guarded writes `commit-amend` and `commit-amend-paths`: they stage all
+  changes or only marked paths, then run `git commit --amend -m`. Message-only
+  amends work with no working-tree changes, and only the selected paths enter
+  the amended index.
+- `Shift+A` opens a prompt prefilled with the last commit subject. It uses the
+  same marked/all selection as `C`, warns when there is no commit, and refreshes
+  the log and reflog after completion.
+- Backend tests cover amend-all, message-only amend and marked-path amend.
+- PTY verification showed the prefilled `initial subject`, edited it to
+  `initial subject amended`, and produced one commit (`f8da020 initial subject
+  amended`) with a clean worktree. The footer advertises `A amend` and the log
+  panel refreshed in place.
+
+Final amend run: package suite **141 pass, 0 fail** (1246 assertions, 45 files,
+16.55s); focused plugin suite **46 pass, 0 fail** (186 assertions). Lint and
+type-check are clean.
+
+Live amend schema check: after restarting `dev.environment-mcp` with 0 owned
+resources, `env_git_write` accepted `commit-amend`, returned
+`confirmation-required` with target `all changes (amend)` and a digest, and
+owned resources remained 0.

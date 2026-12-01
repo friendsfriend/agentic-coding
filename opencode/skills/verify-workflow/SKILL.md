@@ -1,6 +1,6 @@
 ---
 name: verify-workflow
-description: "Own an independent review, fix and re-review loop for an implementation, with or without OpenSpec."
+description: "Independently review an implementation and return accepted findings to the caller for repair by the original implementer."
 ---
 
 Verify the implementation named in your assignment against its requirements. You
@@ -8,6 +8,34 @@ coordinate; you do not fix your own review.
 
 Read the repository `AGENTS.md` first. Inspect the actual checkout and the
 requested scope. Do not assume there is an OpenSpec change.
+
+## Verification execution boundary
+
+Verification is static review of assigned changes, not runtime acceptance testing.
+Read the assigned files and diff, with only the nearby callers, contracts, tests
+and artifacts needed to understand them. Do not audit unrelated code or pursue
+speculative investigations. Return a verdict as soon as the assigned review is
+complete.
+
+Do not use environment-mcp, browser tools, running apps, services, logs, telemetry,
+containers, clusters, databases or live endpoints for verification, even for
+read-only inspection. Do not start environments, run manual smoke tests, load
+tests or benchmarks, or seek runtime evidence to confirm a finding. These limits
+also apply when confirming findings and to checks requested after repairs.
+Do not browse the web, run ad-hoc execution probes or fetch the research sources
+during verification. Use supplied/local contracts; return essential external
+knowledge gaps as evidence limits.
+
+The only execution exceptions are local repository test suites and quality tools
+(lint, type-check, build and OpenSpec validation) that do not require live
+infrastructure, credentials or model calls. Assign required checks to one owner
+(normally this coordinator), reuse recorded results for the same checkout, and
+do not have every reviewer repeat them. Re-run affected checks after fixes. If a
+recorded result predates a relevant source/config/working-tree edit, it is stale
+even if HEAD did not change; do not reuse it. If a check requires runtime access,
+report it as not run and explain the limit; do not
+expand scope or claim runtime validation. A runtime acceptance requirement that
+prevents CLEAN must be returned to the caller, not investigated here.
 
 ## 1. Establish the review boundary
 
@@ -18,53 +46,125 @@ edits and feature-owned untracked files; exclude unrelated dirty files. Record
 base/head revisions and paths, including additions, deletions and renames. This
 is the review boundary, not a repository-wide audit.
 
-Choose the smallest useful set of independent reviewer agents:
+## 2. Select reviewers by risk
 
-- `openspec-verifier` for an OpenSpec change
-- `code-quality-verifier`
-- `security-verifier`
-- `performance-verifier`
-- `migration-verifier`
-- `concurrency-verifier`
+You are the review orchestrator: decide which optional reviewers earn their cost.
+Every review, including re-review after fixes, MUST include one independent
+`generalist-verifier` assigned the complete current feature diff and requirements.
+Specialists supplement that review; they never replace it or narrow its coverage.
+Generalist-only is a complete, valid roster. Do not select all available reviewers
+by default, or select a specialist solely because a file extension/keyword occurs.
 
-Give each reviewer an explicit assignment: base/head, the exact changed-file
-list (old/new paths for renames and deletions), requirements and concrete checks.
+Choose optional specialists when the changed behavior has a concrete risk that
+benefits from a deeper independent pass:
+
+| Reviewer | Useful risk trigger | Specific question to assign |
+| --- | --- | --- |
+| `security-verifier` | Changed authority, untrusted input, sensitive data or privileged tool/CI boundary | Can the identified actor cross this boundary or reach this sensitive sink? |
+| `reliability-verifier` | Overlapping actors, state transitions, retries, cancellation, ownership or partial side effects | Which invariant must survive this event/failure sequence? |
+| `compatibility-verifier` | Changed supported API/config/wire contract, existing stored data or upgrade path | Can this existing consumer/record survive the stated transition? |
+| `performance-verifier` | Changed repeated work, fan-out, hot path, input-dependent growth or resource bounds | What bounds the work/lifetime, and does this change amplify it materially? |
+| `accessibility-verifier` | Changed interaction semantics, custom controls, focus/keyboard handling or user recovery flow | Can the affected user still complete this task using the supported interaction mode? |
+
+Use the assignment's risk priorities, but validate any proposed roster against the
+actual diff. Record each selected specialist's reason, precise risk question and
+assigned paths. A broad topic such as "check security" is not an assignment.
+There is no fixed specialist quota; omit a role when it has no distinct question.
+Shared source context is allowed, but avoid duplicate general reviews under
+different names. Requirements, OpenSpec task/scenario truth and test adequacy are
+always the generalist's responsibility; an OpenSpec change does not automatically
+require a separate spec reviewer. Legacy reviewer names are not the default roster.
+
+If the generalist reports an essential unresolved specialist question, you may
+add the relevant specialist with that exact scope against the same unchanged tree.
+Do not delegate a new investigation for ordinary uncertainty already covered by
+the evidence limits. Keep all assigned reviews read-only until collection ends.
+
+Give each reviewer an explicit assignment: directory, base/head and working-tree
+scope, the exact changed-file list (old/new paths for renames and deletions),
+requirements/artifact paths, intended behavior, risk question and assigned checks.
+Provide facts and constraints, not the implementer's self-certification or an
+instruction to agree with earlier reviewers. Generalist scope is the full change;
+specialists get the relevant subset plus the full inventory for orientation.
 Never send only a broad description or directory. Reviewers may read other files
 for context but must report only defects introduced by the assigned changes.
-Reviewers investigate, not edit.
+Reviewers investigate, not edit. Include the static-only execution boundary in
+every assignment, together with any specifically assigned local checks; otherwise
+reviewers read files and return their verdict without executing checks.
+
+Require the `static-review` contract and the role's skill in each assignment.
+Use this compact handoff shape (substitute concrete values):
+
+```text
+Review <feature> independently in <directory> at <base>/<head> plus <owned edits>.
+Role: <generalist or selected specialist>. Assigned paths: <exact list>.
+Full feature inventory: <paths>. Requirements: <paths and intended behavior>.
+Risk question: <specific invariant/consumer/actor/workload; holistic for generalist>.
+Load static-review and your role skill. Read assigned files and only relevant
+context. No environment-mcp, browser or runtime validation; no edits/delegation.
+Checks assigned to you: <none or exact permitted local checks>.
+Return PASS, FINDINGS or BLOCKED with code-backed scenarios, changed-line
+citations, impact/severity, checks actually run and material coverage limits.
+```
 
 Spawn each reviewer with `start_agent` in the same directory. End your turn after
 spawning; their completion arrives here. Never poll.
 
-## 2. Inspect every result
+## 3. Collect and adjudicate
 
-Failed or blocked reviewers are not a clean verdict. Reproduce blocking findings
-against the assigned diff and requirements. Reject pre-existing, out-of-scope or
+Wait for every launched reviewer to return a terminal result before returning a
+consolidated verdict or repair instructions. Arrival of one finding is not
+permission to start edits while other reviewers are reading. A launch receipt,
+progress update or terminated/failed child without a verdict is not completion
+of its review. Never poll, silently drop a selected role, or treat a failed or
+incomplete generalist as PASS. Report a failed selected review as BLOCKED unless
+a replacement actually completes the same assignment.
+
+Failed or blocked reviewers are not a clean verdict. Confirm blocking findings
+by tracing the assigned diff and requirements, or using permitted local checks;
+runtime reproduction is not required. Reject pre-existing, out-of-scope or
 preference-only findings and explain each rejection. A broad check failure blocks
 only when attributable to this feature; record unrelated baseline failures
 separately.
 
-## 3. Fix accepted blockers
+Merge duplicates by root cause and consequence, preserving useful evidence.
+Verify each accepted finding's trigger, path, impact and counterevidence; do not
+accept by vote count, severity label or numerical confidence alone. A unique
+specialist finding can be valid even when nobody else saw it. Keep uncertainty,
+missing evidence and actual defects distinct. Do not turn optional improvements
+into blockers. Return the roster and its reasons so omissions are visible.
 
-If real blocking findings remain, spawn `openspec-fixer` with the exact accepted
-findings, relevant requirement/artifact paths and scope. No unrelated
-refactoring. Tell the fixer to run required checks and report exact outcomes; in
-OpenSpec context it must also keep tasks/artifacts accurate. Do not ask a
-reviewer to fix its own work.
+## 4. Return accepted blockers to the caller
 
-## 4. Re-review
+If real blocking findings remain, return BLOCKED with the exact accepted findings,
+relevant requirement/artifact paths, affected files, allowed repair scope and
+required checks. Do not spawn `openspec-fixer` or a new apply session. The caller
+resumes its original implementation session so repairs reuse the existing context.
+Do not ask a reviewer to fix its own work. If no implementation session exists,
+return the findings for the caller to assign; do not silently create one.
 
-After the fixer completes, refresh the feature inventory and each reviewer's
-explicit file list/diff, including feature-owned fix files. Spawn fresh reviewers
-for affected concerns. A fixer's claim does not replace independent verification.
-Repeat at most two fix rounds; unresolved blockers return to the caller.
+## 5. Re-review
 
-## 5. Return
+When the caller requests re-review after repairs, refresh the feature inventory
+and each reviewer's explicit file list/diff, including feature-owned fix files.
+Always spawn a fresh generalist over the complete current feature diff. Reassess
+which specialists are useful for the repaired risks or any newly introduced risks;
+do not mechanically repeat the old panel or review only the fix hunks. An
+implementer's claim does not replace independent verification. The caller owns
+the maximum of two repair rounds; return unresolved blockers rather than starting
+a nested repair loop.
+
+## 6. Return
 
 Return CLEAN only after reviewers report no blockers and required checks have real
 successful results. Otherwise return BLOCKED with remaining issues, failed checks,
 attempted fixes and decisions needed. Include findings accepted and rejected and
 the reasons.
+
+CLEAN requires the completed mandatory generalist, completed selected specialist
+reviews, no accepted material defects, and the required permitted check evidence.
+PASS from a leaf is not this gate. State any non-required static-review limits;
+never describe CLEAN as runtime acceptance or proof of absence of bugs.
 
 No archive, push, merge, deployment, credential changes or unrelated edits. If a
 scope or architecture decision is needed, report it to the caller rather than

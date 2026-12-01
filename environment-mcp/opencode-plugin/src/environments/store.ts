@@ -1149,9 +1149,11 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			"operation-in-progress": "An operation is in progress",
 			busy: "Another git action is in progress",
 			"nothing-to-commit": "There are no changes to commit",
+			"nothing-to-amend": "There is no commit to amend",
 			"nothing-to-stash": "There are no changes to stash",
 			"nothing-staged": "There are no staged changes to commit",
 			"path-not-found": "Changed path was not found",
+			"commit-selection-invalid": "Invalid commit selection",
 			"not-staged": "Path is not staged",
 			"tag-invalid": "Invalid tag name",
 			"tag-exists": "Tag already exists",
@@ -1731,6 +1733,27 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setBusy(false);
 		}
 	};
+	const refreshGitHistory = async (app: EnvironmentApp) => {
+		try {
+			const [nextLog, nextReflog] = await Promise.all([
+				client.gitLog(app.repository, sessionMode()),
+				client.gitReflog(app.repository, sessionMode()),
+			]);
+			setGitLog(nextLog);
+			setGitReflog(nextReflog);
+			setGitLogIndex((current) =>
+				Math.min(
+					current,
+					Math.max(0, filterGitCommits(nextLog.commits, logQuery()).length - 1),
+				),
+			);
+			setReflogIndex((current) =>
+				Math.min(current, Math.max(0, nextReflog.entries.length - 1)),
+			);
+		} catch {
+			// Keep the last observation; an explicit refresh reports errors.
+		}
+	};
 	const openGitCommit = async (commit = selectedLogCommit()) => {
 		const app = selectedApp();
 		if (!app || !commit) return;
@@ -2147,6 +2170,16 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			return body
 				? { action: "commit-paths", paths: request.paths, message: body }
 				: undefined;
+		if (request.action === "commit-amend")
+			return body ? { action: "commit-amend", message: body } : undefined;
+		if (request.action === "commit-amend-paths")
+			return body
+				? {
+						action: "commit-amend-paths",
+						paths: request.paths,
+						message: body,
+					}
+				: undefined;
 		if (request.action === "stash")
 			return { action: "stash", ...(body ? { message: body } : {}) };
 		return request;
@@ -2183,12 +2216,17 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		if (!editable) await previewGitWrite();
 	};
 	const commitWithMessage = async (
-		action: "commit" | "commit-all" | "commit-paths",
+		action:
+			| "commit"
+			| "commit-all"
+			| "commit-paths"
+			| "commit-amend"
+			| "commit-amend-paths",
 		message: string,
 		paths: readonly string[] = [],
 	) => {
 		const request =
-			action === "commit-paths"
+			action === "commit-paths" || action === "commit-amend-paths"
 				? { action, paths, message: "" }
 				: { action, message: "" };
 		await startGitWrite(request, "git", false, message);
@@ -2406,7 +2444,11 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			return;
 		}
 		if (
-			(request.action === "commit" || request.action === "commit-all") &&
+			(request.action === "commit" ||
+				request.action === "commit-all" ||
+				request.action === "commit-paths" ||
+				request.action === "commit-amend" ||
+				request.action === "commit-amend-paths") &&
 			!body
 		) {
 			setMessage("Commit message is required.");
@@ -2475,9 +2517,11 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			} else if (outcome.outcome.status === "completed") {
 				setGitPassphraseRequired(false);
 				setMessage(
-					action === "commit-paths"
+					action === "commit-paths" || action === "commit-amend-paths"
 						? "marked files committed"
-						: `${outcome.outcome.action} completed`,
+						: action === "commit-amend"
+							? "commit amended"
+							: `${outcome.outcome.action} completed`,
 				);
 			} else {
 				setGitPassphraseRequired(false);
@@ -2496,9 +2540,13 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				outcome.outcome.status === "completed" &&
 				(action === "commit" ||
 					action === "commit-all" ||
-					action === "commit-paths")
-			)
+					action === "commit-paths" ||
+					action === "commit-amend" ||
+					action === "commit-amend-paths")
+			) {
 				setGitMarked(new Set<string>());
+				void refreshGitHistory(app);
+			}
 			if (action === "tag" || action === "tag-delete") void refreshTags();
 			if (
 				action === "stash" ||

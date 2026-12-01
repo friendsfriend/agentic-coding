@@ -101,7 +101,8 @@ the optional `environment-config-editing` skill.
   lists tags, `R` renames the selected branch, `Space` marks changed files or
   directories (marked rows get a green background, a muted green for a
   partially marked directory), and `C` commits the marked files or all changes
-  when none are marked. The change tree starts with a `/` root row that shows
+  when none are marked. `Shift+A` amends the last commit with the same
+  marked/all selection and a message prefilled from the current subject. The change tree starts with a `/` root row that shows
   the `~modified +added -deleted` summary and total change count, and marks
   every changed file with one `Space`; in a linked worktree the root reads
   `/ (worktree)`. Directory and root rows show only the file-count summary

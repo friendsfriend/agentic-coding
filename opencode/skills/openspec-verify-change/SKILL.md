@@ -6,6 +6,26 @@ description: "Verify implementation matches change artifacts. Use when the user 
 
 Verify that an implementation matches the change artifacts (specs, tasks, design).
 
+**Native review gate:** The steps below describe artifact discovery and reporting,
+not an alternative reviewer policy. Once the change/artifacts are resolved, use
+`start_agent` to delegate independent review to `verify-workflow` in the same
+directory with the exact base/head, complete feature-owned diff/file inventory
+and requirements paths. Require `generalist-verifier` over the complete change;
+let that coordinator choose optional specialists by concrete risk, including no
+specialists. No separate OpenSpec reviewer is mandatory. End the turn and await
+its consolidated result; do not independently repeat its analysis/checks or
+certify readiness before all selected reviews and required checks complete.
+Use the dimensions below to present its evidence. Return accepted blockers to
+the owning caller for repair in the original apply session, not a new fixer.
+
+Use static review of the assigned changes and necessary nearby file context only.
+Do not use environment-mcp, browsers, running apps, services, logs, telemetry or
+live infrastructure, or perform runtime validation, smoke tests or benchmarks.
+Only local test suites and quality tools without live infrastructure, credentials
+or model calls may execute; coordinate checks so they are not duplicated by each
+reviewer. Report evidence limits rather than seeking runtime proof. Return the
+verdict when the assigned review is complete; do not widen into a repository audit.
+
 **Input**: Optionally specify a change name. If omitted, check if it can be inferred from conversation context. If vague or ambiguous you MUST prompt for available changes.
 
 **Steps**
