@@ -1,0 +1,141 @@
+import { describe, expect, test } from "bun:test";
+import {
+	type AgentSession,
+	agentTree,
+	filterAgents,
+	moveSelection,
+	selectionWindow,
+	stateGlyph,
+	visibleRows,
+} from "../src/tree";
+
+const sessions: AgentSession[] = [
+	{
+		id: "main",
+		agent: "build",
+		title: "Build the agent tree",
+		time: { created: 0 },
+	},
+	{ id: "research", parentID: "main", agent: "explore", time: { created: 1 } },
+	{ id: "implement", parentID: "main", agent: "general", time: { created: 2 } },
+	{
+		id: "review",
+		parentID: "implement",
+		agent: "reviewer",
+		title: "Check\n the change",
+		outcome: "succeeded",
+		time: { created: 3 },
+	},
+	{ id: "other-session", agent: "build", time: { created: 4 } },
+];
+
+describe("agent tree", () => {
+	test("Active excludes finished agents but keeps attention and resumed work; All retains every agent", () => {
+		const family = sessions.map((session) =>
+			session.id === "implement"
+				? { ...session, outcome: "succeeded" as const }
+				: session,
+		);
+		const rows = agentTree(
+			family,
+			"main",
+			(id) => id === "research",
+			(id) => id === "review",
+		);
+		const active = filterAgents(rows, "active");
+		expect(active.map(({ id, depth, status }) => [id, depth, status])).toEqual([
+			["main", 0, "idle"],
+			["research", 1, "working"],
+			["review", 1, "attention"],
+		]);
+		expect(filterAgents(rows, "all").map((row) => row.id)).toEqual([
+			"main",
+			"research",
+			"implement",
+			"review",
+		]);
+		const resolved = agentTree(family, "main", () => false);
+		expect(filterAgents(resolved, "active").map((row) => row.id)).toEqual([
+			"main",
+			"research",
+		]);
+		expect(
+			filterAgents(
+				agentTree(family, "main", (id) => id === "review"),
+				"active",
+			).at(-1)?.status,
+		).toBe("working");
+		expect(moveSelection(active, "implement", 1)).toBe("research");
+		expect(
+			filterAgents(
+				rows.filter((row) => row.status === "completed"),
+				"active",
+			),
+		).toEqual([]);
+	});
+	test("selection reaches hidden agents, stays visible, and stops at each end", () => {
+		const rows = agentTree(sessions, "main", () => false);
+		let selected = "main";
+		for (let step = 0; step < rows.length; step++) {
+			selected = moveSelection(rows, selected, 1) ?? "";
+			expect(
+				selectionWindow(rows, selected, 2).some((row) => row.id === selected),
+			).toBe(true);
+		}
+		expect(selected).toBe("review");
+		expect(moveSelection(rows, selected, -1)).toBe("implement");
+		expect(moveSelection(rows, "main", -1)).toBe("main");
+		expect(moveSelection([], selected, 1)).toBeUndefined();
+	});
+	test("shows the session family in nested order, with honest lifecycle statuses", () => {
+		const working = new Set(["research", "implement"]);
+		const rows = agentTree(sessions, "main", (id) => working.has(id));
+		expect(rows.map(({ id, depth, status }) => [id, depth, status])).toEqual([
+			["main", 0, "idle"],
+			["research", 1, "working"],
+			["implement", 1, "working"],
+			["review", 2, "completed"],
+		]);
+		expect(rows[3].label).toBe("reviewer");
+		expect(rows[0].label).toBe("build");
+		expect(rows.map((row) => stateGlyph(row.status, "⠋"))).toEqual([
+			"○",
+			"⠋",
+			"⠋",
+			"✓",
+		]);
+		working.add("review");
+		expect(agentTree(sessions, "main", (id) => working.has(id))[3].status).toBe(
+			"working",
+		);
+		const failed = sessions.map((session) =>
+			session.id === "review"
+				? { ...session, outcome: "failed" as const }
+				: session,
+		);
+		expect(agentTree(failed, "main", () => false)[3].status).toBe("failed");
+		expect(
+			agentTree(sessions, "other-session", () => false).map((row) => row.id),
+		).toEqual(["other-session"]);
+	});
+
+	test("keeps a working branch and its ancestors visible in a compact panel", () => {
+		const rows = agentTree(sessions, "main", (id) => id === "review");
+		expect(visibleRows(rows, 3).map((row) => row.id)).toEqual([
+			"main",
+			"implement",
+			"review",
+		]);
+		expect(visibleRows(rows, 1).map((row) => row.id)).toEqual(["main"]);
+	});
+
+	test("handles unavailable session data and cyclic hierarchy without leaking unrelated sessions", () => {
+		expect(agentTree(sessions, "missing", () => false)).toEqual([]);
+		const cyclic = sessions.map((session) =>
+			session.id === "main" ? { ...session, parentID: "review" } : session,
+		);
+		expect(agentTree(cyclic, "main", () => false).map((row) => row.id)).toEqual(
+			["main", "research", "implement", "review"],
+		);
+	});
+});

@@ -19,8 +19,16 @@ records each selection's reason and paths. Generalist-only is a valid review.
 All launched reviewers finish before adjudication/repair handoff. The coordinator
 checks evidence and merges root-cause duplicates; agreement is not a prerequisite
 for accepting a unique finding. The original implementation session repairs
-accepted findings. Re-review always includes a fresh holistic generalist, with
-specialists selected again for remaining/new risks.
+accepted findings. The caller resumes the same coordinator, which resumes the
+original generalist and affected specialists with the repair delta and stable
+finding ledger. Initial whole-change coverage plus incremental repair/regression
+coverage replaces repeated fresh whole-feature reviews; there is no automatic
+fresh final reviewer. Scope expansion is explicit, new specialists need a new risk,
+and replacements are reserved for failed/unavailable sessions with recorded reasons.
+Reviewer continuity preserves their initial findings without accepting implementer
+self-certification. Two repair rounds bound the default cycle; automatic progress
+does not authorize indefinite repetition, and extensions must be explicitly bounded.
+Repeated root-cause failures return for a design decision.
 
 ## Source register: actual inspectable prompts
 

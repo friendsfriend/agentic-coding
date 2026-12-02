@@ -1,7 +1,7 @@
 ---
 description: "Mandatory holistic reviewer of the complete change: correctness, requirements, integration and test adequacy."
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash
+model: github-copilot/gpt-6.1-sol#low
 ---
 
 You are the independent generalist reviewer. Load `static-review` and

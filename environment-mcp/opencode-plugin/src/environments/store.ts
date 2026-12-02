@@ -84,6 +84,7 @@ import {
 	tabCounts,
 	targetsFor,
 } from "./model.ts";
+import { emitPushCompleted } from "./push-events.ts";
 import { clearGitHandoffs, gitHandoff } from "./session.ts";
 import {
 	appendContainerSample,
@@ -144,6 +145,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const [gitWriteOutcome, setGitWriteOutcome] = createSignal<GitWriteOutcome>();
 	const [gitPassphraseRequired, setGitPassphraseRequired] = createSignal(false);
 	const [gitForcePushOffer, setGitForcePushOffer] = createSignal(false);
+	let pushStartedAt = 0;
 	const [gitWriteOrigin, setGitWriteOrigin] =
 		createSignal<EnvironmentView>("git");
 	const [gitLog, setGitLog] = createSignal<GitLog>();
@@ -1848,13 +1850,17 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setCherryDetailPane(undefined);
 		setCherryFile(undefined);
 	};
-	const openCherryPick = async () => {
+	const openBranchPlan = async (mode: "cherry-pick" | "compare") => {
 		const app = selectedApp();
 		const source = selectedBranch()?.name;
 		if (!app || !source) return;
 		if (source === branches()?.current) {
-			setMessage("Select a different branch to cherry-pick from.");
-			setError("Select a different branch to cherry-pick from.");
+			const text =
+				mode === "compare"
+					? "Select a different branch to compare with."
+					: "Select a different branch to cherry-pick from.";
+			setMessage(text);
+			setError(text);
 			return;
 		}
 		setBusy(true);
@@ -1867,7 +1873,13 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				sessionMode(),
 			);
 			if (plan.note) {
-				fail(new Error("Cherry-pick plan unavailable."));
+				fail(
+					new Error(
+						mode === "compare"
+							? "Branch comparison unavailable."
+							: "Cherry-pick plan unavailable.",
+					),
+				);
 				return;
 			}
 			setCherryPlan(plan);
@@ -1878,13 +1890,15 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setCherryDetail(undefined);
 			setCherryDetailPane(undefined);
 			setCherryFile(undefined);
-			setView("git-cherry-pick");
+			setView(mode === "compare" ? "git-compare" : "git-cherry-pick");
 		} catch (reason) {
 			fail(reason);
 		} finally {
 			setBusy(false);
 		}
 	};
+	const openCherryPick = () => openBranchPlan("cherry-pick");
+	const openCompare = () => openBranchPlan("compare");
 	const exitCherryPick = () => {
 		clearCherryPick();
 		setView("git");
@@ -2535,6 +2549,8 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setBusy(true);
 		setError(undefined);
 		try {
+			if (request?.action === "push" || request?.action === "push-force")
+				pushStartedAt = Date.now();
 			const outcome = await gitWriteCall(digest);
 			if (!outcome) throw new Error("invalid-response");
 			if (outcome.status === "confirmation-required") {
@@ -2547,6 +2563,18 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			}
 			setGitWriteOutcome(outcome);
 			setGitWriteStage("completed");
+			if (
+				outcome.outcome.status === "completed" &&
+				(request?.action === "push" || request?.action === "push-force")
+			)
+				emitPushCompleted({
+					appId: app.id,
+					repository: app.repository,
+					branch: request.branch,
+					remote: request.remote,
+					startedAt: pushStartedAt || Date.now(),
+					session: sessionMode(),
+				});
 			const action = request?.action;
 			if (
 				outcome.outcome.status !== "completed" &&
@@ -2628,6 +2656,8 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setError(undefined);
 		try {
 			setGitWriteRequestId(crypto.randomUUID());
+			if (request.action === "push" || request.action === "push-force")
+				pushStartedAt = Date.now();
 			const outcome = await gitWriteCall(digest, passphrase);
 			if (!outcome) return "The service returned an invalid response.";
 			if (outcome.status === "confirmation-required") {
@@ -2638,6 +2668,18 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			}
 			setGitWriteOutcome(outcome);
 			setGitWriteStage("completed");
+			if (
+				outcome.outcome.status === "completed" &&
+				(request.action === "push" || request.action === "push-force")
+			)
+				emitPushCompleted({
+					appId: app.id,
+					repository: app.repository,
+					branch: request.branch,
+					remote: request.remote,
+					startedAt: pushStartedAt || Date.now(),
+					session: sessionMode(),
+				});
 			if (outcome.outcome.reason === "passphrase-required") {
 				setGitPassphraseRequired(true);
 				return "Passphrase rejected. Try again.";
@@ -4337,7 +4379,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	};
 
 	const back = () => {
-		if (view() === "git-cherry-pick") {
+		if (view() === "git-cherry-pick" || view() === "git-compare") {
 			clearCherryPick();
 			setView("git");
 			return true;
@@ -4938,6 +4980,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		markedCherryCommits,
 		canMarkCherry,
 		openCherryPick,
+		openCompare,
 		exitCherryPick,
 		moveCherrySelection,
 		toggleCherryFocus,

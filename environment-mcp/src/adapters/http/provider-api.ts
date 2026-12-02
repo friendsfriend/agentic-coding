@@ -993,14 +993,15 @@ export function createProviderApi(
 				)
 				.map((item) => mapIssue(provider.type, item));
 		},
-		async pipelines(providerName, repository, signal) {
+		async pipelines(providerName, repository, signal, ref) {
 			const provider = resolve(providerName);
 			const reference = repositoryReference(provider, repository);
+			const refQuery = ref ? encodeURIComponent(ref) : undefined;
 			const raw = await get(
 				provider,
 				provider.type === "github"
-					? `/repos/${reference}/actions/runs?per_page=30`
-					: `/api/v4/projects/${reference}/pipelines?per_page=30`,
+					? `/repos/${reference}/actions/runs?per_page=30${refQuery ? `&branch=${refQuery}` : ""}`
+					: `/api/v4/projects/${reference}/pipelines?per_page=30${refQuery ? `&ref=${refQuery}` : ""}`,
 				signal,
 			);
 			const items =

@@ -271,6 +271,7 @@ export function EnvironmentPage(props: {
 	const viewOwnsTab = () =>
 		store.view() === "git" ||
 		store.view() === "git-cherry-pick" ||
+		store.view() === "git-compare" ||
 		store.view() === "git-conflict" ||
 		store.view() === "tag-add" ||
 		store.view() === "remote-add" ||
@@ -843,6 +844,8 @@ export function EnvironmentPage(props: {
 			return `commit ${store.gitCommitDetail()?.shortSha ?? ""}`;
 		if (store.view() === "git-cherry-pick")
 			return `${store.cherryPlan()?.source ?? ""} → ${store.cherryPlan()?.target ?? ""} · ${store.cherryMarked().size} marked`;
+		if (store.view() === "git-compare")
+			return `${store.cherryPlan()?.source ?? ""} ↔ ${store.cherryPlan()?.target ?? ""} · read-only`;
 		if (store.view() === "git-conflict")
 			return `${store.gitOperation()?.operation ?? "git"} conflict · ${store.gitOperation()?.conflicts.length ?? 0} files`;
 		if (store.view() === "git-commit-file")
@@ -880,6 +883,7 @@ export function EnvironmentPage(props: {
 				store.view() === "git-commit" ||
 				store.view() === "git-commit-file" ||
 				store.view() === "git-cherry-pick" ||
+				store.view() === "git-compare" ||
 				store.view() === "git-conflict" ||
 				store.view() === "git-push-remote" ||
 				store.view() === "tags" ||
@@ -2305,6 +2309,13 @@ export function EnvironmentPage(props: {
 				enabled: () => store.branchTab() === "local",
 				run: () => void store.openCherryPick(),
 			},
+			{
+				bind: "v",
+				title: "Compare with current branch",
+				group: "Environments",
+				enabled: () => store.branchTab() === "local",
+				run: () => void store.openCompare(),
+			},
 		],
 	}));
 	layer(() => ({
@@ -2607,6 +2618,54 @@ export function EnvironmentPage(props: {
 				group: "Environments",
 				enabled: () => !store.cherryDetailPane(),
 				run: () => void store.applyCherryPick(),
+			},
+			{
+				bind: "escape",
+				title: "Back",
+				group: "Environments",
+				run: cherryBack,
+			},
+		],
+	}));
+	layer(() => ({
+		priority: 1100,
+		enabled: () => active() && store.view() === "git-compare",
+		commands: [
+			{
+				bind: "tab",
+				title: "Switch branch log",
+				group: "Environments",
+				enabled: () => !store.cherryDetailPane(),
+				run: store.toggleCherryFocus,
+			},
+			{
+				bind: "up,k",
+				title: "Previous commit",
+				group: "Environments",
+				enabled: () => !store.cherryFile(),
+				run: () =>
+					store.cherryDetailPane()
+						? store.moveCherryTree(-1)
+						: store.moveCherrySelection(-1),
+			},
+			{
+				bind: "down,j",
+				title: "Next commit",
+				group: "Environments",
+				enabled: () => !store.cherryFile(),
+				run: () =>
+					store.cherryDetailPane()
+						? store.moveCherryTree(1)
+						: store.moveCherrySelection(1),
+			},
+			{
+				bind: "enter",
+				title: "Show commit changes",
+				group: "Environments",
+				run: () =>
+					store.cherryDetailPane()
+						? store.openCherryDetailFile()
+						: void store.openCherryCommit(),
 			},
 			{
 				bind: "escape",
@@ -3735,6 +3794,25 @@ export function EnvironmentPage(props: {
 							treeRows={store.cherryTreeRows()}
 							treeIndex={store.cherryTreeIndex()}
 							file={store.cherryFile()}
+							onSelectTarget={store.selectCherryTarget}
+							onSelectSource={store.selectCherrySource}
+							onSelectTree={store.setCherryTreeIndex}
+						/>
+					</Match>
+					<Match when={store.view() === "git-compare"}>
+						<GitCherryPickView
+							theme={theme}
+							plan={store.cherryPlan()}
+							marked={store.cherryMarked()}
+							focus={store.cherryFocus()}
+							targetIndex={store.cherryTargetIndex()}
+							sourceIndex={store.cherrySourceIndex()}
+							detailPane={store.cherryDetailPane()}
+							detail={store.cherryDetail()}
+							treeRows={store.cherryTreeRows()}
+							treeIndex={store.cherryTreeIndex()}
+							file={store.cherryFile()}
+							compare
 							onSelectTarget={store.selectCherryTarget}
 							onSelectSource={store.selectCherrySource}
 							onSelectTree={store.setCherryTreeIndex}

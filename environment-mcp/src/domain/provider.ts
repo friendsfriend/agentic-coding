@@ -333,6 +333,7 @@ export interface ProviderPort {
 		provider: string,
 		repository: string,
 		signal: AbortSignal,
+		ref?: string,
 	): Promise<readonly ProviderPipeline[]>;
 	jobs(
 		provider: string,

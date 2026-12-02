@@ -6397,6 +6397,7 @@ function CherryPaneHeader(props: {
 	theme: Theme;
 	title: string;
 	focused: boolean;
+	context?: string;
 	count: number;
 }) {
 	const color = () =>
@@ -6420,6 +6421,11 @@ function CherryPaneHeader(props: {
 				<b>{props.title}</b>
 			</text>
 			<text fg={color()} wrapMode="none" flexGrow={1} />
+			<Show when={props.context}>
+				<text fg={color()} wrapMode="none" flexShrink={0}>
+					{props.context}
+				</text>
+			</Show>
 			<text fg={color()} wrapMode="none" flexShrink={0}>
 				{props.count}
 			</text>
@@ -6435,7 +6441,9 @@ function CherryLog(props: {
 	selected: number;
 	missing: ReadonlySet<string>;
 	merges: ReadonlySet<string>;
+	targetOnly: ReadonlySet<string>;
 	marked: ReadonlySet<string>;
+	compare?: boolean;
 	onSelect(index: number): void;
 }) {
 	let scroll: ScrollBoxRenderable | undefined;
@@ -6448,10 +6456,22 @@ function CherryLog(props: {
 		);
 	});
 	const state = (commit: GitCommit) => {
-		if (!props.source) return "target";
+		if (!props.source)
+			return props.targetOnly.has(commit.sha) ? "target-only" : "target";
 		if (props.merges.has(commit.sha)) return "merge";
 		if (props.missing.has(commit.sha)) return "missing";
 		return "present";
+	};
+	const subjectColor = (commit: GitCommit, selected: boolean) => {
+		const kind = state(commit);
+		if (props.compare) {
+			if (props.source && (kind === "missing" || kind === "merge"))
+				return props.theme.text.feedback.warning.base;
+			if (!props.source && kind === "target-only")
+				return props.theme.text.feedback.success.base;
+		}
+		if (kind === "missing") return props.theme.text.feedback.warning.base;
+		return selected ? props.theme.text.base : props.theme.text.muted;
 	};
 	return (
 		<Show
@@ -6471,8 +6491,32 @@ function CherryLog(props: {
 				<For each={props.commits}>
 					{(commit, index) => {
 						const selected = () => index() === props.selected;
-						const marked = () => props.marked.has(commit.sha);
+						const marked = () => !props.compare && props.marked.has(commit.sha);
 						const kind = () => state(commit);
+						const glyph = () => {
+							if (!props.compare)
+								return kind() === "missing" ? (marked() ? "✓" : "○") : "·";
+							if (props.source)
+								return kind() === "missing"
+									? "+"
+									: kind() === "merge"
+										? "!"
+										: "·";
+							return kind() === "target-only" ? "+" : "·";
+						};
+						const glyphColor = () => {
+							if (marked()) return props.theme.text.feedback.success.base;
+							if (props.compare) {
+								if (
+									props.source &&
+									(kind() === "missing" || kind() === "merge")
+								)
+									return props.theme.text.feedback.warning.base;
+								if (!props.source && kind() === "target-only")
+									return props.theme.text.feedback.success.base;
+							}
+							return props.theme.text.muted;
+						};
 						return (
 							<box
 								id={`cherry-commit-${index()}`}
@@ -6499,29 +6543,16 @@ function CherryLog(props: {
 								>
 									{selected() && props.focused ? "›" : " "}
 								</text>
-								<Show when={props.source}>
-									<text
-										fg={
-											marked()
-												? props.theme.text.feedback.success.base
-												: props.theme.text.muted
-										}
-										flexShrink={0}
-									>
-										{kind() === "missing" ? (marked() ? "✓" : "○") : "·"}
+								<Show when={props.source || props.compare}>
+									<text fg={glyphColor()} flexShrink={0}>
+										{glyph()}
 									</text>
 								</Show>
 								<text fg={props.theme.text.feedback.info.base} flexShrink={0}>
 									{commit.shortSha}
 								</text>
 								<text
-									fg={
-										kind() === "missing"
-											? props.theme.text.feedback.warning.base
-											: selected()
-												? props.theme.text.base
-												: props.theme.text.muted
-									}
+									fg={subjectColor(commit, selected())}
 									wrapMode="none"
 									truncate
 									flexGrow={1}
@@ -6537,8 +6568,15 @@ function CherryLog(props: {
 								</Show>
 								<Show when={kind() === "missing"}>
 									<text fg={props.theme.text.feedback.warning.base}>
-										missing
+										{props.compare ? "only selected" : "missing"}
 									</text>
+								</Show>
+								<Show when={kind() === "target-only"}>
+									<Badge
+										theme={props.theme}
+										label="only current"
+										tone="success"
+									/>
 								</Show>
 							</box>
 						);
@@ -6746,6 +6784,7 @@ export function GitCherryPickView(props: {
 	treeRows: readonly CommitTreeRow[];
 	treeIndex: number;
 	file?: { path: string; patch: string };
+	compare?: boolean;
 	onSelectTarget(index: number): void;
 	onSelectSource(index: number): void;
 	onSelectTree(index: number): void;
@@ -6754,6 +6793,7 @@ export function GitCherryPickView(props: {
 	const source = () => props.plan?.source ?? "selected";
 	const missing = () => new Set(props.plan?.missing ?? []);
 	const merges = () => new Set(props.plan?.merges ?? []);
+	const targetOnly = () => new Set(props.plan?.targetOnly ?? []);
 	const targetCommits = () => props.plan?.targetCommits ?? [];
 	const sourceCommits = () => props.plan?.sourceCommits ?? [];
 	const pane = (which: "target" | "source") => {
@@ -6771,6 +6811,13 @@ export function GitCherryPickView(props: {
 					theme={props.theme}
 					title={`${which === "target" ? "Current" : "Selected"} · ${which === "target" ? target() : source()}`}
 					focused={props.focus === which}
+					context={
+						props.compare
+							? which === "target"
+								? `${targetOnly().size} only current`
+								: `${missing().size} only selected`
+							: undefined
+					}
 					count={
 						which === "target" ? targetCommits().length : sourceCommits().length
 					}
@@ -6788,7 +6835,9 @@ export function GitCherryPickView(props: {
 							}
 							missing={missing()}
 							merges={merges()}
+							targetOnly={targetOnly()}
 							marked={props.marked}
+							compare={props.compare}
 							onSelect={
 								which === "target" ? props.onSelectTarget : props.onSelectSource
 							}

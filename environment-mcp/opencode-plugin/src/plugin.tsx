@@ -1,5 +1,13 @@
 /** @jsxImportSource @opentui/solid */
+
+import { createEnvironmentApi, errorMessage } from "./client.ts";
+import { EnvironmentMcpClient } from "./environments/client.ts";
 import { EnvironmentPage } from "./environments/EnvironmentPage.tsx";
+import {
+	createPipelineMonitor,
+	pipelineFailurePrompt,
+} from "./environments/pipeline-monitor.ts";
+import { onPushCompleted } from "./environments/push-events.ts";
 import {
 	requestSessionGit,
 	requestSessionProvider,
@@ -54,9 +62,58 @@ function openSessionProvider(context: Context, kind: "issues" | "changes") {
 	openEnvironment(context);
 }
 
+function setupPipelineMonitor(context: Context) {
+	let client: EnvironmentMcpClient;
+	try {
+		client = new EnvironmentMcpClient(createEnvironmentApi(context.options));
+	} catch {
+		return;
+	}
+	const monitor = createPipelineMonitor({
+		client,
+		startAgent: async (failure) => {
+			const host = context.client;
+			if (!host) {
+				context.ui.toast.show({
+					title: "Agent handoff unavailable",
+					message: "The OpenCode session client is not exposed to this plugin.",
+					variant: "error",
+				});
+				return;
+			}
+			try {
+				const session = await host.session.create({
+					location: { directory: failure.target.repository },
+					title: `Fix CI failure · ${failure.target.branch} · ${failure.target.appId}`,
+				});
+				await host.session.prompt({
+					sessionID: session.id,
+					text: pipelineFailurePrompt(failure),
+				});
+				context.ui.tabs?.open(session.id);
+				context.ui.tabs?.focus(session.id);
+				context.ui.toast.show({
+					title: "CI failure",
+					message: `${failure.pipeline.name} failed on ${failure.target.branch}; agent started.`,
+					variant: "warning",
+				});
+			} catch (reason) {
+				context.ui.toast.show({
+					title: "CI failure handoff failed",
+					message: errorMessage(reason),
+					variant: "error",
+				});
+				throw reason;
+			}
+		},
+	});
+	onPushCompleted((target) => monitor.watch(target));
+}
+
 export const EnvironmentPlugin: PluginDefinition = {
 	id: "environment-mcp",
 	setup(context) {
+		setupPipelineMonitor(context);
 		context.ui.router.register({
 			name: "environment",
 			render: () => (

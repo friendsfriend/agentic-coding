@@ -160,6 +160,7 @@ export type GitCherryPlan = {
 	missing: readonly string[];
 	present: readonly string[];
 	merges: readonly string[];
+	targetOnly: readonly string[];
 	note?: string;
 };
 
@@ -807,6 +808,7 @@ export type EnvironmentView =
 	| "git-commit"
 	| "git-commit-file"
 	| "git-cherry-pick"
+	| "git-compare"
 	| "git-conflict"
 	| "tags"
 	| "tag-add"
@@ -1888,6 +1890,7 @@ export function parseGitCherryPlan(
 		missing: strings(raw.missing),
 		present: strings(raw.present),
 		merges: strings(raw.merges),
+		targetOnly: strings(raw.targetOnly),
 		...(text(raw.note) ? { note: text(raw.note) } : {}),
 	};
 }

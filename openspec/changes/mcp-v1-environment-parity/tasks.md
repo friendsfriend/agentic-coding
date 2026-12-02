@@ -156,3 +156,5 @@
 - [x] 3.135 Split Git keybindings and footer actions by focused panel (Changes, Branches, Log).
 - [x] 3.136 Simplify Git panel keys: Changes uses `c`/`a`; Branches uses `x`/`l`/`e`/`m`/`b`/`o` instead of shifted variants.
 - [x] 3.137 Make `P` try a normal push first and offer a leased force push confirmation only after rejection; remove the direct `F` binding.
+- [x] 3.138 Add read-only branch comparison with the cherry-pick two-pane layout and two-sided coloring.
+- [x] 3.139 Add silent provider-pipeline monitoring for UI pushes and start a fixing agent on failure.

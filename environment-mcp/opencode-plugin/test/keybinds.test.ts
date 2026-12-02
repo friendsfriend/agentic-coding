@@ -56,6 +56,7 @@ describe("environment keybind catalog", () => {
 				"o",
 				"d",
 				"c",
+				"v",
 				"[",
 				"]",
 			]),
@@ -83,7 +84,7 @@ describe("environment keybind catalog", () => {
 			(entry) => entry.key,
 		);
 		expect(branchesFooter).toEqual(
-			expect.arrayContaining(["P", "x", "l", "e", "m", "b", "o"]),
+			expect.arrayContaining(["P", "x", "l", "e", "m", "b", "o", "v"]),
 		);
 		expect(branchesFooter).not.toContain("C");
 
@@ -130,6 +131,12 @@ describe("environment keybind catalog", () => {
 		);
 		expect(viewKeybinds("git-cherry-pick").map((entry) => entry.key)).toEqual(
 			expect.arrayContaining(["Tab", "Space", "Enter", "c", "Esc"]),
+		);
+		expect(viewKeybinds("git-compare").map((entry) => entry.key)).toEqual(
+			expect.arrayContaining(["Tab", "Enter", "Esc"]),
+		);
+		expect(viewKeybinds("git-compare").map((entry) => entry.key)).not.toContain(
+			"Space",
 		);
 		expect(viewKeybinds("git-conflict").map((entry) => entry.key)).toEqual(
 			expect.arrayContaining(["Enter", "x", "Esc"]),

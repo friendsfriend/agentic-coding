@@ -102,6 +102,9 @@ start_agent({
 ```
 
 End your turn. `verify-workflow` owns the independent reviewer lenses, not repairs.
+Save the verification coordinator's `sessionID` as well as the apply session's ID;
+resume this same coordinator after repairs so it can reuse its reviewer sessions
+and finding ledger.
 
 ## 5. Read the verification outcome
 
@@ -122,14 +125,21 @@ subagent({
 })
 ```
 
-End your turn and wait for completion. Then request independent verification
-again in the same worktree, including the repair result and refreshed diff/scope;
-always include a fresh generalist over the complete current diff and reassess
-optional specialists for affected/new risks. Do not treat the apply agent's report
-as independent verification. Allow at most two repair rounds. If the saved session
-is missing or cannot be resumed, report the blocker rather than silently spawning
-a fresh fixer. Scope/architecture decisions and exhausted repair rounds return to
-the developer.
+End your turn and wait for completion. Then resume the saved `verify-workflow`
+coordinator using native `subagent` with its `sessionID` in the same worktree.
+Include the repair result, refreshed full inventory, delta since the last reviewed
+checkout, finding dispositions and check evidence. Require continuation of its
+original generalist and affected specialist sessions for independent repair and
+regression review; no fresh panel or automatic fresh final review. Expand existing
+assignments explicitly for substantial new scope. Do not treat the apply agent's
+report as independent verification.
+
+Allow at most two repair rounds. Permission to continue automatically is not
+permission to loop indefinitely; further rounds need an explicit bounded extension.
+If a saved apply or coordinator session is missing or cannot be resumed, report
+the blocker rather than silently creating a new cycle or fixer. Scope/architecture
+decisions, repeated root-cause failures and exhausted rounds return to the developer
+with the compact finding ledger and unresolved decisions.
 
 Proceed only on a CLEAN result backed by independent review and required checks.
 A BLOCKED outcome, failed child, unresolved decision or missing evidence stays

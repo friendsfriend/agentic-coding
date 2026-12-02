@@ -425,6 +425,17 @@ export async function readGitOperation(
 	}
 }
 
+function parseCherry(output: string) {
+	const missing: string[] = [];
+	const equivalent: string[] = [];
+	for (const line of output.split("\n")) {
+		const match = /^([+-])\s+([a-f0-9]{40,64})\b/.exec(line.trim());
+		if (!match?.[2]) continue;
+		(match[1] === "+" ? missing : equivalent).push(match[2]);
+	}
+	return { missing, equivalent };
+}
+
 export async function readGitCherryPlan(
 	repository: string,
 	source: string,
@@ -438,6 +449,7 @@ export async function readGitCherryPlan(
 		missing: [],
 		present: [],
 		merges: [],
+		targetOnly: [],
 	} as const;
 	try {
 		const current = await capture(
@@ -448,26 +460,30 @@ export async function readGitCherryPlan(
 		);
 		const target = current.stdout.trim();
 		if (!target) return { ...empty, note: "unavailable" };
-		const [targetLog, sourceLog, cherry, merges] = await Promise.all([
-			readGitLogRef(repository, target, signal),
-			readGitLogRef(repository, source, signal),
-			capture(repository, ["cherry", target, source], signal, 10_000),
-			capture(
-				repository,
-				["rev-list", "--merges", `${target}..${source}`],
-				signal,
-				10_000,
-			),
-		]);
-		if (targetLog.note || sourceLog.note || cherry.code !== 0)
+		const [targetLog, sourceLog, cherry, reverseCherry, merges] =
+			await Promise.all([
+				readGitLogRef(repository, target, signal),
+				readGitLogRef(repository, source, signal),
+				capture(repository, ["cherry", target, source], signal, 10_000),
+				capture(repository, ["cherry", source, target], signal, 10_000),
+				capture(
+					repository,
+					["rev-list", "--merges", `${target}..${source}`],
+					signal,
+					10_000,
+				),
+			]);
+		if (
+			targetLog.note ||
+			sourceLog.note ||
+			cherry.code !== 0 ||
+			reverseCherry.code !== 0
+		)
 			return { ...empty, target, note: "unavailable" };
-		const missing: string[] = [];
-		const equivalent: string[] = [];
-		for (const line of cherry.stdout.split("\n")) {
-			const match = /^([+-])\s+([a-f0-9]{40,64})\b/.exec(line.trim());
-			if (!match?.[2]) continue;
-			(match[1] === "+" ? missing : equivalent).push(match[2]);
-		}
+		const forward = parseCherry(cherry.stdout);
+		const reverse = parseCherry(reverseCherry.stdout);
+		const missing = forward.missing;
+		const equivalent = forward.equivalent;
 		const present = [
 			...new Set([
 				...equivalent,
@@ -489,6 +505,7 @@ export async function readGitCherryPlan(
 				.map((line) => line.trim())
 				.filter((sha) => /^[a-f0-9]{40,64}$/.test(sha))
 				.slice(0, 50),
+			targetOnly: reverse.missing,
 		};
 	} catch {
 		return { ...empty, note: "unavailable" };

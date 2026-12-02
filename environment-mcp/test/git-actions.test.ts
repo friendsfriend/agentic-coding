@@ -1096,11 +1096,16 @@ test("plans and applies cherry-picks, then aborts a conflict cleanly", async () 
 		git(repository, "commit", "--quiet", "-m", "feature work");
 		const featureSha = git(repository, "rev-parse", "HEAD");
 		git(repository, "switch", "--quiet", "main");
+		fs.writeFileSync(path.join(repository, "main-only.txt"), "main\n");
+		git(repository, "add", "main-only.txt");
+		git(repository, "commit", "--quiet", "-m", "main only");
+		const mainOnlySha = git(repository, "rev-parse", "HEAD");
 
 		const plan = await readGitCherryPlan(repository, "feature", signal);
 		expect(plan.target).toBe("main");
 		expect(plan.missing).toContain(featureSha);
 		expect(plan.sourceCommits[0]?.sha).toBe(featureSha);
+		expect(plan.targetOnly).toContain(mainOnlySha);
 
 		const applied = await service.run(
 			repository,

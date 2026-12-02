@@ -429,9 +429,13 @@ export class EnvironmentMcpClient {
 		);
 	}
 
-	async providerPipelines(provider: string, repository: string) {
+	async providerPipelines(provider: string, repository: string, ref?: string) {
 		return parseProviderPipelines(
-			await this.invoke("env_provider_pipelines", { provider, repository }),
+			await this.invoke("env_provider_pipelines", {
+				provider,
+				repository,
+				...(ref ? { ref } : {}),
+			}),
 		);
 	}
 

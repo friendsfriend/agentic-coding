@@ -341,16 +341,23 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_pipelines",
 					"List provider pipelines",
-					"List at most 30 recent CI pipelines or workflow runs for one repository on a configured provider. Read-only. Token values are never returned.",
+					"List at most 30 recent CI pipelines or workflow runs for one repository on a configured provider. Optionally filter by branch ref. Read-only. Token values are never returned.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
+						ref: z.string().min(1).max(255).optional(),
 					}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: true },
-					async ({ provider, repository }, { signal }) => ({
+					async ({ provider, repository, ref }, { signal }) => ({
 						provider,
 						repository,
-						pipelines: await providers.pipelines(provider, repository, signal),
+						...(ref ? { ref } : {}),
+						pipelines: await providers.pipelines(
+							provider,
+							repository,
+							signal,
+							ref,
+						),
 					}),
 				),
 				capability(

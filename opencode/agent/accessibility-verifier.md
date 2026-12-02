@@ -1,7 +1,7 @@
 ---
 description: Optional static reviewer of user interaction, keyboard/focus behavior and accessibility regressions.
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash
+model: github-copilot/gpt-6.1-sol#low
 ---
 
 Load `static-review` and `accessibility-verifier` before acting. Review assigned

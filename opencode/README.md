@@ -1,5 +1,11 @@
 # OpenCode OpenSpec workflow
 
+## Agent tree TUI plugin
+
+[`plugin/agent-tree/`](plugin/agent-tree/README.md) provides a compact, live agent
+tree in the native session sidebar, with nested names and right-aligned statuses.
+It is a standalone TUI-only package; see its README for loading and checks.
+
 OpenCode agent, skill and server-plugin definitions for the OpenSpec workflow
 adapted from `agentic-coding-v2`.
 
@@ -43,19 +49,20 @@ Existing `/opsx-*` commands and older agent definitions are left untouched;
 | --- | --- | --- | --- |
 | `openspec` | primary | `opencode-go/deepseek-v4.1-flash` | Orchestrator; explore/propose, worktree, delegate |
 | `openspec-apply` | subagent | `opencode-go/deepseek-v4.1-flash` | Implement the change tasks |
-| `verify-workflow` | subagent | `opencode-go/deepseek-v4.1-flash` | Independent review and accepted findings |
-| `generalist-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Mandatory holistic correctness, requirements, integration and tests |
-| `security-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Optional attack paths and trust boundaries |
-| `reliability-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Optional state, concurrency, ownership and failures |
-| `compatibility-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Optional supported contracts and existing data |
-| `performance-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Optional cost amplification and resource bounds |
-| `accessibility-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Optional static interaction/keyboard/focus/accessibility review |
-| `openspec-verifier`, `code-quality-verifier`, `migration-verifier`, `concurrency-verifier` | subagent | `opencode-go/deepseek-v4.1-flash` | Legacy standalone reviewers; not the automatic roster |
+| `verify-workflow` | subagent | `github-copilot/gpt-6.2-sol#low` | Independent review and accepted findings |
+| `generalist-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Mandatory holistic correctness, requirements, integration and tests |
+| `security-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional attack paths and trust boundaries |
+| `reliability-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional state, concurrency, ownership and failures |
+| `compatibility-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional supported contracts and existing data |
+| `performance-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional cost amplification and resource bounds |
+| `accessibility-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional static interaction/keyboard/focus/accessibility review |
+| `openspec-verifier`, `code-quality-verifier`, `migration-verifier`, `concurrency-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Legacy standalone reviewers; not the automatic roster |
 | `openspec-fixer` | subagent | `opencode-go/deepseek-v4.1-flash` | Legacy standalone fixer; not used by the native workflow |
 | `openspec-archive` | subagent | `opencode-go/deepseek-v4.1-flash` | Sync specs and archive |
 
-Models are hardcoded in the agent frontmatter. The initial default is the
-working `opencode-go/deepseek-v4.1-flash` model. The eon Claude models are
+Models are hardcoded in the agent frontmatter. Reviewers use
+`github-copilot/gpt-6.2-sol#low`; the orchestrator, apply, fixer and archive
+agents use `opencode-go/deepseek-v4.1-flash`. The eon Claude models are
 available but their current key has exhausted its budget; switch the `model:`
 line when that budget is restored. There are no custom permission blocks; the
 agents inherit OpenCode's default permissions.
@@ -134,8 +141,15 @@ policy change.
 The orchestrator saves the original apply child's `sessionID`. Verification
 returns accepted blockers without spawning a fixer. The orchestrator resumes that
 same apply session through native `subagent` continuation (`sessionID`), preserving
-implementation context, then requests independent re-review with fresh reviewers.
-There are at most two repair rounds. Missing/unavailable sessions are reported,
+implementation context. It also saves and resumes the same verification coordinator,
+which continues its original generalist and affected specialist sessions with the
+repair delta, finding ledger and current checks. Initial full-change review plus
+incremental repair/regression review replaces fresh panels and automatic fresh
+final reviews. Scope expansion is explicit; failed/unavailable reviewers may be
+replaced with a recorded reason and preserved findings.
+There are at most two repair rounds; automatic continuation does not authorize an
+indefinite loop, and extensions must be explicitly bounded. Repeated root-cause
+failures and exhausted rounds return for a developer decision. Missing/unavailable sessions are reported,
 not silently replaced with a fresh fixer. The legacy `openspec-fixer` definition
 remains available for explicit standalone use. This continuation path has not
 been exercised in a live pilot.
@@ -173,9 +187,10 @@ committed or pushed.
 
 ## Limits
 
-- The eon Claude presets exhausted their current key budget; the initial
-  hardcoded default is the working `opencode-go/deepseek-v4.1-flash`. Change the
-  `model:` line when the eon budget is restored.
+- The eon Claude presets exhausted their current key budget; reviewers use
+  `github-copilot/gpt-6.2-sol#low` and the remaining agents use
+  `opencode-go/deepseek-v4.1-flash`. Change the `model:` line when the eon
+  budget is restored.
 - No custom `research` agent.
 - No `catalog`, `request_review`, schedules, topic IDs, request IDs, profiles or
   workspace selector.

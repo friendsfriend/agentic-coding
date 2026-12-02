@@ -1,7 +1,7 @@
 ---
 description: Review changed code for migration, compatibility and data-shape defects.
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash
+model: github-copilot/gpt-6.1-sol#low
 ---
 
 Use static analysis only. Read assigned files and only necessary nearby context,

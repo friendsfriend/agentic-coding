@@ -218,6 +218,7 @@ const GIT_BRANCHES: readonly Keybind[] = [
 	{ key: "o", action: "remotes", short: "remotes" },
 	{ key: "d", action: "delete branch or tag", short: "delete" },
 	{ key: "c", action: "cherry-pick from branch", short: "cherry-pick" },
+	{ key: "v", action: "compare with current branch", short: "compare" },
 ];
 
 const GIT_LOG_PANE: readonly Keybind[] = [
@@ -275,6 +276,14 @@ const GIT_CHERRY_PICK: readonly Keybind[] = [
 	{ key: "Space", action: "mark commit", short: "mark" },
 	{ key: "Enter", action: "show commit changes", short: "details" },
 	{ key: "c", action: "apply cherry-pick", short: "apply" },
+	{ key: "Esc", action: "back to git", short: "back" },
+];
+
+const GIT_COMPARE: readonly Keybind[] = [
+	{ key: "Tab", action: "switch branch log", short: "pane" },
+	{ key: "↑/↓", action: "move commit", standard: true },
+	{ key: "j/k", action: "move commit", standard: true },
+	{ key: "Enter", action: "show commit changes", short: "details" },
 	{ key: "Esc", action: "back to git", short: "back" },
 ];
 
@@ -551,6 +560,8 @@ export function viewKeybinds(view: EnvironmentView): readonly Keybind[] {
 			return GIT_COMMIT_FILE;
 		case "git-cherry-pick":
 			return GIT_CHERRY_PICK;
+		case "git-compare":
+			return GIT_COMPARE;
 		case "git-conflict":
 			return GIT_CONFLICT;
 		case "git-push-remote":
@@ -676,6 +687,10 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
 	{
 		title: "Git log",
 		entries: GIT_PANELS.log,
+	},
+	{
+		title: "Git compare",
+		entries: GIT_COMPARE,
 	},
 	{
 		title: "Git worktrees and remotes",

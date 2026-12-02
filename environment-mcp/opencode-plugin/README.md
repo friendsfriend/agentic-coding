@@ -98,7 +98,8 @@ the optional `environment-config-editing` skill.
   abort an in-progress rebase, `t` create a
   tag (message optional for an annotated tag), `l` open Tags, `n` create a
   branch, `e` rename, `m` merge, `b` rebase, `o` remotes, `d` delete, `c`
-  cherry-pick and `w` worktrees. Log uses `Enter` to open a commit
+  cherry-pick, `v` compare with the current branch and `w` worktrees. Log uses
+  `Enter` to open a commit
   and `L` for full commit history. `[`/`]` cycle the focused panel's tabs.
   `Tab`/`Shift+Tab`, `/`, `r` and `Esc` are shared. A push that needs an SSH
   key passphrase opens a masked one-time prompt; the secret is never stored or
@@ -111,8 +112,13 @@ the optional `environment-config-editing` skill.
   unavailable. Summary tokens are colored by kind: `~` yellow, `+` green and
   `-` red. The Changes header does not repeat those counts. Staged paths add a
   `staged` badge.
-- **Cherry-pick** — `c` in the branch panel opens a two-pane picker: the current
-  branch log on top and the selected branch log below, each 50% of the height.
+- **Cherry-pick / compare** — `c` in the branch panel opens a two-pane picker:
+  the current branch log on top and the selected branch log below, each 50% of
+  the height. `v` opens the same layout read-only: commits unique to the
+  current branch are green with `only current`, commits unique to the selected
+  branch are yellow with `only selected`, patch-equivalent/common commits are
+  muted with `present`, and merges are marked. The compare footer has only
+  pane switching, commit details and back.
   `Tab`
   switches pane; `Space` marks source commits that are missing from the current
   branch using patch equivalence (already-present and merge commits are not
@@ -138,6 +144,11 @@ the optional `environment-config-editing` skill.
   directly for the agent cwd, hiding the environment tabs; `Esc` closes it.
   The cwd is `process.cwd()` unless the plugin receives a `directory` or `cwd`
   option.
+- **CI monitoring** — a successful branch push from the Git UI starts a silent
+  provider watch for that branch. The monitor polls the latest pipeline, stops
+  on success/cancel/skip, and on failure starts an OpenCode session with the
+  pipeline, failed jobs and bounded logs, then focuses it. Monitors are
+  in-memory for the plugin lifetime and only cover pushes made from the Git UI.
 - **Providers** — provider descriptions, timeline notes and commit messages
   normalize GitLab/GitHub HTML fragments to Markdown before rendering. Change
   and issue lists use two-line rows (title/state plus

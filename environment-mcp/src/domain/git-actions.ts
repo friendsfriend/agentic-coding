@@ -91,6 +91,7 @@ export type GitCherryPlan = {
 	missing: readonly string[];
 	present: readonly string[];
 	merges: readonly string[];
+	targetOnly: readonly string[];
 	note?: "unavailable";
 };
 

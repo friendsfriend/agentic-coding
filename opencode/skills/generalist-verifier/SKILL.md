@@ -11,6 +11,15 @@ assigned diff before concluding; prioritize changed behavior over stylistic
 uniformity. For large changes, review coherent behavior paths without silently
 dropping files; report incomplete coverage rather than claiming PASS.
 
+On continuation after repairs, retain your initial whole-change context and
+finding history. Read the entire assigned repair delta and affected callers,
+independently resolve accepted finding IDs, and check for incomplete root-cause
+fixes and regressions. Do not repeat unrestricted whole-feature exploration or
+accept the implementer's addressed labels as evidence. Integrate earlier coverage
+only where subsequent edits leave it valid; report gaps and request explicit scope
+expansion for architectural or substantial new changes. Reopen rejected findings
+only with new evidence, and return a terminal verdict for the current checkout.
+
 ## Review procedure
 
 1. Establish intended observable behavior from the assignment and relevant

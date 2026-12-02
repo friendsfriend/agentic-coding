@@ -1,7 +1,7 @@
 ---
 description: Optional static reviewer of material cost amplification, unbounded work and resource regressions.
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash
+model: github-copilot/gpt-6.1-sol#low
 ---
 
 Load `static-review` and `performance-verifier` before acting. Review the assigned

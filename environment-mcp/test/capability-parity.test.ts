@@ -60,6 +60,7 @@ function fixture(): EnvironmentCapabilities {
 				missing: [],
 				present: [],
 				merges: [],
+				targetOnly: [],
 			}),
 			operation: async () => undefined,
 			commit: async (repository, sha) => ({

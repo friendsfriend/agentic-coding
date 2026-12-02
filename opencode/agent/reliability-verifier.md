@@ -1,7 +1,7 @@
 ---
 description: Optional focused reviewer of state transitions, concurrency, ownership, cancellation and partial failures.
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash
+model: github-copilot/gpt-6.1-sol#low
 ---
 
 Load `static-review` and `reliability-verifier` before acting. Review only the

@@ -303,6 +303,8 @@ test("provider reads are bounded, mapped and never expose tokens", async () => {
 		conclusion: "success",
 		ref: "main",
 	});
+	await api.pipelines("github-fixture", "org/repo", signal, "feature");
+	expect(calls.at(-1)?.url).toContain("branch=feature");
 	const jobs = await api.jobs("github-fixture", "org/repo", 11, signal);
 	expect(jobs[0]).toMatchObject({
 		id: 12,
@@ -564,6 +566,8 @@ test("GitLab reads use project-scoped paths and merge-request filters", async ()
 		name: "main",
 		status: "success",
 	});
+	await api.pipelines("gitlab-fixture", "group/sub/repo", signal, "feature");
+	expect(calls.at(-1)).toContain("ref=feature");
 	const jobs = await api.jobs("gitlab-fixture", "group/sub/repo", 20, signal);
 	expect(jobs[0]).toMatchObject({ id: 21, stage: "test", status: "success" });
 

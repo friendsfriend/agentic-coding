@@ -1,0 +1,99 @@
+# Agent tree for OpenCode TUI
+
+A small agent tree inside the native session sidebar, outside the scrolling transcript.
+Uses the public `sidebar.content` slot and session data APIs in OpenCode 2.4.3.
+It adds a section before the existing sidebar sections, without replacing them.
+The old above-prompt panel is no longer mounted.
+
+```text
+Agents · Active [All]
+○ build
+  ⠋ explore        thinking
+  ⠋ general          shell
+    ✓ reviewer
+```
+
+- Shows the root session and its descendants in one line each, using only the
+  agent type (no session titles). The open agent uses bold accent text; keyboard
+  selection uses a background highlight. The background matches the sidebar.
+- State glyphs: spinner = working, `○` = idle, `!` = attention required,
+  `✓` = completed, `✗` = failed, `■` = interrupted. Glyphs communicate state
+  without relying on color or full text labels.
+- `working` takes precedence over a previous execution outcome. Successful
+  subagents show `completed`; successful primary sessions return to `idle`.
+  Failed and interrupted executions retain those labels until work resumes.
+- **Active** is the default filter: working, idle, and attention-required agents.
+  **All** also shows completed, failed, and interrupted agents. Focus the tree
+  with **Ctrl+A**, then press **f** to switch modes, or click **Active**/**All**
+  in the header directly. The chosen mode survives
+  session navigation until the plugin is reloaded. Hidden completed ancestors
+  are omitted in Active; visible descendants are indented under visible ancestors.
+- Pending permissions and input forms show `attention`, overriding execution
+  status until resolved. The host's cached request lists are synced once when
+  a family is mounted or changes, then updated through host events; failures
+  display an attention-status warning.
+- Uses the host's reactive cache, including persisted execution outcomes. No
+  polling, message-history downloads, server plugin, or separate state store.
+- At most six agent rows are visible, with a smaller limit on short terminals.
+  Working branches and their ancestors are prioritized when they fit; a summary
+  reports omitted agents. Indentation is visually capped at four levels.
+- Colors follow the current theme.
+- Working rows show an animated spinner before the type. Visible working rows
+  share one timer, stopped when no visible
+  agents are working and cleaned up when the tree is disposed.
+- When space permits, a right-aligned action shows `thinking`, `answering`, or the active tool
+  name (two tool names plus a count for parallel calls). Live lifecycle events
+  drive it, with a fallback to already-cached running tools/reasoning. It clears
+  when execution finishes; waiting/idle agents do not show stale activity.
+  Tool arguments, output, and reasoning/answer contents are never displayed.
+  If the current action is unknown or would crowd the type, only the spinner is
+  shown. No extra transcript downloads or polling are added.
+- **Ctrl+A** focuses the tree (overriding the prompt's usual Ctrl+A action in
+  session views while the sidebar section is mounted). **↑/↓** or **k/j** select an agent; **Enter** opens its session.
+  **Escape** or **Ctrl+A** returns to the previous input without opening anything.
+  The selected row is highlighted and the compact window follows it, making
+  hidden agents reachable. Navigation keys apply only while the tree has focus.
+- Left-click an agent row to open its session directly. Drag gestures and other
+  mouse buttons do not open sessions. Interactive labels are not text-selectable;
+  clicks on the agent name are handled directly as well as by the row.
+
+## Load locally
+
+Merge the following into the existing global `~/.config/opencode/cli.json`
+without replacing other settings or plugin entries:
+
+```json
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "plugins": [
+    "/Users/fabiankellner/agentic-coding/opencode/plugin/agent-tree"
+  ]
+}
+```
+
+Use the absolute checkout path on other machines. OpenCode resolves the plugin's
+`./tui` export and runtime imports. Run `/reload` if needed after adding it.
+The native sidebar must be visible to use this section; OpenCode's sidebar
+setting and narrow-terminal visibility rules still apply. No config changes
+are required when moving from the earlier above-prompt version.
+
+## Development and verification
+
+```sh
+bun install --frozen-lockfile
+bun run lint
+bun run type-check
+bun run test
+```
+
+Tests cover family isolation, nesting, lifecycle labels, and compact selection
+through the pure presentation rules. They do not prove live rendering. Manually
+check focus/return behavior, keyboard selection and opening sessions, long names,
+narrow/short terminals, switching between parent and child
+sessions, live completion/resumption, and coexistence with other sidebar slots
+in OpenCode before claiming runtime compatibility. Check hiding/showing the
+native sidebar and coexistence with its built-in sections as well.
+
+API references were checked against the upstream `v2.4.3` sources:
+`packages/plugin/src/tui/context.ts`, `packages/client/src/solid/data.ts`, and
+the CLI plugin guide at `https://opencode.ai/docs/build/plugins/cli`.

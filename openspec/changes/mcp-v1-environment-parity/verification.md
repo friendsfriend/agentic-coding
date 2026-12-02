@@ -3005,3 +3005,62 @@ Lint and type-check are clean.
 Final push-offer run: package suite **142 pass, 0 fail** (1274 assertions, 45
 files, 17.89s); focused plugin suite **47 pass, 0 fail** (214 assertions).
 Lint and type-check are clean.
+
+## Branch comparison (task 3.138)
+
+- `env_git_cherry_plan` now also returns `targetOnly`, computed with the reverse
+  `git cherry` direction. The existing plan powers a read-only `git-compare`
+  view selected with `v` from the Branches panel.
+- The compare view reuses the cherry-pick two-pane layout and commit detail
+  view but has no marking or apply keys. It colors commits unique to the
+  current branch green (`only current`), unique to the selected branch yellow
+  (`only selected`), patch-equivalent/common commits muted (`present`) and
+  merges with the merge badge.
+- Backend test covers `targetOnly`; keybind tests cover the read-only compare
+  footer and the absence of Space.
+- PTY verification with main ahead by `main only` and feature ahead by
+  `feature two` showed `Current · main` with `1 only current` and green
+  `main only`, `Selected · feature` with `1 only selected` and yellow
+  `feature two`, `feature one`/`base` as `present`, and the footer
+  `Tab pane · Enter details · Esc back`. Commit detail opened and returned
+  normally.
+
+Final compare run: package suite **142 pass, 0 fail** (1277 assertions, 45
+files, 16.55s); focused plugin suite **47 pass, 0 fail** (216 assertions).
+Lint and type-check are clean.
+
+Live compare check: after restarting `dev.environment-mcp` with 0 owned
+resources, `env_git_cherry_plan` for current `feat/agentic-coding-v2` against
+`main` returned 408 `targetOnly` commits and 0 missing commits.
+
+## Silent CI monitoring (task 3.139)
+
+- `env_provider_pipelines` accepts an optional branch `ref`, mapped to GitHub
+  Actions `branch` and GitLab `ref` query parameters.
+- A plugin-lifetime monitor watches successful `push` and `push-force` actions
+  from the Git UI. It resolves the configured provider from the repository
+  remotes, polls the branch pipeline every 20s, stops after 10 minutes without a
+  pipeline or 60 minutes overall, and keeps at most 8 watches. Success, cancel,
+  skip and missing providers stop silently.
+- On a terminal failure it collects failed jobs and bounded logs, starts one
+  OpenCode session with a diagnosis/fix prompt, opens and focuses the tab, and
+  shows a single CI failure toast. The watch is removed before the agent starts,
+  so a failure cannot spawn duplicate agents. Agent-created pushes are not
+  monitored, avoiding automatic retry loops.
+- Tests cover provider ref queries, pipeline classification, bounded prompt
+  construction and one-agent-per-failure behavior.
+- PTY verification with a fake GitHub provider: pushing `feature` produced a
+  failed pipeline read, job/log reads, and a new `Fix CI failure · feature ·
+  fixture` session containing the pipeline URL, failed job, assertion log and
+  fix instructions. The temporary session and tabs entry were removed after
+  the check.
+
+Final CI monitoring run: package suite **145 pass, 0 fail** (1291 assertions,
+46 files, 17.28s); focused plugin suite **50 pass, 0 fail** (228 assertions).
+Lint and type-check are clean.
+
+Live service note: the `dev.environment-mcp` restart for the branch-filtered
+pipeline capability was intentionally skipped because 4 owned resources were
+running. Until it is restarted, the live `env_provider_pipelines` schema rejects
+the `ref` field, so live CI monitoring waits. Restart when those resources can
+be stopped.
