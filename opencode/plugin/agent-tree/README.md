@@ -34,12 +34,14 @@ Agents · Active [All]
   display an attention-status warning.
 - Uses the host's reactive cache, including persisted execution outcomes. No
   polling, message-history downloads, server plugin, or separate state store.
-- At most six agent rows are visible, with a smaller limit on short terminals.
-  Working branches and their ancestors are prioritized when they fit; a summary
-  reports omitted agents. Indentation is visually capped at four levels.
+- The tree has a viewport of at most six rows, smaller on short terminals.
+  Every filtered agent remains in tree order: mouse-wheel scrolling and a
+  scrollbar replace the old hard-limited subset and omitted-agent summary.
+  Keyboard navigation scrolls the selection into view. Filtering/resizing clamps
+  the scroll position. Indentation is visually capped at four levels.
 - Colors follow the current theme.
-- Working rows show an animated spinner before the type. Visible working rows
-  share one timer, stopped when no visible
+- Working rows show an animated spinner before the type. Working rows
+  share one timer, stopped when no filtered
   agents are working and cleaned up when the tree is disposed.
 - When space permits, a right-aligned action shows `thinking`, `answering`, or the active tool
   name (two tool names plus a count for parallel calls). Live lifecycle events
@@ -51,8 +53,8 @@ Agents · Active [All]
 - **Ctrl+A** focuses the tree (overriding the prompt's usual Ctrl+A action in
   session views while the sidebar section is mounted). **↑/↓** or **k/j** select an agent; **Enter** opens its session.
   **Escape** or **Ctrl+A** returns to the previous input without opening anything.
-  The selected row is highlighted and the compact window follows it, making
-  hidden agents reachable. Navigation keys apply only while the tree has focus.
+  The selected row is highlighted and the scroll viewport follows it, making
+  offscreen agents reachable. Navigation keys apply only while the tree has focus.
 - Left-click an agent row to open its session directly. Drag gestures and other
   mouse buttons do not open sessions. Interactive labels are not text-selectable;
   clicks on the agent name are handled directly as well as by the row.
@@ -88,7 +90,8 @@ bun run test
 
 Tests cover family isolation, nesting, lifecycle labels, and compact selection
 through the pure presentation rules. They do not prove live rendering. Manually
-check focus/return behavior, keyboard selection and opening sessions, long names,
+check focus/return behavior, keyboard selection and opening sessions, mouse-wheel
+scrolling/scrollbar dragging inside the native sidebar, long names,
 narrow/short terminals, switching between parent and child
 sessions, live completion/resumption, and coexistence with other sidebar slots
 in OpenCode before claiming runtime compatibility. Check hiding/showing the

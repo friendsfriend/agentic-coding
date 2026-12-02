@@ -17,23 +17,38 @@ infrastructure, credentials or model calls are permitted execution exceptions.
 
 ## Worktree
 
-Use one feature worktree per change. Create it after exploration and before
-writing proposal artifacts, then move this conversation into it:
+Use one worktree with a dedicated `feature/<change-id>` branch per change.
+After exploration, choose the change id and create both before writing proposal
+artifacts, then move this conversation into the worktree:
 
 ```text
 create_worktree({ name: "<short-description>" })
+git -C "<returned directory>" switch -c "feature/<change-id>"
+git -C "<returned directory>" branch --show-current
 move_session({ directory: "<returned directory>" })
 ```
+
+Run the Git commands through the shell tool. Native worktree creation may leave
+HEAD detached. The `branch` input to `create_worktree` selects the starting ref;
+it does not create the feature branch. Verify that `branch --show-current`
+returns exactly `feature/<change-id>` before moving or writing artifacts. Never
+proceed on detached HEAD or the source branch.
 
 The proposal, design, tasks and spec deltas are written in that worktree. Pass
 the same `directory` to `openspec-apply`, `verify-workflow` and
 `openspec-archive`. Do not create another worktree for the same change. A new
 worktree is only for an independent workstream.
 
-If worktree creation or the move fails, report the blocker and do not write
+If worktree creation, branch setup, verification or the move fails, report the blocker and do not write
 proposal artifacts in the original checkout. Before retrying, list workspaces
 through `env_workspaces` for the intended repository and reuse an existing
 matching path or branch instead of creating a duplicate worktree.
+For resumed changes, verify the existing worktree is on its dedicated feature
+branch before continuing. If the intended branch already exists, reuse its
+matching worktree; never reset an existing branch, force-switch it, or delete it
+to make setup succeed. If the existing worktree is detached or on a different
+branch, stop and resolve the mismatch with the developer rather than silently
+switching existing work.
 
 Resolve the feature worktree through `env_workspaces` after creating it. The
 configured app repository stays the primary checkout; pass the linked worktree

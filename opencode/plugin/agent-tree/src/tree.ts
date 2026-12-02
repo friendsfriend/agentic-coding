@@ -76,20 +76,20 @@ export function moveSelection(
 	return rows[Math.max(0, Math.min(rows.length - 1, index + direction))]?.id;
 }
 
-export function selectionWindow(
-	rows: readonly AgentRow[],
-	selectedID: string,
-	limit: number,
-): AgentRow[] {
-	const index = Math.max(
-		0,
-		rows.findIndex((row) => row.id === selectedID),
-	);
-	const start = Math.max(
-		0,
-		Math.min(index - Math.floor(limit / 2), rows.length - limit),
-	);
-	return rows.slice(start, start + limit);
+/** Preserve mouse scroll unless selection must be revealed; clamp after filtering. */
+export function scrollOffset(
+	count: number,
+	height: number,
+	current: number,
+	selected?: number,
+): number {
+	const maximum = Math.max(0, count - height);
+	let top = Math.max(0, Math.min(current, maximum));
+	if (selected !== undefined && selected >= 0 && selected < count) {
+		if (selected < top) top = selected;
+		else if (selected >= top + height) top = selected - height + 1;
+	}
+	return Math.max(0, Math.min(top, maximum));
 }
 
 export function agentStatus(session: AgentSession, running: boolean): Status {
@@ -144,33 +144,4 @@ export function agentTree(
 		}
 	}
 	return rows;
-}
-
-/** Keep active agents and their ancestry visible before filling with older rows. */
-export function visibleRows(
-	rows: readonly AgentRow[],
-	limit: number,
-): AgentRow[] {
-	if (rows.length <= limit) return [...rows];
-	const selected = new Set<number>();
-	if (limit > 0) selected.add(0);
-	for (let index = 1; index < rows.length; index++) {
-		if (rows[index].status !== "working" && rows[index].status !== "attention")
-			continue;
-		const branch = [index];
-		let depth = rows[index].depth;
-		for (let parent = index - 1; parent >= 0 && depth > 0; parent--) {
-			if (rows[parent].depth >= depth) continue;
-			branch.push(parent);
-			depth = rows[parent].depth;
-		}
-		const missing = branch.filter((item) => !selected.has(item));
-		if (selected.size + missing.length <= limit) {
-			for (const item of missing) selected.add(item);
-		}
-	}
-	for (let index = 0; index < rows.length && selected.size < limit; index++) {
-		selected.add(index);
-	}
-	return rows.filter((_, index) => selected.has(index));
 }

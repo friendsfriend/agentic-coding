@@ -5,6 +5,7 @@ import {
 	MouseButton,
 	type MouseEvent,
 	type Renderable,
+	type ScrollBoxRenderable,
 	TextAttributes,
 } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
@@ -31,9 +32,8 @@ import {
 	filterAgents,
 	moveSelection,
 	type Status,
-	selectionWindow,
+	scrollOffset,
 	stateGlyph,
-	visibleRows,
 } from "./tree";
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -48,6 +48,7 @@ function AgentTree(props: {
 	const dimensions = useTerminalDimensions();
 	const [panelWidth, setPanelWidth] = createSignal(32);
 	let panel: BoxRenderable | undefined;
+	let list: ScrollBoxRenderable | undefined;
 	let previousFocus: Renderable | null = null;
 	let releaseMode: (() => void) | undefined;
 	const [focused, setFocused] = createSignal(false);
@@ -180,20 +181,30 @@ function AgentTree(props: {
 			rows().find((row) => row.id === props.sessionID) ??
 			rows()[0],
 	);
-	const shown = createMemo(() => {
-		const limit = Math.max(
+	const viewportHeight = createMemo(() =>
+		Math.max(
 			1,
-			Math.min(6, Math.floor(dimensions().height / 4) - 1),
-		);
-		if (focused()) return selectionWindow(rows(), selected()?.id ?? "", limit);
-		const compact = visibleRows(rows(), limit);
-		return compact.some((row) => row.id === props.sessionID)
-			? compact
-			: selectionWindow(rows(), props.sessionID, limit);
+			Math.min(rows().length, 6, Math.floor(dimensions().height / 4) - 1),
+		),
+	);
+	createEffect(() => {
+		const count = rows().length;
+		const height = viewportHeight();
+		const index = focused()
+			? rows().findIndex((row) => row.id === selected()?.id)
+			: undefined;
+		let cancelled = false;
+		onCleanup(() => {
+			cancelled = true;
+		});
+		list?.afterLayout(() => {
+			if (cancelled || !list || list.isDestroyed) return;
+			list.scrollTo(scrollOffset(count, height, list.scrollTop, index));
+		});
 	});
 	const [spinnerFrame, setSpinnerFrame] = createSignal(0);
 	const animating = createMemo(() =>
-		shown().some((row) => row.status === "working"),
+		rows().some((row) => row.status === "working"),
 	);
 	createEffect(() => {
 		if (!animating()) return;
@@ -392,61 +403,40 @@ function AgentTree(props: {
 						Attention status unavailable
 					</text>
 				</Show>
-				<For each={shown()}>
-					{(row) => (
-						// biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI box, not HTML; Enter opens the selected row through the tree keymap.
-						<box
-							flexDirection="row"
-							gap={1}
-							backgroundColor={rowBackground(row.id)}
-							onMouseDown={(event) => {
-								if (event.button !== MouseButton.LEFT) return;
-								event.preventDefault();
-								event.stopPropagation();
-							}}
-							onMouseUp={(event) => clickAgent(row.id, event)}
-						>
-							<text
-								selectable={false}
-								width={Math.min(row.depth, 4) * 2 + 1}
+				<scrollbox
+					ref={(node) => {
+						list = node;
+					}}
+					height={rows().length ? viewportHeight() : 0}
+					flexShrink={0}
+					focusable={false}
+					scrollX={false}
+					scrollY
+					horizontalScrollbarOptions={{ visible: false }}
+					verticalScrollbarOptions={{
+						visible: rows().length > viewportHeight(),
+					}}
+				>
+					<For each={rows()}>
+						{(row) => (
+							// biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI box, not HTML; Enter opens the selected row through the tree keymap.
+							<box
+								height={1}
 								flexShrink={0}
-								fg={
-									isSelected(row.id)
-										? theme().text.selection
-										: color(row.status)
-								}
-								bg={rowBackground(row.id)}
-							>
-								{`${"  ".repeat(Math.min(row.depth, 4))}${stateGlyph(row.status, row.status === "working" ? SPINNER_FRAMES[spinnerFrame()] : "")}`}
-							</text>
-							{/* biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI row label; the tree provides keyboard navigation. */}
-							<text
-								selectable={false}
-								minWidth={0}
+								flexDirection="row"
+								gap={1}
+								backgroundColor={rowBackground(row.id)}
+								onMouseDown={(event) => {
+									if (event.button !== MouseButton.LEFT) return;
+									event.preventDefault();
+									event.stopPropagation();
+								}}
 								onMouseUp={(event) => clickAgent(row.id, event)}
-								flexGrow={1}
-								flexShrink={1}
-								wrapMode="none"
-								fg={rowForeground(row.id)}
-								attributes={
-									row.id === props.sessionID ? TextAttributes.BOLD : undefined
-								}
-								bg={rowBackground(row.id)}
-							>
-								{row.label}
-							</text>
-							<Show
-								when={
-									row.status === "working" &&
-									activity(row.id, row.status) &&
-									statusWidth(row.depth, row.label) >= 4
-								}
 							>
 								<text
 									selectable={false}
-									width={statusWidth(row.depth, row.label)}
+									width={Math.min(row.depth, 4) * 2 + 1}
 									flexShrink={0}
-									wrapMode="none"
 									fg={
 										isSelected(row.id)
 											? theme().text.selection
@@ -454,22 +444,55 @@ function AgentTree(props: {
 									}
 									bg={rowBackground(row.id)}
 								>
-									{statusLabel(
-										row.status,
-										activity(row.id, row.status),
-										"",
-										statusWidth(row.depth, row.label),
-									)}
+									{`${"  ".repeat(Math.min(row.depth, 4))}${stateGlyph(row.status, row.status === "working" ? SPINNER_FRAMES[spinnerFrame()] : "")}`}
 								</text>
-							</Show>
-						</box>
-					)}
-				</For>
-				<Show when={rows().length > shown().length}>
-					<text fg={theme().text.muted}>
-						+{rows().length - shown().length} more agents
-					</text>
-				</Show>
+								{/* biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI row label; the tree provides keyboard navigation. */}
+								<text
+									selectable={false}
+									minWidth={0}
+									onMouseUp={(event) => clickAgent(row.id, event)}
+									flexGrow={1}
+									flexShrink={1}
+									wrapMode="none"
+									fg={rowForeground(row.id)}
+									attributes={
+										row.id === props.sessionID ? TextAttributes.BOLD : undefined
+									}
+									bg={rowBackground(row.id)}
+								>
+									{row.label}
+								</text>
+								<Show
+									when={
+										row.status === "working" &&
+										activity(row.id, row.status) &&
+										statusWidth(row.depth, row.label) >= 4
+									}
+								>
+									<text
+										selectable={false}
+										width={statusWidth(row.depth, row.label)}
+										flexShrink={0}
+										wrapMode="none"
+										fg={
+											isSelected(row.id)
+												? theme().text.selection
+												: color(row.status)
+										}
+										bg={rowBackground(row.id)}
+									>
+										{statusLabel(
+											row.status,
+											activity(row.id, row.status),
+											"",
+											statusWidth(row.depth, row.label),
+										)}
+									</text>
+								</Show>
+							</box>
+						)}
+					</For>
+				</scrollbox>
 			</box>
 		</Show>
 	);

@@ -83,9 +83,16 @@ the native worktree/session APIs as tools:
 prompts it. The child remains a child of the caller, so its completion is
 delivered to the orchestrator. It returns immediately; do not poll.
 
-Use **one worktree per OpenSpec change**. After exploration and before writing
-proposal artifacts, call `create_worktree` and then `move_session` so the
-proposal, design, tasks and spec deltas live in that worktree. Pass the same
+Use **one worktree with a dedicated `feature/<change-id>` branch per OpenSpec
+change**. After exploration and before writing proposal artifacts, choose the
+change id, call `create_worktree`, then run
+`git -C "<returned directory>" switch -c "feature/<change-id>"` through the shell.
+Verify the branch with `git -C "<returned directory>" branch --show-current`
+before calling `move_session`. Native worktree creation may leave HEAD detached;
+the tool's `branch` option selects a starting ref, not a new branch name.
+Stop if branch setup or verification fails. Reuse an existing matching worktree
+when resuming; never reset an existing branch or silently switch existing work.
+The proposal, design, tasks and spec deltas live in that worktree. Pass the same
 `directory` to apply, verify, fix and archive. Create a new worktree only for an
 independent workstream.
 

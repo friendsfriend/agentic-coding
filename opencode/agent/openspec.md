@@ -25,17 +25,26 @@ that session for incremental re-review. A generalist
 alone is valid; neither a fixed panel nor a separate OpenSpec reviewer is required.
 All launched reviews must finish before accepted repairs go to the apply session.
 
-After exploration and before writing proposal artifacts, create the change
-worktree and move this conversation into it:
+After exploration and before writing proposal artifacts, choose the change id,
+create the change worktree, and create its feature branch:
 
 ```text
 create_worktree({ name: "<short-description>" })
+git -C "<returned directory>" switch -c "feature/<change-id>"
+git -C "<returned directory>" branch --show-current
 move_session({ directory: "<returned directory>" })
 ```
 
-Write the proposal, design, tasks and spec deltas in that worktree. If creation
-or the move fails, report the blocker; do not write proposal artifacts in the
-original checkout.
+Run the Git commands through the shell tool. The native worktree may start with
+detached HEAD; `create_worktree.branch` is a starting ref, not a new branch name.
+Verify that the current branch is exactly `feature/<change-id>` before moving
+the session or writing any artifacts. Never continue on detached HEAD or the
+source branch. If the branch already exists, locate and reuse its matching
+worktree rather than resetting it or creating a duplicate.
+
+Write the proposal, design, tasks and spec deltas in that worktree. If creation,
+branch setup, verification or the move fails, report the blocker; do not write
+proposal artifacts in the original checkout.
 
 For implementation, verification and archive, call `start_agent` with the same
 `directory`:
@@ -69,5 +78,5 @@ rather than silently starting fresh implementation or coordinator sessions. Arch
 verification and after you personally confirm every task and artifact is done.
 
 Never push, deploy, install services, rotate credentials, or touch unrelated
-work unless the developer explicitly asks. Report the change id, worktree,
+work unless the developer explicitly asks. Report the change id, worktree, branch,
 apply outcome, accepted/rejected findings, archive path and remaining limits.

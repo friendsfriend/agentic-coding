@@ -4,9 +4,8 @@ import {
 	agentTree,
 	filterAgents,
 	moveSelection,
-	selectionWindow,
+	scrollOffset,
 	stateGlyph,
-	visibleRows,
 } from "../src/tree";
 
 const sessions: AgentSession[] = [
@@ -76,11 +75,12 @@ describe("agent tree", () => {
 	test("selection reaches hidden agents, stays visible, and stops at each end", () => {
 		const rows = agentTree(sessions, "main", () => false);
 		let selected = "main";
+		let top = 0;
 		for (let step = 0; step < rows.length; step++) {
 			selected = moveSelection(rows, selected, 1) ?? "";
-			expect(
-				selectionWindow(rows, selected, 2).some((row) => row.id === selected),
-			).toBe(true);
+			const index = rows.findIndex((row) => row.id === selected);
+			top = scrollOffset(rows.length, 2, top, index);
+			expect(index >= top && index < top + 2).toBe(true);
 		}
 		expect(selected).toBe("review");
 		expect(moveSelection(rows, selected, -1)).toBe("implement");
@@ -119,14 +119,12 @@ describe("agent tree", () => {
 		).toEqual(["other-session"]);
 	});
 
-	test("keeps a working branch and its ancestors visible in a compact panel", () => {
-		const rows = agentTree(sessions, "main", (id) => id === "review");
-		expect(visibleRows(rows, 3).map((row) => row.id)).toEqual([
-			"main",
-			"implement",
-			"review",
-		]);
-		expect(visibleRows(rows, 1).map((row) => row.id)).toEqual(["main"]);
+	test("scrolling reaches the full tree and clamps when filtering or resizing", () => {
+		expect(scrollOffset(20, 6, 14)).toBe(14);
+		expect(scrollOffset(20, 6, 0, 19)).toBe(14);
+		expect(scrollOffset(20, 6, 14, 0)).toBe(0);
+		expect(scrollOffset(3, 3, 14)).toBe(0);
+		expect(scrollOffset(20, 10, 14)).toBe(10);
 	});
 
 	test("handles unavailable session data and cyclic hierarchy without leaking unrelated sessions", () => {
