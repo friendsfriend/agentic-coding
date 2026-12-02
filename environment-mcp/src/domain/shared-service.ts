@@ -5,6 +5,10 @@ const lease = z.strictObject({
 	scope: z.uuid(),
 	app: identifier,
 	target: identifier,
+	workspace: z.string().min(1).max(4096).optional(),
+	/** Exact issuing operation. Legacy leases without it are never treated as
+	 * authority to release a different issuance. */
+	operation: z.uuid().optional(),
 	acquiredAt: z.number().int(),
 });
 export const sharedServiceSchema = z.strictObject({

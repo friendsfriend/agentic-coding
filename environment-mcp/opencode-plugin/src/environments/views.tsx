@@ -85,7 +85,6 @@ import {
 	type OperationSubject,
 	type OperationSummary,
 	type OwnedResource,
-	ownedFor,
 	type ProviderChange,
 	type ProviderChangeDetail,
 	type ProviderDiscussion,
@@ -109,6 +108,7 @@ import {
 	type TelemetryTrace,
 	targetLabel,
 	targetSummary,
+	type WorkspaceSnapshot,
 } from "./model.ts";
 import { type ContainerSample, containerTrend } from "./stats.ts";
 import { filetypeFor, useSyntaxStyle } from "./syntax.ts";
@@ -935,42 +935,120 @@ export function DiffView(props: {
 	);
 }
 
-function GitPaneHeader(props: {
+export function WorkspacesPane(props: {
 	theme: Theme;
-	title: string;
+	workspaces?: WorkspaceSnapshot;
+	selected: number;
 	focused: boolean;
-	context?: string;
-	count?: string;
+	onSelect(index: number): void;
+	onOpen(index: number): void;
 }) {
-	const color = () =>
-		props.focused
-			? props.theme.text.action.primary.focused
-			: props.theme.text.muted;
+	let scroll: ScrollBoxRenderable | undefined;
+	const selectedWorkspace = () =>
+		props.workspaces?.workspaces[props.selected] ??
+		props.workspaces?.workspaces[0];
+	createEffect(() => {
+		const workspace = selectedWorkspace();
+		if (!scroll || !workspace) return;
+		queueMicrotask(() =>
+			scroll?.scrollChildIntoView(`workspace-${props.selected}`),
+		);
+	});
 	return (
-		<box
-			flexDirection="row"
-			gap={1}
-			height={1}
-			flexShrink={0}
-			paddingRight={1}
-			backgroundColor={
-				props.focused
-					? props.theme.background.action.primary.focused
-					: undefined
+		<Show
+			when={props.workspaces?.workspaces.length}
+			fallback={
+				<text fg={props.theme.text.muted}>
+					{props.workspaces?.note === "unavailable"
+						? "Not a Git repository or workspaces unavailable."
+						: "No workspaces discovered."}
+				</text>
 			}
 		>
-			<text fg={color()} wrapMode="none">
-				<b>{props.title}</b>
-			</text>
-			<text fg={color()} wrapMode="none" flexGrow={1}>
-				{props.context ?? ""}
-			</text>
-			<Show when={props.count}>
-				<text fg={color()} wrapMode="none" flexShrink={0}>
-					{props.count}
-				</text>
-			</Show>
-		</box>
+			<scrollbox
+				ref={(value: ScrollBoxRenderable) => {
+					scroll = value;
+				}}
+				flexGrow={1}
+				minHeight={0}
+				horizontalScrollbarOptions={{ visible: false }}
+			>
+				<For each={props.workspaces?.workspaces ?? []}>
+					{(workspace, index) => {
+						const selected = () => index() === props.selected;
+						return (
+							<box
+								id={`workspace-${index()}`}
+								flexDirection="row"
+								gap={1}
+								height={1}
+								paddingLeft={1}
+								paddingRight={1}
+								backgroundColor={
+									selected() ? props.theme.background.raised.high : undefined
+								}
+								onMouseUp={() => {
+									props.onSelect(index());
+									props.onOpen(index());
+								}}
+							>
+								<text
+									fg={
+										selected()
+											? props.theme.text.action.primary.base
+											: props.theme.text.muted
+									}
+									flexShrink={0}
+								>
+									{selected() ? "›" : " "}
+								</text>
+								<text
+									fg={
+										selected() ? props.theme.text.base : props.theme.text.muted
+									}
+									wrapMode="none"
+									truncate
+									flexGrow={1}
+									minWidth={0}
+								>
+									{workspace.path}
+								</text>
+								<text
+									fg={props.theme.text.muted}
+									wrapMode="none"
+									flexShrink={0}
+								>
+									{workspace.branch ?? (workspace.detached ? "detached" : "")}
+								</text>
+								<Show when={workspace.current}>
+									<Badge theme={props.theme} label="current" tone="success" />
+								</Show>
+								<Show when={workspace.browsed}>
+									<Badge theme={props.theme} label="browsed" tone="info" />
+								</Show>
+								<Show when={workspace.main}>
+									<Badge theme={props.theme} label="primary" tone="muted" />
+								</Show>
+								<Show
+									when={!workspace.authorized}
+									fallback={
+										<Badge theme={props.theme} label="configured" tone="info" />
+									}
+								>
+									<Badge theme={props.theme} label="git-only" tone="warning" />
+								</Show>
+								<Show when={workspace.locked}>
+									<Badge theme={props.theme} label="locked" tone="warning" />
+								</Show>
+								<Show when={workspace.prunable}>
+									<Badge theme={props.theme} label="prunable" tone="warning" />
+								</Show>
+							</box>
+						);
+					}}
+				</For>
+			</scrollbox>
+		</Show>
 	);
 }
 
@@ -980,6 +1058,12 @@ export function GitView(props: {
 	treeRows: readonly GitTreeRow[];
 	markedFiles: ReadonlySet<string>;
 	worktree: boolean;
+	workspaces?: WorkspaceSnapshot;
+	workspaceIndex: number;
+	gitTab: "changes" | "workspaces";
+	onSelectWorkspace(index: number): void;
+	onOpenWorkspace(index: number): void;
+	onSetGitTab(tab: "changes" | "workspaces"): void;
 	selectedFile: number;
 	fileQuery: string;
 	branches: readonly GitBranch[];
@@ -1164,6 +1248,16 @@ export function GitView(props: {
 				: "No working-tree changes.";
 		return withQuery(props.fileQuery, text);
 	};
+	const workspaceSummary = () => {
+		const workspace =
+			props.workspaces?.workspaces[props.workspaceIndex] ??
+			props.workspaces?.workspaces[0];
+		if (!workspace)
+			return props.workspaces?.note === "unavailable"
+				? "Workspaces unavailable."
+				: "No workspaces discovered.";
+		return `${workspace.branch ?? (workspace.detached ? "detached" : workspace.path)}${workspace.current ? " · current" : ""}${workspace.browsed ? " · browsed" : ""}${workspace.authorized ? " · configured" : " · git-only"}`;
+	};
 	const branchSummary = () => {
 		if (props.branchTab === "remote") {
 			const branch = selectedRemoteBranch();
@@ -1232,25 +1326,80 @@ export function GitView(props: {
 				minHeight={0}
 				backgroundColor={props.theme.background.raised.base}
 			>
-				<Show
-					when={
-						props.fileQuery.trim().length > 0 ||
-						(props.focus === "files" && props.filterFocused)
+				<box
+					flexDirection="row"
+					gap={1}
+					height={1}
+					flexShrink={0}
+					paddingRight={1}
+					backgroundColor={
+						props.focus === "files"
+							? props.theme.background.action.primary.focused
+							: undefined
 					}
-					fallback={
-						<GitPaneHeader
-							theme={props.theme}
-							title="Changes"
-							focused={props.focus === "files"}
-							context={
-								[
+				>
+					<For each={["changes", "workspaces"] as const}>
+						{(tab) => {
+							const active = () => props.gitTab === tab;
+							return (
+								<text
+									fg={
+										props.focus === "files"
+											? props.theme.text.action.primary.focused
+											: active()
+												? props.theme.text.base
+												: props.theme.text.muted
+									}
+									wrapMode="none"
+									onMouseUp={() => props.onSetGitTab(tab)}
+								>
+									{active()
+										? `[${tab === "changes" ? "Changes" : "Workspaces"}]`
+										: tab === "changes"
+											? "Changes"
+											: "Workspaces"}
+								</text>
+							);
+						}}
+					</For>
+					<text
+						fg={
+							props.focus === "files"
+								? props.theme.text.action.primary.focused
+								: props.theme.text.muted
+						}
+						wrapMode="none"
+						flexGrow={1}
+						truncate
+					>
+						{props.gitTab === "changes"
+							? [
 									props.changes?.truncated ? "truncated" : "",
 									markedCount() ? `${markedCount()} marked` : "",
 								]
 									.filter(Boolean)
-									.join(" · ") || undefined
-							}
-						/>
+									.join(" · ")
+							: `${props.workspaces?.workspaces.length ?? 0} workspace${(props.workspaces?.workspaces.length ?? 0) === 1 ? "" : "s"}`}
+					</text>
+					<text
+						fg={
+							props.focus === "files"
+								? props.theme.text.action.primary.focused
+								: props.theme.text.muted
+						}
+						wrapMode="none"
+						flexShrink={0}
+					>
+						{props.gitTab === "changes"
+							? props.changes?.changes.length
+							: props.workspaces?.workspaces.length}
+					</text>
+				</box>
+				<Show
+					when={
+						props.gitTab === "changes" &&
+						(props.fileQuery.trim().length > 0 ||
+							(props.focus === "files" && props.filterFocused))
 					}
 				>
 					<FilterRow
@@ -1274,141 +1423,157 @@ export function GitView(props: {
 							truncate
 							paddingRight={1}
 						>
-							{fileSummary()}
+							{props.gitTab === "workspaces"
+								? workspaceSummary()
+								: fileSummary()}
 						</text>
 					}
 				>
-					<Show
-						when={props.treeRows.length > 0}
-						fallback={
-							<text fg={props.theme.text.muted}>
-								{props.fileQuery.trim()
-									? `No change matches “${props.fileQuery.trim()}”.`
-									: props.changes?.note === "unavailable"
-										? "Change list unavailable."
-										: "No working-tree changes."}
-							</text>
-						}
-					>
-						<scrollbox
-							ref={(value: ScrollBoxRenderable) => {
-								fileScroll = value;
-							}}
-							flexGrow={1}
-							minHeight={0}
-							horizontalScrollbarOptions={{ visible: false }}
+					<Show when={props.gitTab === "changes"}>
+						<Show
+							when={props.treeRows.length > 0}
+							fallback={
+								<text fg={props.theme.text.muted}>
+									{props.fileQuery.trim()
+										? `No change matches “${props.fileQuery.trim()}”.`
+										: props.changes?.note === "unavailable"
+											? "Change list unavailable."
+											: "No working-tree changes."}
+								</text>
+							}
 						>
-							<For each={props.treeRows}>
-								{(row, index) => {
-									const selected = () => index() === props.selectedFile;
-									const marker = () => (selected() ? "›" : " ");
-									return (
-										<box
-											id={`git-file-${index()}`}
-											flexDirection="row"
-											gap={1}
-											height={1}
-											paddingLeft={row.depth * 2}
-											paddingRight={1}
-											backgroundColor={rowBackground(row, selected())}
-											onMouseUp={() => props.onSelectFile(index())}
-										>
-											<text
-												fg={
-													marked(row)
-														? props.theme.background.base
-														: selected()
-															? props.theme.text.action.primary.base
-															: props.theme.text.muted
-												}
-												flexShrink={0}
-											>
-												{marker()}
-											</text>
-											<Show
-												when={row.kind === "dir"}
-												fallback={
-													<>
-														<text
-															fg={
-																marked(row)
-																	? props.theme.background.base
-																	: toneColor(
-																			props.theme,
-																			row.change
-																				? changeTone(row.change.kind)
-																				: "muted",
-																		)
-															}
-															flexShrink={0}
-														>
-															{row.change ? changeGlyph(row.change.kind) : " "}
-														</text>
-														<text
-															fg={rowText(row, selected())}
-															wrapMode="none"
-															truncate
-															flexGrow={1}
-															minWidth={0}
-														>
-															{row.name}
-														</text>
-														<Show
-															when={row.change}
-															fallback={
-																<ChangeSummaryText
-																	theme={props.theme}
-																	counts={row.counts}
-																	marked={marked(row)}
-																/>
-															}
-														>
-															{(change) => (
-																<ChangeLineSummaryText
-																	theme={props.theme}
-																	change={change()}
-																	marked={marked(row)}
-																/>
-															)}
-														</Show>
-														<Show when={row.change?.staged}>
-															<Badge
-																theme={props.theme}
-																label="staged"
-																tone="success"
-																dark={marked(row)}
-															/>
-														</Show>
-													</>
-												}
-											>
-												<text fg={rowText(row, selected())} flexShrink={0}>
-													{row.expanded ? "▾" : "▸"}
-												</text>
-												<text
-													fg={rowText(row, selected())}
-													wrapMode="none"
-													truncate
-													flexGrow={1}
-													minWidth={0}
-												>
-													{row.path === ""
-														? props.worktree
-															? "/ (worktree)"
-															: "/"
-														: `${row.name}/`}
-												</text>
-												<ChangeSummaryText
-													theme={props.theme}
-													counts={row.counts}
-													marked={marked(row)}
-												/>
-											</Show>
-										</box>
-									);
+							<scrollbox
+								ref={(value: ScrollBoxRenderable) => {
+									fileScroll = value;
 								}}
-							</For>
-						</scrollbox>
+								flexGrow={1}
+								minHeight={0}
+								horizontalScrollbarOptions={{ visible: false }}
+							>
+								<For each={props.treeRows}>
+									{(row, index) => {
+										const selected = () => index() === props.selectedFile;
+										const marker = () => (selected() ? "›" : " ");
+										return (
+											<box
+												id={`git-file-${index()}`}
+												flexDirection="row"
+												gap={1}
+												height={1}
+												paddingLeft={row.depth * 2}
+												paddingRight={1}
+												backgroundColor={rowBackground(row, selected())}
+												onMouseUp={() => props.onSelectFile(index())}
+											>
+												<text
+													fg={
+														marked(row)
+															? props.theme.background.base
+															: selected()
+																? props.theme.text.action.primary.base
+																: props.theme.text.muted
+													}
+													flexShrink={0}
+												>
+													{marker()}
+												</text>
+												<Show
+													when={row.kind === "dir"}
+													fallback={
+														<>
+															<text
+																fg={
+																	marked(row)
+																		? props.theme.background.base
+																		: toneColor(
+																				props.theme,
+																				row.change
+																					? changeTone(row.change.kind)
+																					: "muted",
+																			)
+																}
+																flexShrink={0}
+															>
+																{row.change
+																	? changeGlyph(row.change.kind)
+																	: " "}
+															</text>
+															<text
+																fg={rowText(row, selected())}
+																wrapMode="none"
+																truncate
+																flexGrow={1}
+																minWidth={0}
+															>
+																{row.name}
+															</text>
+															<Show
+																when={row.change}
+																fallback={
+																	<ChangeSummaryText
+																		theme={props.theme}
+																		counts={row.counts}
+																		marked={marked(row)}
+																	/>
+																}
+															>
+																{(change) => (
+																	<ChangeLineSummaryText
+																		theme={props.theme}
+																		change={change()}
+																		marked={marked(row)}
+																	/>
+																)}
+															</Show>
+															<Show when={row.change?.staged}>
+																<Badge
+																	theme={props.theme}
+																	label="staged"
+																	tone="success"
+																	dark={marked(row)}
+																/>
+															</Show>
+														</>
+													}
+												>
+													<text fg={rowText(row, selected())} flexShrink={0}>
+														{row.expanded ? "▾" : "▸"}
+													</text>
+													<text
+														fg={rowText(row, selected())}
+														wrapMode="none"
+														truncate
+														flexGrow={1}
+														minWidth={0}
+													>
+														{row.path === ""
+															? props.worktree
+																? "/ (worktree)"
+																: "/"
+															: `${row.name}/`}
+													</text>
+													<ChangeSummaryText
+														theme={props.theme}
+														counts={row.counts}
+														marked={marked(row)}
+													/>
+												</Show>
+											</box>
+										);
+									}}
+								</For>
+							</scrollbox>
+						</Show>
+					</Show>
+					<Show when={props.gitTab === "workspaces"}>
+						<WorkspacesPane
+							theme={props.theme}
+							workspaces={props.workspaces}
+							selected={props.workspaceIndex}
+							focused={props.focus === "files"}
+							onSelect={props.onSelectWorkspace}
+							onOpen={props.onOpenWorkspace}
+						/>
 					</Show>
 				</Show>
 			</box>
@@ -2492,7 +2657,7 @@ export function AppDetail(props: {
 	onHistory(): void;
 	onTelemetry(): void;
 }) {
-	const owned = () => ownedFor(props.status, props.app.id);
+	const owned = () => props.owned;
 	const status = () =>
 		appStatus(owned().length, props.active.get(props.app.id));
 	const currentGit = () => props.git.get(props.app.repository);
@@ -5319,7 +5484,9 @@ function formatBytes(value: number | undefined) {
 }
 
 function containerLabel(entry: ContainerStatsEntry) {
-	return entry.app ?? entry.service ?? entry.container.slice(0, 12);
+	const owner = entry.app ?? entry.service ?? entry.container.slice(0, 12);
+	const instance = entry.instance ?? entry.workspace;
+	return instance ? `${owner} @${instance}` : owner;
 }
 
 export function ContainerStatsView(props: {

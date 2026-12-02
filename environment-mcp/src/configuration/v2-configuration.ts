@@ -10,7 +10,10 @@ import {
 import { networkName } from "./network-name.ts";
 import { action, identifier, runtime } from "./primitives.ts";
 import { readConfigurationJson } from "./read-json.ts";
-import type { ServerManifest } from "./server-manifest.ts";
+import {
+	type ServerManifest,
+	serverManifestSchema,
+} from "./server-manifest.ts";
 import { dockerServiceBindingSchema } from "./service-binding.ts";
 
 const projectSchema = z.object({
@@ -111,7 +114,12 @@ export function readV2Configuration(
 			}),
 		};
 	});
-	return { version: 1, repositories, services, apps };
+	return serverManifestSchema.parse({
+		version: 1,
+		repositories,
+		services,
+		apps,
+	});
 }
 
 function normalizeTarget(
@@ -155,6 +163,52 @@ function normalizeTarget(
 		if (!service) throw new Error("Invalid dependency");
 		return { service, lifecycle: requirement.lifecycle ?? "shared" };
 	});
+	const launchRef = z.strictObject({
+		app: identifier.optional(),
+		target: identifier,
+	});
+	const launch =
+		raw.launch === undefined
+			? undefined
+			: (() => {
+					const value = z
+						.strictObject({
+							prepare: launchRef.optional(),
+							build: z.array(launchRef).max(8).default([]),
+						})
+						.parse(raw.launch);
+					return {
+						...(value.prepare
+							? {
+									prepare: {
+										app: value.prepare.app ?? appId,
+										target: value.prepare.target,
+									},
+								}
+							: {}),
+						build: value.build.map((ref) => ({
+							app: ref.app ?? appId,
+							target: ref.target,
+						})),
+					};
+				})();
+	const buildOutput =
+		raw.buildOutput === undefined
+			? undefined
+			: identifier.parse(raw.buildOutput);
+	const serviceImages =
+		raw.serviceImages === undefined
+			? {}
+			: z
+					.record(
+						z.string().regex(/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/),
+						identifier,
+					)
+					.parse(raw.serviceImages);
+	const imageOutput =
+		raw.imageOutput === undefined
+			? undefined
+			: identifier.parse(raw.imageOutput);
 	let executable: Executable | undefined;
 	if (rt === "shell" || rt === "systemshell") {
 		const command = typeof raw.command === "string" ? raw.command : undefined;
@@ -633,6 +687,10 @@ function normalizeTarget(
 		action: act,
 		runtime: rt,
 		profile: profileOf(raw),
+		...(buildOutput ? { buildOutput } : {}),
+		...(launch ? { launch } : {}),
+		serviceImages,
+		...(imageOutput ? { imageOutput } : {}),
 		dependsOn,
 		prerequisites,
 		endpoints: executable?.kind === "compose" ? endpoints : {},
@@ -665,6 +723,12 @@ function targetIssue(error: unknown) {
 	)
 		return "container-name-prefix";
 	if (message.includes("Compose service count")) return "compose-service-count";
+	if (
+		message.includes("Launch") ||
+		message.includes("launch") ||
+		message.includes("build output")
+	)
+		return "launch-invalid";
 	if (message.includes("endpoint") || message.includes("Endpoint"))
 		return "endpoint-invalid";
 	if (message.includes("Build secret") || message.includes("build secret"))

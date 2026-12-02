@@ -1,5 +1,6 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
+import type { ControllerSafetyInventory } from "../domain/controller-safety.ts";
 import { DependencyBindingRefusal } from "../domain/dependency-binding.ts";
 import type { KubernetesPort } from "../domain/kubernetes.ts";
 import { OperationRefusal } from "../domain/operation.ts";
@@ -51,6 +52,8 @@ export function serveMcpHttp(
 		kubernetes?: KubernetesPort;
 		config?: ConfigurationWriteService;
 		refresh?: () => Record<string, unknown>;
+		safety?: ControllerSafetyInventory;
+		workspaceApps?: () => readonly { id: string; repository: string }[];
 	} = {},
 ) {
 	if (
@@ -73,6 +76,10 @@ export function serveMcpHttp(
 				...(options.providers ? { providers: options.providers } : {}),
 				...(options.kubernetes ? { kubernetes: options.kubernetes } : {}),
 				...(options.config ? { config: options.config } : {}),
+				...(options.safety ? { safety: options.safety } : {}),
+				...(options.workspaceApps
+					? { workspaceApps: options.workspaceApps }
+					: {}),
 				...(options.refresh
 					? {
 							refresh: () => {

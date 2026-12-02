@@ -37,11 +37,35 @@ const readinessUrl = z
 			return false;
 		}
 	});
+const composeServiceName = z
+	.string()
+	.regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/);
+const launchRef = z.strictObject({
+	app: identifier,
+	target: identifier,
+});
 const target = z.strictObject({
 	id: identifier,
 	action,
 	runtime,
 	profile: z.string().min(1).max(64).optional(),
+	/** Explicit named output of a Docker build. Only a target with this field
+	 * may be consumed by an image binding. */
+	buildOutput: identifier.optional(),
+	/** Configured prepare/build relationships for a tracked launch. The run
+	 * target itself remains the final step. Refs are app-scoped in this
+	 * increment; a cross-application output is not inferred. */
+	launch: z
+		.strictObject({
+			prepare: launchRef.optional(),
+			build: z.array(launchRef).max(8).default([]),
+		})
+		.optional(),
+	/** Explicit Compose service -> named build output binding. Never inferred
+	 * from matching image strings. */
+	serviceImages: z.record(composeServiceName, identifier).default({}),
+	/** Explicit container-run image -> named build output binding. */
+	imageOutput: identifier.optional(),
 	dependsOn: z.array(dependency).max(16).default([]),
 	prerequisites: z
 		.array(z.strictObject({ app: identifier, target: identifier }))
@@ -131,6 +155,137 @@ export const serverManifestSchema = z
 						code: "custom",
 						message: "Invalid default selection",
 					});
+			if (
+				!unique(
+					app.targets.flatMap((target) =>
+						target.buildOutput ? [target.buildOutput] : [],
+					),
+				)
+			)
+				context.addIssue({
+					code: "custom",
+					message: "Duplicate named build output",
+				});
+			for (const target of app.targets) {
+				if (
+					target.launch &&
+					!unique(target.launch.build.map((ref) => `${ref.app}/${ref.target}`))
+				)
+					context.addIssue({
+						code: "custom",
+						message: "Duplicate launch build step",
+					});
+				if (
+					target.buildOutput &&
+					(target.action !== "build" ||
+						target.executable?.kind !== "docker-build")
+				)
+					context.addIssue({
+						code: "custom",
+						message: "Build output requires a Docker build target",
+					});
+				const launchTargets = (target.launch?.build ?? []).flatMap((ref) =>
+					ref.app === app.id
+						? app.targets.filter((candidate) => candidate.id === ref.target)
+						: [],
+				);
+				const launchedOutputs = new Set(
+					launchTargets.flatMap((candidate) =>
+						candidate.buildOutput ? [candidate.buildOutput] : [],
+					),
+				);
+				if (target.launch) {
+					const refs = [
+						...(target.launch.prepare ? [target.launch.prepare] : []),
+						...target.launch.build,
+					];
+					if (target.action !== "run")
+						context.addIssue({
+							code: "custom",
+							message: "Launch relationships belong to run targets",
+						});
+					if (
+						refs.some(
+							(ref) =>
+								ref.app !== app.id ||
+								!app.targets.some((candidate) => candidate.id === ref.target),
+						)
+					)
+						context.addIssue({
+							code: "custom",
+							message: "Launch steps must name existing app targets",
+						});
+					if (
+						target.launch.build.some((ref) => {
+							const candidate = app.targets.find(
+								(candidate) => candidate.id === ref.target,
+							);
+							return (
+								ref.app !== app.id ||
+								candidate?.action !== "build" ||
+								candidate.executable?.kind !== "docker-build" ||
+								!candidate.buildOutput
+							);
+						})
+					)
+						context.addIssue({
+							code: "custom",
+							message: "Launch builds require named Docker build outputs",
+						});
+					const prepare = target.launch.prepare;
+					if (prepare) {
+						const candidate = app.targets.find(
+							(candidate) => candidate.id === prepare.target,
+						);
+						if (
+							prepare.app !== app.id ||
+							!candidate ||
+							candidate.executable?.kind === "helm-release" ||
+							candidate.executable?.kind === "network-only" ||
+							candidate.executable === undefined
+						)
+							context.addIssue({
+								code: "custom",
+								message:
+									"Launch preparation requires a command or build target",
+							});
+					}
+				}
+				if (Object.keys(target.serviceImages).length) {
+					if (
+						target.action !== "run" ||
+						target.runtime !== "compose" ||
+						target.executable?.kind !== "compose" ||
+						Object.keys(target.serviceImages).some(
+							(service) =>
+								!(
+									target.executable?.kind === "compose" &&
+									target.executable.services.includes(service)
+								),
+						) ||
+						!target.launch ||
+						Object.values(target.serviceImages).some(
+							(output) => !launchedOutputs.has(output),
+						)
+					)
+						context.addIssue({
+							code: "custom",
+							message:
+								"Compose image bindings must name selected services and launched build outputs",
+						});
+				}
+				if (
+					target.imageOutput &&
+					(target.action !== "run" ||
+						target.executable?.kind !== "container-run" ||
+						!target.launch ||
+						!launchedOutputs.has(target.imageOutput))
+				)
+					context.addIssue({
+						code: "custom",
+						message: "Container image binding requires a launched build output",
+					});
+			}
 			for (const target of app.targets)
 				if (
 					!unique(target.dependsOn.map((dependency) => dependency.service)) ||

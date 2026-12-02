@@ -197,9 +197,9 @@ test("direct command/compose execution is one-use, fails closed and stops only o
 				truncated: false,
 			};
 		},
-		async composeContainers() {
+		async composeContainers({ allowEmpty }) {
 			calls.push("compose:ps");
-			return [containerId];
+			return allowEmpty ? [] : [containerId];
 		},
 		async containersReady() {
 			return { readiness: "ready" as const, source: "docker-running" as const };

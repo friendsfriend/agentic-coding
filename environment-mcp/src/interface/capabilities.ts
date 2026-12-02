@@ -1,15 +1,25 @@
+import path from "node:path";
 import * as z from "zod/v4";
 import type {
 	ConfigurationMutation,
 	ConfigurationMutationResult,
 } from "../domain/configuration-write.ts";
-import { executionIntentSchema } from "../domain/execution.ts";
+import type { ControllerSafetyInventory } from "../domain/controller-safety.ts";
+import {
+	executionIntentSchema,
+	launchIntentSchema,
+} from "../domain/execution.ts";
 import type { GitActionPort } from "../domain/git-actions.ts";
 import type { GitStatusPort } from "../domain/git-status.ts";
 import type { KubernetesPort } from "../domain/kubernetes.ts";
 import { OperationRefusal } from "../domain/operation.ts";
 import type { ProviderPort } from "../domain/provider.ts";
 import { providerRepositoryMatches } from "../domain/provider-repository.ts";
+import {
+	buildWorkspaceSnapshot,
+	resolveWorkspaceDirectory,
+	type WorkspaceAppRef,
+} from "../domain/workspace.ts";
 import type { createCatalogService } from "../services/catalog-service.ts";
 import type { ConfigurationWriteService } from "../services/configuration-write-service.ts";
 import type { ExecutionSession } from "../services/execution-service.ts";
@@ -86,6 +96,11 @@ export function createCapabilities(deps: {
 	config?: ConfigurationWriteService;
 	execution?: ExecutionSession;
 	refresh?: () => Record<string, unknown>;
+	/** Controller-wide read-only safety facts across authenticated scopes. */
+	safety?: ControllerSafetyInventory;
+	/** Configured app identities for workspace association only. Never grants
+	 * execution authority to a discovered directory. */
+	workspaceApps?: () => readonly WorkspaceAppRef[];
 }): EnvironmentCapabilities {
 	const providers = deps.providers;
 	const providerName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
@@ -1341,10 +1356,378 @@ export function createCapabilities(deps: {
 				),
 			]
 		: [];
+	const retirementPreflight = async (
+		directory: string,
+		signal: AbortSignal,
+	) => {
+		const uncertainty = new Set<string>();
+		const requestedFamily = await deps.gitActions
+			.family(directory, signal)
+			.catch(() => {
+				uncertainty.add("workspace-family-unavailable");
+				return undefined;
+			});
+		const canonicalRoot =
+			requestedFamily && !requestedFamily.note
+				? path.resolve(requestedFamily.root)
+				: path.resolve(directory);
+		const changes = await deps.git.changes(canonicalRoot, signal).catch(() => {
+			uncertainty.add("changes-unavailable");
+			return {
+				repository: canonicalRoot,
+				changes: [] as { path: string; staged: boolean; kind: string }[],
+				note: "unavailable" as const,
+			};
+		});
+		const branches = await deps.gitActions
+			.branches(canonicalRoot, signal)
+			.catch(() => {
+				uncertainty.add("branches-unavailable");
+				return undefined;
+			});
+		if ("note" in changes && changes.note)
+			uncertainty.add("changes-unavailable");
+		if (branches?.note) uncertainty.add("branches-unavailable");
+		const instanceDirectories = new Set<string>([path.resolve(directory)]);
+		if (requestedFamily && !requestedFamily.note) {
+			instanceDirectories.add(path.resolve(requestedFamily.root));
+			instanceDirectories.add(path.resolve(requestedFamily.directory));
+			for (const app of deps.workspaceApps?.() ?? []) {
+				const appFamily = await deps.gitActions
+					.family(app.repository, signal)
+					.catch(() => undefined);
+				if (!appFamily || appFamily.note) {
+					uncertainty.add("workspace-app-unresolved");
+					continue;
+				}
+				if (appFamily.commonDirectory !== requestedFamily.commonDirectory)
+					continue;
+				instanceDirectories.add(
+					path.resolve(requestedFamily.root, appFamily.prefix),
+				);
+			}
+		} else if (requestedFamily?.note) {
+			uncertainty.add("workspace-family-unavailable");
+		}
+		const status = deps.execution
+			? (() => {
+					try {
+						return deps.execution?.status();
+					} catch {
+						uncertainty.add("execution-status-unavailable");
+						return undefined;
+					}
+				})()
+			: undefined;
+		const callerScopeIds = new Set<string>();
+		if (status?.scope) callerScopeIds.add(status.scope.id);
+		const statusScopes =
+			(status as { scopes?: readonly { id?: string }[] } | undefined)?.scopes ??
+			[];
+		for (const scope of statusScopes)
+			if (scope.id) callerScopeIds.add(scope.id);
+		const owned = (status?.owned ?? []).filter(
+			(item) => item.workspace && instanceDirectories.has(item.workspace),
+		);
+		let leases: {
+			app: string;
+			target: string;
+			workspace?: string;
+		}[] = [];
+		let foreignLeases: typeof leases = [];
+		if (deps.execution)
+			try {
+				const matching = (deps.execution.sharedServices?.() ?? [])
+					.flatMap((service) => service.leases)
+					.filter(
+						(lease) =>
+							lease.workspace !== undefined &&
+							instanceDirectories.has(lease.workspace),
+					)
+					.map((lease) => ({ ...lease }));
+				leases = matching
+					.filter((lease) => callerScopeIds.has(lease.scope))
+					.map((lease) => ({
+						app: lease.app,
+						target: lease.target,
+						...(lease.workspace ? { workspace: lease.workspace } : {}),
+					}));
+				foreignLeases = matching
+					.filter((lease) => !callerScopeIds.has(lease.scope))
+					.map((lease) => ({
+						app: lease.app,
+						target: lease.target,
+						...(lease.workspace ? { workspace: lease.workspace } : {}),
+					}));
+			} catch {
+				uncertainty.add("execution-leases-unavailable");
+			}
+		const safetyOwned = (() => {
+			if (!deps.execution) return [];
+			if (!deps.safety) {
+				uncertainty.add("foreign-safety-unavailable");
+				return [];
+			}
+			try {
+				return deps.safety
+					.owned()
+					.filter(
+						(item) =>
+							item.workspace !== undefined &&
+							instanceDirectories.has(item.workspace),
+					);
+			} catch {
+				uncertainty.add("foreign-safety-unavailable");
+				return [];
+			}
+		})();
+		const foreignOwned = safetyOwned.filter(
+			(item) => !callerScopeIds.has(item.scope),
+		);
+		const pending = (() => {
+			if (!deps.execution || !deps.safety) return [];
+			try {
+				const values = deps.safety.pending();
+				if (values.some((value) => value.workspace === undefined))
+					uncertainty.add("pending-instance-unidentified");
+				return values.filter(
+					(value) =>
+						value.workspace !== undefined &&
+						instanceDirectories.has(value.workspace),
+				);
+			} catch {
+				uncertainty.add("foreign-safety-unavailable");
+				return [];
+			}
+		})();
+		let activeOperations = 0;
+		let unresolvedOperations = 0;
+		const operations = (() => {
+			if (!deps.execution) return [];
+			if (deps.safety)
+				try {
+					return deps.safety.operations();
+				} catch {
+					uncertainty.add("foreign-safety-unavailable");
+				}
+			let offset = 0;
+			let nextOffset: number | null = 0;
+			const collected: ReturnType<
+				NonNullable<typeof deps.safety>["operations"]
+			>[number][] = [];
+			try {
+				for (let page = 0; page < 512 && nextOffset !== null; page++) {
+					const history = deps.execution.history(offset, 20);
+					collected.push(...(history.operations as typeof collected));
+					nextOffset = history.nextOffset;
+					if (nextOffset === null) break;
+					offset = nextOffset;
+				}
+				if (nextOffset !== null) uncertainty.add("execution-history-truncated");
+			} catch {
+				uncertainty.add("execution-history-unavailable");
+			}
+			return collected;
+		})();
+		for (const operation of operations) {
+			const subject = operation.subject;
+			const relevant =
+				(subject?.worktree !== undefined &&
+					instanceDirectories.has(subject.worktree)) ||
+				(subject?.repository !== undefined &&
+					instanceDirectories.has(subject.repository));
+			if (!relevant) continue;
+			if (operation.inspectionRequired) unresolvedOperations++;
+			else if (operation.state === "approved" || operation.state === "issued")
+				activeOperations++;
+		}
+		const current = branches?.branches.find((branch) => branch.current);
+		const commitRetention = branches?.note
+			? "unknown"
+			: !current
+				? "unknown"
+				: current.upstream
+					? current.ahead > 0
+						? "unpushed"
+						: "upstream-recorded"
+					: "no-upstream";
+		const blockers: string[] = [...uncertainty];
+		const changed =
+			"changes" in changes ? (changes.changes as readonly unknown[]).length : 0;
+		if (changed > 0) blockers.push("dirty-or-untracked-files");
+		if (owned.length > 0) blockers.push("owned-resources");
+		if (foreignOwned.length > 0) blockers.push("foreign-owned-resources");
+		if (pending.length > 0) blockers.push("pending-admission");
+		if (leases.length > 0) blockers.push("shared-service-leases");
+		if (foreignLeases.length > 0)
+			blockers.push("foreign-shared-service-leases");
+		if (activeOperations > 0) blockers.push("active-execution");
+		if (unresolvedOperations > 0) blockers.push("unresolved-inspection");
+		if (
+			commitRetention === "unknown" ||
+			commitRetention === "no-upstream" ||
+			commitRetention === "unpushed"
+		)
+			blockers.push("commit-retention-uncertain");
+		return {
+			directory,
+			dirtyFiles: changed,
+			instanceDirectories: [...instanceDirectories],
+			leases: leases.map((lease) => ({
+				app: lease.app,
+				target: lease.target,
+				...(lease.workspace ? { workspace: lease.workspace } : {}),
+			})),
+			foreignLeases,
+			pending: pending.map((item) => ({
+				...(item.workspace ? { workspace: item.workspace } : {}),
+				...(item.scope ? { scope: item.scope } : {}),
+			})),
+			foreignOwned: foreignOwned.map((item) => ({
+				scope: item.scope,
+				app: item.app,
+				kind: item.kind,
+				runtimeId: item.runtimeId,
+				...(item.workspace ? { workspace: item.workspace } : {}),
+			})),
+			owned: owned.map((item) => ({
+				app: item.app,
+				kind: item.kind,
+				runtimeId: item.runtimeId,
+				...(item.workspace ? { workspace: item.workspace } : {}),
+			})),
+			activeOperations,
+			unresolvedOperations,
+			commitRetention,
+			...(current ? { branch: current.name } : {}),
+			uncertainty: [...uncertainty],
+			blockers,
+			removalAllowed: blockers.length === 0,
+			removalAuthority: "host-native-worktree-remove",
+			branchDeletion: "separate-explicit-action",
+			sessionDeparture: "host-adapter-leave-workspace-before-native-removal",
+			guidance:
+				"Stop exact owned resources through env_stop with this worktree, then leave the workspace in the host and run native worktree removal. This capability never removes a worktree, deletes a branch, commits or pushes.",
+		};
+	};
 	const capabilities: Capability[] = [
 		...providerCapabilities,
 		...kubernetesCapabilities,
 		...configCapabilities,
+		capability(
+			"env_workspaces",
+			"Browse repository workspaces",
+			"Resolve a directory to its canonical Git repository family and list the primary checkout plus linked/unregistered worktrees. Read-only: no workspace record, session move or execution authority. Omit directory to use the host-supplied directory or the process working directory.",
+			z.strictObject({
+				directory: z.string().min(1).max(4096).optional(),
+				repository: z.string().min(1).max(4096).optional(),
+				browsed: z.string().min(1).max(4096).optional(),
+				change: z.string().min(1).max(256).optional(),
+				session: z.string().min(1).max(256).optional(),
+			}),
+			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+			async (input, { signal }) => {
+				const directory = resolveWorkspaceDirectory(input);
+				const family = await deps.gitActions.family(directory, signal);
+				const apps = await Promise.all(
+					(deps.workspaceApps?.() ?? []).map(async (app) => {
+						const appFamily = await deps.gitActions
+							.family(app.repository, signal)
+							.catch(() => undefined);
+						return {
+							...app,
+							...(appFamily && !appFamily.note
+								? { commonDirectory: appFamily.commonDirectory }
+								: {}),
+						};
+					}),
+				);
+				return buildWorkspaceSnapshot({
+					family,
+					apps,
+					...(input.browsed ? { browsed: input.browsed } : {}),
+					...(input.change ? { change: input.change } : {}),
+					...(input.session ? { session: input.session } : {}),
+				}) as unknown as Record<string, unknown>;
+			},
+		),
+		capability(
+			"env_workspace_retirement",
+			"Preflight workspace retirement",
+			"Read dirty/untracked files, active operations, exact owned resources and commit-retention uncertainty for one workspace. Read-only: never removes a worktree, deletes a branch, commits, pushes or stops resources. The host adapter owns session departure and native removal.",
+			z.strictObject({
+				directory: z.string().min(1).max(4096).optional(),
+				repository: z.string().min(1).max(4096).optional(),
+			}),
+			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+			async (input, { signal }) =>
+				retirementPreflight(resolveWorkspaceDirectory(input), signal),
+		),
+		capability(
+			"env_workspace_retire",
+			"Release workspace-owned resources",
+			"Release exact resources and shared-service leases owned by one execution workspace instance, then report whether host-native worktree removal is safe. Never removes the worktree, deletes a branch, commits, pushes or stops borrowed/external resources. Failed cleanup remains a blocker.",
+			z.strictObject({
+				directory: z.string().min(1).max(4096).optional(),
+				repository: z.string().min(1).max(4096).optional(),
+			}),
+			{
+				readOnlyHint: false,
+				destructiveHint: true,
+				idempotentHint: false,
+				openWorldHint: true,
+			},
+			async (input, { signal }) => {
+				const directory = resolveWorkspaceDirectory(input);
+				const before = await retirementPreflight(directory, signal);
+				const stopped: unknown[] = [];
+				let cleanupError: string | undefined;
+				if (deps.execution) {
+					if (before.uncertainty.includes("execution-status-unavailable"))
+						cleanupError = "execution-status-unavailable";
+					const targets = new Map<
+						string,
+						{ app: string; workspace?: string }
+					>();
+					for (const item of before.owned)
+						if (item.workspace)
+							targets.set(`${item.app}\0${item.workspace}`, {
+								app: item.app,
+								workspace: item.workspace,
+							});
+					for (const lease of before.leases)
+						if (lease.workspace)
+							targets.set(`${lease.app}\0${lease.workspace}`, {
+								app: lease.app,
+								workspace: lease.workspace,
+							});
+					const repository =
+						deps.repositories.length === 1 ? deps.repositories[0] : undefined;
+					for (const target of targets.values())
+						try {
+							stopped.push(
+								await deps.execution.stop(
+									target.app,
+									signal,
+									repository,
+									target.workspace,
+								),
+							);
+						} catch {
+							cleanupError = "cleanup-failed";
+						}
+				}
+				const after = await retirementPreflight(directory, signal);
+				return {
+					cleanup: {
+						stopped,
+						...(cleanupError ? { error: cleanupError } : {}),
+					},
+					before,
+					after,
+				};
+			},
+		),
 		capability(
 			"env_list",
 			"List environments",
@@ -2028,7 +2411,7 @@ export function createCapabilities(deps: {
 			capability(
 				"env_execute",
 				"Execute target",
-				"Execute one configured build, test or run target. Admission and dispatch are one step; missing declared secret references refuse before dispatch. Nonzero exits are failures. Borrowed dependencies are revalidated before dispatch and never enter cleanup. Pass worktree to run shell/process commands, Docker builds, Compose, container-run or Helm targets from a linked worktree; Compose files and Helm charts must be repository-local, and network-only targets refuse. Use env_wait for a bounded observation of the settled receipt.",
+				"Execute one configured build, test or run target. Admission and dispatch are one step; missing declared secret references refuse before dispatch. Nonzero exits are failures. Borrowed dependencies are revalidated before dispatch and never enter cleanup. Pass worktree to run shell/process commands, Docker builds, Compose, container-run or Helm targets from a linked worktree; Compose files and Helm charts must be repository-local, and network-only targets refuse. Targets with declared image/service bindings require env_launch instead. Use env_wait for a bounded observation of the settled receipt.",
 				executionIntentSchema.extend({
 					requestId: z.string().trim().min(1).max(256),
 				}),
@@ -2040,6 +2423,22 @@ export function createCapabilities(deps: {
 				},
 				async ({ requestId, ...intent }, { signal }) =>
 					execution.executeIntent(requestId, intent, signal),
+			),
+			capability(
+				"env_launch",
+				"Launch configured environment",
+				"Run one configured prepare/build/run launch relationship. Only recorded build image identities feed declared Compose services or container-run images; pull, rebuild and shared-tag substitution are disabled. A failed or unverifiable build prevents the run. Replaying the same request returns the same operation. Pass replace: true to restart an existing instance in the same workspace.",
+				launchIntentSchema.extend({
+					requestId: z.string().trim().min(1).max(256),
+				}),
+				{
+					readOnlyHint: false,
+					destructiveHint: true,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				async ({ requestId, ...intent }, { signal }) =>
+					execution.launch(requestId, intent, signal),
 			),
 			capability(
 				"env_wait",
@@ -2074,10 +2473,11 @@ export function createCapabilities(deps: {
 			capability(
 				"env_stop",
 				"Stop owned resources",
-				"Stop only containers, shell processes or Helm releases this scope created for one app. Pass repository when the client is authorized for several repositories and the app identity is ambiguous. Borrowed services and volumes are never in the owned list.",
+				"Stop only containers, shell processes or Helm releases this scope created for one app instance. Pass worktree to select one execution workspace; omitting it remains valid only while one instance exists and otherwise refuses ambiguity. Pass repository when the client is authorized for several repositories and the app identity is ambiguous. Borrowed services and volumes are never in the owned list.",
 				z.strictObject({
 					app: identifier,
 					repository: z.string().min(1).max(4096).optional(),
+					worktree: z.string().min(1).max(4096).optional(),
 				}),
 				{
 					readOnlyHint: false,
@@ -2085,8 +2485,8 @@ export function createCapabilities(deps: {
 					idempotentHint: false,
 					openWorldHint: true,
 				},
-				async ({ app, repository }, { signal }) =>
-					execution.stop(app, signal, repository),
+				async ({ app, repository, worktree }, { signal }) =>
+					execution.stop(app, signal, repository, worktree),
 			),
 			capability(
 				"env_telemetry",
@@ -2099,10 +2499,11 @@ export function createCapabilities(deps: {
 						.regex(/^[a-f0-9]{32}$/)
 						.optional(),
 					repository: z.string().min(1).max(4096).optional(),
+					worktree: z.string().min(1).max(4096).optional(),
 				}),
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-				async ({ app, traceId, repository }) =>
-					execution.telemetry(app, traceId, repository),
+				async ({ app, traceId, repository, worktree }) =>
+					execution.telemetry(app, traceId, repository, worktree),
 			),
 			capability(
 				"env_logs",
@@ -2113,10 +2514,11 @@ export function createCapabilities(deps: {
 					tail: z.number().int().min(1).max(1000).default(200),
 					grep: z.string().min(1).max(256).optional(),
 					repository: z.string().min(1).max(4096).optional(),
+					worktree: z.string().min(1).max(4096).optional(),
 				}),
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-				async ({ app, tail, grep, repository }, { signal }) =>
-					execution.logs(app, tail, signal, grep, repository),
+				async ({ app, tail, grep, repository, worktree }, { signal }) =>
+					execution.logs(app, tail, signal, grep, repository, worktree),
 			),
 		);
 	}

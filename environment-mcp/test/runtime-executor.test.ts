@@ -593,7 +593,10 @@ test("podman-compose ps does not pass service names unsupported by podman-compos
 		podmanCompose,
 		`#!/bin/sh
 printf '%s\\n' "$@" > ${JSON.stringify(argsFile)}
-printf '%064d\\n' 0 | tr '0' 'a'
+case " $* " in
+  *" -a "*) printf '%064d\\n' 0 | tr '0' 'a'; printf '%064d\\n' 0 | tr '0' 'b' ;;
+  *) printf '%064d\\n' 0 | tr '0' 'a' ;;
+esac
 `,
 		{ mode: 0o700 },
 	);
@@ -616,9 +619,10 @@ printf '%064d\\n' 0 | tr '0' 'a'
 			env: {},
 			signal: new AbortController().signal,
 		});
-		expect(ids).toEqual(["a".repeat(64)]);
+		expect(ids).toEqual(["a".repeat(64), "b".repeat(64)]);
 		const args = fs.readFileSync(argsFile, "utf8").trim().split("\n");
 		expect(args).toContain("ps");
+		expect(args).toContain("-a");
 		expect(args).toContain("-q");
 		expect(args).not.toContain("api");
 	} finally {

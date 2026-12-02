@@ -116,8 +116,8 @@ test("compose and container targets execute from a linked worktree", async () =>
 				truncated: false,
 			};
 		},
-		async composeContainers() {
-			return [composeId];
+		async composeContainers({ allowEmpty }: { allowEmpty?: boolean }) {
+			return allowEmpty ? [] : [composeId];
 		},
 		async containersReady() {
 			return { readiness: "ready" as const, source: "docker-running" as const };
@@ -177,6 +177,7 @@ test("compose and container targets execute from a linked worktree", async () =>
 		expect(seen.compose?.file).toBe(
 			fs.realpathSync(path.join(linked, "compose.yaml")),
 		);
+		await agent.stop("api", signal, undefined, linked);
 
 		const container = await agent.admit(
 			"container-worktree",
@@ -194,7 +195,7 @@ test("compose and container targets execute from a linked worktree", async () =>
 		expect(seen.container?.name).toMatch(
 			/^environment-mcp-api-container-wt-[a-f0-9]{8}$/,
 		);
-		expect(seen.container?.image).toMatch(/^fixture:latest-wt-[a-f0-9]{8}$/);
+		expect(seen.container?.image).toBe("fixture:latest");
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}

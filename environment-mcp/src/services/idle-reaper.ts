@@ -1,3 +1,21 @@
+export type IdleOwnedTarget = { app: string; workspace?: string };
+
+/** Expand owned app observations into exact app/workspace cleanup targets. The
+ * public control surface keeps its instance-ambiguity refusal; the idle reaper
+ * may only clean each exact owned instance. */
+export function ownedInstanceTargets(
+	owned: readonly { app: string; workspace?: string }[],
+): IdleOwnedTarget[] {
+	const targets = new Map<string, IdleOwnedTarget>();
+	for (const item of owned)
+		if (!targets.has(`${item.app}\0${item.workspace ?? ""}`))
+			targets.set(`${item.app}\0${item.workspace ?? ""}`, {
+				app: item.app,
+				...(item.workspace ? { workspace: item.workspace } : {}),
+			});
+	return [...targets.values()];
+}
+
 export type IdleClient = {
 	/** Monotonic millisecond stamp for the last capability use. */
 	lastActivity(): number;

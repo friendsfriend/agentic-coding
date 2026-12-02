@@ -21,7 +21,7 @@ import { createConfigurationRefresh } from "./configuration-refresh.ts";
 import { createConfigurationWriteService } from "./configuration-write-service.ts";
 import { createEnvironmentEventBus } from "./event-bus.ts";
 import { createExecutionService } from "./execution-service.ts";
-import { createIdleReaper } from "./idle-reaper.ts";
+import { createIdleReaper, ownedInstanceTargets } from "./idle-reaper.ts";
 import {
 	closeIdleRepository,
 	createMultiRepositoryExecutionSession,
@@ -108,7 +108,7 @@ export async function startSharedServer(
 		manifest.repositories,
 	);
 	let mcp: ReturnType<typeof serveMcpHttp> | undefined;
-	let stopSessions: (() => Promise<void>) | undefined;
+	let stopSessions: (() => Promise<boolean>) | undefined;
 	let diagnostics: ReturnType<typeof openDiagnosticsLog> | undefined;
 	const idleAbort = new AbortController();
 	let idleTimer: ReturnType<typeof setInterval> | undefined;
@@ -225,13 +225,20 @@ export async function startSharedServer(
 						const stopped = [];
 						for (const runtime of runtimes) {
 							if (runtime.current.scope.state !== "active") continue;
-							if (
-								!runtime.current.execution
+							const targets = ownedInstanceTargets(
+								runtime.current.execution
 									.status()
-									.owned.some((item) => item.app === app)
-							)
-								continue;
-							stopped.push(await runtime.current.execution.stop(app, signal));
+									.owned.filter((item) => item.app === app),
+							);
+							for (const target of targets)
+								stopped.push(
+									await runtime.current.execution.stop(
+										app,
+										signal,
+										undefined,
+										target.workspace,
+									),
+								);
 						}
 						return stopped;
 					},
@@ -243,9 +250,10 @@ export async function startSharedServer(
 			};
 		});
 		stopSessions = async () => {
-			await Promise.allSettled(
+			const results = await Promise.allSettled(
 				bindings.map((binding) => binding.execution.shutdown()),
 			);
+			return results.every((result) => result.status === "fulfilled");
 		};
 		if (options.idleTimeoutSec > 0) {
 			const reaper = createIdleReaper(
@@ -276,6 +284,12 @@ export async function startSharedServer(
 				kubernetes,
 				config: configuration,
 				refresh: refreshConfiguration,
+				safety: execution.safetyInventory(),
+				workspaceApps: () =>
+					manifest.apps.map((app) => ({
+						id: app.id,
+						repository: app.repository,
+					})),
 			},
 		);
 		diagnostics.append({ event: "startup", count: bindings.length });
@@ -286,13 +300,16 @@ export async function startSharedServer(
 				stopping ??= (async () => {
 					if (idleTimer) clearInterval(idleTimer);
 					idleAbort.abort();
-					await stopSessions?.();
+					const sessionsClean = (await stopSessions?.()) ?? true;
 					diagnostics?.append({ event: "shutdown" });
 					const listeners = await Promise.allSettled([mcp?.stop()]);
 					diagnostics?.close();
 					journal.close();
-					if (listeners.some((result) => result.status === "rejected"))
-						throw new Error("Listener shutdown failed");
+					if (
+						!sessionsClean ||
+						listeners.some((result) => result.status === "rejected")
+					)
+						throw new Error("Shutdown retained uncertain resources");
 				})();
 				return stopping;
 			},

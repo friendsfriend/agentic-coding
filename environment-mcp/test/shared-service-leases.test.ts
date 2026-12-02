@@ -134,7 +134,8 @@ test("controller-wide shared service leases block cleanup until the last depende
 				truncated: false,
 			};
 		},
-		async composeContainers({ executable }) {
+		async composeContainers({ executable, allowEmpty }) {
+			if (allowEmpty) return [];
 			return executable.services.includes("postgres") ? [postgresId] : [apiId];
 		},
 		async containersReady() {

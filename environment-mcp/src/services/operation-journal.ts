@@ -3,6 +3,7 @@ import fs from "node:fs";
 import {
 	type OperationRecord,
 	OperationRefusal,
+	operationSubject,
 	operationView,
 	type ScopeRecord,
 } from "../domain/operation.ts";
@@ -170,6 +171,18 @@ export function openOperationJournal(
 		operationScope(id: string) {
 			if (!/^[0-9a-f-]{36}$/.test(id)) return undefined;
 			return store.read().operations[id]?.scope;
+		},
+		liveOwned() {
+			return Object.values(store.read().owned);
+		},
+		liveSafetyOperations() {
+			return Object.values(store.read().operations).map((operation) => ({
+				id: operation.id,
+				scope: operation.scope,
+				state: operation.state,
+				inspectionRequired: operation.inspectionRequired,
+				subject: operationSubject(operation),
+			}));
 		},
 		scopeHasOpenWork(scopeId: string) {
 			return Object.values(store.read().operations).some(
@@ -439,6 +452,8 @@ export function openOperationJournal(
 					services: readonly string[],
 					app: string,
 					target: string,
+					workspace?: string,
+					operation?: string,
 				) {
 					return store.transaction((document) => {
 						readScope(document, scopeId, principal, true);
@@ -450,7 +465,11 @@ export function openOperationJournal(
 								throw new OperationRefusal("operation-unavailable");
 							if (
 								record.leases.some(
-									(lease) => lease.scope === scopeId && lease.app === app,
+									(lease) =>
+										lease.scope === scopeId &&
+										lease.app === app &&
+										lease.workspace === workspace &&
+										lease.operation === operation,
 								)
 							) {
 								acquired.push(service);
@@ -462,6 +481,8 @@ export function openOperationJournal(
 								scope: scopeId,
 								app,
 								target,
+								...(workspace ? { workspace } : {}),
+								...(operation ? { operation } : {}),
 								acquiredAt: Date.now(),
 							});
 							acquired.push(service);
@@ -469,7 +490,12 @@ export function openOperationJournal(
 						return acquired;
 					});
 				},
-				releaseSharedLeases(app: string, services?: readonly string[]) {
+				releaseSharedLeases(
+					app: string,
+					services?: readonly string[],
+					workspace?: string,
+					operation?: string,
+				) {
 					return store.transaction((document) => {
 						const selected = services ? new Set(services) : undefined;
 						const released: SharedService[] = [];
@@ -477,7 +503,13 @@ export function openOperationJournal(
 							if (selected && !selected.has(record.service)) continue;
 							const before = record.leases.length;
 							record.leases = record.leases.filter(
-								(lease) => !(lease.scope === scopeId && lease.app === app),
+								(lease) =>
+									!(
+										lease.scope === scopeId &&
+										lease.app === app &&
+										lease.workspace === workspace &&
+										(operation === undefined || lease.operation === operation)
+									),
 							);
 							if (
 								record.leases.length < before &&
@@ -533,7 +565,9 @@ export function openOperationJournal(
 							| "helm-release"
 							| "network";
 						runtimeId: string;
+						runtime?: string;
 					}[],
+					workspace?: string,
 				) {
 					const expected = permits.get(permit);
 					if (!expected || resources.length > 32)
@@ -550,6 +584,18 @@ export function openOperationJournal(
 						)
 							throw new OperationRefusal("operation-unavailable");
 						const objects = resources.map((resource) => {
+							if (
+								Object.values(document.owned).some(
+									(existing) =>
+										existing.operation !== permit.id &&
+										existing.kind === resource.kind &&
+										existing.runtimeId === resource.runtimeId &&
+										(existing.runtime === undefined ||
+											resource.runtime === undefined ||
+											existing.runtime === resource.runtime),
+								)
+							)
+								throw new OperationRefusal("runtime-identity-conflict");
 							const owned = {
 								id: randomUUID(),
 								scope: scopeId,
@@ -557,6 +603,8 @@ export function openOperationJournal(
 								app,
 								kind: resource.kind,
 								runtimeId: resource.runtimeId,
+								...(workspace ? { workspace } : {}),
+								...(resource.runtime ? { runtime: resource.runtime } : {}),
 								createdAt: Date.now(),
 							};
 							document.owned[owned.id] = owned;
@@ -574,15 +622,21 @@ export function openOperationJournal(
 						(owned) => owned.scope === scopeId,
 					);
 				},
+				/** Controller-wide live handles for conflict/refusal checks. This is
+				 * observation only; control still requires exact owning scope. */
+				liveOwned() {
+					return Object.values(store.read().owned);
+				},
 				/** Per-app stop is not a scope close; it reports only exact created
 				 * handles and leaves borrowed observations untouched. */
-				releaseOwned(app?: string) {
+				releaseOwned(app?: string, workspace?: string) {
 					const document = store.read();
 					readScope(document, scopeId, principal, true);
 					return Object.values(document.owned).filter(
 						(owned) =>
 							owned.scope === scopeId &&
-							(app === undefined || owned.app === app),
+							(app === undefined || owned.app === app) &&
+							(workspace === undefined || owned.workspace === workspace),
 					);
 				},
 				confirmReleased(ids: readonly string[]) {

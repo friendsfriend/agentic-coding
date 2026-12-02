@@ -136,9 +136,9 @@ test("a network-only target creates the exact bridge and members join without ow
 			calls.push("compose:up");
 			return { exitCode: 0, timedOut: false, output: "up", truncated: false };
 		},
-		async composeContainers() {
+		async composeContainers({ allowEmpty }: { allowEmpty?: boolean }) {
 			calls.push("compose:ps");
-			return [containerId];
+			return allowEmpty ? [] : [containerId];
 		},
 		async containersReady() {
 			return { readiness: "ready" as const, source: "docker-running" as const };

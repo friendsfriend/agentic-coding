@@ -103,3 +103,5 @@ All artifacts complete. All tasks complete.
 - Show clear summary of what happened
 - If sync is authorized, use the openspec-sync-specs skill in this session
 - If delta specs exist, always run the sync assessment and show the combined summary before syncing
+- After sync and before claiming integration readiness, reconcile the final diff against the verified feature-owned file inventory and report anything outside it
+- Keep commit, push, merge and worktree removal explicit; archive does not perform them

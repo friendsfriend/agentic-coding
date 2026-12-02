@@ -11,6 +11,7 @@ import { onPushCompleted } from "./environments/push-events.ts";
 import {
 	requestSessionGit,
 	requestSessionProvider,
+	resolveSessionDirectory,
 } from "./environments/session.ts";
 import type { Context, PluginDefinition, Route } from "./opencode-types.ts";
 
@@ -45,20 +46,13 @@ function openEnvironment(context: Context) {
 	open(context);
 }
 
-function sessionDirectory(context: Context) {
-	const configured = context.options.directory ?? context.options.cwd;
-	if (typeof configured === "string" && configured.trim())
-		return configured.trim();
-	return process.cwd();
-}
-
 function openSessionGit(context: Context) {
-	requestSessionGit(sessionDirectory(context));
+	requestSessionGit(resolveSessionDirectory(context.options));
 	openEnvironment(context);
 }
 
 function openSessionProvider(context: Context, kind: "issues" | "changes") {
-	requestSessionProvider(sessionDirectory(context), kind);
+	requestSessionProvider(resolveSessionDirectory(context.options), kind);
 	openEnvironment(context);
 }
 

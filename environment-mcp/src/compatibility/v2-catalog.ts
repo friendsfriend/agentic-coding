@@ -53,6 +53,7 @@ export function importV2CatalogMetadata(
 				...target,
 				dependsOn: [],
 				prerequisites: [],
+				serviceImages: {},
 				endpoints: {},
 				endpointServices: {},
 			})),

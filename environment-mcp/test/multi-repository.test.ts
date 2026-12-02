@@ -74,6 +74,7 @@ test("one client routes unambiguous apps across repository scopes and refuses am
 			},
 			sharedServices: () => [],
 			sharedService: () => null,
+			hasInstance: (app: string) => owned.includes(app),
 			isBusy: () => false,
 			status() {
 				return {

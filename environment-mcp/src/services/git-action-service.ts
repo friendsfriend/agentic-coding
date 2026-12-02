@@ -12,6 +12,7 @@ import {
 	readGitStashes,
 	readGitTags,
 	readGitWorktrees,
+	readRepositoryFamily,
 	runGitAction,
 	runGitWrite,
 } from "../adapters/process/git-actions.ts";
@@ -199,6 +200,9 @@ export function createGitActionService(): GitActionPort {
 	const pending = new Set<string>();
 	const writes = new Map<string, CachedWrite>();
 	return {
+		family(directory, signal) {
+			return readRepositoryFamily(directory, signal);
+		},
 		branches(repository, signal) {
 			return readGitBranches(repository, signal);
 		},

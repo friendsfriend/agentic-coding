@@ -23,7 +23,7 @@ export const operationRecordSchema = z.strictObject({
 	id: z.uuid(),
 	scope: z.uuid(),
 	host: z.uuid(),
-	kind: z.enum(["dependency-bindings", "executable"]),
+	kind: z.enum(["dependency-bindings", "executable", "launch"]),
 	identity: z.string(),
 	plan: z.string(),
 	digest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -88,7 +88,15 @@ export class OperationRefusal extends Error {
 			| "target-not-found"
 			| "target-exists"
 			| "target-referenced"
-			| "target-is-default",
+			| "target-is-default"
+			| "instance-ambiguous"
+			| "artifact-binding-required"
+			| "artifact-unavailable"
+			| "artifact-verification-unavailable"
+			| "launch-unavailable"
+			| "launch-replace-required"
+			| "runtime-identity-conflict"
+			| "retirement-blocked",
 	) {
 		super(code);
 	}

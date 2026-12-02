@@ -68,7 +68,9 @@ import {
 	parseStatus,
 	parseStop,
 	parseTelemetry,
+	parseWorkspaces,
 	type TelemetrySnapshot,
+	type WorkspaceSnapshot,
 } from "./model.ts";
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -157,6 +159,38 @@ export class EnvironmentMcpClient {
 				target,
 				...(worktree ? { worktree } : {}),
 				requestId: crypto.randomUUID(),
+			}),
+		);
+	}
+
+	async launch(
+		app: string,
+		target: string,
+		worktree?: string,
+		replace = false,
+	): Promise<{
+		operation?: OperationSummary;
+		receipt: ExecutionReceipt | null;
+	}> {
+		return parseExecution(
+			await this.invoke("env_launch", {
+				app,
+				target,
+				...(worktree ? { worktree } : {}),
+				...(replace ? { replace: true } : {}),
+				requestId: crypto.randomUUID(),
+			}),
+		);
+	}
+
+	async workspaces(
+		directory?: string,
+		browsed?: string,
+	): Promise<WorkspaceSnapshot> {
+		return parseWorkspaces(
+			await this.invoke("env_workspaces", {
+				...(directory ? { directory } : {}),
+				...(browsed ? { browsed } : {}),
 			}),
 		);
 	}
@@ -985,25 +1019,50 @@ export class EnvironmentMcpClient {
 		);
 	}
 
-	async stop(app: string): Promise<ReturnType<typeof parseStop>> {
-		return parseStop(await this.invoke("env_stop", { app }));
+	async stop(
+		app: string,
+		repository?: string,
+		worktree?: string,
+	): Promise<ReturnType<typeof parseStop>> {
+		return parseStop(
+			await this.invoke("env_stop", {
+				app,
+				...(repository ? { repository } : {}),
+				...(worktree ? { worktree } : {}),
+			}),
+		);
 	}
 
-	async logs(app: string, tail = 200, grep?: string): Promise<LogsSnapshot> {
+	async logs(
+		app: string,
+		tail = 200,
+		grep?: string,
+		repository?: string,
+		worktree?: string,
+	): Promise<LogsSnapshot> {
 		return parseLogs(
 			await this.invoke("env_logs", {
 				app,
 				tail,
 				...(grep ? { grep } : {}),
+				...(repository ? { repository } : {}),
+				...(worktree ? { worktree } : {}),
 			}),
 		);
 	}
 
-	async telemetry(app: string, traceId?: string): Promise<TelemetrySnapshot> {
+	async telemetry(
+		app: string,
+		traceId?: string,
+		repository?: string,
+		worktree?: string,
+	): Promise<TelemetrySnapshot> {
 		return parseTelemetry(
 			await this.invoke("env_telemetry", {
 				app,
 				...(traceId ? { traceId } : {}),
+				...(repository ? { repository } : {}),
+				...(worktree ? { worktree } : {}),
 			}),
 		);
 	}

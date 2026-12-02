@@ -25,6 +25,7 @@ import type {
 	GitWorktrees,
 	GitWriteRequest,
 } from "../../domain/git-actions.ts";
+import type { RepositoryFamily } from "../../domain/workspace.ts";
 import { gitPathContext } from "./git-status.ts";
 
 const outputLimit = 64 * 1024;
@@ -658,6 +659,58 @@ export async function readGitCommit(
 		});
 	} catch {
 		return unavailable();
+	}
+}
+
+/** Resolve one directory to its canonical Git family without creating state or
+ * granting execution authorization. Worktree identity comes from Git itself. */
+export async function readRepositoryFamily(
+	directory: string,
+	signal: AbortSignal,
+): Promise<RepositoryFamily> {
+	const requested = path.resolve(directory);
+	const unavailable: RepositoryFamily = {
+		requested,
+		root: requested,
+		directory: requested,
+		commonDirectory: requested,
+		prefix: "",
+		worktrees: [],
+		note: "unavailable",
+	};
+	try {
+		const [top, common, prefix] = await Promise.all([
+			capture(directory, ["rev-parse", "--show-toplevel"], signal, 5000),
+			capture(directory, ["rev-parse", "--git-common-dir"], signal, 5000),
+			capture(directory, ["rev-parse", "--show-prefix"], signal, 5000),
+		]);
+		if (top.code !== 0 || !top.stdout.trim()) return unavailable;
+		const root = fs.realpathSync(top.stdout.trim());
+		if (!fs.statSync(root).isDirectory()) return unavailable;
+		const rawCommon = common.code === 0 ? common.stdout.trim() : "";
+		// `--git-common-dir` is relative to the command working directory (the
+		// requested checkout subdirectory), not to the worktree root.
+		const commandDirectory = fs.realpathSync(directory);
+		const commonDirectory = rawCommon
+			? fs.realpathSync(path.resolve(commandDirectory, rawCommon))
+			: fs.realpathSync(path.resolve(root, ".git"));
+		const relativePrefix = (
+			prefix.code === 0 ? prefix.stdout.trim() : ""
+		).replace(/\/+$/, "");
+		const appDirectory = path.resolve(root, relativePrefix);
+		if (!fs.statSync(appDirectory).isDirectory()) return unavailable;
+		const listed = await readGitWorktrees(root, signal);
+		return {
+			requested,
+			root,
+			directory: appDirectory,
+			commonDirectory,
+			prefix: relativePrefix,
+			worktrees: listed.worktrees,
+			...(listed.note ? { note: listed.note } : {}),
+		};
+	} catch {
+		return unavailable;
 	}
 }
 

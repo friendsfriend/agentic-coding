@@ -73,6 +73,7 @@ test("worktrees rewrite compose, container and helm identities", () => {
 		rewriteWorktreeExecutable(container, repository, linked);
 		if (container.kind !== "container-run") throw new Error("not container");
 		expect(container.name).toMatch(/^environment-mcp-api-dev-wt-[a-f0-9]{8}$/);
+		expect(container.image).toBe("fixture:latest");
 
 		const mainChart = captureHelmChart(repository, {
 			chart,

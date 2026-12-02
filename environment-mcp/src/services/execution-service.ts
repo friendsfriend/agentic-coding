@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -16,6 +16,7 @@ import {
 } from "../configuration/secrets.ts";
 import type { ServerManifest } from "../configuration/server-manifest.ts";
 import type { ContainerStatsPort } from "../domain/container-stats.ts";
+import type { ControllerSafetyInventory } from "../domain/controller-safety.ts";
 import {
 	type ContainerInspectionPort,
 	matchBorrowedContainer,
@@ -26,6 +27,9 @@ import {
 	type ExecutionReceipt,
 	executionDescriptorSchema,
 	executionIntentSchema,
+	type LaunchReceipt,
+	type LaunchStepReceipt,
+	launchIntentSchema,
 	type ProcessHandle,
 } from "../domain/execution.ts";
 import { OperationRefusal, operationView } from "../domain/operation.ts";
@@ -133,16 +137,27 @@ function suffixedName(name: string, suffix: string, limit: number) {
 	return `${name.slice(0, Math.max(1, limit - tail.length))}${tail}`;
 }
 
-function worktreeImage(image: string, suffix: string) {
-	if (image.includes("@")) return image;
-	const tail = `-wt-${suffix}`;
-	const lastSlash = image.lastIndexOf("/");
-	const lastColon = image.lastIndexOf(":");
-	if (lastColon > lastSlash) {
-		const tag = image.slice(lastColon + 1);
-		return `${image.slice(0, lastColon + 1)}${tag.slice(0, Math.max(1, 128 - tail.length))}${tail}`;
-	}
-	return `${image}:wt-${suffix}`;
+/** Private, invocation-scoped build reference. The configured image remains a
+ * logical output name and is never published by a linked-worktree or launch
+ * build. */
+function privateBuildRef(operationId: string, image: string) {
+	const digest = createHash("sha256")
+		.update(`${operationId}\0${image}`)
+		.digest("hex")
+		.slice(0, 24);
+	return `environment-mcp-build:${digest}`;
+}
+
+function runtimeScopeOf(executable: Executable) {
+	if (
+		executable.kind === "compose" ||
+		executable.kind === "container-run" ||
+		executable.kind === "network-only"
+	)
+		return `${executable.provider ?? "docker"}\0${executable.socket}`;
+	if (executable.kind === "helm-release")
+		return `kubernetes\0${executable.clusterDigest}`;
+	return "process";
 }
 
 function insideRepository(repository: string, value: string) {
@@ -157,7 +172,6 @@ export function rewriteWorktreeExecutable(
 	executable: Executable,
 	repository: string,
 	worktreeDirectory: string,
-	buildImages: readonly string[] = [],
 ) {
 	const map = (value: string) => {
 		if (value === repository) return worktreeDirectory;
@@ -173,7 +187,8 @@ export function rewriteWorktreeExecutable(
 		executable.context = map(executable.context);
 		if (executable.dockerfile)
 			executable.dockerfile = map(executable.dockerfile);
-		executable.image = worktreeImage(executable.image, suffix);
+		// Keep the configured output name immutable. A linked worktree never
+		// retags a shared build name; launch binds the concrete image identity.
 	} else if (executable.kind === "compose") {
 		executable.project = suffixedName(executable.project, suffix, 63);
 		if (executable.file) {
@@ -198,8 +213,6 @@ export function rewriteWorktreeExecutable(
 		}
 	} else if (executable.kind === "container-run") {
 		executable.name = suffixedName(executable.name, suffix, 120);
-		if (buildImages.includes(executable.image))
-			executable.image = worktreeImage(executable.image, suffix);
 	} else if (executable.kind === "helm-release") {
 		let inside: ReturnType<typeof insideRepository>;
 		try {
@@ -315,7 +328,182 @@ export function createExecutionService(
 		if (confirmed.length)
 			journal.confirmSharedRelease(service.service, confirmed);
 	};
+	/** Controller-wide arbitration. Every bound client shares these transitions;
+	 * they are live in-memory state and never restored from persisted handles. */
+	type InstanceTransition = {
+		operationId?: string;
+		admission: string;
+		invocation?: string;
+		workspace?: string;
+		scope?: string;
+	};
+	const instanceTransitions = new Map<string, InstanceTransition>();
+	const instanceKey = (app: string, workspace: string) =>
+		`${workspace}\0${app}`;
+	const appFor = (app: string) =>
+		manifest.apps.find((candidate) => candidate.id === app);
+	/** Normalize any control selector (worktree root, configured app repository
+	 * or app-relative execution directory) to the app-relative instance
+	 * directory. No string-prefix matching is used. */
+	const normalizeInstance = (app: string, workspace: string) => {
+		const configured = appFor(app);
+		if (!configured) return path.resolve(workspace);
+		try {
+			return resolveWorktreeContext(configured.repository, workspace).directory;
+		} catch {
+			return path.resolve(workspace);
+		}
+	};
+	const transitionKey = (app: string, workspace: string) =>
+		instanceKey(app, normalizeInstance(app, workspace));
+	const reserveAdmission = (
+		key: string,
+		meta?: { workspace?: string; scope?: string },
+	) => {
+		if (instanceTransitions.has(key))
+			throw new OperationRefusal("operation-in-progress");
+		const admission = randomUUID();
+		instanceTransitions.set(key, { admission, ...meta });
+		return admission;
+	};
+	const commitAdmission = (
+		key: string,
+		admission: string,
+		operationId: string,
+	) => {
+		const current = instanceTransitions.get(key);
+		if (current?.admission !== admission)
+			throw new OperationRefusal("operation-in-progress");
+		instanceTransitions.set(key, {
+			...current,
+			admission,
+			operationId,
+		});
+	};
+	const releaseAdmission = (key: string, admission: string) => {
+		const current = instanceTransitions.get(key);
+		if (current?.admission === admission && !current.operationId)
+			instanceTransitions.delete(key);
+	};
+	const releaseCommittedAdmission = (
+		key: string,
+		admission: string,
+		operationId: string,
+	) => {
+		const current = instanceTransitions.get(key);
+		if (
+			current?.admission === admission &&
+			current.operationId === operationId &&
+			!current.invocation
+		)
+			instanceTransitions.delete(key);
+	};
+	const acquireInvocation = (
+		key: string,
+		operationId: string,
+		meta?: { workspace?: string; scope?: string },
+	) => {
+		const current = instanceTransitions.get(key);
+		if (!current) {
+			const invocation = randomUUID();
+			instanceTransitions.set(key, {
+				admission: invocation,
+				operationId,
+				invocation,
+				...meta,
+			});
+			return invocation;
+		}
+		if (current.operationId !== operationId || current.invocation)
+			throw new OperationRefusal("operation-in-progress");
+		const invocation = randomUUID();
+		instanceTransitions.set(key, { ...current, invocation });
+		return invocation;
+	};
+	const releaseInvocation = (
+		key: string,
+		operationId: string,
+		invocation: string,
+	) => {
+		const current = instanceTransitions.get(key);
+		if (
+			current?.operationId === operationId &&
+			current.invocation === invocation
+		)
+			instanceTransitions.delete(key);
+	};
+
+	/** Controller-wide arbitration for the external runtime namespace shared by
+	 * Compose projects. The same provider/socket/project cannot be started by
+	 * two apps or scopes concurrently, before either observes pre-existing
+	 * containers. */
+	type ProjectTransition = {
+		operationId: string;
+		invocation: string;
+		app: string;
+		workspace?: string;
+		scope: string;
+	};
+	const projectTransitions = new Map<string, ProjectTransition>();
+	/** Per-issuance side-effect certainty, shared by dispatch, launch cleanup and
+	 * shutdown. A dispatched runtime start without confirmed exact cleanup must
+	 * retain shared leases even if its owned ledger is empty. */
+	const operationEffects = new Map<
+		string,
+		{ dispatched: boolean; uncertain: boolean }
+	>();
+	const projectNamespaceKey = (executable: Executable) => {
+		if (executable.kind !== "compose") return undefined;
+		const provider = executable.provider ?? "docker";
+		let socket = path.resolve(executable.socket);
+		try {
+			socket = fs.realpathSync(executable.socket);
+		} catch {
+			/* Nonexistent sockets still bind to the same resolved path. */
+		}
+		return `${provider}\0${socket}\0${executable.project}`;
+	};
+	const acquireProject = (
+		key: string,
+		operationId: string,
+		meta: { app: string; workspace?: string; scope: string },
+	) => {
+		if (projectTransitions.has(key))
+			throw new OperationRefusal("operation-in-progress");
+		const invocation = randomUUID();
+		projectTransitions.set(key, { operationId, invocation, ...meta });
+		return invocation;
+	};
+	const releaseProject = (
+		key: string,
+		operationId: string,
+		invocation: string,
+	) => {
+		const current = projectTransitions.get(key);
+		if (
+			current?.operationId === operationId &&
+			current.invocation === invocation
+		)
+			projectTransitions.delete(key);
+	};
 	return {
+		/** Controller-wide, read-only safety facts for retirement/conflict checks.
+		 * Never grants cleanup authority outside an exact owning scope. */
+		safetyInventory(): ControllerSafetyInventory {
+			return {
+				owned: () => journal.liveOwned(),
+				operations: () => journal.liveSafetyOperations(),
+				pending: () =>
+					[...instanceTransitions.values()]
+						.filter((transition) => transition.operationId === undefined)
+						.map((transition) => ({
+							...(transition.workspace
+								? { workspace: transition.workspace }
+								: {}),
+							...(transition.scope ? { scope: transition.scope } : {}),
+						})),
+			};
+		},
 		/** Called only by the controller's synchronous idle-only refresh. Keep the
 		 * manifest identity stable for repository resolvers and bound sessions. */
 		refresh(next: ServerManifest) {
@@ -324,6 +512,24 @@ export function createExecutionService(
 		},
 		bind(principal: string, scopeId: string) {
 			const session = journal.bind(principal, scopeId);
+			let shuttingDown = false;
+			let pendingAdmissions = 0;
+			const admissionWaiters: (() => void)[] = [];
+			const trackAdmission = () => {
+				pendingAdmissions++;
+				let done = false;
+				return () => {
+					if (done) return;
+					done = true;
+					pendingAdmissions--;
+					if (pendingAdmissions === 0)
+						for (const resolve of admissionWaiters.splice(0)) resolve();
+				};
+			};
+			const waitForAdmissions = () =>
+				pendingAdmissions === 0
+					? Promise.resolve()
+					: new Promise<void>((resolve) => admissionWaiters.push(resolve));
 			const requireRepository = (repository?: string) => {
 				if (repository && repository !== session.scope().workspace.directory)
 					throw new OperationRefusal("repository-unauthorized");
@@ -370,7 +576,7 @@ export function createExecutionService(
 				);
 			const runs = new Map<
 				string,
-				{ controller: AbortController; promise: Promise<void> }
+				{ controller: AbortController; promise: Promise<unknown> }
 			>();
 			const liveOutputLimit = 4 * 1024 * 1024;
 			const liveOutput = new Map<
@@ -424,10 +630,166 @@ export function createExecutionService(
 					telemetry?: ReturnType<typeof createTelemetryReceiver>;
 				}
 			>();
-			const telemetryByApp = new Map<
+			const telemetryByInstance = new Map<
 				string,
-				ReturnType<typeof createTelemetryReceiver>
+				{
+					receiver: ReturnType<typeof createTelemetryReceiver>;
+					operation: string;
+					closed?: boolean;
+				}
 			>();
+			const installTelemetry = (
+				app: string,
+				workspace: string,
+				operation: string,
+				receiver: ReturnType<typeof createTelemetryReceiver>,
+			) => {
+				const key = instanceKey(app, workspace);
+				const existing = telemetryByInstance.get(key);
+				if (existing && existing.operation !== operation && !existing.closed) {
+					receiver.close();
+					return false;
+				}
+				existing?.receiver.close();
+				telemetryByInstance.set(key, { receiver, operation });
+				return true;
+			};
+			const closeTelemetryOwn = (key: string, operation: string) => {
+				const existing = telemetryByInstance.get(key);
+				if (existing?.operation !== operation) return;
+				existing.receiver.close();
+				telemetryByInstance.delete(key);
+			};
+			const telemetryConflict = (
+				app: string,
+				workspace: string,
+				operation: string,
+			) => {
+				const existing = telemetryByInstance.get(instanceKey(app, workspace));
+				return Boolean(
+					existing && existing.operation !== operation && !existing.closed,
+				);
+			};
+			const closeTelemetryCaptured = (
+				key: string,
+				captured:
+					| {
+							receiver: ReturnType<typeof createTelemetryReceiver>;
+							operation: string;
+							closed?: boolean;
+					  }
+					| undefined,
+			) => {
+				if (!captured || telemetryByInstance.get(key) !== captured) return;
+				captured.receiver.close();
+				captured.closed = true;
+			};
+			const instanceMatches = (
+				app: string,
+				candidate: string | undefined,
+				selector: string | undefined,
+			) => {
+				if (candidate === undefined || selector === undefined)
+					return candidate === selector;
+				if (candidate === selector) return true;
+				return (
+					normalizeInstance(app, candidate) === normalizeInstance(app, selector)
+				);
+			};
+			/** Exact instance selection for controls. Omitted selectors stay valid
+			 * only while one normalized instance exists; ambiguity refuses instead
+			 * of stopping or observing several worktrees. */
+			const liveOwnedForInstance = (
+				app: string,
+				workspace: string | undefined,
+				executable?: Executable,
+			) => {
+				const runtime = executable ? runtimeScopeOf(executable) : undefined;
+				return session
+					.liveOwned()
+					.filter(
+						(item) =>
+							item.app === app &&
+							item.kind !== "image" &&
+							(workspace === undefined ||
+								instanceMatches(app, item.workspace, workspace)) &&
+							(runtime === undefined ||
+								item.runtime === undefined ||
+								item.runtime === runtime),
+					);
+			};
+			const selectInstance = (app: string, workspace?: string) => {
+				const all = session.releaseOwned(app);
+				const normalized = all.map((item) => ({
+					item,
+					key:
+						item.workspace === undefined
+							? undefined
+							: normalizeInstance(app, item.workspace),
+				}));
+				const selector =
+					workspace === undefined
+						? undefined
+						: normalizeInstance(app, workspace);
+				const instances = [...new Set(normalized.map((entry) => entry.key))];
+				const selectedKey =
+					selector !== undefined
+						? selector
+						: instances.length > 1
+							? (() => {
+									throw new OperationRefusal("instance-ambiguous");
+								})()
+							: instances[0];
+				const owned = normalized
+					.filter((entry) => entry.key === selectedKey)
+					.map((entry) => entry.item);
+				return {
+					workspace: owned[0]?.workspace ?? workspace,
+					owned,
+				};
+			};
+			/** Retained logs/telemetry outlive the owned list after a successful
+			 * stop. Resolve one unambiguous instance key instead of guessing. */
+			const observationKey = (app: string, workspace?: string) => {
+				const selected = selectInstance(app, workspace);
+				if (selected.owned.length && selected.workspace !== undefined)
+					return instanceKey(app, selected.workspace);
+				if (selected.owned.length) return app;
+				const candidates = new Set(
+					[...retainedLogs.keys(), ...telemetryByInstance.keys()].filter(
+						(key) => {
+							const separator = key.lastIndexOf("\0");
+							if (separator < 0) return key === app;
+							const keyWorkspace = key.slice(0, separator);
+							const keyApp = key.slice(separator + 1);
+							return (
+								keyApp === app &&
+								(workspace === undefined ||
+									instanceMatches(app, keyWorkspace, workspace))
+							);
+						},
+					),
+				);
+				if (candidates.size > 1)
+					throw new OperationRefusal("instance-ambiguous");
+				return candidates.values().next().value ?? app;
+			};
+			const unresolvedForInstance = (app: string, workspace?: string) =>
+				journal
+					.liveSafetyOperations()
+					.filter((operation) => {
+						if (!operation.inspectionRequired) return false;
+						const subject = operation.subject;
+						if (!subject || subject.app !== app) return false;
+						if (workspace === undefined) return true;
+						return (
+							(subject.worktree !== undefined &&
+								instanceMatches(app, subject.worktree, workspace)) ||
+							(subject.repository !== undefined &&
+								instanceMatches(app, subject.repository, workspace))
+						);
+					})
+					.map((operation) => operation.id);
 			const dispatch = async (
 				permit: NonNullable<
 					Awaited<ReturnType<typeof session.issue>>["permit"]
@@ -449,18 +811,40 @@ export function createExecutionService(
 				},
 				cwd: string,
 				signal: AbortSignal,
-			) => {
+				dispatchOptions?: {
+					deferCompletion?: boolean;
+					serviceImages?: Record<string, string>;
+					imageOverride?: string;
+					privateBuild?: boolean;
+				},
+			): Promise<ExecutionReceipt | undefined> => {
 				const sharedServiceIds =
 					frozen.dependencies?.dependencies.map((item) => item.service) ?? [];
+				const finish = (
+					value: ExecutionReceipt,
+					interrupted = false,
+				): ExecutionReceipt => {
+					if (!dispatchOptions?.deferCompletion)
+						session.complete(permit, JSON.stringify(value), interrupted);
+					else if (interrupted)
+						(
+							value as ExecutionReceipt & { inspectionRequired?: boolean }
+						).inspectionRequired = true;
+					return value;
+				};
+				const effectState = { dispatched: false, uncertain: false };
+				operationEffects.set(permit.id, effectState);
 				try {
 					if (sharedServiceIds.length)
 						session.acquireSharedLeases(
 							sharedServiceIds,
 							frozen.intent.app,
 							frozen.intent.target,
+							cwd,
+							permit.id,
 						);
 					let receipt: ExecutionReceipt;
-					const executable = frozen.descriptor.executable;
+					let executable = frozen.descriptor.executable;
 					if (executable.kind === "process") {
 						if (!executor.processStart)
 							throw new Error("process-runtime-unavailable");
@@ -471,12 +855,20 @@ export function createExecutionService(
 									redact,
 								})
 							: undefined;
+						if (
+							receiver &&
+							telemetryConflict(frozen.intent.app, cwd, permit.id)
+						) {
+							receiver.close();
+							throw new OperationRefusal("operation-in-progress");
+						}
 						const env = {
 							...resolveReferences(secrets, executable.envRefs),
 							...(receiver?.env ?? {}),
 						};
 						let handle: ProcessHandle;
 						try {
+							effectState.dispatched = true;
 							handle = await executor.processStart({
 								executable,
 								cwd,
@@ -489,9 +881,18 @@ export function createExecutionService(
 						}
 						let owned: OwnedResource[];
 						try {
-							owned = session.claimOwned(permit, frozen.intent.app, [
-								{ kind: "process", runtimeId: `pid:${handle.pid}` },
-							]);
+							owned = session.claimOwned(
+								permit,
+								frozen.intent.app,
+								[
+									{
+										kind: "process",
+										runtimeId: `pid:${handle.pid}`,
+										runtime: runtimeScopeOf(executable),
+									},
+								],
+								cwd,
+							);
 						} catch (error) {
 							await handle.stop();
 							throw error;
@@ -501,9 +902,15 @@ export function createExecutionService(
 							handle,
 							...(receiver ? { telemetry: receiver } : {}),
 						});
-						if (receiver) {
-							telemetryByApp.get(frozen.intent.app)?.close();
-							telemetryByApp.set(frozen.intent.app, receiver);
+						if (
+							receiver &&
+							!installTelemetry(frozen.intent.app, cwd, permit.id, receiver)
+						) {
+							const stopped = await handle.stop();
+							if (stopped)
+								session.confirmReleased(owned.map((item) => item.id));
+							processHandles.delete(permit.id);
+							throw new OperationRefusal("operation-in-progress");
 						}
 						let ready: boolean;
 						try {
@@ -522,8 +929,15 @@ export function createExecutionService(
 						const output = handle.output();
 						if (!ready || handle.exited()) {
 							const stopped = await handle.stop();
-							if (stopped)
+							if (stopped) {
 								session.confirmReleased(owned.map((item) => item.id));
+								processHandles.delete(permit.id);
+								if (receiver)
+									closeTelemetryOwn(
+										instanceKey(frozen.intent.app, cwd),
+										permit.id,
+									);
+							}
 							receipt = {
 								status: "failed",
 								kind: "process",
@@ -534,12 +948,7 @@ export function createExecutionService(
 								output: truncate(redact(output)),
 								truncated: Buffer.byteLength(output) > receiptOutputLimit,
 							};
-							if (!stopped)
-								session.complete(
-									permit,
-									JSON.stringify({ ...receipt, inspectionRequired: true }),
-									true,
-								);
+							if (!stopped) return finish(receipt, true);
 						} else {
 							receipt = {
 								status: "completed",
@@ -552,8 +961,7 @@ export function createExecutionService(
 								truncated: Buffer.byteLength(output) > receiptOutputLimit,
 							};
 						}
-						session.complete(permit, JSON.stringify(receipt));
-						return;
+						return finish(receipt);
 					}
 					if (executable.kind === "command") {
 						const env = resolveReferences(secrets, executable.envRefs);
@@ -578,8 +986,16 @@ export function createExecutionService(
 							executable.secrets,
 							secrets,
 						);
+						const logicalImage = executable.image;
+						const imageRef = dispatchOptions?.privateBuild
+							? privateBuildRef(permit.id, logicalImage)
+							: undefined;
+						const buildExecutable = imageRef
+							? { ...executable, image: imageRef }
+							: executable;
+						effectState.dispatched = true;
 						const result = await executor.dockerBuild({
-							executable,
+							executable: buildExecutable,
 							cwd,
 							secrets: secretValues,
 							redact,
@@ -593,11 +1009,18 @@ export function createExecutionService(
 							timedOut: result.timedOut,
 							output: truncate(result.output),
 							truncated: result.truncated,
-							image: executable.image,
+							image: logicalImage,
+							...(imageRef ? { imageRef } : {}),
+							...(result.imageId ? { imageId: result.imageId } : {}),
 						};
 					} else if (executable.kind === "container-run") {
 						if (!executor.containerRun)
 							throw new Error("container-runtime-unavailable");
+						if (dispatchOptions?.imageOverride)
+							executable = {
+								...executable,
+								image: dispatchOptions.imageOverride,
+							};
 						const refs = resolveReferences(secrets, executable.envRefs);
 						const receiver = executable.telemetry
 							? createTelemetryReceiver({
@@ -608,6 +1031,13 @@ export function createExecutionService(
 									stateDir: options.telemetryDirectory,
 								})
 							: undefined;
+						if (
+							receiver &&
+							telemetryConflict(frozen.intent.app, cwd, permit.id)
+						) {
+							receiver.close();
+							throw new OperationRefusal("operation-in-progress");
+						}
 						const env = {
 							...executable.env,
 							...refs,
@@ -617,6 +1047,7 @@ export function createExecutionService(
 							ReturnType<NonNullable<ExecutionPort["containerRun"]>>
 						>;
 						try {
+							effectState.dispatched = true;
 							result = await executor.containerRun({
 								executable,
 								cwd,
@@ -637,9 +1068,8 @@ export function createExecutionService(
 						}
 						if (!result.containerId) {
 							receiver?.close();
-							session.complete(
-								permit,
-								JSON.stringify({
+							return finish(
+								{
 									status: "failed",
 									kind: "container",
 									containerId: "",
@@ -647,15 +1077,23 @@ export function createExecutionService(
 									readinessSource: `${executable.provider}-running`,
 									output: truncate(result.output),
 									truncated: result.truncated,
-								}),
+								},
 								true,
 							);
-							return;
 						}
 						try {
-							session.claimOwned(permit, frozen.intent.app, [
-								{ kind: "container", runtimeId: result.containerId },
-							]);
+							session.claimOwned(
+								permit,
+								frozen.intent.app,
+								[
+									{
+										kind: "container",
+										runtimeId: result.containerId,
+										runtime: runtimeScopeOf(executable),
+									},
+								],
+								cwd,
+							);
 						} catch (error) {
 							try {
 								await executor.stopContainers({
@@ -670,10 +1108,32 @@ export function createExecutionService(
 							receiver?.close();
 							throw error;
 						}
-						if (receiver) {
-							telemetryByApp.get(frozen.intent.app)?.close();
-							telemetryByApp.set(frozen.intent.app, receiver);
-						}
+						if (dispatchOptions?.imageOverride)
+							try {
+								if (!executor.containerIdentities)
+									throw new OperationRefusal(
+										"artifact-verification-unavailable",
+									);
+								const identities = await executor.containerIdentities({
+									provider: executable.provider,
+									socket: executable.socket,
+									containers: [result.containerId],
+									signal,
+								});
+								const observed = identities.find(
+									(identity) => identity.container === result.containerId,
+								);
+								if (
+									!observed ||
+									observed.imageId !== dispatchOptions.imageOverride
+								)
+									throw new OperationRefusal("artifact-unavailable");
+							} catch (error) {
+								receiver?.close();
+								throw error;
+							}
+						if (receiver)
+							installTelemetry(frozen.intent.app, cwd, permit.id, receiver);
 						signal.throwIfAborted();
 						let readiness: "ready" | "waiting" | "unknown" = "waiting";
 						let readinessSource:
@@ -720,6 +1180,7 @@ export function createExecutionService(
 							executable.cluster,
 							executable.clusterDigest,
 						);
+						effectState.dispatched = true;
 						const result = await executor.helmInstall({
 							executable,
 							cluster,
@@ -740,9 +1201,18 @@ export function createExecutionService(
 							if (Buffer.byteLength(runtimeId) > 512)
 								throw new Error("helm-identity-too-large");
 							try {
-								owned = session.claimOwned(permit, frozen.intent.app, [
-									{ kind: "helm-release", runtimeId },
-								])[0];
+								owned = session.claimOwned(
+									permit,
+									frozen.intent.app,
+									[
+										{
+											kind: "helm-release",
+											runtimeId,
+											runtime: runtimeScopeOf(executable),
+										},
+									],
+									cwd,
+								)[0];
 							} catch (error) {
 								if (executor.helmUninstall)
 									try {
@@ -795,6 +1265,7 @@ export function createExecutionService(
 					} else if (executable.kind === "network-only") {
 						if (!executor.networkCreate)
 							throw new Error("network-runtime-unavailable");
+						effectState.dispatched = true;
 						const result = await executor.networkCreate({
 							executable,
 							signal,
@@ -827,9 +1298,18 @@ export function createExecutionService(
 						if (Buffer.byteLength(runtimeId) > 512)
 							throw new Error("network-identity-too-large");
 						try {
-							session.claimOwned(permit, frozen.intent.app, [
-								{ kind: "network", runtimeId },
-							]);
+							session.claimOwned(
+								permit,
+								frozen.intent.app,
+								[
+									{
+										kind: "network",
+										runtimeId,
+										runtime: runtimeScopeOf(executable),
+									},
+								],
+								cwd,
+							);
 						} catch (error) {
 							if (executor.networkRemove)
 								try {
@@ -857,9 +1337,26 @@ export function createExecutionService(
 							truncated: result.truncated,
 						};
 					} else {
-						const env = resolveReferences(secrets, executable.envRefs);
+						if (executable.kind !== "compose")
+							throw new OperationRefusal("operation-unavailable");
+						let composeExecutable = executable;
+						if (dispatchOptions?.serviceImages) {
+							const bound = Object.keys(dispatchOptions.serviceImages);
+							if (
+								!bound.length ||
+								bound.some(
+									(service) => !composeExecutable.services.includes(service),
+								)
+							)
+								throw new OperationRefusal("artifact-unavailable");
+							composeExecutable = {
+								...composeExecutable,
+								services: [...composeExecutable.services],
+							};
+						}
+						const env = resolveReferences(secrets, composeExecutable.envRefs);
 						let networkId: string | undefined;
-						if (executable.networkFrom) {
+						if (composeExecutable.networkFrom) {
 							if (
 								!executor.networkInspect ||
 								!executor.networkCreate ||
@@ -867,30 +1364,31 @@ export function createExecutionService(
 							)
 								throw new Error("network-runtime-unavailable");
 							const network = await executor.networkInspect({
-								socket: executable.socket,
-								provider: executable.provider,
-								name: executable.networkFrom.network,
+								socket: composeExecutable.socket,
+								provider: composeExecutable.provider,
+								name: composeExecutable.networkFrom.network,
 								signal,
 							});
 							if (network) {
 								if (
-									network.name !== executable.networkFrom.network ||
+									network.name !== composeExecutable.networkFrom.network ||
 									network.labels["environment-mcp-app"] !==
-										executable.networkFrom.app ||
+										composeExecutable.networkFrom.app ||
 									network.labels["environment-mcp-target"] !==
-										executable.networkFrom.target
+										composeExecutable.networkFrom.target
 								)
 									throw new Error("compose-network-prerequisite-unavailable");
 								networkId = network.id;
 							} else {
 								const prerequisite = frozen.descriptor.prerequisites.find(
 									(candidate) =>
-										candidate.app === executable.networkFrom?.app &&
-										candidate.target === executable.networkFrom?.target,
+										candidate.app === composeExecutable.networkFrom?.app &&
+										candidate.target === composeExecutable.networkFrom?.target,
 								);
 								if (prerequisite?.executable.kind !== "network-only")
 									throw new Error("compose-network-prerequisite-unavailable");
 								const prerequisiteExecutable = prerequisite.executable;
+								effectState.dispatched = true;
 								const created = await executor.networkCreate({
 									executable: prerequisiteExecutable,
 									signal,
@@ -899,17 +1397,23 @@ export function createExecutionService(
 								if (!created.networkId)
 									throw new Error("compose-network-prerequisite-unavailable");
 								try {
-									session.claimOwned(permit, frozen.intent.app, [
-										{
-											kind: "network",
-											runtimeId: JSON.stringify({
-												networkId: created.networkId,
-												name: prerequisite.executable.network,
-												provider: prerequisite.executable.provider,
-												socket: prerequisite.executable.socket,
-											}),
-										},
-									]);
+									session.claimOwned(
+										permit,
+										frozen.intent.app,
+										[
+											{
+												kind: "network",
+												runtimeId: JSON.stringify({
+													networkId: created.networkId,
+													name: prerequisite.executable.network,
+													provider: prerequisite.executable.provider,
+													socket: prerequisite.executable.socket,
+												}),
+												runtime: runtimeScopeOf(prerequisiteExecutable),
+											},
+										],
+										cwd,
+									);
 								} catch (error) {
 									try {
 										await executor.networkRemove({
@@ -932,14 +1436,14 @@ export function createExecutionService(
 							string,
 							Record<string, string>
 						> = Object.fromEntries(
-							Object.entries(executable.serviceEnvRefs).map(
+							Object.entries(composeExecutable.serviceEnvRefs).map(
 								([service, refs]) => [
 									service,
 									resolveReferences(secrets, refs),
 								],
 							),
 						);
-						const receiver = executable.telemetry
+						const receiver = composeExecutable.telemetry
 							? createTelemetryReceiver({
 									app: frozen.intent.app,
 									scope: scopeId,
@@ -948,12 +1452,19 @@ export function createExecutionService(
 									stateDir: options.telemetryDirectory,
 								})
 							: undefined;
+						if (
+							receiver &&
+							telemetryConflict(frozen.intent.app, cwd, permit.id)
+						) {
+							receiver.close();
+							throw new OperationRefusal("operation-in-progress");
+						}
 						const serviceMounts: Record<
 							string,
 							{ source: string; target: string }[]
 						> = {};
-						if (receiver && executable.telemetry) {
-							const collector = executable.telemetry.collectorService;
+						if (receiver && composeExecutable.telemetry) {
+							const collector = composeExecutable.telemetry.collectorService;
 							serviceEnv[collector] = {
 								...(serviceEnv[collector] ?? {}),
 								...receiver.collectorEnvironment(),
@@ -965,14 +1476,40 @@ export function createExecutionService(
 								},
 							];
 						}
+						let beforeIds: string[] | undefined;
+						try {
+							beforeIds = await executor.composeContainers({
+								executable: composeExecutable,
+								cwd,
+								env,
+								all: true,
+								allowEmpty: true,
+								signal,
+							});
+						} catch {
+							/* Absence remains unknown; never adopt arbitrary project IDs. */
+						}
+						if (beforeIds === undefined) {
+							receiver?.close();
+							throw new OperationRefusal("operation-unavailable");
+						}
+						if (beforeIds.length) {
+							receiver?.close();
+							throw new OperationRefusal("operation-in-progress");
+						}
 						let result: Awaited<ReturnType<ExecutionPort["composeUp"]>>;
 						try {
+							effectState.dispatched = true;
 							result = await executor.composeUp({
-								executable,
+								executable: composeExecutable,
 								cwd,
 								env,
 								serviceEnv,
 								serviceMounts,
+								...(dispatchOptions?.serviceImages
+									? { serviceImages: dispatchOptions.serviceImages }
+									: {}),
+								...(dispatchOptions?.serviceImages ? { noBuild: true } : {}),
 								redact,
 								signal,
 							});
@@ -982,43 +1519,125 @@ export function createExecutionService(
 						}
 						if (result.exitCode !== 0) {
 							receiver?.close();
-							session.complete(
-								permit,
-								JSON.stringify({
+							let createdIds: string[] = [];
+							let uncertain = true;
+							try {
+								const afterIds = await executor.composeContainers({
+									executable: composeExecutable,
+									cwd,
+									env,
+									all: true,
+									allowEmpty: true,
+									signal,
+								});
+								if (beforeIds !== undefined) {
+									const before = new Set(beforeIds);
+									createdIds = afterIds.filter((id) => !before.has(id));
+									uncertain = false;
+								}
+							} catch {
+								/* Discovery failed: retain leases and require inspection. */
+							}
+							if (createdIds.length)
+								try {
+									session.claimOwned(
+										permit,
+										frozen.intent.app,
+										createdIds.map((runtimeId) => ({
+											kind: "container" as const,
+											runtimeId,
+											runtime: runtimeScopeOf(composeExecutable),
+										})),
+										cwd,
+									);
+								} catch {
+									uncertain = true;
+								}
+							effectState.uncertain = uncertain;
+							/* A failed start with confirmed empty project state has no
+							 * runtime effects to protect; a nonzero with created handles keeps
+							 * them in the owned ledger. */
+							if (!uncertain && !createdIds.length)
+								effectState.dispatched = false;
+							return finish(
+								{
 									status: "failed",
 									kind: "compose",
+									services: composeExecutable.services,
+									containers: createdIds,
+									readiness: "unknown",
+									readinessSource: `${composeExecutable.provider}-running`,
 									output: truncate(result.output),
-									inspectionRequired: true,
-								}),
-								true,
+									truncated: result.truncated,
+									...(uncertain ? { inspectionRequired: true } : {}),
+								},
+								uncertain,
 							);
-							return;
 						}
-						if (receiver) {
-							telemetryByApp.get(frozen.intent.app)?.close();
-							telemetryByApp.set(frozen.intent.app, receiver);
-						}
-						const ids = await executor.composeContainers({
-							executable,
+						if (receiver)
+							installTelemetry(frozen.intent.app, cwd, permit.id, receiver);
+						const afterIds = await executor.composeContainers({
+							executable: composeExecutable,
 							cwd,
 							env,
+							all: true,
 							signal,
 						});
+						const before = new Set(beforeIds);
+						const ids = afterIds.filter((id) => !before.has(id));
+						if (!ids.length) throw new Error("compose-identity-unavailable");
 						const owned = session.claimOwned(
 							permit,
 							frozen.intent.app,
 							ids.map((runtimeId) => ({
 								kind: "container" as const,
 								runtimeId,
+								runtime: runtimeScopeOf(composeExecutable),
 							})),
+							cwd,
 						);
 						signal.throwIfAborted();
+						if (dispatchOptions?.serviceImages) {
+							if (!executor.containerIdentities)
+								throw new OperationRefusal("artifact-verification-unavailable");
+							const identities = await executor.containerIdentities({
+								provider: composeExecutable.provider,
+								socket: composeExecutable.socket,
+								containers: ids,
+								signal,
+							});
+							const observedIds = new Set(
+								identities.map((identity) => identity.container),
+							);
+							if (
+								identities.length !== ids.length ||
+								ids.some((id) => !observedIds.has(id)) ||
+								identities.some(
+									(identity) =>
+										!identity.service ||
+										!composeExecutable.services.includes(identity.service),
+								)
+							)
+								throw new OperationRefusal("artifact-verification-unavailable");
+							for (const [service, imageId] of Object.entries(
+								dispatchOptions.serviceImages,
+							)) {
+								const observed = identities.filter(
+									(identity) => identity.service === service,
+								);
+								if (
+									!observed.length ||
+									observed.some((identity) => identity.imageId !== imageId)
+								)
+									throw new OperationRefusal("artifact-unavailable");
+							}
+						}
 						if (networkId) {
 							if (!executor.networkConnect)
 								throw new Error("network-runtime-unavailable");
 							const connected = await executor.networkConnect({
-								socket: executable.socket,
-								provider: executable.provider,
+								socket: composeExecutable.socket,
+								provider: composeExecutable.provider,
 								networkId,
 								containers: ids,
 								signal,
@@ -1045,13 +1664,13 @@ export function createExecutionService(
 							| "podman-health"
 							| "podman-running" = "docker-running";
 						const deadline = Math.min(
-							Date.now() + executable.timeoutSec * 1000,
+							Date.now() + composeExecutable.timeoutSec * 1000,
 							Date.now() + 60_000,
 						);
 						for (;;) {
 							const containerState = await executor.containersReady({
-								socket: executable.socket,
-								provider: executable.provider,
+								socket: composeExecutable.socket,
+								provider: composeExecutable.provider,
 								containers: ids,
 								signal,
 							});
@@ -1109,8 +1728,8 @@ export function createExecutionService(
 											permit,
 											service.id,
 											ids,
-											executable.socket,
-											executable.provider,
+											composeExecutable.socket,
+											composeExecutable.provider,
 										);
 								} catch {
 									/* Observation failure leaves the service unregistered. */
@@ -1120,7 +1739,7 @@ export function createExecutionService(
 						receipt = {
 							status: readiness === "ready" ? "completed" : "starting",
 							kind: "compose",
-							services: executable.services,
+							services: composeExecutable.services,
 							containers: owned.map((item) => item.runtimeId),
 							readiness,
 							readinessSource,
@@ -1129,47 +1748,451 @@ export function createExecutionService(
 							truncated: result.truncated,
 						};
 					}
-					session.complete(permit, JSON.stringify(receipt));
-				} catch {
-					try {
-						if (!session.owned().some((item) => item.app === frozen.intent.app))
-							session.releaseSharedLeases(frozen.intent.app, sharedServiceIds);
-					} catch {
-						/* Retain leases for inspection. */
-					}
+					return finish(receipt);
+				} catch (error) {
+					if (dispatchOptions?.deferCompletion) throw error;
+					const retain =
+						effectState.dispatched === true ||
+						effectState.uncertain === true ||
+						operationEffects.get(permit.id)?.uncertain === true;
+					if (!retain)
+						try {
+							const remaining = session
+								.releaseOwned(frozen.intent.app, cwd)
+								.filter((item) => item.operation === permit.id);
+							if (!remaining.length)
+								session.releaseSharedLeases(
+									frozen.intent.app,
+									sharedServiceIds,
+									cwd,
+									permit.id,
+								);
+						} catch {
+							/* Retain leases for inspection. */
+						}
 					try {
 						session.complete(
 							permit,
 							JSON.stringify({
-								error:
-									"Execution became uncertain; inspect the original operation and any created resources. No automatic resend.",
+								error: retain
+									? "Execution became uncertain; inspect the original operation and any created resources. No automatic resend."
+									: "Execution failed before runtime effects; no cleanup is implied.",
 							}),
-							true,
+							retain,
 						);
 					} catch {
 						/* Retain the interrupted issuance for inspection. */
 					}
 				}
 			};
-			const providerOf = (owned: OwnedResource) => {
-				const operation = session.read(owned.operation);
-				const descriptor = (
-					JSON.parse(operation.plan) as {
-						descriptor: { executable: Executable };
+			type FrozenLaunch = {
+				intent: {
+					app: string;
+					target: string;
+					repository?: string;
+					worktree?: string;
+					replace?: boolean;
+				};
+				executionWorkspace: string;
+				repositoryHead: string;
+				dependencies: { dependencies: FrozenDependency[] } | null;
+				launch: {
+					prepare?: {
+						target: string;
+						descriptor: {
+							action: "build" | "test" | "run";
+							executable: Executable;
+							prerequisites: {
+								app: string;
+								target: string;
+								executable: Executable;
+							}[];
+							endpoints: Record<string, string>;
+							endpointServices: Record<string, string>;
+						};
+					};
+					builds: {
+						output: string;
+						target: string;
+						descriptor: {
+							action: "build" | "test" | "run";
+							executable: Executable;
+							prerequisites: {
+								app: string;
+								target: string;
+								executable: Executable;
+							}[];
+							endpoints: Record<string, string>;
+							endpointServices: Record<string, string>;
+						};
+					}[];
+					run: {
+						target: string;
+						descriptor: {
+							action: "build" | "test" | "run";
+							executable: Executable;
+							prerequisites: {
+								app: string;
+								target: string;
+								executable: Executable;
+							}[];
+							endpoints: Record<string, string>;
+							endpointServices: Record<string, string>;
+						};
+					};
+					serviceImages: Record<string, string>;
+					imageOutput?: string;
+				};
+			};
+			const launchStep = (
+				step: LaunchStepReceipt["step"],
+				receipt: ExecutionReceipt,
+				outputName?: string,
+			): LaunchStepReceipt => ({
+				step,
+				status: receipt.status,
+				kind: receipt.kind,
+				output: truncate(receipt.output),
+				truncated: receipt.truncated,
+				...("exitCode" in receipt ? { exitCode: receipt.exitCode } : {}),
+				...("image" in receipt ? { image: receipt.image } : {}),
+				...("imageId" in receipt && receipt.imageId
+					? { imageId: receipt.imageId }
+					: {}),
+				...("readiness" in receipt
+					? {
+							readiness: receipt.readiness,
+							readinessSource: receipt.readinessSource,
+						}
+					: {}),
+				...("endpoints" in receipt && receipt.endpoints
+					? { endpoints: receipt.endpoints }
+					: {}),
+				...(outputName ? { outputName } : {}),
+			});
+			const launchReceiptText = (receipt: LaunchReceipt) => {
+				const compact: LaunchReceipt = {
+					...receipt,
+					steps: receipt.steps.map((step) => ({
+						...step,
+						output: truncate(step.output),
+					})),
+					...(receipt.run
+						? {
+								run: {
+									...receipt.run,
+									output: truncate(receipt.run.output),
+								},
+							}
+						: {}),
+				};
+				const limit = (value: string, bytes: number) =>
+					Buffer.byteLength(value) <= bytes
+						? value
+						: `[truncated]\n${value.slice(-bytes)}`;
+				compact.steps = compact.steps.map((step) => ({
+					...step,
+					output: limit(step.output, 2048),
+				}));
+				if (compact.run)
+					compact.run = {
+						...compact.run,
+						output: limit(compact.run.output, 4096),
+					};
+				let text = JSON.stringify(compact);
+				if (Buffer.byteLength(text) > 30_000) {
+					compact.steps = compact.steps.map((step) => ({
+						...step,
+						output: "",
+						truncated: true,
+					}));
+					if (compact.run)
+						compact.run = {
+							...compact.run,
+							output: "",
+							truncated: true,
+						};
+					text = JSON.stringify(compact);
+				}
+				if (Buffer.byteLength(text) > 30_000) {
+					compact.steps = [];
+					delete compact.run;
+					text = JSON.stringify(compact);
+				}
+				return text;
+			};
+			const completeLaunch = (
+				permit: NonNullable<
+					Awaited<ReturnType<typeof session.issue>>["permit"]
+				>,
+				receipt: LaunchReceipt,
+				interrupted: boolean,
+			) => {
+				const minimal = JSON.stringify({
+					status: receipt.status,
+					kind: "launch",
+					steps: [],
+					artifacts: receipt.artifacts,
+					provenance: receipt.provenance,
+					isolation: receipt.isolation,
+					...(receipt.failure ? { failure: receipt.failure } : {}),
+					replaced: receipt.replaced,
+					...(interrupted ? { inspectionRequired: true } : {}),
+				});
+				for (const text of [launchReceiptText(receipt), minimal]) {
+					try {
+						session.complete(permit, text, interrupted);
+						return true;
+					} catch {
+						/* Try the smaller terminal receipt. */
 					}
-				).descriptor;
+				}
+				return false;
+			};
+			const dispatchLaunch = async (
+				permit: NonNullable<
+					Awaited<ReturnType<typeof session.issue>>["permit"]
+				>,
+				frozen: FrozenLaunch,
+				signal: AbortSignal,
+			) => {
+				const cwd = frozen.executionWorkspace;
+				const steps: LaunchStepReceipt[] = [];
+				const artifacts: {
+					output: string;
+					image: string;
+					imageId: string;
+				}[] = [];
+				const artifactByOutput = new Map<string, string>();
+				let runAttempted = false;
+				let failedStep: "prepare" | "build" | "run" = "run";
+				let failureCode: string | undefined;
+				const errorCode = (error: unknown) => {
+					if (signal.aborted) return "cancelled";
+					if (failureCode) return failureCode;
+					const candidate =
+						error && typeof error === "object" && "code" in error
+							? (error as { code?: unknown }).code
+							: undefined;
+					if (
+						typeof candidate === "string" &&
+						/^[a-z][a-z0-9-]{0,63}$/.test(candidate)
+					)
+						return candidate;
+					if (error instanceof Error && error.name === "AbortError")
+						return "cancelled";
+					return "launch-failed";
+				};
+				const fail = async (codeOrError?: string | unknown): Promise<never> => {
+					if (typeof codeOrError === "string") failureCode = codeOrError;
+					throw codeOrError instanceof Error
+						? codeOrError
+						: new OperationRefusal("artifact-unavailable");
+				};
+				try {
+					if (frozen.launch.prepare) {
+						failedStep = "prepare";
+						const prepare = frozen.launch.prepare;
+						const result = await dispatch(
+							permit,
+							{
+								intent: frozen.intent,
+								descriptor: prepare.descriptor,
+								dependencies: null,
+							},
+							cwd,
+							signal,
+							{ deferCompletion: true, privateBuild: true },
+						);
+						if (!result) throw new OperationRefusal("launch-unavailable");
+						steps.push(launchStep("prepare", result));
+						if (result.status === "failed") await fail("prepare-failed");
+					}
+					for (const build of frozen.launch.builds) {
+						failedStep = "build";
+						const result = await dispatch(
+							permit,
+							{
+								intent: frozen.intent,
+								descriptor: build.descriptor,
+								dependencies: null,
+							},
+							cwd,
+							signal,
+							{ deferCompletion: true, privateBuild: true },
+						);
+						if (!result) throw new OperationRefusal("launch-unavailable");
+						steps.push(launchStep("build", result, build.output));
+						if (result.status === "failed") {
+							failureCode = "build-failed";
+							throw new OperationRefusal("artifact-unavailable");
+						}
+						if (result.kind !== "docker-build" || !result.imageId) {
+							failureCode = "artifact-unavailable";
+							throw new OperationRefusal("artifact-unavailable");
+						}
+						artifacts.push({
+							output: build.output,
+							image: result.image,
+							imageId: result.imageId,
+						});
+						artifactByOutput.set(build.output, result.imageId);
+					}
+					const serviceImages = Object.fromEntries(
+						Object.entries(frozen.launch.serviceImages).map(
+							([service, output]) => {
+								const imageId = artifactByOutput.get(output);
+								if (!imageId)
+									throw new OperationRefusal("artifact-unavailable");
+								return [service, imageId];
+							},
+						),
+					);
+					const imageOverride = frozen.launch.imageOutput
+						? artifactByOutput.get(frozen.launch.imageOutput)
+						: undefined;
+					if (frozen.launch.imageOutput && !imageOverride)
+						throw new OperationRefusal("artifact-unavailable");
+					failedStep = "run";
+					signal.throwIfAborted();
+					runAttempted = true;
+					const runReceipt = await dispatch(
+						permit,
+						{
+							intent: frozen.intent,
+							descriptor: frozen.launch.run.descriptor,
+							dependencies: frozen.dependencies,
+						},
+						cwd,
+						signal,
+						{
+							deferCompletion: true,
+							...(Object.keys(serviceImages).length ? { serviceImages } : {}),
+							...(imageOverride ? { imageOverride } : {}),
+						},
+					);
+					if (!runReceipt) throw new OperationRefusal("launch-unavailable");
+					steps.push(launchStep("run", runReceipt));
+					const receipt: LaunchReceipt = {
+						status: runReceipt.status === "failed" ? "failed" : "completed",
+						kind: "launch",
+						steps,
+						artifacts,
+						run: runReceipt,
+						...("readiness" in runReceipt
+							? {
+									readiness:
+										runReceipt.readiness === "failed"
+											? ("unknown" as const)
+											: runReceipt.readiness,
+									readinessSource: runReceipt.readinessSource,
+								}
+							: {}),
+						...("endpoints" in runReceipt && runReceipt.endpoints
+							? { endpoints: runReceipt.endpoints }
+							: {}),
+						provenance: {
+							repositoryHead: frozen.repositoryHead,
+							sourceState: "head-recorded-dirty-source-unknown",
+						},
+						isolation: {
+							state: "not-guaranteed",
+							notes: [
+								"Fixed host ports and explicit container, volume and external resource names are not rewritten.",
+								"Conflicts with unrelated host workloads are not prevented or reported as isolated.",
+							],
+						},
+						replaced: Boolean(frozen.intent.replace),
+					};
+					if (receipt.status === "failed") {
+						const uncertainRun =
+							"inspectionRequired" in runReceipt &&
+							runReceipt.inspectionRequired === true;
+						const cleanup = await cleanupLaunchOwned(
+							permit,
+							frozen.intent.app,
+							cwd,
+							AbortSignal.timeout(30_000),
+							{ releaseLeases: !uncertainRun },
+						).catch(() => undefined);
+						const cleanupUncertain =
+							cleanup === undefined ||
+							cleanup.cleaned !== true ||
+							cleanup.remaining > 0 ||
+							cleanup.inspectionRequired === true;
+						const terminalUncertain = uncertainRun || cleanupUncertain;
+						receipt.inspectionRequired = terminalUncertain;
+						receipt.failure = {
+							step: "run",
+							code: terminalUncertain
+								? uncertainRun
+									? "run-uncertain"
+									: "cleanup-failed"
+								: "run-failed",
+						};
+						completeLaunch(permit, receipt, terminalUncertain);
+						return;
+					}
+					completeLaunch(permit, receipt, false);
+				} catch (error) {
+					const cleanup = await cleanupLaunchOwned(
+						permit,
+						frozen.intent.app,
+						cwd,
+						AbortSignal.timeout(30_000),
+						{ releaseLeases: !runAttempted },
+					).catch(() => undefined);
+					const cleanupUncertain =
+						cleanup === undefined ||
+						cleanup.cleaned !== true ||
+						cleanup.remaining > 0 ||
+						cleanup.inspectionRequired === true;
+					const interrupted = runAttempted || cleanupUncertain;
+					const receipt: LaunchReceipt = {
+						status: "failed",
+						kind: "launch",
+						steps,
+						artifacts,
+						failure: {
+							step: failedStep,
+							code: errorCode(error),
+						},
+						provenance: {
+							repositoryHead: frozen.repositoryHead,
+							sourceState: "head-recorded-dirty-source-unknown",
+						},
+						isolation: {
+							state: "not-guaranteed",
+							notes: [
+								"Fixed host ports and explicit container, volume and external resource names are not rewritten.",
+								"Conflicts with unrelated host workloads are not prevented or reported as isolated.",
+							],
+						},
+						...(interrupted ? { inspectionRequired: true } : {}),
+						replaced: Boolean(frozen.intent.replace),
+					};
+					completeLaunch(permit, receipt, interrupted);
+					return;
+				}
+			};
+			const operationDescriptor = (owned: OwnedResource) => {
+				const plan = JSON.parse(session.read(owned.operation).plan) as {
+					descriptor?: { executable: Executable };
+					launch?: { run?: { descriptor?: { executable: Executable } } };
+				};
+				const descriptor = plan.launch?.run?.descriptor ?? plan.descriptor;
+				if (!descriptor) throw new OperationRefusal("operation-unavailable");
+				return descriptor;
+			};
+			const providerOf = (owned: OwnedResource) => {
+				const descriptor = operationDescriptor(owned);
 				return descriptor.executable.kind === "compose" ||
 					descriptor.executable.kind === "container-run"
 					? (descriptor.executable.provider ?? "docker")
 					: "docker";
 			};
 			const socketOf = (owned: OwnedResource) => {
-				const operation = session.read(owned.operation);
-				const descriptor = (
-					JSON.parse(operation.plan) as {
-						descriptor: { executable: Executable };
-					}
-				).descriptor;
+				const descriptor = operationDescriptor(owned);
 				if (
 					descriptor.executable.kind !== "compose" &&
 					descriptor.executable.kind !== "container-run"
@@ -1177,178 +2200,327 @@ export function createExecutionService(
 					throw new OperationRefusal("operation-unavailable");
 				return descriptor.executable.socket;
 			};
+			async function cleanupLaunchOwned(
+				permit: NonNullable<
+					Awaited<ReturnType<typeof session.issue>>["permit"]
+				>,
+				app: string,
+				cwd: string,
+				signal: AbortSignal,
+				cleanupOptions?: { releaseLeases?: boolean },
+			) {
+				const owned = session
+					.releaseOwned(app, cwd)
+					.filter((item) => item.operation === permit.id);
+				const effects = operationEffects.get(permit.id);
+				const effectsUncertain =
+					effects?.uncertain === true ||
+					(effects?.dispatched === true && owned.length === 0);
+				const confirmed: string[] = [];
+				const containers = owned.filter((item) => item.kind === "container");
+				if (containers.length) {
+					const first = containers[0];
+					if (first)
+						try {
+							const stopped = await executor.stopContainers({
+								containers: containers.map((item) => item.runtimeId),
+								socket: socketOf(first),
+								provider: providerOf(first),
+								signal,
+							});
+							for (const item of containers)
+								if (stopped.includes(item.runtimeId)) confirmed.push(item.id);
+						} catch {
+							/* Retained containers remain inspection-only. */
+						}
+				}
+				for (const item of owned.filter((entry) => entry.kind === "process")) {
+					const entry = processHandles.get(item.operation);
+					if (!entry) continue;
+					try {
+						if (await entry.handle.stop()) {
+							entry.telemetry?.close();
+							processHandles.delete(item.operation);
+							confirmed.push(item.id);
+						}
+					} catch {
+						/* Retained process identity remains inspection-only. */
+					}
+				}
+				if (confirmed.length) session.confirmReleased(confirmed);
+				const remaining = session
+					.releaseOwned(app, cwd)
+					.filter((item) => item.operation === permit.id);
+				if (remaining.length)
+					return {
+						cleaned: false,
+						remaining: remaining.length,
+						leasesReleased: false,
+					};
+				if (cleanupOptions?.releaseLeases === false || effectsUncertain) {
+					closeTelemetryOwn(instanceKey(app, cwd), permit.id);
+					return {
+						cleaned: false,
+						remaining: 0,
+						leasesReleased: false,
+						inspectionRequired: true,
+					};
+				}
+				const released = session.releaseSharedLeases(
+					app,
+					undefined,
+					cwd,
+					permit.id,
+				);
+				for (const service of released)
+					try {
+						await cleanupShared(service, signal);
+					} catch {
+						/* Shared-service last-release cleanup remains inspection-only. */
+					}
+				closeTelemetryOwn(instanceKey(app, cwd), permit.id);
+				return {
+					cleaned: true,
+					remaining: 0,
+					leasesReleased: true,
+					sharedServices: released.length,
+				};
+			}
 			return {
 				async admit(
 					requestId: string,
 					rawIntent: unknown,
 					signal: AbortSignal,
 				) {
-					const intent = executionIntentSchema.parse(rawIntent);
-					const identity = JSON.stringify({ kind: "executable", ...intent });
-					const previous = session.find(requestId, identity);
-					if (previous) return operationView(previous, journal.host);
-					const scope = session.scope(true);
-					if (
-						intent.repository &&
-						intent.repository !== scope.workspace.directory
-					)
-						throw new OperationRefusal("repository-unauthorized");
-					const app = manifest.apps.find(
-						(app) =>
-							app.id === intent.app &&
-							app.repository === scope.workspace.directory,
-					);
-					const target = app?.targets.find(
-						(target) => target.id === intent.target,
-					);
-					if (!app || !target?.executable) {
-						console.error(
-							"DEBUG target",
-							JSON.stringify({
-								intent,
-								directory: scope.workspace.directory,
-								apps: manifest.apps.map((entry) => [
-									entry.id,
-									entry.repository,
-								]),
-								targets: app?.targets.map((entry) => entry.id),
-							}),
+					if (shuttingDown) throw new OperationRefusal("operation-unavailable");
+					const admissionDone = trackAdmission();
+					try {
+						const intent = executionIntentSchema.parse(rawIntent);
+						const identity = JSON.stringify({ kind: "executable", ...intent });
+						const previous = session.find(requestId, identity);
+						if (previous) return operationView(previous, journal.host);
+						const scope = session.scope(true);
+						if (
+							intent.repository &&
+							intent.repository !== scope.workspace.directory
+						)
+							throw new OperationRefusal("repository-unauthorized");
+						const app = manifest.apps.find(
+							(app) =>
+								app.id === intent.app &&
+								app.repository === scope.workspace.directory,
 						);
-						throw new OperationRefusal("operation-unavailable");
-					}
-					const prerequisites = target.prerequisites.map((prerequisite) => {
-						const prerequisiteApp = manifest.apps.find(
-							(app) => app.id === prerequisite.app,
+						const target = app?.targets.find(
+							(target) => target.id === intent.target,
 						);
-						const prerequisiteTarget = prerequisiteApp?.targets.find(
-							(candidate) => candidate.id === prerequisite.target,
-						);
-						if (prerequisiteTarget?.executable?.kind !== "network-only")
+						if (!app || !target?.executable) {
+							console.error(
+								"DEBUG target",
+								JSON.stringify({
+									intent,
+									directory: scope.workspace.directory,
+									apps: manifest.apps.map((entry) => [
+										entry.id,
+										entry.repository,
+									]),
+									targets: app?.targets.map((entry) => entry.id),
+								}),
+							);
 							throw new OperationRefusal("operation-unavailable");
-						return {
-							...prerequisite,
-							executable: prerequisiteTarget.executable,
-						};
-					});
-					const descriptor = executionDescriptorSchema.parse({
-						action: target.action,
-						executable: target.executable,
-						prerequisites,
-						endpoints: target.endpoints,
-						endpointServices: target.endpointServices,
-					});
-					const worktree = intent.worktree
-						? resolveWorktreeContext(app.repository, intent.worktree)
-						: undefined;
-					if (worktree) {
-						if (descriptor.executable.kind === "network-only")
-							throw new OperationRefusal("worktree-unsupported");
-						const buildImages = app.targets.flatMap((target) =>
-							target.executable?.kind === "docker-build"
-								? [target.executable.image]
-								: [],
-						);
-						rewriteWorktreeExecutable(
-							descriptor.executable,
-							app.repository,
-							worktree.directory,
-							buildImages,
-						);
-					}
-					if (
-						descriptor.executable.kind === "compose" &&
-						descriptor.executable.file
-					) {
-						// Trusted configuration may place a compose file outside the
-						// repository (v1 keeps them under its config root). Freeze the
-						// canonical path so a symlink swap cannot redirect dispatch.
-						const file = fs.realpathSync(descriptor.executable.file);
-						if (!fs.lstatSync(file).isFile())
-							throw new OperationRefusal("operation-unavailable");
-						descriptor.executable.file = file;
-					}
-					ensureSecrets(descriptor.executable);
-					for (const prerequisite of descriptor.prerequisites)
-						ensureSecrets(prerequisite.executable);
-					if (descriptor.executable.kind === "helm-release")
-						verifyHelmChart(
-							descriptor.executable.chart,
-							descriptor.executable.chartDigest,
-						);
-					if (
-						descriptor.executable.kind === "compose" &&
-						descriptor.executable.networkFrom
-					) {
-						const networkFrom = descriptor.executable.networkFrom;
-						const configuredPrerequisite = descriptor.prerequisites.some(
-							(prerequisite) =>
-								prerequisite.app === networkFrom.app &&
-								prerequisite.target === networkFrom.target &&
-								prerequisite.executable.kind === "network-only",
-						);
-						if (!executor.networkInspect)
-							throw new OperationRefusal("network-prerequisite-unavailable");
-						let network:
-							| Awaited<
-									ReturnType<NonNullable<ExecutionPort["networkInspect"]>>
-							  >
-							| undefined;
-						try {
-							network = await executor.networkInspect({
-								socket: descriptor.executable.socket,
-								provider: descriptor.executable.provider,
-								name: networkFrom.network,
-								signal,
-							});
-						} catch {
-							throw new OperationRefusal("network-prerequisite-unavailable");
+						}
+						const prerequisites = target.prerequisites.map((prerequisite) => {
+							const prerequisiteApp = manifest.apps.find(
+								(app) => app.id === prerequisite.app,
+							);
+							const prerequisiteTarget = prerequisiteApp?.targets.find(
+								(candidate) => candidate.id === prerequisite.target,
+							);
+							if (prerequisiteTarget?.executable?.kind !== "network-only")
+								throw new OperationRefusal("operation-unavailable");
+							return {
+								...prerequisite,
+								executable: prerequisiteTarget.executable,
+							};
+						});
+						const descriptor = executionDescriptorSchema.parse({
+							action: target.action,
+							executable: target.executable,
+							prerequisites,
+							endpoints: target.endpoints,
+							endpointServices: target.endpointServices,
+						});
+						if (Object.keys(target.serviceImages).length || target.imageOutput)
+							throw new OperationRefusal("artifact-binding-required");
+						const worktree = intent.worktree
+							? resolveWorktreeContext(app.repository, intent.worktree)
+							: undefined;
+						if (worktree) {
+							if (descriptor.executable.kind === "network-only")
+								throw new OperationRefusal("worktree-unsupported");
+							rewriteWorktreeExecutable(
+								descriptor.executable,
+								app.repository,
+								worktree.directory,
+							);
 						}
 						if (
-							network &&
-							(network.name !== networkFrom.network ||
-								network.labels["environment-mcp-app"] !== networkFrom.app ||
-								network.labels["environment-mcp-target"] !== networkFrom.target)
-						)
-							throw new OperationRefusal("network-prerequisite-unavailable");
-						if (!network && !configuredPrerequisite)
-							throw new OperationRefusal("network-prerequisite-unavailable");
+							descriptor.executable.kind === "compose" &&
+							descriptor.executable.file
+						) {
+							// Trusted configuration may place a compose file outside the
+							// repository (v1 keeps them under its config root). Freeze the
+							// canonical path so a symlink swap cannot redirect dispatch.
+							const file = fs.realpathSync(descriptor.executable.file);
+							if (!fs.lstatSync(file).isFile())
+								throw new OperationRefusal("operation-unavailable");
+							descriptor.executable.file = file;
+						}
+						ensureSecrets(descriptor.executable);
+						for (const prerequisite of descriptor.prerequisites)
+							ensureSecrets(prerequisite.executable);
+						if (descriptor.executable.kind === "helm-release")
+							verifyHelmChart(
+								descriptor.executable.chart,
+								descriptor.executable.chartDigest,
+							);
+						const admissionWorkspace =
+							worktree?.directory ?? scope.workspace.directory;
+						const directRuntimeStart =
+							descriptor.action === "run" &&
+							[
+								"compose",
+								"container-run",
+								"process",
+								"helm-release",
+								"network-only",
+							].includes(descriptor.executable.kind);
+						let pendingKey: string | undefined;
+						let pendingAdmission: string | undefined;
+						if (directRuntimeStart) {
+							if (
+								liveOwnedForInstance(
+									app.id,
+									admissionWorkspace,
+									descriptor.executable,
+								).length
+							)
+								throw new OperationRefusal("operation-in-progress");
+							pendingKey = transitionKey(app.id, admissionWorkspace);
+							pendingAdmission = reserveAdmission(pendingKey, {
+								workspace: normalizeInstance(app.id, admissionWorkspace),
+								scope: scopeId,
+							});
+						} else {
+							/* Pure build/test work has no runtime instance to serialize, but
+							 * retirement, scope-busy and shutdown must still see it before the
+							 * journal record exists. A unique key exposes the pending fact
+							 * without blocking an equivalent build. */
+							pendingKey = `pending\0${randomUUID()}`;
+							pendingAdmission = reserveAdmission(pendingKey, {
+								workspace: normalizeInstance(app.id, admissionWorkspace),
+								scope: scopeId,
+							});
+						}
+						try {
+							if (
+								descriptor.executable.kind === "compose" &&
+								descriptor.executable.networkFrom
+							) {
+								const networkFrom = descriptor.executable.networkFrom;
+								const configuredPrerequisite = descriptor.prerequisites.some(
+									(prerequisite) =>
+										prerequisite.app === networkFrom.app &&
+										prerequisite.target === networkFrom.target &&
+										prerequisite.executable.kind === "network-only",
+								);
+								if (!executor.networkInspect)
+									throw new OperationRefusal(
+										"network-prerequisite-unavailable",
+									);
+								let network:
+									| Awaited<
+											ReturnType<NonNullable<ExecutionPort["networkInspect"]>>
+									  >
+									| undefined;
+								try {
+									network = await executor.networkInspect({
+										socket: descriptor.executable.socket,
+										provider: descriptor.executable.provider,
+										name: networkFrom.network,
+										signal,
+									});
+								} catch {
+									throw new OperationRefusal(
+										"network-prerequisite-unavailable",
+									);
+								}
+								if (
+									network &&
+									(network.name !== networkFrom.network ||
+										network.labels["environment-mcp-app"] !== networkFrom.app ||
+										network.labels["environment-mcp-target"] !==
+											networkFrom.target)
+								)
+									throw new OperationRefusal(
+										"network-prerequisite-unavailable",
+									);
+								if (!network && !configuredPrerequisite)
+									throw new OperationRefusal(
+										"network-prerequisite-unavailable",
+									);
+							}
+							const head = await gitHead(
+								worktree?.directory ?? scope.workspace.directory,
+							);
+							signal.throwIfAborted();
+							let dependencies: unknown = null;
+							if (target.dependsOn.length) {
+								const bindings = createDependencyBindingService(
+									manifest,
+									scope.workspace.directory,
+									containers,
+								);
+								dependencies = JSON.parse(
+									(await bindings.prepare(intent.app, intent.target, signal))
+										.plan,
+								);
+								signal.throwIfAborted();
+							}
+							if (shuttingDown)
+								throw new OperationRefusal("operation-unavailable");
+							const plan = JSON.stringify({
+								kind: "executable",
+								scope: scope.id,
+								principal,
+								workspace: scope.workspace,
+								...(worktree ? { executionWorkspace: worktree.directory } : {}),
+								intent,
+								descriptor,
+								dependencies,
+								repositoryHead: head,
+								authority:
+									"Execute exactly this configured command or Compose project. Only resources created by this issuance may enter cleanup; borrowed dependencies and volumes grant no cleanup authority. Nonzero exits are failures, not successful verification. Cancellation is not rollback of server-side effects.",
+							});
+							const operation = session.admit(
+								requestId,
+								identity,
+								plan,
+								"executable",
+							);
+							if (pendingKey && pendingAdmission) {
+								if (directRuntimeStart)
+									commitAdmission(pendingKey, pendingAdmission, operation.id);
+								else releaseAdmission(pendingKey, pendingAdmission);
+							}
+							return operationView(operation, journal.host);
+						} catch (error) {
+							if (pendingKey && pendingAdmission)
+								releaseAdmission(pendingKey, pendingAdmission);
+							throw error;
+						}
+					} finally {
+						admissionDone();
 					}
-					const head = await gitHead(
-						worktree?.directory ?? scope.workspace.directory,
-					);
-					signal.throwIfAborted();
-					let dependencies: unknown = null;
-					if (target.dependsOn.length) {
-						const bindings = createDependencyBindingService(
-							manifest,
-							scope.workspace.directory,
-							containers,
-						);
-						dependencies = JSON.parse(
-							(await bindings.prepare(intent.app, intent.target, signal)).plan,
-						);
-						signal.throwIfAborted();
-					}
-					const plan = JSON.stringify({
-						kind: "executable",
-						scope: scope.id,
-						principal,
-						workspace: scope.workspace,
-						...(worktree ? { executionWorkspace: worktree.directory } : {}),
-						intent,
-						descriptor,
-						dependencies,
-						repositoryHead: head,
-						authority:
-							"Execute exactly this configured command or Compose project. Only resources created by this issuance may enter cleanup; borrowed dependencies and volumes grant no cleanup authority. Nonzero exits are failures, not successful verification. Cancellation is not rollback of server-side effects.",
-					});
-					const operation = session.admit(
-						requestId,
-						identity,
-						plan,
-						"executable",
-					);
-					return operationView(operation, journal.host);
 				},
 				async executeIntent(
 					requestId: string,
@@ -1410,7 +2582,32 @@ export function createExecutionService(
 					return session.sharedService(service);
 				},
 				isBusy() {
-					return runs.size > 0;
+					return (
+						runs.size > 0 ||
+						[...instanceTransitions.values()].some(
+							(transition) => transition.scope === scopeId,
+						)
+					);
+				},
+				hasInstance(app: string, workspace?: string) {
+					try {
+						if (selectInstance(app, workspace).owned.length) return true;
+					} catch {
+						return true;
+					}
+					return session
+						.sharedServices()
+						.some(
+							(service) =>
+								service.state !== "released" &&
+								service.leases.some(
+									(lease) =>
+										lease.scope === scopeId &&
+										lease.app === app &&
+										(workspace === undefined ||
+											instanceMatches(app, lease.workspace, workspace)),
+								),
+						);
 				},
 				status(repository?: string) {
 					requireRepository(repository);
@@ -1421,20 +2618,22 @@ export function createExecutionService(
 							state: scope.state,
 							revision: scope.revision,
 						},
-						owned: session
-							.owned()
-							.map(({ id, app, kind, runtimeId, createdAt }) => ({
-								id,
-								app,
-								kind,
-								runtimeId,
-								createdAt,
-							})),
+						owned: session.owned().map((owned) => ({
+							id: owned.id,
+							app: owned.app,
+							kind: owned.kind,
+							runtimeId: owned.runtimeId,
+							createdAt: owned.createdAt,
+							...(owned.workspace
+								? { workspace: owned.workspace, instance: owned.workspace }
+								: {}),
+						})),
 						authority:
 							"Observation only; borrowed dependencies are absent from this list and are never stopped here.",
 					};
 				},
 				async execute(id: string, signal: AbortSignal) {
+					if (shuttingDown) throw new OperationRefusal("operation-unavailable");
 					const operation = session.read(id);
 					if (
 						operation.kind !== "executable" ||
@@ -1471,20 +2670,97 @@ export function createExecutionService(
 						},
 					};
 					const scope = session.scope(true);
-					if (frozen.dependencies)
-						await revalidateFrozen(
-							manifest,
-							frozen.dependencies.dependencies,
-							containers,
-							signal,
-						);
-					signal.throwIfAborted();
+					const admissionDone = trackAdmission();
+					try {
+						if (shuttingDown)
+							throw new OperationRefusal("operation-unavailable");
+						if (frozen.dependencies)
+							await revalidateFrozen(
+								manifest,
+								frozen.dependencies.dependencies,
+								containers,
+								signal,
+							);
+						signal.throwIfAborted();
+					} finally {
+						admissionDone();
+					}
 					if (runs.has(id)) throw new OperationRefusal("operation-unavailable");
-					const issued = session.issue(id, operation);
-					const permit = issued.permit;
-					if (!permit) throw new OperationRefusal("operation-unavailable");
-					const controller = new AbortController();
 					const repository = scope.workspace.directory;
+					const executionWorkspace = stored.executionWorkspace ?? repository;
+					const runtimeStart =
+						frozen.descriptor.action === "run" &&
+						[
+							"compose",
+							"container-run",
+							"process",
+							"helm-release",
+							"network-only",
+						].includes(frozen.descriptor.executable.kind);
+					if (
+						runtimeStart &&
+						liveOwnedForInstance(
+							stored.intent.app,
+							executionWorkspace,
+							frozen.descriptor.executable,
+						).some((item) => item.operation !== id)
+					)
+						throw new OperationRefusal("operation-in-progress");
+					const arbiterKey = runtimeStart
+						? transitionKey(stored.intent.app, executionWorkspace)
+						: undefined;
+					const invocation = arbiterKey
+						? acquireInvocation(arbiterKey, id, {
+								workspace: normalizeInstance(
+									stored.intent.app,
+									executionWorkspace,
+								),
+								scope: scopeId,
+							})
+						: undefined;
+					const namespace = projectNamespaceKey(frozen.descriptor.executable);
+					let namespaceInvocation: string | undefined;
+					if (namespace)
+						try {
+							namespaceInvocation = acquireProject(namespace, id, {
+								app: stored.intent.app,
+								workspace: normalizeInstance(
+									stored.intent.app,
+									executionWorkspace,
+								),
+								scope: scopeId,
+							});
+						} catch (error) {
+							if (arbiterKey && invocation)
+								releaseInvocation(arbiterKey, id, invocation);
+							throw error;
+						}
+					if (shuttingDown) {
+						if (namespace && namespaceInvocation)
+							releaseProject(namespace, id, namespaceInvocation);
+						if (arbiterKey && invocation)
+							releaseInvocation(arbiterKey, id, invocation);
+						throw new OperationRefusal("operation-unavailable");
+					}
+					let issued: ReturnType<typeof session.issue>;
+					try {
+						issued = session.issue(id, operation);
+					} catch (error) {
+						if (namespace && namespaceInvocation)
+							releaseProject(namespace, id, namespaceInvocation);
+						if (arbiterKey && invocation)
+							releaseInvocation(arbiterKey, id, invocation);
+						throw error;
+					}
+					const permit = issued.permit;
+					if (!permit) {
+						if (namespace && namespaceInvocation)
+							releaseProject(namespace, id, namespaceInvocation);
+						if (arbiterKey && invocation)
+							releaseInvocation(arbiterKey, id, invocation);
+						throw new OperationRefusal("operation-unavailable");
+					}
+					const controller = new AbortController();
 					options.onEvent?.({
 						type: "operation",
 						repository,
@@ -1494,9 +2770,17 @@ export function createExecutionService(
 					const promise = dispatch(
 						permit,
 						frozen,
-						stored.executionWorkspace ?? repository,
+						executionWorkspace,
 						controller.signal,
+						{
+							privateBuild: executionWorkspace !== repository,
+						},
 					).finally(() => {
+						if (namespace && namespaceInvocation)
+							releaseProject(namespace, id, namespaceInvocation);
+						if (arbiterKey && invocation)
+							releaseInvocation(arbiterKey, id, invocation);
+						operationEffects.delete(id);
 						if (runs.get(id)?.controller === controller) runs.delete(id);
 						liveOutput.delete(id);
 						options.onEvent?.({
@@ -1513,6 +2797,423 @@ export function createExecutionService(
 						operation: operationView(issued.operation, journal.host),
 						receipt: null,
 					};
+				},
+				async executeLaunch(id: string, signal: AbortSignal) {
+					if (shuttingDown) throw new OperationRefusal("operation-unavailable");
+					const operation = session.read(id);
+					if (
+						operation.kind !== "launch" ||
+						operation.state !== "approved" ||
+						operation.host !== journal.host
+					)
+						return {
+							operation: operationView(operation, journal.host),
+							receipt: operation.result
+								? (JSON.parse(operation.result) as LaunchReceipt)
+								: null,
+						};
+					const stored = JSON.parse(operation.plan) as FrozenLaunch;
+					const scope = session.scope(true);
+					const arbiterKey = transitionKey(
+						stored.intent.app,
+						stored.executionWorkspace,
+					);
+					const invocation = acquireInvocation(arbiterKey, id, {
+						workspace: normalizeInstance(
+							stored.intent.app,
+							stored.executionWorkspace,
+						),
+						scope: scopeId,
+					});
+					const releaseTransition = () =>
+						releaseInvocation(arbiterKey, id, invocation);
+					if (
+						stored.intent.repository !== undefined &&
+						stored.intent.repository !== scope.workspace.directory
+					) {
+						releaseTransition();
+						throw new OperationRefusal("repository-unauthorized");
+					}
+					const namespace = projectNamespaceKey(
+						stored.launch.run.descriptor.executable,
+					);
+					let namespaceInvocation: string | undefined;
+					if (namespace)
+						try {
+							namespaceInvocation = acquireProject(namespace, id, {
+								app: stored.intent.app,
+								workspace: normalizeInstance(
+									stored.intent.app,
+									stored.executionWorkspace,
+								),
+								scope: scopeId,
+							});
+						} catch (error) {
+							releaseTransition();
+							throw error;
+						}
+					try {
+						if (stored.dependencies)
+							await revalidateFrozen(
+								manifest,
+								stored.dependencies.dependencies,
+								containers,
+								signal,
+							);
+						signal.throwIfAborted();
+						if (runs.has(id))
+							throw new OperationRefusal("operation-unavailable");
+						const liveInstance = liveOwnedForInstance(
+							stored.intent.app,
+							stored.executionWorkspace,
+							stored.launch.run.descriptor.executable,
+						);
+						if (liveInstance.some((item) => item.scope !== scopeId))
+							throw new OperationRefusal("operation-in-progress");
+						const existing = liveInstance.filter(
+							(item) => item.scope === scopeId,
+						);
+						if (existing.length && !stored.intent.replace)
+							throw new OperationRefusal("launch-replace-required");
+						if (existing.length) {
+							const stopped = await this.stop(
+								stored.intent.app,
+								signal,
+								undefined,
+								stored.executionWorkspace,
+								{
+									key: arbiterKey,
+									operationId: id,
+									invocation,
+								},
+							);
+							if (stopped.remaining > 0)
+								throw new OperationRefusal("cleanup-unavailable");
+						}
+					} catch (error) {
+						if (namespace && namespaceInvocation)
+							releaseProject(namespace, id, namespaceInvocation);
+						releaseTransition();
+						throw error;
+					}
+					if (shuttingDown) {
+						if (namespace && namespaceInvocation)
+							releaseProject(namespace, id, namespaceInvocation);
+						releaseTransition();
+						throw new OperationRefusal("operation-unavailable");
+					}
+					const issued = session.issue(id, operation);
+					const permit = issued.permit;
+					if (!permit) {
+						if (namespace && namespaceInvocation)
+							releaseProject(namespace, id, namespaceInvocation);
+						releaseTransition();
+						throw new OperationRefusal("operation-unavailable");
+					}
+					const controller = new AbortController();
+					const repository = scope.workspace.directory;
+					options.onEvent?.({
+						type: "operation",
+						repository,
+						operationId: id,
+					});
+					options.onEvent?.({ type: "status", repository });
+					const promise = dispatchLaunch(
+						permit,
+						stored,
+						controller.signal,
+					).finally(() => {
+						if (namespace && namespaceInvocation)
+							releaseProject(namespace, id, namespaceInvocation);
+						releaseTransition();
+						operationEffects.delete(id);
+						if (runs.get(id)?.controller === controller) runs.delete(id);
+						liveOutput.delete(id);
+						options.onEvent?.({
+							type: "operation",
+							repository,
+							operationId: id,
+						});
+						options.onEvent?.({ type: "status", repository });
+						options.onEvent?.({ type: "git", repository });
+						options.onEvent?.({ type: "services", repository });
+					});
+					runs.set(id, { controller, promise });
+					return {
+						operation: operationView(issued.operation, journal.host),
+						receipt: null,
+					};
+				},
+				async launch(
+					requestId: string,
+					rawIntent: unknown,
+					signal: AbortSignal,
+				) {
+					if (shuttingDown) throw new OperationRefusal("operation-unavailable");
+					const admissionDone = trackAdmission();
+					try {
+						const intent = launchIntentSchema.parse(rawIntent);
+						const identity = JSON.stringify({ kind: "launch", ...intent });
+						const previous = session.find(requestId, identity);
+						if (previous) {
+							if (
+								previous.state === "approved" &&
+								previous.host === journal.host
+							)
+								return await this.executeLaunch(previous.id, signal);
+							return {
+								operation: operationView(previous, journal.host),
+								receipt: previous.result
+									? (JSON.parse(previous.result) as LaunchReceipt)
+									: null,
+							};
+						}
+						const scope = session.scope(true);
+						if (
+							intent.repository &&
+							intent.repository !== scope.workspace.directory
+						)
+							throw new OperationRefusal("repository-unauthorized");
+						const app = manifest.apps.find(
+							(candidate) =>
+								candidate.id === intent.app &&
+								candidate.repository === scope.workspace.directory,
+						);
+						const target = app?.targets.find(
+							(candidate) => candidate.id === intent.target,
+						);
+						if (
+							!app ||
+							!target?.executable ||
+							target.action !== "run" ||
+							!target.launch
+						)
+							throw new OperationRefusal("launch-unavailable");
+						const worktree = intent.worktree
+							? resolveWorktreeContext(app.repository, intent.worktree)
+							: undefined;
+						const executionWorkspace = worktree?.directory ?? app.repository;
+						const liveInstance = liveOwnedForInstance(
+							app.id,
+							executionWorkspace,
+							target.executable,
+						);
+						const foreignInstance = liveInstance.filter(
+							(item) => item.scope !== scopeId,
+						);
+						if (foreignInstance.length)
+							throw new OperationRefusal("operation-in-progress");
+						const existingInstance = liveInstance.filter(
+							(item) => item.scope === scopeId,
+						);
+						if (existingInstance.length && !intent.replace)
+							throw new OperationRefusal("launch-replace-required");
+						const arbiterKey = transitionKey(intent.app, executionWorkspace);
+						const admission = reserveAdmission(arbiterKey, {
+							workspace: normalizeInstance(intent.app, executionWorkspace),
+							scope: scopeId,
+						});
+						try {
+							const descriptorFor = (
+								candidate: (typeof app.targets)[number],
+							) => {
+								if (!candidate.executable)
+									throw new OperationRefusal("launch-unavailable");
+								return executionDescriptorSchema.parse({
+									action: candidate.action,
+									executable: structuredClone(candidate.executable),
+									prerequisites: [],
+									endpoints: {},
+									endpointServices: {},
+								});
+							};
+							const prepare =
+								target.launch.prepare === undefined
+									? undefined
+									: (() => {
+											if (target.launch.prepare.app !== app.id)
+												throw new OperationRefusal("launch-unavailable");
+											const candidate = app.targets.find(
+												(item) => item.id === target.launch?.prepare?.target,
+											);
+											if (
+												!candidate ||
+												(candidate.executable?.kind !== "command" &&
+													candidate.executable?.kind !== "docker-build")
+											)
+												throw new OperationRefusal("launch-unavailable");
+											return {
+												target: candidate.id,
+												descriptor: descriptorFor(candidate),
+											};
+										})();
+							const builds = target.launch.build.map((ref) => {
+								if (ref.app !== app.id)
+									throw new OperationRefusal("launch-unavailable");
+								const candidate = app.targets.find(
+									(item) => item.id === ref.target,
+								);
+								if (
+									!candidate?.buildOutput ||
+									candidate.executable?.kind !== "docker-build"
+								)
+									throw new OperationRefusal("launch-unavailable");
+								return {
+									output: candidate.buildOutput,
+									target: candidate.id,
+									descriptor: descriptorFor(candidate),
+								};
+							});
+							const outputs = new Set(builds.map((build) => build.output));
+							for (const output of [
+								...Object.values(target.serviceImages),
+								...(target.imageOutput ? [target.imageOutput] : []),
+							])
+								if (!outputs.has(output))
+									throw new OperationRefusal("launch-unavailable");
+							const prerequisites = target.prerequisites.map((prerequisite) => {
+								const prerequisiteApp = manifest.apps.find(
+									(candidate) => candidate.id === prerequisite.app,
+								);
+								const prerequisiteTarget = prerequisiteApp?.targets.find(
+									(candidate) => candidate.id === prerequisite.target,
+								);
+								if (prerequisiteTarget?.executable?.kind !== "network-only")
+									throw new OperationRefusal("operation-unavailable");
+								return {
+									...prerequisite,
+									executable: structuredClone(prerequisiteTarget.executable),
+								};
+							});
+							const runDescriptor = executionDescriptorSchema.parse({
+								action: target.action,
+								executable: structuredClone(target.executable),
+								prerequisites,
+								endpoints: target.endpoints,
+								endpointServices: target.endpointServices,
+							});
+							// Docker build-to-Compose/container binding is the supported
+							// first-class provider path. Other explicit combinations refuse
+							// before dispatch instead of inferring equivalent behavior.
+							if (
+								builds.some(
+									(build) =>
+										build.descriptor.executable.kind !== "docker-build" ||
+										build.descriptor.executable.provider !== "docker",
+								) ||
+								(Object.keys(target.serviceImages).length > 0 &&
+									(runDescriptor.executable.kind !== "compose" ||
+										runDescriptor.executable.provider !== "docker")) ||
+								(target.imageOutput !== undefined &&
+									(runDescriptor.executable.kind !== "container-run" ||
+										runDescriptor.executable.provider !== "docker"))
+							)
+								throw new OperationRefusal("launch-unavailable");
+							if (worktree) {
+								if (
+									runDescriptor.executable.kind === "network-only" ||
+									prepare?.descriptor.executable.kind === "network-only"
+								)
+									throw new OperationRefusal("worktree-unsupported");
+								rewriteWorktreeExecutable(
+									runDescriptor.executable,
+									app.repository,
+									worktree.directory,
+								);
+								if (prepare)
+									rewriteWorktreeExecutable(
+										prepare.descriptor.executable,
+										app.repository,
+										worktree.directory,
+									);
+								for (const build of builds)
+									rewriteWorktreeExecutable(
+										build.descriptor.executable,
+										app.repository,
+										worktree.directory,
+									);
+							}
+							if (
+								runDescriptor.executable.kind === "compose" &&
+								runDescriptor.executable.file
+							) {
+								const file = fs.realpathSync(runDescriptor.executable.file);
+								if (!fs.lstatSync(file).isFile())
+									throw new OperationRefusal("operation-unavailable");
+								runDescriptor.executable.file = file;
+							}
+							ensureSecrets(runDescriptor.executable);
+							if (prepare) ensureSecrets(prepare.descriptor.executable);
+							for (const build of builds)
+								ensureSecrets(build.descriptor.executable);
+							let dependencies: unknown = null;
+							if (target.dependsOn.length) {
+								const bindings = createDependencyBindingService(
+									manifest,
+									scope.workspace.directory,
+									containers,
+								);
+								dependencies = JSON.parse(
+									(await bindings.prepare(intent.app, intent.target, signal))
+										.plan,
+								);
+								signal.throwIfAborted();
+							}
+							const head = await gitHead(executionWorkspace);
+							const plan = JSON.stringify({
+								kind: "launch",
+								scope: scope.id,
+								principal,
+								workspace: scope.workspace,
+								executionWorkspace,
+								intent: {
+									app: intent.app,
+									target: intent.target,
+									...(intent.worktree ? { worktree: intent.worktree } : {}),
+									...(intent.repository
+										? { repository: intent.repository }
+										: {}),
+									replace: intent.replace,
+								},
+								launch: {
+									...(prepare ? { prepare } : {}),
+									builds,
+									run: { target: target.id, descriptor: runDescriptor },
+									serviceImages: target.serviceImages,
+									...(target.imageOutput
+										? { imageOutput: target.imageOutput }
+										: {}),
+								},
+								dependencies,
+								repositoryHead: head,
+								authority:
+									"Execute exactly these configured prepare, build and run steps. Only recorded build identities may feed declared services; no pull, rebuild or shared-tag substitution is allowed. Only resources created by this issuance may enter cleanup.",
+							});
+							if (shuttingDown)
+								throw new OperationRefusal("operation-unavailable");
+							const operation = session.admit(
+								requestId,
+								identity,
+								plan,
+								"launch",
+							);
+							commitAdmission(arbiterKey, admission, operation.id);
+							if (operation.state === "approved")
+								return await this.executeLaunch(operation.id, signal);
+							releaseCommittedAdmission(arbiterKey, admission, operation.id);
+							return {
+								operation: operationView(operation, journal.host),
+								receipt: operation.result
+									? (JSON.parse(operation.result) as LaunchReceipt)
+									: null,
+							};
+						} catch (error) {
+							releaseAdmission(arbiterKey, admission);
+							throw error;
+						}
+					} finally {
+						admissionDone();
+					}
 				},
 				async wait(id: string, waitSec: number, signal: AbortSignal) {
 					if (!Number.isInteger(waitSec) || waitSec < 1 || waitSec > 120)
@@ -1553,6 +3254,7 @@ export function createExecutionService(
 							provider: "docker" | "podman";
 							socket: string;
 							app?: string;
+							workspace?: string;
 							service?: string;
 						}
 					>();
@@ -1564,6 +3266,7 @@ export function createExecutionService(
 								provider: providerOf(owned),
 								socket: socketOf(owned),
 								app: owned.app,
+								...(owned.workspace ? { workspace: owned.workspace } : {}),
 							});
 						} catch {
 							/* An unreadable descriptor remains unobservable. */
@@ -1584,6 +3287,7 @@ export function createExecutionService(
 						container: string;
 						provider: "docker" | "podman";
 						app?: string;
+						workspace?: string;
 						service?: string;
 						cpuPercent?: number;
 						memoryUsageBytes?: number;
@@ -1612,6 +3316,12 @@ export function createExecutionService(
 								container: target.container,
 								provider: target.provider,
 								...(target.app ? { app: target.app } : {}),
+								...(target.workspace
+									? {
+											workspace: target.workspace,
+											instance: target.workspace,
+										}
+									: {}),
 								...(target.service ? { service: target.service } : {}),
 								...stats,
 							});
@@ -1625,204 +3335,317 @@ export function createExecutionService(
 						note: "Only containers owned by this scope or registered shared services are observed.",
 					};
 				},
-				async stop(app: string, signal: AbortSignal, repository?: string) {
+				async stop(
+					app: string,
+					signal: AbortSignal,
+					repository?: string,
+					workspace?: string,
+					heldTransition?: {
+						key: string;
+						operationId: string;
+						invocation: string;
+					},
+				) {
 					requireRepository(repository);
-					const owned = session.releaseOwned(app);
-					if (!owned.length) {
-						telemetryByApp.get(app)?.close();
-						return {
-							stopped: [],
-							remaining: 0,
-							retainedLogsAvailable: retainedLogs.has(app),
-						};
+					const allOwned = session.releaseOwned(app);
+					const leaseRecords = session
+						.sharedServices()
+						.flatMap((service) => service.leases)
+						.filter((lease) => lease.scope === scopeId && lease.app === app);
+					const normalizeKey = (value: string | undefined) =>
+						value === undefined ? undefined : normalizeInstance(app, value);
+					const selector =
+						workspace === undefined
+							? undefined
+							: normalizeInstance(app, workspace);
+					const ownedEntries = allOwned.map((item) => ({
+						item,
+						key: normalizeKey(item.workspace),
+					}));
+					const leaseEntries = leaseRecords.map((lease) => ({
+						lease,
+						key: normalizeKey(lease.workspace),
+					}));
+					const candidateKeys = new Set([
+						...ownedEntries.map((entry) => entry.key),
+						...leaseEntries.map((entry) => entry.key),
+					]);
+					let selectedKey: string | undefined;
+					if (selector !== undefined) selectedKey = selector;
+					else {
+						if (candidateKeys.size > 1)
+							throw new OperationRefusal("instance-ambiguous");
+						selectedKey = candidateKeys.values().next().value;
 					}
-					const sharedOwners = session.sharedServiceOwners(
-						owned.map((item) => item.operation),
+					const owned = ownedEntries
+						.filter((entry) => entry.key === selectedKey)
+						.map((entry) => entry.item);
+					const selectedLeases = leaseEntries.filter(
+						(entry) => entry.key === selectedKey,
 					);
-					if (sharedOwners.some((service) => service.leases.length > 0))
-						throw new OperationRefusal("cleanup-unavailable");
-					const processOwned = owned.filter((item) => item.kind === "process");
-					const helmOwned = owned.filter(
-						(item) => item.kind === "helm-release",
+					const leaseWorkspace =
+						selectedLeases[0]?.lease.workspace ??
+						(workspace ? selector : undefined);
+					const instance = owned[0]?.workspace ?? leaseWorkspace;
+					const controlWorkspace = instance;
+					const logKey = observationKey(app, workspace);
+					if (
+						!owned.length &&
+						controlWorkspace !== undefined &&
+						liveOwnedForInstance(app, controlWorkspace).some(
+							(item) => item.scope !== scopeId,
+						)
+					)
+						throw new OperationRefusal("operation-in-progress");
+					const controlKey = transitionKey(
+						app,
+						controlWorkspace ?? session.scope().workspace.directory,
 					);
-					const networkOwned = owned.filter((item) => item.kind === "network");
-					const containerOwned = owned.filter(
-						(item) => item.kind === "container",
-					);
-					const stopped: string[] = [];
-					const confirmed: string[] = [];
-					const captured: string[] = [];
-					for (const item of processOwned) {
-						const entry = processHandles.get(item.operation);
-						if (!entry) continue;
-						const output = redact(entry.handle.output());
-						if (output) captured.push(output);
-						if (await entry.handle.stop()) {
-							entry.telemetry?.close();
-							processHandles.delete(item.operation);
-							confirmed.push(item.id);
-							stopped.push(item.runtimeId);
-						}
-					}
-					for (const item of helmOwned) {
-						if (!executor.helmUninstall || !options.configDir) continue;
-						try {
-							const identity = JSON.parse(item.runtimeId) as {
-								cluster?: unknown;
-								clusterDigest?: unknown;
-								namespace?: unknown;
-								release?: unknown;
-								revision?: unknown;
-								label?: unknown;
-							};
+					let controlAdmission: string | undefined;
+					if (heldTransition) {
+						const current = instanceTransitions.get(controlKey);
+						if (
+							heldTransition.key !== controlKey ||
+							current?.operationId !== heldTransition.operationId ||
+							current.invocation !== heldTransition.invocation
+						)
+							throw new OperationRefusal("operation-in-progress");
+					} else
+						controlAdmission = reserveAdmission(controlKey, {
+							...(controlWorkspace
+								? { workspace: normalizeInstance(app, controlWorkspace) }
+								: {}),
+							scope: scopeId,
+						});
+					const capturedTelemetry = telemetryByInstance.get(logKey);
+					try {
+						if (!owned.length) {
 							if (
-								typeof identity.cluster !== "string" ||
-								typeof identity.clusterDigest !== "string" ||
-								typeof identity.namespace !== "string" ||
-								typeof identity.release !== "string" ||
-								typeof identity.revision !== "number" ||
-								typeof identity.label !== "string"
+								unresolvedForInstance(app, workspace ?? leaseWorkspace).length
 							)
-								continue;
-							const operation = session.read(item.operation);
-							const executable = (
-								JSON.parse(operation.plan) as {
-									descriptor: { executable: Executable };
-								}
-							).descriptor.executable;
-							if (executable.kind !== "helm-release") continue;
-							const cluster = clusterConnection(
-								options.configDir,
-								manifest.repositories,
-								identity.cluster,
-								identity.clusterDigest,
+								throw new OperationRefusal("cleanup-unavailable");
+							const released = session.releaseSharedLeases(
+								app,
+								undefined,
+								leaseWorkspace,
 							);
-							const released = await executor.helmUninstall({
-								executable,
-								cluster,
-								release: identity.release,
-								namespace: identity.namespace,
-								revision: identity.revision,
-								label: identity.label,
-								signal,
-								redact,
-							});
-							if (released) {
-								confirmed.push(item.id);
-								stopped.push(`${identity.namespace}/${identity.release}`);
-							}
-						} catch {
-							/* Retain the release record for explicit inspection. */
+							for (const service of released)
+								try {
+									await cleanupShared(service, signal);
+								} catch {
+									/* Last-release cleanup remains inspection-only. */
+								}
+							closeTelemetryCaptured(logKey, capturedTelemetry);
+							return {
+								stopped: [],
+								remaining: 0,
+								retainedLogsAvailable: retainedLogs.has(logKey),
+							};
 						}
-					}
-					if (containerOwned.length) {
-						const first = containerOwned[0];
-						if (!first) throw new OperationRefusal("operation-unavailable");
-						const socket = socketOf(first);
-						const provider = providerOf(first);
-						try {
-							const output = await executor.logs({
+						const sharedOwners = session.sharedServiceOwners(
+							owned.map((item) => item.operation),
+						);
+						if (sharedOwners.some((service) => service.leases.length > 0))
+							throw new OperationRefusal("cleanup-unavailable");
+						const processOwned = owned.filter(
+							(item) => item.kind === "process",
+						);
+						const helmOwned = owned.filter(
+							(item) => item.kind === "helm-release",
+						);
+						const networkOwned = owned.filter(
+							(item) => item.kind === "network",
+						);
+						const containerOwned = owned.filter(
+							(item) => item.kind === "container",
+						);
+						const stopped: string[] = [];
+						const confirmed: string[] = [];
+						const captured: string[] = [];
+						for (const item of processOwned) {
+							const entry = processHandles.get(item.operation);
+							if (!entry) continue;
+							const output = redact(entry.handle.output());
+							if (output) captured.push(output);
+							if (await entry.handle.stop()) {
+								entry.telemetry?.close();
+								processHandles.delete(item.operation);
+								confirmed.push(item.id);
+								stopped.push(item.runtimeId);
+							}
+						}
+						for (const item of helmOwned) {
+							if (!executor.helmUninstall || !options.configDir) continue;
+							try {
+								const identity = JSON.parse(item.runtimeId) as {
+									cluster?: unknown;
+									clusterDigest?: unknown;
+									namespace?: unknown;
+									release?: unknown;
+									revision?: unknown;
+									label?: unknown;
+								};
+								if (
+									typeof identity.cluster !== "string" ||
+									typeof identity.clusterDigest !== "string" ||
+									typeof identity.namespace !== "string" ||
+									typeof identity.release !== "string" ||
+									typeof identity.revision !== "number" ||
+									typeof identity.label !== "string"
+								)
+									continue;
+								const executable = operationDescriptor(item).executable;
+								if (executable.kind !== "helm-release") continue;
+								const cluster = clusterConnection(
+									options.configDir,
+									manifest.repositories,
+									identity.cluster,
+									identity.clusterDigest,
+								);
+								const released = await executor.helmUninstall({
+									executable,
+									cluster,
+									release: identity.release,
+									namespace: identity.namespace,
+									revision: identity.revision,
+									label: identity.label,
+									signal,
+									redact,
+								});
+								if (released) {
+									confirmed.push(item.id);
+									stopped.push(`${identity.namespace}/${identity.release}`);
+								}
+							} catch {
+								/* Retain the release record for explicit inspection. */
+							}
+						}
+						if (containerOwned.length) {
+							const first = containerOwned[0];
+							if (!first) throw new OperationRefusal("operation-unavailable");
+							const socket = socketOf(first);
+							const provider = providerOf(first);
+							try {
+								const output = await executor.logs({
+									containers: containerOwned.map((item) => item.runtimeId),
+									socket,
+									tail: 200,
+									provider,
+									redact,
+									signal,
+								});
+								if (output) captured.push(output);
+							} catch {
+								// Cleanup must still proceed when log capture is unavailable.
+							}
+							const containerStopped = await executor.stopContainers({
 								containers: containerOwned.map((item) => item.runtimeId),
 								socket,
-								tail: 200,
 								provider,
-								redact,
 								signal,
 							});
-							if (output) captured.push(output);
-						} catch {
-							// Cleanup must still proceed when log capture is unavailable.
+							for (const item of containerOwned)
+								if (containerStopped.includes(item.runtimeId)) {
+									confirmed.push(item.id);
+									stopped.push(item.runtimeId.slice(0, 12));
+								}
 						}
-						const containerStopped = await executor.stopContainers({
-							containers: containerOwned.map((item) => item.runtimeId),
-							socket,
-							provider,
-							signal,
-						});
-						for (const item of containerOwned)
-							if (containerStopped.includes(item.runtimeId)) {
-								confirmed.push(item.id);
-								stopped.push(item.runtimeId.slice(0, 12));
-							}
-					}
-					for (const item of networkOwned) {
-						if (!executor.networkInspect || !executor.networkRemove) continue;
-						try {
-							const identity = JSON.parse(item.runtimeId) as {
-								networkId?: unknown;
-								name?: unknown;
-								provider?: unknown;
-								socket?: unknown;
-							};
-							if (
-								typeof identity.networkId !== "string" ||
-								typeof identity.name !== "string" ||
-								(identity.provider !== "docker" &&
-									identity.provider !== "podman") ||
-								typeof identity.socket !== "string"
-							)
-								continue;
-							const current = await executor.networkInspect({
-								socket: identity.socket,
-								provider: identity.provider,
-								name: identity.name,
-								signal,
-							});
-							if (!current) {
-								confirmed.push(item.id);
-								stopped.push(identity.name);
-								continue;
-							}
-							if (
-								current.id !== identity.networkId ||
-								current.name !== identity.name ||
-								current.containers.length
-							)
-								continue;
-							const removed = await executor.networkRemove({
-								socket: identity.socket,
-								provider: identity.provider,
-								networkId: identity.networkId,
-								name: identity.name,
-								signal,
-								redact,
-							});
-							if (removed) {
-								confirmed.push(item.id);
-								stopped.push(identity.name);
-							}
-						} catch {
-							/* Retain the network record for inspection. */
-						}
-					}
-					const remaining = session.confirmReleased(confirmed);
-					if (remaining.filter((item) => item.app === app).length === 0) {
-						telemetryByApp.get(app)?.close();
-						const released = session.releaseSharedLeases(app);
-						for (const service of released)
+						for (const item of networkOwned) {
+							if (!executor.networkInspect || !executor.networkRemove) continue;
 							try {
-								await cleanupShared(service, signal);
+								const identity = JSON.parse(item.runtimeId) as {
+									networkId?: unknown;
+									name?: unknown;
+									provider?: unknown;
+									socket?: unknown;
+								};
+								if (
+									typeof identity.networkId !== "string" ||
+									typeof identity.name !== "string" ||
+									(identity.provider !== "docker" &&
+										identity.provider !== "podman") ||
+									typeof identity.socket !== "string"
+								)
+									continue;
+								const current = await executor.networkInspect({
+									socket: identity.socket,
+									provider: identity.provider,
+									name: identity.name,
+									signal,
+								});
+								if (!current) {
+									confirmed.push(item.id);
+									stopped.push(identity.name);
+									continue;
+								}
+								if (
+									current.id !== identity.networkId ||
+									current.name !== identity.name ||
+									current.containers.length
+								)
+									continue;
+								const removed = await executor.networkRemove({
+									socket: identity.socket,
+									provider: identity.provider,
+									networkId: identity.networkId,
+									name: identity.name,
+									signal,
+									redact,
+								});
+								if (removed) {
+									confirmed.push(item.id);
+									stopped.push(identity.name);
+								}
 							} catch {
-								/* Last-release cleanup remains inspection-only on failure. */
+								/* Retain the network record for inspection. */
 							}
-						for (const service of sharedOwners)
-							session.releaseSharedService(service.operation);
+						}
+						const remaining = session.confirmReleased(confirmed);
+						const remainingHere = remaining.filter(
+							(item) => item.app === app && item.workspace === instance,
+						);
+						if (remainingHere.length === 0) {
+							closeTelemetryCaptured(logKey, capturedTelemetry);
+							if (unresolvedForInstance(app, instance ?? workspace).length)
+								return {
+									stopped,
+									remaining: 0,
+									retainedLogsAvailable: retainedLogs.has(logKey),
+									uncertain: "inspection-required",
+								};
+							const released = session.releaseSharedLeases(
+								app,
+								undefined,
+								instance,
+							);
+							for (const service of released)
+								try {
+									await cleanupShared(service, signal);
+								} catch {
+									/* Last-release cleanup remains inspection-only on failure. */
+								}
+							for (const service of sharedOwners)
+								session.releaseSharedService(service.operation);
+						}
+						const output = captured.filter(Boolean).join("\n");
+						if (output) {
+							if (retainedLogs.size >= 128 && !retainedLogs.has(logKey))
+								retainedLogs.delete(retainedLogs.keys().next().value as string);
+							retainedLogs.set(logKey, { output, retainedAt: Date.now() });
+						}
+						closeTelemetryCaptured(logKey, capturedTelemetry);
+						const repositoryPath = session.scope().workspace.directory;
+						options.onEvent?.({ type: "status", repository: repositoryPath });
+						options.onEvent?.({ type: "services", repository: repositoryPath });
+						return {
+							stopped,
+							remaining: remainingHere.length,
+							retainedLogsAvailable: retainedLogs.has(logKey),
+						};
+					} finally {
+						if (controlAdmission)
+							releaseAdmission(controlKey, controlAdmission);
 					}
-					const output = captured.filter(Boolean).join("\n");
-					if (output) {
-						if (retainedLogs.size >= 128 && !retainedLogs.has(app))
-							retainedLogs.delete(retainedLogs.keys().next().value as string);
-						retainedLogs.set(app, { output, retainedAt: Date.now() });
-					}
-					telemetryByApp.get(app)?.close();
-					const repositoryPath = session.scope().workspace.directory;
-					options.onEvent?.({ type: "status", repository: repositoryPath });
-					options.onEvent?.({ type: "services", repository: repositoryPath });
-					return {
-						stopped,
-						remaining: remaining.filter((item) => item.app === app).length,
-						retainedLogsAvailable: retainedLogs.has(app),
-					};
 				},
 				async logs(
 					app: string,
@@ -1830,6 +3653,7 @@ export function createExecutionService(
 					signal: AbortSignal,
 					grep?: string,
 					repository?: string,
+					workspace?: string,
 				) {
 					requireRepository(repository);
 					if (!Number.isInteger(tail) || tail < 1 || tail > 1000)
@@ -1839,9 +3663,10 @@ export function createExecutionService(
 						(grep.length < 1 || grep.length > 256 || grep.includes("\0"))
 					)
 						throw new OperationRefusal("operation-unavailable");
-					const owned = session.releaseOwned(app);
+					const { owned } = selectInstance(app, workspace);
+					const logKey = observationKey(app, workspace);
 					if (!owned.length) {
-						const retained = retainedLogs.get(app);
+						const retained = retainedLogs.get(logKey);
 						if (!retained) throw new OperationRefusal("operation-unavailable");
 						return {
 							app,
@@ -1895,7 +3720,7 @@ export function createExecutionService(
 					}
 					const output = parts.filter(Boolean).join("\n");
 					if (!output && processOwned.length) {
-						const retained = retainedLogs.get(app);
+						const retained = retainedLogs.get(logKey);
 						if (retained)
 							return {
 								app,
@@ -1918,42 +3743,111 @@ export function createExecutionService(
 						),
 					};
 				},
-				telemetry(app: string, traceId?: string, repository?: string) {
+				telemetry(
+					app: string,
+					traceId?: string,
+					repository?: string,
+					workspace?: string,
+				) {
 					requireRepository(repository);
-					const receiver = telemetryByApp.get(app);
-					if (!receiver) throw new OperationRefusal("operation-unavailable");
+					const { workspace: instance } = selectInstance(app, workspace);
+					const key = observationKey(app, workspace);
+					const entry = telemetryByInstance.get(key);
+					if (!entry) throw new OperationRefusal("operation-unavailable");
 					return traceId
-						? { app, trace: receiver.trace(traceId) }
-						: receiver.snapshot();
+						? {
+								app,
+								...(instance ? { workspace: instance } : {}),
+								trace: entry.receiver.trace(traceId),
+							}
+						: {
+								...(entry.receiver.snapshot() as Record<string, unknown>),
+								...(instance ? { workspace: instance } : {}),
+							};
 				},
 				async shutdown() {
+					shuttingDown = true;
+					const pendingRuns = [...runs.values()].map((run) => run.promise);
 					for (const { controller } of runs.values()) controller.abort();
+					await Promise.allSettled(pendingRuns);
+					await waitForAdmissions();
+					let uncertain = false;
 					const owned = session.owned();
+					const unresolved = journal
+						.liveSafetyOperations()
+						.filter(
+							(operation) =>
+								operation.scope === scopeId && operation.inspectionRequired,
+						);
+					if (unresolved.length) uncertain = true;
+					const leasedInstances = session
+						.sharedServices()
+						.flatMap((service) => service.leases)
+						.filter((lease) => lease.scope === scopeId)
+						.map((lease) => ({ app: lease.app, workspace: lease.workspace }));
+					if (leasedInstances.some((lease) => lease.workspace === undefined))
+						uncertain = true;
 					const networkApps = new Set(
 						owned
 							.filter((entry) => entry.kind === "network")
 							.map((entry) => entry.app),
 					);
-					const apps = [...new Set(owned.map((entry) => entry.app))].sort(
-						(left, right) =>
-							Number(networkApps.has(left)) - Number(networkApps.has(right)),
-					);
-					for (const app of apps)
+					const instances = [
+						...new Set([
+							...owned.map((entry) => `${entry.app}\0${entry.workspace ?? ""}`),
+							...leasedInstances
+								.filter((lease) => lease.workspace !== undefined)
+								.map((lease) => `${lease.app}\0${lease.workspace ?? ""}`),
+						]),
+					]
+						.map((key) => {
+							const [app = "", workspace = ""] = key.split("\0");
+							return { app, workspace: workspace || undefined };
+						})
+						.sort(
+							(left, right) =>
+								Number(networkApps.has(left.app)) -
+								Number(networkApps.has(right.app)),
+						);
+					for (const { app, workspace } of instances)
 						try {
-							await this.stop(app, AbortSignal.timeout(10_000));
+							const result = await this.stop(
+								app,
+								AbortSignal.timeout(10_000),
+								undefined,
+								workspace,
+							);
+							if (
+								result.remaining > 0 ||
+								(result as { uncertain?: string }).uncertain !== undefined
+							)
+								uncertain = true;
 						} catch {
-							/* Retain handles for a later stop or inspection. */
+							uncertain = true;
 						}
-					for (const { handle, telemetry } of processHandles.values()) {
+					if (
+						session
+							.sharedServices()
+							.some((service) =>
+								service.leases.some((lease) => lease.scope === scopeId),
+							)
+					)
+						uncertain = true;
+					for (const [id, { handle, telemetry }] of processHandles) {
+						let stopped = false;
 						try {
-							await handle.stop();
+							stopped = await handle.stop();
 						} catch {
 							/* Process identity remains inspection-only. */
 						}
-						telemetry?.close();
+						if (stopped) {
+							telemetry?.close();
+							processHandles.delete(id);
+						} else uncertain = true;
 					}
-					for (const receiver of telemetryByApp.values()) receiver.close();
-					processHandles.clear();
+					for (const entry of telemetryByInstance.values())
+						entry.receiver.close();
+					if (uncertain) throw new OperationRefusal("cleanup-unavailable");
 				},
 				closeScope(revision: number) {
 					for (const { controller } of runs.values()) controller.abort();
