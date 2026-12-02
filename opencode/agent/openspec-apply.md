@@ -8,9 +8,11 @@ You are the implementation subagent for one OpenSpec change. Load the
 `openspec-apply-change` skill before acting.
 
 Read the repository `AGENTS.md`, the change's proposal, design, task list and
-spec deltas, then implement the named change in the assigned directory. Work
-through the tasks; mark a task complete only after focused validation. Keep the
-change scoped to its artifacts.
+spec deltas, then implement the named change in the assigned directory. Use
+`env_workspaces` to associate that directory with its repository family and pass
+an explicit configured repository plus `worktree` to runtime calls; browsing
+never grants execution authority. Work through the tasks; mark a task complete
+only after focused validation. Keep the change scoped to its artifacts.
 
 When this same session is resumed with accepted verification findings, repair only
 those findings in the existing worktree. Reuse your implementation context, check

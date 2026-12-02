@@ -1,3 +1,5 @@
+import type { RepositoryFamily } from "./workspace.ts";
+
 export type GitBranch = {
 	name: string;
 	current: boolean;
@@ -246,6 +248,9 @@ export type GitActionOutcome = {
 };
 
 export interface GitActionPort {
+	/** Canonical repository family for a requested directory. Read-only; returns
+	 * an unavailable note for a non-repository rather than throwing. */
+	family(directory: string, signal: AbortSignal): Promise<RepositoryFamily>;
 	branches(repository: string, signal: AbortSignal): Promise<GitBranches>;
 	worktrees(repository: string, signal: AbortSignal): Promise<GitWorktrees>;
 	remotes(repository: string, signal: AbortSignal): Promise<GitRemotes>;

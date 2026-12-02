@@ -316,7 +316,8 @@ export function EnvironmentPage(props: {
 	});
 	createEffect(() => {
 		const gitRequest = takeSessionGitRequest();
-		if (gitRequest) void store.loadSessionGit(gitRequest.directory);
+		if (gitRequest)
+			void store.loadSessionGit(gitRequest.directory, undefined, true);
 		const providerRequest = takeSessionProviderRequest();
 		if (providerRequest)
 			void store.loadSessionProvider(
@@ -1925,6 +1926,12 @@ export function EnvironmentPage(props: {
 		enabled: () => active() && store.view() === "targets",
 		commands: [
 			{
+				bind: "l",
+				title: "Launch prepare/build/run",
+				group: "Environments",
+				run: () => void store.launchSelectedTarget(),
+			},
+			{
 				bind: "n",
 				title: "New shell target",
 				group: "Environments",
@@ -2143,8 +2150,14 @@ export function EnvironmentPage(props: {
 		commands: [
 			...gitCommonCommands(),
 			{
+				bind: "t",
+				title: "Changes or Workspaces tab",
+				group: "Environments",
+				run: () => store.toggleGitTab(),
+			},
+			{
 				bind: "enter",
-				title: "Open diff or toggle directory",
+				title: "Open diff, workspace or toggle directory",
 				group: "Environments",
 				run: () => void store.openGitRow(),
 			},
@@ -3345,7 +3358,7 @@ export function EnvironmentPage(props: {
 						</Show>
 					</Match>
 					<Match when={store.view() === "container-stats"}>
-						<Show when={store.containerStats()}>
+						<Show when={store.selectedContainerStats()}>
 							{(stats) => (
 								<ContainerStatsView
 									theme={theme}
@@ -3527,7 +3540,7 @@ export function EnvironmentPage(props: {
 									theme={theme}
 									app={app()}
 									status={store.status()}
-									owned={store.owned()}
+									owned={store.selectedOwned()}
 									git={store.git()}
 									active={store.activeApps()}
 									operations={store.operations()}
@@ -3626,6 +3639,12 @@ export function EnvironmentPage(props: {
 							treeRows={store.gitTreeRows()}
 							markedFiles={store.gitMarked()}
 							worktree={store.inWorktree()}
+							workspaces={store.workspaces()}
+							workspaceIndex={store.workspaceHighlight()}
+							gitTab={store.gitTab()}
+							onSelectWorkspace={store.setWorkspaceHighlight}
+							onOpenWorkspace={(index) => void store.selectWorkspace(index)}
+							onSetGitTab={store.setGitTab}
 							selectedFile={store.gitFileIndex()}
 							focus={store.gitFocus()}
 							fileQuery={store.fileQuery()}

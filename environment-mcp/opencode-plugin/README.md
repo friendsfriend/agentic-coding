@@ -83,8 +83,17 @@ the optional `environment-config-editing` skill.
   the filter input, `Enter` moves focus back to the filtered list and `Esc`
   clears the filter and restores the normal header. With an active query the
   header keeps the filter text until it is cleared.
-  The Branches panel has Local, Remote and Tags tabs, and the Log panel has Log
-  and Reflog tabs; `[` and `]` cycle the active panel's tabs.
+  The changed-file panel has Changes and Workspaces tabs; `t` switches them.
+  Workspaces lists the primary checkout and every linked/unregistered worktree
+  in the repository family with current/browsed/configured/Git-only badges.
+  Moving the highlight only previews; selecting one commits Git browsing and a
+  single execution instance for the authorized app's controls, owned resources,
+  stats, logs and telemetry without moving the agent session. Reopening the same
+  app keeps that committed instance while clearing the workspace list. Explicit
+  clear returns controls and observations together to the unqualified legacy
+  app scope; it never filters observations to a different highlighted instance. The Branches panel has Local,
+  Remote and Tags tabs, and the Log panel has Log and Reflog tabs; `[` and `]`
+  cycle the active panel's tabs.
   The Local tab lists only local branches. Enter on a remote branch creates a
   local tracking branch and checks it out. The Tags tab lists tags; `t` creates
   a tag, `P` pushes the selected tag and `d` deletes it. `l` focuses the Tags
@@ -186,11 +195,14 @@ the optional `environment-config-editing` skill.
   existing/new branch badge, and creates a new branch when the name is not
   local. `u` runs targets from the selected worktree (shell/process, Docker
   builds, Compose, container-run and Helm). Compose projects, container names
-  and Helm releases get a per-worktree suffix, as do Docker-build tags and
-  container-run images that reference a build target. Compose files and Helm
-  charts must be repository-local. Network-only targets refuse. `x` removes the
-  selected clean non-current worktree. The active worktree carries an
-  `execution` badge and detail/history show its path.
+  and Helm releases get a per-worktree suffix; configured build image names are
+  never retagged. Targets with image/service bindings require the configured
+  `env_launch` path, available with `l` in the target picker. Compose files and
+  Helm charts must be repository-local. Network-only targets refuse. Stop, logs,
+  telemetry and container stats carry the exact workspace instance; omit the
+  selector only while it is unambiguous. `x` removes the selected clean
+  non-current worktree. The active worktree carries an `execution` badge and
+  detail/history show its path.
 - **Container stats** — `m` from application detail reads CPU, memory, network
   and PID stats for containers owned by the scope or registered shared services.
   While the view is open it samples every two seconds, keeps a bounded 60-sample

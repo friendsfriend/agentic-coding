@@ -31,6 +31,14 @@ function fixture(): EnvironmentCapabilities {
 		repositories: ["/fixture/repo"],
 		execution: fakeExecution,
 		gitActions: {
+			family: async (directory) => ({
+				requested: directory,
+				root: directory,
+				directory,
+				commonDirectory: directory,
+				prefix: "",
+				worktrees: [],
+			}),
 			branches: async (repository) => ({
 				repository,
 				branches: [],

@@ -131,10 +131,10 @@ function aggregateHistory(
 		let pageOffset = 0;
 		for (;;) {
 			const page = binding.execution.history(pageOffset, 20);
-			total += pageOffset === 0 ? page.total : 0;
+			if (pageOffset === 0) total += page.total;
 			for (const operation of page.operations)
 				collected.push({ operation, createdAt: operation.createdAt });
-			if (page.nextOffset === null || collected.length >= offset + limit) break;
+			if (page.nextOffset === null) break;
 			pageOffset = page.nextOffset;
 		}
 	}
@@ -186,6 +186,11 @@ export function createMultiRepositoryExecutionSession(
 			return selected
 				.active()
 				.execution.executeIntent(requestId, rawIntent, signal);
+		},
+		async launch(requestId: string, rawIntent: unknown, signal: AbortSignal) {
+			const intent = rawIntent as Intent;
+			const selected = select(intent);
+			return selected.active().execution.launch(requestId, rawIntent, signal);
 		},
 		read(id: string, progressOffset?: number) {
 			return operation(id).binding.execution.read(id, progressOffset);
@@ -258,27 +263,43 @@ export function createMultiRepositoryExecutionSession(
 				note: "Only containers owned by these scopes or registered shared services are observed.",
 			};
 		},
-		async stop(app: string, signal: AbortSignal, repository?: string) {
+		async stop(
+			app: string,
+			signal: AbortSignal,
+			repository?: string,
+			worktree?: string,
+		) {
 			if (repository) {
 				const runtime = runtimes.find((item) => item.repository === repository);
 				if (!runtime) throw new OperationRefusal("repository-unauthorized");
 				if (runtime.current.scope.state !== "active")
 					return { stopped: [], remaining: 0, retainedLogsAvailable: false };
-				return runtime.current.execution.stop(app, signal, repository);
+				return runtime.current.execution.stop(
+					app,
+					signal,
+					repository,
+					worktree,
+				);
+			}
+			if (runtimes.length === 1) {
+				const runtime = runtimes[0];
+				if (!runtime)
+					return { stopped: [], remaining: 0, retainedLogsAvailable: false };
+				if (runtime.current.scope.state !== "active")
+					return { stopped: [], remaining: 0, retainedLogsAvailable: false };
+				return runtime.current.execution.stop(app, signal, undefined, worktree);
 			}
 			const matches = runtimes.filter(
 				(runtime) =>
 					runtime.current.scope.state === "active" &&
-					runtime.current.execution
-						.status()
-						.owned.some((item) => item.app === app),
+					runtime.current.execution.hasInstance(app, worktree),
 			);
 			if (matches.length > 1)
 				throw new OperationRefusal("repository-ambiguous");
 			const selected = matches[0];
 			if (!selected)
 				return { stopped: [], remaining: 0, retainedLogsAvailable: false };
-			return selected.current.execution.stop(app, signal);
+			return selected.current.execution.stop(app, signal, undefined, worktree);
 		},
 		async logs(
 			app: string,
@@ -286,6 +307,7 @@ export function createMultiRepositoryExecutionSession(
 			signal: AbortSignal,
 			grep?: string,
 			repository?: string,
+			worktree?: string,
 		) {
 			const selected = repository
 				? runtimes.find((runtime) => runtime.repository === repository)
@@ -296,20 +318,32 @@ export function createMultiRepositoryExecutionSession(
 				? selected.all()
 				: runtimes.flatMap((runtime) => runtime.all());
 			const owned = candidates.filter((binding) =>
-				binding.execution.status().owned.some((item) => item.app === app),
+				binding.execution.hasInstance(app, worktree),
 			);
 			if (owned.length > 1) throw new OperationRefusal("repository-ambiguous");
 			const ordered = owned.length ? owned : candidates;
 			let failure: unknown;
 			for (const binding of ordered)
 				try {
-					return await binding.execution.logs(app, tail, signal, grep);
+					return await binding.execution.logs(
+						app,
+						tail,
+						signal,
+						grep,
+						undefined,
+						worktree,
+					);
 				} catch (error) {
 					failure = error;
 				}
 			throw failure ?? new OperationRefusal("operation-unavailable");
 		},
-		async telemetry(app: string, traceId?: string, repository?: string) {
+		async telemetry(
+			app: string,
+			traceId?: string,
+			repository?: string,
+			worktree?: string,
+		) {
 			const selected = repository
 				? runtimes.find((runtime) => runtime.repository === repository)
 				: undefined;
@@ -324,7 +358,12 @@ export function createMultiRepositoryExecutionSession(
 					try {
 						values.push({
 							repository: runtime.repository,
-							value: binding.execution.telemetry(app, traceId),
+							value: binding.execution.telemetry(
+								app,
+								traceId,
+								undefined,
+								worktree,
+							),
 						});
 						break;
 					} catch {
@@ -338,9 +377,11 @@ export function createMultiRepositoryExecutionSession(
 		},
 		async shutdown() {
 			const bindings = new Set(runtimes.flatMap((runtime) => runtime.all()));
-			await Promise.allSettled(
+			const results = await Promise.allSettled(
 				[...bindings].map((binding) => binding.execution.shutdown()),
 			);
+			if (results.some((result) => result.status === "rejected"))
+				throw new OperationRefusal("cleanup-unavailable");
 		},
 		closeScope(revision: number) {
 			return primary().current.execution.closeScope(revision);

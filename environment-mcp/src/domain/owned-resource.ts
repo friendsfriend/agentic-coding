@@ -12,6 +12,11 @@ export const ownedResourceSchema = z.strictObject({
 	app: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
 	kind: z.enum(["container", "image", "process", "helm-release", "network"]),
 	runtimeId,
+	/** Exact execution workspace/instance. Absent means legacy unknown and is
+	 * never treated as authority over a different instance. */
+	workspace: z.string().min(1).max(4096).optional(),
+	/** Provider/socket/runtime namespace used to judge live identity conflicts. */
+	runtime: z.string().min(1).max(4096).optional(),
 	createdAt: z.number().int(),
 });
 export type OwnedResource = z.output<typeof ownedResourceSchema>;

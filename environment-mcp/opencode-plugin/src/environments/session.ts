@@ -1,5 +1,16 @@
 import { createSignal } from "solid-js";
 
+/** Use the supported host context options first, then process cwd. No session
+ * location API is assumed or invented. */
+export function resolveSessionDirectory(
+	options: Readonly<Record<string, unknown>> | undefined,
+): string {
+	const configured = options?.directory ?? options?.cwd;
+	if (typeof configured === "string" && configured.trim())
+		return configured.trim();
+	return process.cwd();
+}
+
 export type SessionGitRequest = {
 	directory: string;
 	nonce: number;

@@ -136,6 +136,9 @@ test("copied build speaks real stdio MCP outside the checkout with no sibling pa
 	try {
 		await client.connect(transport);
 		expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([
+			"env_workspaces",
+			"env_workspace_retirement",
+			"env_workspace_retire",
 			"env_list",
 			"env_git_changes",
 			"env_git_diff",

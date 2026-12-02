@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
 	createIdleReaper,
 	type IdleClient,
+	ownedInstanceTargets,
 } from "../src/services/idle-reaper.ts";
 
 function client(overrides: Partial<IdleClient> & { at: number }) {
@@ -44,6 +45,19 @@ test("idle reaper stops only stale, non-busy owned apps and never borrowed state
 	expect(fresh.at).toBe(900);
 	expect(busy.at).toBe(1_000);
 	expect(empty.at).toBe(1_000);
+});
+
+test("idle cleanup expands one app into its exact owned worktree instances", () => {
+	expect(
+		ownedInstanceTargets([
+			{ app: "api", workspace: "/linked/one" },
+			{ app: "api", workspace: "/linked/two" },
+			{ app: "api", workspace: "/linked/one" },
+		]),
+	).toEqual([
+		{ app: "api", workspace: "/linked/one" },
+		{ app: "api", workspace: "/linked/two" },
+	]);
 });
 
 test("idle reaper keeps an owned record when cleanup fails and retries next tick", async () => {

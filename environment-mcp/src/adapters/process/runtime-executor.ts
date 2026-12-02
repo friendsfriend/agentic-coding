@@ -373,6 +373,7 @@ export function createRuntimeExecutor(
 			| Record<string, { source: string; target: string }[]>
 			| undefined,
 		action: (files: string[]) => Promise<T>,
+		serviceImages?: Record<string, string>,
 	) => {
 		const temp = fs.mkdtempSync(
 			path.join(os.tmpdir(), "environment-mcp-compose-"),
@@ -389,11 +390,14 @@ export function createRuntimeExecutor(
 			const services = new Set([
 				...Object.keys(serviceEnv ?? {}),
 				...Object.keys(serviceMounts ?? {}),
+				...Object.keys(serviceImages ?? {}),
 			]);
 			if (services.size) {
 				const selected: Record<
 					string,
 					{
+						image?: string;
+						pull_policy?: "never";
 						environment?: Record<string, string>;
 						volumes?: {
 							type: "bind";
@@ -413,7 +417,15 @@ export function createRuntimeExecutor(
 						]),
 					);
 					const mounts = serviceMounts?.[service] ?? [];
-					if (!Object.keys(environment).length && !mounts.length) continue;
+					const image = serviceImages?.[service];
+					if (image !== undefined && (!image || /[\0\r\n]/.test(image)))
+						throw new Error("compose-image-override-unavailable");
+					if (
+						!Object.keys(environment).length &&
+						!mounts.length &&
+						image === undefined
+					)
+						continue;
 					for (const mount of mounts)
 						if (
 							!mount.source.startsWith("/") ||
@@ -423,6 +435,9 @@ export function createRuntimeExecutor(
 						)
 							throw new Error("compose-mount-unavailable");
 					selected[service] = {
+						...(image !== undefined
+							? { image, pull_policy: "never" as const }
+							: {}),
 						...(Object.keys(environment).length ? { environment } : {}),
 						...(mounts.length
 							? {
@@ -478,6 +493,43 @@ export function createRuntimeExecutor(
 	};
 	return {
 		processStart: startProcess,
+		containerIdentities: async ({ provider, socket, containers, signal }) => {
+			const command = engine(provider);
+			if (!command) throw new Error(`${provider}-unavailable`);
+			const result = await run(
+				command,
+				[
+					...enginePrefix(provider, socket),
+					"inspect",
+					"--format",
+					'{{.Id}}\t{{.Image}}\t{{index .Config.Labels "com.docker.compose.service"}}',
+					...containers,
+				],
+				{
+					env: engineEnv(provider, socket),
+					timeoutSec: 15,
+					signal,
+					redact: (value) => value,
+				},
+			);
+			if (result.exitCode !== 0)
+				throw new Error("container-identity-unavailable");
+			return result.output
+				.split("\n")
+				.map((line) => line.trim())
+				.filter(Boolean)
+				.flatMap((line) => {
+					const [container = "", imageId = "", service = ""] = line.split("\t");
+					if (!container || !imageId) return [];
+					return [
+						{
+							container,
+							imageId,
+							...(service ? { service } : {}),
+						},
+					];
+				});
+		},
 		containerRun: async ({
 			executable,
 			cwd,
@@ -575,11 +627,14 @@ export function createRuntimeExecutor(
 			);
 			try {
 				fs.chmodSync(temp, 0o700);
+				const iidFile = path.join(temp, "image-id");
 				const args = [
 					...enginePrefix(provider, executable.socket),
 					"build",
 					"-t",
 					executable.image,
+					"--iidfile",
+					iidFile,
 				];
 				if (executable.dockerfileSource) {
 					const file = path.join(temp, "Dockerfile");
@@ -593,7 +648,7 @@ export function createRuntimeExecutor(
 					args.push("--secret", `id=${secret.id},src=${file}`);
 				}
 				args.push(executable.context);
-				return await run(command, args, {
+				const result = await run(command, args, {
 					cwd,
 					env: {
 						...engineEnv(provider, executable.socket),
@@ -604,6 +659,15 @@ export function createRuntimeExecutor(
 					redact,
 					onOutput,
 				});
+				let imageId: string | undefined;
+				if (result.exitCode === 0)
+					try {
+						const value = fs.readFileSync(iidFile, "utf8").trim();
+						if (/^sha256:[a-f0-9]{64}$/.test(value)) imageId = value;
+					} catch {
+						/* The caller can still observe the configured tag. */
+					}
+				return { ...result, ...(imageId ? { imageId } : {}) };
 			} finally {
 				fs.rmSync(temp, { recursive: true, force: true });
 			}
@@ -614,6 +678,8 @@ export function createRuntimeExecutor(
 			env,
 			serviceEnv,
 			serviceMounts,
+			serviceImages,
+			noBuild,
 			redact,
 			signal,
 		}) => {
@@ -626,25 +692,38 @@ export function createRuntimeExecutor(
 					output: `${provider}-unavailable`,
 					truncated: false,
 				});
-			return withComposeFiles(executable, serviceEnv, serviceMounts, (files) =>
-				run(
-					command,
-					composeArgs(provider, files, executable.project, [
-						"up",
-						"-d",
-						...executable.services,
-					]),
-					{
-						cwd,
-						env: { ...engineEnv(provider, executable.socket), ...env },
-						timeoutSec: executable.timeoutSec,
-						signal,
-						redact,
-					},
-				),
+			return withComposeFiles(
+				executable,
+				serviceEnv,
+				serviceMounts,
+				(files) =>
+					run(
+						command,
+						composeArgs(provider, files, executable.project, [
+							"up",
+							"-d",
+							...(noBuild ? ["--no-build"] : []),
+							...executable.services,
+						]),
+						{
+							cwd,
+							env: { ...engineEnv(provider, executable.socket), ...env },
+							timeoutSec: executable.timeoutSec,
+							signal,
+							redact,
+						},
+					),
+				serviceImages,
 			);
 		},
-		composeContainers: async ({ executable, cwd, env, signal }) => {
+		composeContainers: async ({
+			executable,
+			cwd,
+			env,
+			all,
+			allowEmpty,
+			signal,
+		}) => {
 			const provider = executable.provider ?? "docker";
 			const command = composeProgram(provider);
 			if (!command) throw new Error(`${provider}-unavailable`);
@@ -657,8 +736,9 @@ export function createRuntimeExecutor(
 						command,
 						composeArgs(provider, files, executable.project, [
 							"ps",
+							"-a",
 							"-q",
-							...(provider === "podman" ? [] : executable.services),
+							...(provider === "podman" || all ? [] : executable.services),
 						]),
 						{
 							cwd,
@@ -674,7 +754,11 @@ export function createRuntimeExecutor(
 				.split("\n")
 				.map((line) => line.trim())
 				.filter((line) => /^[a-f0-9]{12,64}$/.test(line));
-			if (!ids.length || ids.length > executable.services.length * 8)
+			if (allowEmpty && !ids.length) return [];
+			if (
+				!ids.length ||
+				ids.length > (all ? 128 : executable.services.length * 8)
+			)
 				throw new Error("compose-identity-unavailable");
 			return [...new Set(ids)];
 		},

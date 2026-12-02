@@ -6,10 +6,11 @@ engine, model, UI source, native agent state or runtime source import from
 `agentic-coding/` or `agentic-coding-v2/`.
 
 **Status: catalog, direct command/Compose/container/shell-process/Helm execution, Docker and Podman providers (Podman build, Compose, network and container run live-verified), multi-repository client authority, network-only Compose bridges with automatic network-only prerequisite start and `networkFrom` membership, controller-wide shared-service leases with automatic last-release cleanup, native shell, Compose collector and container-run OTLP telemetry, telemetry trace browser, endpoint/health readiness, borrowed-service safety, capability-parity agent OpenTUI, bounded operation/log history, safe scope retention, opt-in owned-app idle cleanup with clean scope closure and lazy rebinding, crash-safe process supervision, durable controller diagnostics and an OpenCode stdio bridge are implemented; saved-PID adoption is intentionally unsupported; external secret values and real-chart cluster images remain externally supplied. Kubernetes Helm and Podman paths were exercised against disposable live environments; the real customer chart was installed/readied/uninstalled with a local substitute image and minimal CRDs, not its private application image.**
-Read-only stdio advertises `env_list`, `env_git`, `env_git_changes`,
+Read-only stdio advertises `env_workspaces`, `env_workspace_retirement`,
+`env_list`, `env_git`, `env_git_changes`,
 `env_git_diff`, `env_git_branches`, `env_git_worktrees`, `env_git_remotes`,
 `env_git_log`, `env_git_commit`, `env_git_tags` and `env_git_stashes`. Shared HTTP mode additionally advertises `env_git_action`,
-`env_git_write`, `env_execute`, `env_operation`, `env_status`, `env_stop`, `env_wait`,
+`env_git_write`, `env_execute`, `env_launch`, `env_workspace_retire`, `env_operation`, `env_status`, `env_stop`, `env_wait`,
 `env_refresh`, `env_telemetry`, `env_logs`, `env_container_stats`, `env_clusters`,
 `env_cluster_resources`, `env_cluster_namespaces`, `env_cluster_events`,
 `env_cluster_describe` and `env_pod_logs`, backed by private state, plus the read-only
@@ -278,12 +279,29 @@ build/test and one-shot commands; exit 0 is completed, any other exit is failed.
 `process` starts one fixed `/bin/sh -lc` command through a detached supervisor
 that owns the process group and relays output. The supervisor PID/group is
 recorded as owned; logs, stop and idle cleanup use only that live handle. Graceful
-controller shutdown stops tracked groups, and a controller crash makes each
-supervisor kill its group instead of leaving an orphan. A later controller never
-adopts a saved PID; a surviving process is inspection-only and is never killed by
-PID reuse. `compose` runs
-`docker compose -p PROJECT -f FILE up -d SERVICES`, records the container IDs it
-created as owned, and waits (at most 60 s) for readiness.
+controller shutdown fences new admissions, drains pre-dispatch preparation,
+cancelled dispatch settlement, unresolved-inspection operations and lease-only
+instances before the final ownership snapshot, then stops tracked groups.
+Multi-repository shutdown waits for every binding and reports aggregate
+uncertainty rather than a clean result. A failed or uncertain stop is retained
+with inspection required instead of being reported as clean. A dispatched
+runtime start whose absence or exact cleanup is unknown retains shared-service
+leases even when its owned ledger is empty; only confirmed pre-dispatch refusal
+releases them. A controller crash makes each supervisor kill its group
+instead of leaving an orphan. A later controller never adopts a saved PID; a
+surviving process is inspection-only and is never killed by PID reuse. `compose`
+runs `docker compose -p PROJECT -f FILE up -d SERVICES`, discovers every created
+container including stopped/exited replicas through Compose `ps -a -q`, records
+those IDs as owned, and waits (at most 60 s) for readiness. Compose start
+observes the complete project before/after and claims only exact newly created
+handles; an existing project container, or a pre-start observation that cannot
+prove absence, refuses before `up` instead of adopting or reconfiguring external
+state. A nonzero partial start retains operation leases and inspection when
+absence or discovery is unknown rather than releasing a shared dependency.
+An explicit stop with an empty owned ledger does not override unresolved
+inspection: it refuses or reports retained uncertainty instead of releasing that
+lease. Only exact cleanup recorded by the original issuance, or a truthful
+confirmed-absence observation, can resolve it.
 Readiness is reported with its source:
 
 - `endpoint`: every declared `endpoints` URL answered with HTTP 2xx/3xx. This is
@@ -352,9 +370,13 @@ and Helm targets run there. Repository-local program/argument, Dockerfile,
 Compose-file, Helm chart and chart-digest values are rewritten to the worktree.
 Compose projects, container names and Helm releases receive a deterministic
 `-wt-<hash>` suffix to avoid collisions; Compose files and Helm charts must be
-repository-local. Docker-build image tags and container-run images that reference
-a build target's image also receive the worktree suffix; external images and
-explicit Compose image names are not rewritten. Network-only targets refuse because they represent a shared
+repository-local. Linked-worktree and launch Docker builds publish an
+invocation-scoped private build reference and record the engine image ID; the
+configured image remains a logical output name and is never retagged or
+rewritten. A Compose target with declared image bindings, or a container-run
+target with an image binding, refuses direct `env_execute` in a linked worktree with
+`artifact-binding-required`; use `env_launch` so the concrete recorded build
+identity is used. Network-only targets refuse because they represent a shared
 bridge, not a worktree-local resource. The real v2 configuration currently
 reports **117 executable targets and no unavailable targets**; the Compose
 container-name migration, collector-telemetry normalization, Helm targets and
@@ -363,6 +385,128 @@ password and the hwportal/EFIX external credential sets (plus the frontend AEM
 endpoint). Local Redis/Postgres/portal, Eon MySQL/datasource and grid mock values
 were added from known local configuration. The three still refuse admission
 until their external values are supplied.
+
+### Workspace context and the Workspaces tab
+
+`env_workspaces` resolves an explicit directory (or the process working directory
+when omitted) to its canonical Git common directory and lists the primary
+checkout plus every linked worktree, including unregistered native worktrees.
+The projection includes branch/HEAD, current/browsed/primary badges, and
+app-relative directories for configured apps in the same family. It is
+read-only: it creates no workspace record, never moves a session and never grants
+runtime authority. MCP clients that cannot observe live session moves pass the
+supported host directory explicitly; the OpenCode plugin uses its host
+`options.directory`/`options.cwd` context and falls back to process cwd.
+
+The OpenCode environment plugin exposes Changes and Workspaces tabs inside the
+existing changed-files panel while keeping branches and log panels. Selecting a
+workspace retargets Git browsing and the selected app's execution worktree; the
+agent session stays where it is. Unconfigured repositories remain fully usable
+for Git browsing and show an explicit Git-only state.
+
+### Artifact-bound launch and instance lifecycle
+
+A launch is an explicitly configured relationship over existing app targets:
+
+```json
+{
+  "id": "image",
+  "action": "build",
+  "runtime": "docker",
+  "buildOutput": "api-image",
+  "container": {
+    "socket": "/absolute/docker.sock",
+    "dockerfileSource": "FROM ...",
+    "image": "example/api:latest"
+  }
+},
+{
+  "id": "app",
+  "action": "run",
+  "runtime": "compose",
+  "compose": {"file": "compose.yaml", "socket": "/absolute/docker.sock"},
+  "launch": {"build": [{"app": "example", "target": "image"}]},
+  "serviceImages": {"api": "api-image"}
+}
+```
+
+`serviceImages` names the consuming Compose service -> named build output.
+`imageOutput` is the equivalent explicit binding for a container-run target.
+Both require the build target to be listed in `launch.build` and to declare
+`buildOutput`; matching image strings are never inferred. The launch operation
+runs optional preparation, then every build, then the run step. A failed or
+unverifiable build prevents the run. Each build records the concrete engine
+image ID; launch generates a private Compose override for only the declared
+services, disables pull/rebuild substitution (`--no-build`, `pull_policy:
+never`) and verifies the image identity of every created container, including
+all replicas of each bound service. Missing container observations, unknown
+service labels, missing replicas or any mismatched identity fail with a bounded
+receipt and never fall back to the original image. Source Compose files, shared
+image tags and unrelated images are unchanged.
+
+`env_launch` is content-bound and replay-safe for its request ID. Reusing a
+request returns the same operation; an existing app instance in the same
+workspace requires `replace: true`, and replacement proceeds only after cleanup
+confirms no owned handle remains. Instance transitions serialize per
+workspace/app, and a failed launch rolls back only its own issuance-owned handles
+and exact shared-service leases. Receipts are bounded below the durable journal
+limit and include step outcomes, artifact identities, readiness
+source/endpoints and conservative provenance (`repositoryHead` plus an explicit
+dirty-source-unknown state). A failed run whose exact cleanup leaves any handle
+or uncertainty is terminal `inspectionRequired` with a bounded failure code;
+deferred process interruption is preserved the same way.
+
+`env_status`, `env_stop`, `env_logs`, `env_telemetry`, container stats and
+shared-service leases carry the exact workspace/instance. A control selector may
+be the worktree root or an app-relative directory; both normalize through the
+configured app context, so root controls reach app-subdirectory instances.
+Retirement aggregates every configured app-instance directory for the worktree
+root. Old calls without a selector remain valid while one normalized instance
+exists and refuse `instance-ambiguous` instead of touching several worktrees.
+Persisted identifiers never restore live ownership.
+
+Runtime-starting transitions are arbitrated controller-wide across every
+authenticated client scope, for both direct `env_execute` and `env_launch` on the
+same app/workspace instance. A concurrent launch, direct run, delayed stop or
+replay is refused or coalesced; a reservation is never cleared by a non-owning
+invocation. Live runtime identity includes the engine/provider and socket
+namespace. Another client's live preview cannot be replaced, stopped or adopted;
+claiming an already-live identity refuses rather than acquiring cleanup
+authority. Compose runtime namespaces are additionally arbitrated by canonical
+provider/socket/project across apps and scopes, from before pre-observation
+until dispatch ownership cleanup; only exact newly created project IDs are
+claimed. These are live in-memory ownership facts, never restored persisted
+handles.
+
+### Conservative workspace retirement
+
+`env_workspace_retirement` is read-only: it reports dirty/untracked files, active
+or unresolved-inspection operations, exact owned resources and commit-retention
+uncertainty, and returns `removalAllowed` plus host guidance. Dirty/untracked
+state is read from the canonical worktree root before permission, so requesting
+an app subdirectory cannot hide changes elsewhere in the same worktree. Unavailable
+changes, branch, status or history observations are explicit uncertainty
+blockers, never an assumed clean state. Retirement safety uses a controller-wide
+read-only inventory across authenticated scopes: another client's ordinary live
+resources, leases, pending admissions/runtime transitions, active operations or
+unresolved inspection records block removal but never become cleanup authority.
+An operation that requires inspection because effects may remain blocks removal
+until explicitly reconciled; the safety inventory reads the complete bounded
+journal directly.
+`env_workspace_retire` stops only exact
+instance-owned resources/leases and re-runs the preflight; it never removes the
+worktree, deletes a branch, commits, pushes, force-removes or touches borrowed
+or external resources. Session departure and native worktree removal belong to
+the host adapter, and branch deletion stays a separate explicit action.
+
+Provider/isolation limits are explicit: Docker build-to-Compose/container
+bindings are supported; Podman and Compose-native build bindings refuse during
+configuration validation. The bindings are exercised with fake runtime
+boundaries; live provider
+compatibility is not claimed. Compose-native `build:` substitution, arbitrary
+Compose string rewriting, fixed host-port conflicts, explicit external resource
+names and universal isolation are unsupported and refuse or are reported rather
+than presented as isolated.
 
 ## Application and target CRUD
 
@@ -638,7 +782,10 @@ bun dist/cli.js --serve \
 Optional `--port` pins the listener port; otherwise an ephemeral
 numeric-loopback port is used. Optional `--idle-timeout-sec N` stops owned
 apps and closes clean scopes after N seconds without any capability use; it is
-disabled by default. A busy, in-flight or inspection-required operation keeps the scope open. Observation of a closed scope never reopens it;
+disabled by default. Idle cleanup enumerates exact owned app/workspace instances,
+so two worktrees of one app do not create an ambiguous public stop loop. A busy,
+in-flight or inspection-required operation keeps the scope open. Observation of
+a closed scope never reopens it;
 the next execution action creates a fresh scope, while historical operation,
 history, log and telemetry reads remain available. Borrowed services are never
 touched. The HTTP MCP endpoint is `/mcp`. Client keys

@@ -283,6 +283,12 @@ export const executionIntentSchema = z.strictObject({
 });
 export type ExecutionIntent = z.output<typeof executionIntentSchema>;
 
+export const launchIntentSchema = executionIntentSchema.extend({
+	/** Restarting an existing instance requires explicit replacement intent. */
+	replace: z.boolean().default(false),
+});
+export type LaunchIntent = z.output<typeof launchIntentSchema>;
+
 export const executionDescriptorSchema = z.strictObject({
 	action,
 	executable: executableSchema,
@@ -321,6 +327,10 @@ export type ExecutionReceipt =
 			output: string;
 			truncated: boolean;
 			image: string;
+			/** Private build reference actually published for this invocation. */
+			imageRef?: string;
+			/** Immutable engine identity observed for this exact build. */
+			imageId?: string;
 	  }
 	| {
 			status: "completed" | "failed" | "starting";
@@ -366,6 +376,8 @@ export type ExecutionReceipt =
 			}[];
 			output: string;
 			truncated: boolean;
+			/** Partial startup left effects that could not be attributed exactly. */
+			inspectionRequired?: boolean;
 	  }
 	| {
 			status: "completed" | "failed" | "starting";
@@ -388,6 +400,52 @@ export type ExecutionReceipt =
 			output: string;
 			truncated: boolean;
 	  };
+
+export type LaunchStepReceipt = {
+	step: "prepare" | "build" | "run";
+	status: "completed" | "failed" | "starting";
+	kind: string;
+	output: string;
+	truncated: boolean;
+	exitCode?: number | null;
+	image?: string;
+	imageId?: string;
+	outputName?: string;
+	readiness?: "ready" | "waiting" | "unknown" | "failed";
+	readinessSource?: string;
+	endpoints?: { name: string; url: string; status: "ready" | "unreachable" }[];
+};
+
+export type LaunchReceipt = {
+	status: "completed" | "failed";
+	kind: "launch";
+	steps: readonly LaunchStepReceipt[];
+	artifacts: readonly {
+		output: string;
+		image: string;
+		imageId: string;
+	}[];
+	run?: ExecutionReceipt;
+	readiness?: "ready" | "waiting" | "unknown";
+	readinessSource?: string;
+	endpoints?: { name: string; url: string; status: "ready" | "unreachable" }[];
+	provenance: {
+		repositoryHead: string;
+		sourceState: "head-recorded-dirty-source-unknown";
+	};
+	isolation: {
+		state: "not-guaranteed";
+		notes: readonly string[];
+	};
+	/** A failed step may have left resources that only the original operation
+	 * can identify; no automatic resend or broader cleanup is implied. */
+	inspectionRequired?: boolean;
+	failure?: {
+		step: "prepare" | "build" | "run";
+		code: string;
+	};
+	replaced: boolean;
+};
 
 export type ProcessHandle = {
 	readonly pid: number;
@@ -442,13 +500,25 @@ export type ExecutionPort = {
 		timedOut: boolean;
 		output: string;
 		truncated: boolean;
+		imageId?: string;
 	}>;
+	/** Observe created container image identity and optional Compose service. */
+	containerIdentities?(input: {
+		provider: "docker" | "podman";
+		socket: string;
+		containers: string[];
+		signal: AbortSignal;
+	}): Promise<{ container: string; imageId: string; service?: string }[]>;
 	composeUp(input: {
 		executable: Extract<Executable, { kind: "compose" }>;
 		cwd: string;
 		env: Record<string, string>;
 		serviceEnv?: Record<string, Record<string, string>>;
 		serviceMounts?: Record<string, { source: string; target: string }[]>;
+		/** Explicit operation-specific image references, never a shared tag. */
+		serviceImages?: Record<string, string>;
+		/** Prevent Compose from rebuilding or substituting an image. */
+		noBuild?: boolean;
 		redact: (value: string) => string;
 		signal: AbortSignal;
 	}): Promise<{
@@ -461,6 +531,10 @@ export type ExecutionPort = {
 		executable: Extract<Executable, { kind: "compose" }>;
 		cwd: string;
 		env: Record<string, string>;
+		/** Observe every project container, including dependencies not listed in
+		 * the selected service set. */
+		all?: boolean;
+		allowEmpty?: boolean;
 		signal: AbortSignal;
 	}): Promise<string[]>;
 	helmInstall?(input: {

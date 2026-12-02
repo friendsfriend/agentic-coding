@@ -55,6 +55,7 @@ import {
 	type KubernetesResource,
 	type KubernetesResources,
 	type LogsSnapshot,
+	nextGitTab,
 	type OperationDetail,
 	type OperationSubject,
 	type OperationSummary,
@@ -78,11 +79,16 @@ import {
 	type ProviderWriteReceipt,
 	scopeLabel,
 	shortId,
+	statsFor,
 	TAB_ORDER,
 	type TelemetrySnapshot,
 	type TelemetryTrace,
 	tabCounts,
 	targetsFor,
+	type Workspace,
+	type WorkspaceSnapshot,
+	workspaceInstanceDirectory,
+	workspaceSelection,
 } from "./model.ts";
 import { clearGitHandoffs, gitHandoff } from "./session.ts";
 import {
@@ -110,6 +116,14 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const [gitFilterFocused, setGitFilterFocused] = createSignal(false);
 	const [worktrees, setWorktrees] = createSignal<GitWorktrees>();
 	const [worktreeIndex, setWorktreeIndex] = createSignal(0);
+	const [workspaces, setWorkspaces] = createSignal<WorkspaceSnapshot>();
+	const [workspaceIndex, setWorkspaceIndex] = createSignal(0);
+	const [workspaceHighlight, setWorkspaceHighlight] = createSignal(0);
+	const [browsedWorkspace, setBrowsedWorkspace] = createSignal<string>();
+	const [workspaceFamilyRoot, setWorkspaceFamilyRoot] = createSignal<string>();
+	const [gitTab, setGitTabValue] = createSignal<"changes" | "workspaces">(
+		"changes",
+	);
 	const [worktreePath, setWorktreePath] = createSignal("");
 	const [worktreeBranch, setWorktreeBranch] = createSignal("");
 	const [worktreeField, setWorktreeField] = createSignal(0);
@@ -354,9 +368,14 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const [providerItemIndex, setProviderItemIndex] = createSignal(0);
 	const [sessionApp, setSessionApp] = createSignal<EnvironmentApp>();
 	const [sessionMode, setSessionMode] = createSignal(false);
+	const [sessionBindingAppId, setSessionBindingAppId] = createSignal<string>();
 	const [executionWorktree, setExecutionWorktree] = createSignal<{
 		appId: string;
 		path: string;
+	}>();
+	const [executionInstance, setExecutionInstance] = createSignal<{
+		appId: string;
+		directory: string;
 	}>();
 	const [changes, setChanges] = createSignal<GitChanges>();
 	const [changeIndex, setChangeIndex] = createSignal(0);
@@ -426,9 +445,9 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	};
 
 	const counts = createMemo(() => tabCounts(apps()));
-	const tabApps = createMemo(() => appsForTab(apps(), tab()));
-	const filteredApps = createMemo(() => filterApps(tabApps(), query()));
-	const selectedApp = createMemo(() => {
+	const tabApps = () => appsForTab(apps(), tab());
+	const filteredApps = () => filterApps(tabApps(), query());
+	const selectedApp = () => {
 		const session = sessionApp();
 		if (session) return session;
 		const id = view() === "table" ? undefined : selectedAppId();
@@ -437,7 +456,10 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			filteredApps()[selectedIndex()] ??
 			tabApps()[0]
 		);
-	});
+	};
+	const executionRepository = (app: EnvironmentApp) =>
+		apps().find((candidate) => candidate.id === app.id)?.repository ??
+		(app.kind === "session" ? undefined : app.repository);
 	const targetList = createMemo(() =>
 		targetsFor(selectedApp(), targetAction()),
 	);
@@ -445,10 +467,6 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		() => targetList()[targetIndex()] ?? targetList()[0],
 	);
 	const owned = createMemo(() => status().owned ?? []);
-	const selectedOwned = createMemo(() => {
-		const app = selectedApp();
-		return app ? ownedFor(status(), app.id) : ([] as readonly OwnedResource[]);
-	});
 	const selectedOperation = createMemo(
 		() => operations()[historyIndex()] ?? operations()[0],
 	);
@@ -558,13 +576,30 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	});
 	const canMarkCherry = (commit: { sha: string }) =>
 		cherryMissing().has(commit.sha) && !cherryMerges().has(commit.sha);
-	const selectedWorktree = createMemo(
-		() => worktrees()?.worktrees[worktreeIndex()] ?? worktrees()?.worktrees[0],
-	);
+	const selectedWorktree = () =>
+		worktrees()?.worktrees[worktreeIndex()] ?? worktrees()?.worktrees[0];
 	const inWorktree = createMemo(() => {
 		const current = worktrees()?.worktrees.find((entry) => entry.current);
 		return Boolean(current && !current.main);
 	});
+	const selectedWorkspace = (): Workspace | undefined =>
+		workspaces()?.workspaces[workspaceIndex()] ?? workspaces()?.workspaces[0];
+	const currentWorkspace = createMemo(() =>
+		workspaces()?.workspaces.find((workspace) => workspace.current),
+	);
+	const selectedInstanceDirectory = () => {
+		const app = selectedApp();
+		const committed = executionInstance();
+		return app && committed?.appId === app.id ? committed.directory : undefined;
+	};
+	const selectedOwned = () => {
+		const app = selectedApp();
+		return app
+			? ownedFor(status(), app.id, selectedInstanceDirectory())
+			: ([] as readonly OwnedResource[]);
+	};
+	const selectedContainerStats = () =>
+		statsFor(containerStats(), selectedApp()?.id, selectedInstanceDirectory());
 	const selectedRemote = createMemo(
 		() => remotes()?.remotes[remoteIndex()] ?? remotes()?.remotes[0],
 	);
@@ -889,6 +924,8 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	let liveToken: object | undefined;
 	let stateRequest = 0;
 	let stateGeneration = 0;
+	let workspaceDiscoveryGeneration = 0;
+	let sessionGitGeneration = 0;
 	const refreshState = async () => {
 		const request = ++stateRequest;
 		try {
@@ -1047,7 +1084,10 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 
 	const openApp = (app: EnvironmentApp) => {
 		endSessionGit();
-		if (executionWorktree()?.appId !== app.id) setExecutionWorktree(undefined);
+		if (executionWorktree()?.appId !== app.id) {
+			setExecutionWorktree(undefined);
+			setExecutionInstance(undefined);
+		}
 		setSelectedAppId(app.id);
 		setBranches(undefined);
 		setWorktrees(undefined);
@@ -1102,6 +1142,50 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		}
 	};
 
+	const launchSelectedTarget = async () => {
+		const app = selectedApp();
+		const target = selectedTarget();
+		if (!app || !target) return;
+		if (!target.launch) {
+			setMessage(`Target ${target.id} declares no launch relationship`);
+			return;
+		}
+		setBusy(true);
+		setError(undefined);
+		try {
+			const worktree =
+				executionWorktree()?.appId === app.id
+					? executionWorktree()?.path
+					: undefined;
+			const result = await client.launch(app.id, target.id, worktree);
+			const next = result.operation;
+			if (!next) throw new Error("invalid-operation-response");
+			subjects.set(next.id, {
+				app: app.id,
+				target: target.id,
+				action: "launch",
+				repository: app.repository,
+				...(worktree ? { worktree } : {}),
+			});
+			setOperation(next);
+			setReceipt(result.receipt);
+			setProgress("");
+			setOperationOrigin("detail");
+			setView("operation");
+			setMessage(`Launching ${app.id} · ${target.id}`);
+			if (next.state === "issued") {
+				setMessage(`Launching ${app.id} · ${target.id}…`);
+				pollOperation(next.id);
+			}
+			await loadHistory();
+			await loadStatus();
+		} catch (reason) {
+			fail(reason);
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	const loadBranches = async (
 		app?: EnvironmentApp,
 		session = sessionMode(),
@@ -1125,6 +1209,37 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setWorktreeIndex((current) =>
 			Math.min(current, Math.max(0, next.worktrees.length - 1)),
 		);
+	};
+	const loadWorkspaces = async (directory?: string) => {
+		const generation = ++workspaceDiscoveryGeneration;
+		const target =
+			workspaceFamilyRoot() ??
+			directory ??
+			sessionApp()?.repository ??
+			selectedApp()?.repository ??
+			process.cwd();
+		try {
+			const next = await client.workspaces(target, browsedWorkspace());
+			if (generation !== workspaceDiscoveryGeneration) return;
+			setWorkspaces(next);
+			setWorkspaceIndex((current) => {
+				const browsed = next.workspaces.findIndex(
+					(workspace) => workspace.browsed,
+				);
+				const currentWorkspace = next.workspaces.findIndex(
+					(workspace) => workspace.current,
+				);
+				const preferred = browsed >= 0 ? browsed : currentWorkspace;
+				const selected = Math.min(
+					Math.max(0, next.workspaces.length - 1),
+					Math.max(current, preferred, 0),
+				);
+				setWorkspaceHighlight(selected);
+				return selected;
+			});
+		} catch {
+			if (generation === workspaceDiscoveryGeneration) setWorkspaces(undefined);
+		}
 	};
 	const loadRemotes = async (app?: EnvironmentApp, session = sessionMode()) => {
 		const target = app ?? selectedApp();
@@ -1293,22 +1408,64 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setGitCollapsed(new Set<string>());
 			setGitMarked(new Set<string>());
 			setGitFocus("files");
+			setGitTabValue("changes");
 			setDiffOrigin("git");
 			setView(operation ? "git-conflict" : "git");
+			setWorkspaceFamilyRoot(app.repository);
+			setBrowsedWorkspace(undefined);
+			void loadWorkspaces(app.repository);
 		} catch (reason) {
 			fail(reason);
 		} finally {
 			setBusy(false);
 		}
 	};
-	const loadSessionGit = async (directory: string) => {
-		const app: EnvironmentApp = {
-			id: basename(directory) || directory,
-			repository: directory,
-			kind: "session",
-			defaults: {},
-			targets: [],
-		};
+	const loadSessionGit = async (
+		directory: string,
+		selected?: EnvironmentApp,
+		fresh = false,
+	) => {
+		const generation = ++sessionGitGeneration;
+		workspaceDiscoveryGeneration++;
+		if (fresh) {
+			setSessionBindingAppId(undefined);
+			setWorkspaceFamilyRoot(undefined);
+			setBrowsedWorkspace(undefined);
+			setExecutionWorktree(undefined);
+			setExecutionInstance(undefined);
+			setWorkspaces(undefined);
+		}
+		if (!selected && !fresh && sessionBindingAppId()) {
+			const currentFamily = workspaces()?.repositoryFamily;
+			if (currentFamily) {
+				const next = await client.workspaces(directory).catch(() => undefined);
+				if (generation !== sessionGitGeneration) return;
+				if (!next || next.repositoryFamily !== currentFamily) {
+					setSessionBindingAppId(undefined);
+					setWorkspaceFamilyRoot(undefined);
+					setBrowsedWorkspace(undefined);
+					setExecutionWorktree(undefined);
+					setExecutionInstance(undefined);
+				}
+			}
+		}
+		if (selected) setSessionBindingAppId(selected.id);
+		const preserved = selected
+			? selected
+			: (() => {
+					const id = sessionBindingAppId();
+					return id ? apps().find((app) => app.id === id) : undefined;
+				})();
+		const app: EnvironmentApp = preserved
+			? { ...preserved, repository: directory }
+			: {
+					id: basename(directory) || directory,
+					repository: directory,
+					kind: "session",
+					defaults: {},
+					targets: [],
+				};
+		if (!workspaceFamilyRoot()) setWorkspaceFamilyRoot(directory);
 		setSessionApp(app);
 		setSessionMode(true);
 		setBranchQueryValue("");
@@ -1344,6 +1501,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				client.gitTags(directory, true),
 				client.gitReflog(directory, true),
 			]);
+			if (generation !== sessionGitGeneration) return;
 			setBranches(nextBranches);
 			setWorktrees(nextWorktrees);
 			setRemotes(nextRemotes);
@@ -1354,6 +1512,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			const operation = await client
 				.gitOperation(directory, true)
 				.catch(() => undefined);
+			if (generation !== sessionGitGeneration) return;
 			setGitOperation(operation);
 			applyGitHandoff(operation);
 			setBranchTabValue("local");
@@ -1370,19 +1529,28 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setGitCollapsed(new Set<string>());
 			setGitMarked(new Set<string>());
 			setGitFocus("files");
+			setGitTabValue("changes");
 			setDiffOrigin("git");
 			setView(operation ? "git-conflict" : "git");
+			void loadWorkspaces(directory);
 			if (nextBranches.note === "unavailable")
 				setMessage(`No git repository at ${directory}`);
 		} catch (reason) {
-			fail(reason);
+			if (generation === sessionGitGeneration) fail(reason);
 		} finally {
-			setBusy(false);
+			if (generation === sessionGitGeneration) setBusy(false);
 		}
 	};
 	const endSessionGit = () => {
 		setSessionApp(undefined);
 		setSessionMode(false);
+		setSessionBindingAppId(undefined);
+		setWorkspaces(undefined);
+		setBrowsedWorkspace(undefined);
+		setWorkspaceFamilyRoot(undefined);
+		setWorkspaceIndex(0);
+		setWorkspaceHighlight(0);
+		setGitTabValue("changes");
 		setBranchQueryValue("");
 		setFileQueryValue("");
 		setLogQueryValue("");
@@ -1450,7 +1618,8 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		} else if (gitFocus() === "log") {
 			if (logTab() === "reflog") moveReflog(delta);
 			else moveGitLog(delta);
-		} else moveGitFile(delta);
+		} else if (gitTab() === "workspaces") moveWorkspace(delta);
+		else moveGitFile(delta);
 	};
 	const toggleGitDirectory = () => {
 		const row = selectedGitRow();
@@ -1505,6 +1674,10 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				const entry = selectedReflog();
 				if (entry) await openGitCommit(entry);
 			} else await openGitCommit();
+			return;
+		}
+		if (gitTab() === "workspaces") {
+			await selectWorkspace();
 			return;
 		}
 		const row = selectedGitRow();
@@ -1624,6 +1797,59 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			Math.min(count - 1, Math.max(0, current + delta)),
 		);
 	};
+	const setGitTab = (tab: "changes" | "workspaces") => setGitTabValue(tab);
+	const toggleGitTab = () => setGitTabValue((current) => nextGitTab(current));
+	const moveWorkspace = (delta: number) => {
+		const count = workspaces()?.workspaces.length ?? 0;
+		if (!count) return;
+		setWorkspaceHighlight((current) => (current + delta + count) % count);
+	};
+	/** Retarget browsing at one family workspace. No host session API is
+	 * called; only the Git view, selected app identity and execution worktree
+	 * change. */
+	const selectWorkspace = async (index?: number) => {
+		const list = workspaces()?.workspaces ?? [];
+		const selectedIndex = index ?? workspaceHighlight();
+		const workspace = list[selectedIndex] ?? list[0];
+		const selection = workspaceSelection(workspaces(), selectedIndex);
+		if (!workspace || !selection) return;
+		setWorkspaceIndex(selectedIndex);
+		setWorkspaceHighlight(selectedIndex);
+		setBrowsedWorkspace(selection.browseDirectory);
+		const configured = selection.app
+			? apps().find((app) => app.id === selection.app)
+			: undefined;
+		if (selection.app) {
+			setSelectedAppId(selection.app);
+			setExecutionWorktree({
+				appId: selection.app,
+				path: selection.worktree,
+			});
+			setExecutionInstance({
+				appId: selection.app,
+				directory: selection.appDirectory ?? selection.browseDirectory,
+			});
+		} else {
+			setSessionBindingAppId(undefined);
+			setExecutionWorktree(undefined);
+			setExecutionInstance(undefined);
+		}
+		await loadSessionGit(selection.browseDirectory, configured);
+		setWorkspaceIndex(
+			Math.max(
+				0,
+				(workspaces()?.workspaces ?? []).findIndex(
+					(entry) => entry.path === workspace.path,
+				),
+			),
+		);
+		setGitTabValue("workspaces");
+		setMessage(
+			selection.app
+				? `Browsing ${workspace.branch ?? workspace.path} · app ${selection.app}`
+				: `Browsing ${workspace.branch ?? workspace.path} · unconfigured`,
+		);
+	};
 	const useSelectedWorktree = () => {
 		const app = selectedApp();
 		const worktree = selectedWorktree();
@@ -1637,15 +1863,24 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			executionWorktree()?.path === worktree.path
 		) {
 			setExecutionWorktree(undefined);
+			setExecutionInstance(undefined);
 			setMessage("Worktree execution cleared");
 			return;
 		}
 		setExecutionWorktree({ appId: app.id, path: worktree.path });
+		const matching = workspaces()?.workspaces.find(
+			(workspace) => workspace.path === worktree.path,
+		);
+		setExecutionInstance({
+			appId: app.id,
+			directory: workspaceInstanceDirectory(matching, app.id) ?? worktree.path,
+		});
 		setView("detail");
 		setMessage(`Targets will run in ${worktree.path}`);
 	};
 	const clearWorktreeExecution = () => {
 		setExecutionWorktree(undefined);
+		setExecutionInstance(undefined);
 		setMessage("Worktree execution cleared");
 	};
 	const beginWorktreeAdd = () => {
@@ -1701,8 +1936,10 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			app &&
 			executionWorktree()?.appId === app.id &&
 			executionWorktree()?.path === worktree.path
-		)
+		) {
 			setExecutionWorktree(undefined);
+			setExecutionInstance(undefined);
+		}
 	};
 
 	const refreshTags = async () => {
@@ -2814,7 +3051,15 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setBusy(true);
 		setError(undefined);
 		try {
-			const result = await client.stop(app.id);
+			const worktree =
+				executionWorktree()?.appId === app.id
+					? executionWorktree()?.path
+					: undefined;
+			const result = await client.stop(
+				app.id,
+				executionRepository(app),
+				worktree,
+			);
 			setMessage(
 				`Stopped ${result.stopped.length} resource${result.stopped.length === 1 ? "" : "s"}; ${result.remaining} remaining`,
 			);
@@ -2831,7 +3076,19 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setBusy(true);
 		setError(undefined);
 		try {
-			setLogs(await client.logs(app.id, 200));
+			const worktree =
+				executionWorktree()?.appId === app.id
+					? executionWorktree()?.path
+					: undefined;
+			setLogs(
+				await client.logs(
+					app.id,
+					200,
+					undefined,
+					executionRepository(app),
+					worktree,
+				),
+			);
 			setView("logs");
 		} catch (reason) {
 			const code = errorMessage(reason);
@@ -2850,7 +3107,18 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setBusy(true);
 		setError(undefined);
 		try {
-			setTelemetry(await client.telemetry(app.id));
+			const worktree =
+				executionWorktree()?.appId === app.id
+					? executionWorktree()?.path
+					: undefined;
+			setTelemetry(
+				await client.telemetry(
+					app.id,
+					undefined,
+					executionRepository(app),
+					worktree,
+				),
+			);
 			setTraceId(undefined);
 			setTraceIndex(0);
 			setView("telemetry");
@@ -2873,7 +3141,13 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setBusy(true);
 		setError(undefined);
 		try {
-			setTelemetry(await client.telemetry(app.id, id));
+			const worktree =
+				executionWorktree()?.appId === app.id
+					? executionWorktree()?.path
+					: undefined;
+			setTelemetry(
+				await client.telemetry(app.id, id, executionRepository(app), worktree),
+			);
 			setTraceId(id);
 			setView("telemetry");
 		} catch (reason) {
@@ -4732,6 +5006,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		apps,
 		services,
 		containerStats,
+		selectedContainerStats,
 		containerHistory,
 		refreshContainerStats,
 		clusters,
@@ -4847,6 +5122,21 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setGitFilterFocused,
 		worktrees,
 		inWorktree,
+		workspaces,
+		workspaceIndex,
+		setWorkspaceIndex,
+		workspaceHighlight,
+		setWorkspaceHighlight,
+		browsedWorkspace,
+		selectedWorkspace,
+		currentWorkspace,
+		selectedInstanceDirectory,
+		gitTab,
+		setGitTab,
+		toggleGitTab,
+		moveWorkspace,
+		selectWorkspace,
+		loadWorkspaces,
 		worktreeIndex,
 		worktreePath,
 		setWorktreePath,
@@ -5002,7 +5292,9 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		retryPushWithPassphrase,
 		dismissForcePushOffer,
 		sessionMode,
+		sessionApp,
 		executionWorktree,
+		executionInstance,
 		providers,
 		providerIndex,
 		providerFilter,
@@ -5190,6 +5482,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setRemoteUrl,
 		openTargets,
 		executeTarget,
+		launchSelectedTarget,
 		refreshOperation,
 		stop,
 		loadLogs,

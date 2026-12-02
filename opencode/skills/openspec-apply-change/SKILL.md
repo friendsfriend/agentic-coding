@@ -159,3 +159,13 @@ This skill supports the "actions on a change" model:
 
 - **Can be invoked anytime**: Before all artifacts are done (if tasks exist), after partial implementation, interleaved with other actions
 - **Allows artifact updates**: If implementation reveals design issues, suggest updating artifacts - not phase-locked, work fluidly
+
+**Workspace and environment context**
+
+Use `env_workspaces` to associate the assigned directory with its canonical
+repository family. Pass the configured app repository and the explicit
+`worktree` to `env_execute`/`env_launch`; never register the session directory as
+authority or assume a workspace grants execution. Git browsing must remain
+available when no configured app matches. Keep static checks distinct from any
+authorized runtime preview evidence, and never remove the implementation
+worktree from this role.

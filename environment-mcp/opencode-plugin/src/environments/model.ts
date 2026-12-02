@@ -17,6 +17,13 @@ export type EnvironmentTarget = {
 	action: TargetAction;
 	runtime: string;
 	profile?: string;
+	buildOutput?: string;
+	launch?: {
+		prepare?: PrerequisiteRef;
+		builds: readonly PrerequisiteRef[];
+	};
+	serviceImages: Readonly<Record<string, string>>;
+	imageOutput?: string;
 	dependsOn: readonly DependencyRef[];
 	prerequisites: readonly PrerequisiteRef[];
 	endpoints: Readonly<Record<string, string>>;
@@ -66,6 +73,8 @@ export type OwnedResource = {
 	createdAt: number;
 	target?: string;
 	repository?: string;
+	workspace?: string;
+	instance?: string;
 };
 
 export type EnvironmentScope = {
@@ -319,6 +328,38 @@ export type GitWorktrees = {
 	note?: string;
 };
 
+export type WorkspaceAppBinding = {
+	id: string;
+	directory: string;
+};
+
+export type Workspace = {
+	path: string;
+	directory: string;
+	branch?: string;
+	head?: string;
+	detached: boolean;
+	bare: boolean;
+	main: boolean;
+	current: boolean;
+	browsed: boolean;
+	authorized: boolean;
+	apps: readonly WorkspaceAppBinding[];
+	locked?: string;
+	prunable?: string;
+};
+
+export type WorkspaceSnapshot = {
+	requested: string;
+	current: string;
+	primary: string;
+	repositoryFamily: string;
+	prefix: string;
+	workspaces: readonly Workspace[];
+	association?: { change?: string; session?: string };
+	note?: string;
+};
+
 export type ProviderSummary = {
 	name: string;
 	type: string;
@@ -520,6 +561,8 @@ export type ContainerStatsEntry = {
 	repository?: string;
 	app?: string;
 	service?: string;
+	workspace?: string;
+	instance?: string;
 	provider: "docker" | "podman" | string;
 	cpuPercent?: number;
 	memoryUsageBytes?: number;
@@ -876,11 +919,38 @@ export function parseTarget(raw: unknown): EnvironmentTarget | undefined {
 	const value = record(raw);
 	const id = value ? text(value.id) : undefined;
 	if (!value || !id) return undefined;
+	const launchValue = record(value.launch);
+	const prepare = launchValue ? record(launchValue.prepare) : undefined;
+	const prepareRef =
+		prepare && text(prepare.app) && text(prepare.target)
+			? { app: text(prepare.app) ?? "", target: text(prepare.target) ?? "" }
+			: undefined;
+	const builds = launchValue
+		? values(launchValue.build).flatMap((entry) => {
+				const parsed = parsePrerequisite(entry);
+				return parsed ? [parsed] : [];
+			})
+		: [];
 	return {
 		id,
 		action: text(value.action) ?? "run",
 		runtime: text(value.runtime) ?? "unknown",
 		...(text(value.profile) ? { profile: text(value.profile) } : {}),
+		...(text(value.buildOutput)
+			? { buildOutput: text(value.buildOutput) }
+			: {}),
+		...(launchValue
+			? {
+					launch: {
+						...(prepareRef ? { prepare: prepareRef } : {}),
+						builds,
+					},
+				}
+			: {}),
+		serviceImages: stringRecord(value.serviceImages),
+		...(text(value.imageOutput)
+			? { imageOutput: text(value.imageOutput) }
+			: {}),
 		dependsOn: values(value.dependsOn)
 			.map(parseDependency)
 			.filter((entry): entry is DependencyRef => Boolean(entry)),
@@ -1044,6 +1114,101 @@ export function parseGitWorktrees(raw: Record<string, unknown>): GitWorktrees {
 			];
 		}),
 		...(text(raw.note) ? { note: text(raw.note) } : {}),
+	};
+}
+
+export function parseWorkspaces(
+	raw: Record<string, unknown>,
+): WorkspaceSnapshot {
+	const association = record(raw.association);
+	return {
+		requested: text(raw.requested) ?? "",
+		current: text(raw.current) ?? "",
+		primary: text(raw.primary) ?? "",
+		repositoryFamily: text(raw.repositoryFamily) ?? "",
+		prefix: text(raw.prefix) ?? "",
+		workspaces: values(raw.workspaces).flatMap((entry) => {
+			const value = record(entry);
+			if (!value) return [];
+			const workspacePath = text(value.path);
+			const directory = text(value.directory);
+			if (!workspacePath || !directory) return [];
+			return [
+				{
+					path: workspacePath,
+					directory,
+					...(text(value.branch) ? { branch: text(value.branch) } : {}),
+					...(text(value.head) ? { head: text(value.head) } : {}),
+					detached: boolean(value.detached) ?? false,
+					bare: boolean(value.bare) ?? false,
+					main: boolean(value.main) ?? false,
+					current: boolean(value.current) ?? false,
+					browsed: boolean(value.browsed) ?? false,
+					authorized: boolean(value.authorized) ?? false,
+					apps: values(value.apps).flatMap((app) => {
+						const parsed = record(app);
+						const id = parsed ? text(parsed.id) : undefined;
+						const appDirectory = parsed ? text(parsed.directory) : undefined;
+						return id && appDirectory ? [{ id, directory: appDirectory }] : [];
+					}),
+					...(text(value.locked) ? { locked: text(value.locked) } : {}),
+					...(text(value.prunable) ? { prunable: text(value.prunable) } : {}),
+				},
+			];
+		}),
+		...(association && (text(association.change) || text(association.session))
+			? {
+					association: {
+						...(text(association.change)
+							? { change: text(association.change) }
+							: {}),
+						...(text(association.session)
+							? { session: text(association.session) }
+							: {}),
+					},
+				}
+			: {}),
+		...(text(raw.note) ? { note: text(raw.note) } : {}),
+	};
+}
+
+export function workspaceInstanceDirectory(
+	workspace: Workspace | undefined,
+	app?: string,
+): string | undefined {
+	if (!workspace) return undefined;
+	return (
+		workspace.apps.find((entry) => entry.id === app)?.directory ??
+		workspace.directory
+	);
+}
+
+export function nextGitTab(current: "changes" | "workspaces") {
+	return current === "changes" ? "workspaces" : "changes";
+}
+
+export function workspaceSelection(
+	snapshot: WorkspaceSnapshot | undefined,
+	index: number,
+):
+	| {
+			browseDirectory: string;
+			worktree: string;
+			app?: string;
+			appDirectory?: string;
+	  }
+	| undefined {
+	const workspace = snapshot?.workspaces[index] ?? snapshot?.workspaces[0];
+	if (!workspace) return undefined;
+	return {
+		browseDirectory: workspace.directory,
+		worktree: workspace.path,
+		...(workspace.apps[0]
+			? {
+					app: workspace.apps[0].id,
+					appDirectory: workspace.apps[0].directory,
+				}
+			: {}),
 	};
 }
 
@@ -1410,6 +1575,10 @@ export function parseContainerStats(
 						: {}),
 					...(text(value.app) ? { app: text(value.app) } : {}),
 					...(text(value.service) ? { service: text(value.service) } : {}),
+					...(text(value.workspace)
+						? { workspace: text(value.workspace) }
+						: {}),
+					...(text(value.instance) ? { instance: text(value.instance) } : {}),
 					...(number(value.cpuPercent) !== undefined
 						? { cpuPercent: number(value.cpuPercent) }
 						: {}),
@@ -2018,6 +2187,8 @@ export function parseOwned(raw: unknown): OwnedResource | undefined {
 		...(text(value.target) ? { target: text(value.target) } : {}),
 		...(text(value.repository) ? { repository: text(value.repository) } : {}),
 		...(text(value.worktree) ? { worktree: text(value.worktree) } : {}),
+		...(text(value.workspace) ? { workspace: text(value.workspace) } : {}),
+		...(text(value.instance) ? { instance: text(value.instance) } : {}),
 	};
 }
 
@@ -2355,8 +2526,29 @@ export function targetSummary(app: EnvironmentApp): string {
 export function ownedFor(
 	status: EnvironmentStatus,
 	app: string,
+	instance?: string,
 ): readonly OwnedResource[] {
-	return (status.owned ?? []).filter((resource) => resource.app === app);
+	const owned = (status.owned ?? []).filter((resource) => resource.app === app);
+	if (!instance) return owned;
+	return owned.filter((resource) => {
+		const attributed = resource.instance ?? resource.workspace;
+		return attributed === undefined || attributed === instance;
+	});
+}
+
+export function statsFor(
+	stats: ContainerStatsResult | undefined,
+	app?: string,
+	instance?: string,
+): ContainerStatsResult | undefined {
+	if (!stats) return stats;
+	const containers = stats.containers.filter((entry) => {
+		if (app && entry.app !== app) return false;
+		if (!instance) return true;
+		const attributed = entry.instance ?? entry.workspace;
+		return attributed === undefined || attributed === instance;
+	});
+	return { ...stats, containers };
 }
 
 export function scopeLabel(status: EnvironmentStatus): string {

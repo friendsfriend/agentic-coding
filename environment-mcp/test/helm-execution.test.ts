@@ -81,6 +81,24 @@ test("Helm execution is direct, owned and cleaned up only from its install recei
 							timeoutSec: 30,
 						},
 					},
+					{
+						id: "helm-launch",
+						action: "run",
+						runtime: "kubernetes",
+						launch: { build: [] },
+						executable: {
+							kind: "helm-release",
+							cluster: cluster.id,
+							clusterDigest: cluster.digest,
+							namespace: "default",
+							release: "fixture",
+							chart: chart.root,
+							chartDigest: chart.digest,
+							values: [],
+							setString: {},
+							timeoutSec: 30,
+						},
+					},
 				],
 			},
 		],
@@ -175,6 +193,20 @@ test("Helm execution is direct, owned and cleaned up only from its install recei
 		]);
 		expect(agent.status().owned).toEqual([]);
 		expect(calls[0]).toContain("install:kind-devenv");
+
+		const launched = await agent.launch(
+			"helm-launch",
+			{ app: "api", target: "helm-launch" },
+			signal,
+		);
+		expect(
+			(await agent.wait(launched.operation.id, 5, signal)).receipt,
+		).toMatchObject({ status: "completed", kind: "launch" });
+		expect(await agent.stop("api", signal)).toMatchObject({
+			stopped: ["default/fixture"],
+			remaining: 0,
+		});
+		expect(agent.status().owned).toEqual([]);
 	} finally {
 		journal.close();
 		fs.rmSync(root, { recursive: true, force: true });

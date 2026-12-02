@@ -31,7 +31,26 @@ the same `directory` to `openspec-apply`, `verify-workflow` and
 worktree is only for an independent workstream.
 
 If worktree creation or the move fails, report the blocker and do not write
-proposal artifacts in the original checkout.
+proposal artifacts in the original checkout. Before retrying, list workspaces
+through `env_workspaces` for the intended repository and reuse an existing
+matching path or branch instead of creating a duplicate worktree.
+
+Resolve the feature worktree through `env_workspaces` after creating it. The
+configured app repository stays the primary checkout; pass the linked worktree
+path explicitly as `worktree` to `env_execute` or `env_launch`. A discovered
+workspace alone never grants execution authority. Unconfigured repositories
+remain usable for Git browsing only.
+
+Pass the same explicit directory to apply, verification, repair and archive
+children. Keep static lint/type/test evidence separate from optional authorized
+runtime preview evidence; never substitute a preview for independent static
+verification.
+
+Before native worktree removal, call `env_workspace_retirement` for the exact
+worktree. Stop only the reported instance-owned resources with
+`env_workspace_retire`/`env_stop`, leave the worktree through the host, then run
+native removal. Never force-remove, delete a branch as part of removal, or
+clean up borrowed/external resources.
 
 ## 1. Explore in this conversation
 
