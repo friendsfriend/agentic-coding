@@ -163,6 +163,14 @@ export async function startSharedServer(
 			const runtimes = client.repositories.map((repository) =>
 				createRepositoryRuntime({
 					repository,
+					historical: () =>
+						journal.scopesFor(client.id, repository).map((scope) => ({
+							repository,
+							scopeId: scope.id,
+							scope,
+							execution: execution.bind(client.id, scope.id),
+						})),
+					retained: (scopeId) => journal.hasScope(scopeId),
 					create: () => {
 						const scope = journal.createScope(
 							client.id,
@@ -190,7 +198,7 @@ export async function startSharedServer(
 				isRefreshIdle: () =>
 					runtimes.every((runtime) =>
 						runtime
-							.all()
+							.executionBindings()
 							.every(
 								(binding) =>
 									!journal.scopeHasOpenWork(binding.scopeId) &&
@@ -201,6 +209,12 @@ export async function startSharedServer(
 				token: client.token,
 				repositories: client.repositories,
 				execution: boundExecution,
+				eventScopes: () =>
+					new Set(
+						runtimes.flatMap((runtime) =>
+							runtime.all().map((binding) => binding.scopeId),
+						),
+					),
 				activity,
 				touch: () => {
 					activity.at = Date.now();
@@ -281,6 +295,7 @@ export async function startSharedServer(
 			{
 				port: options.port,
 				events,
+				operationEvents: journal,
 				providers,
 				kubernetes,
 				config: configuration,

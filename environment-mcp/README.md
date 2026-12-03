@@ -66,25 +66,20 @@ explicit approvals. Skill instructions do not grant execution authority.
 
 The assets are embedded at build time, so a copied `dist/cli.js` serves the same
 bytes and SHA-256 manifest outside the checkout. Direct stdio (via the SDK's
-`serveStdio` era negotiation), authenticated HTTP and the stdio bridge all
-forward the skill. HTTP still requires its bearer credential; the bridge keeps
-credential values private. The bridge advertises 2026-07-28 `server/discover`
-only when its authenticated remote negotiated the modern era, and otherwise
-preserves the remote legacy surface. A 2025-era client still receives the
-extension capability in the `initialize` result and can call `skills/list` and
-`skills/get`; `server/discover` and its cache metadata are available only on the
-negotiated 2026-07-28 era.
+`serveStdio` era negotiation), authenticated HTTP and the transparent stdio
+bridge all forward the skill. The bridge forwards the remote discovery and
+capability surface unchanged, so a modern host negotiates the remote
+2026-07-28 Skills/Tasks/Events surface and a legacy host keeps its legacy
+handshake. HTTP still requires its bearer credential; the bridge keeps
+credential values private and never prints its token.
 
 Host support for Skills is still evolving. A host must understand the extension
 and the Resources primitive; extension-aware clients discover the entry through
 `skills/list` or `skills/get`, then load only the files they need. This server
 does not activate skills, approve host-side tool permissions or cache skill
-content for a host. Operation completion is still observed through
-`env_operation`/`env_history` or one bounded `env_wait`; this version does not
-advertise MCP Tasks or operation-completion events, so agents must not treat
-polling as a permanent workflow.
-
-
+content for a host. Operation completion is also available through negotiated
+MCP Tasks and push Events; see [`docs/async-operations.md`](docs/async-operations.md).
+Agents are not required to poll as a permanent workflow.
 
 ## Install, build and run
 
@@ -675,11 +670,50 @@ GitHub finds the review thread containing the selected comment through GraphQL
 and resolves or unresolves it. GitHub unapproval dismisses the configured
 account's latest approval after re-reading the head.
 
+## Async operations, Tasks and Events push
+
+`env_execute` and `env_launch` return a durable operation handle immediately;
+the accepted work continues independently of the request or event subscription.
+Repeating the same `requestId` and content returns the same operation without a
+second dispatch. `env_operation` reads the authoritative receipt, and `env_wait`
+is an optional bounded observation. This ordinary asynchronous tool-result shape
+is the supported route for OpenCode, whose native MCP Tasks support is not
+established.
+
+Opted-in 2026-07-28 clients may negotiate the official
+`io.modelcontextprotocol/tasks` extension. The server then returns
+`CreateTaskResult` for supported operations and implements `tasks/get`,
+`tasks/update` and cooperative `tasks/cancel`; a task ID is the durable
+operation ID. Build/start failures remain ordinary completed tool results with
+`isError: true`, not JSON-RPC task failures. Clients that do not declare Tasks
+never receive a task-shaped result.
+
+For completion push, the server advertises the official
+`io.modelcontextprotocol/events` extension with one push-only event type,
+`environment.operation.settled`. Terminal state and its replayable event are
+written in one journal transaction. Events carry sanitized operation/task
+identity, outcome, repository/app/target labels and readiness when known; they
+never carry plans, logs, credentials or borrowed-resource identities. History is
+bounded, cursors are resumable, and `truncated: true` reports a gap. Subscription
+authorization is checked at subscribe and delivery, so two clients in the same
+repository cannot observe one another's operations.
+
+See [`docs/async-operations.md`](docs/async-operations.md) for the verified
+protocol provenance, extension limits and the race-safe OpenCode-style
+subscribe/submit/terminal-event/result-lookup workflow. Pinned Tasks/Events
+contract snapshots and SHA-256 source IDs are recorded in
+[`docs/upstream/SOURCE.md`](docs/upstream/SOURCE.md). OpenCode 2.4's merged
+Events work (`anomalyco/opencode#65271`) supports push delivery and event
+automations; this repository does not claim live OpenCode wake-up or native Tasks
+verification, and it does not create host automations.
+
 ## OpenCode cutover via the stdio bridge
 
 OpenCode can keep a local stdio MCP entry while the environment authority runs as
-the shared daemon. The bridge forwards the authenticated remote tool list and
-calls; it creates no state, runtime or extra authority:
+the shared daemon. The bridge is a stateless JSON-RPC proxy: it forwards tool,
+Tasks and Events messages, modern per-request envelope claims and SSE
+notifications, and synthesizes the standard HTTP routing headers. It creates no
+state, runtime or extra authority and never prints the bearer token:
 
 ```json
 "environment-mcp": {

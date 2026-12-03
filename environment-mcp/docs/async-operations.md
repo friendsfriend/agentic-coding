@@ -1,0 +1,197 @@
+# Async operations, Tasks and Events
+
+Environment MCP returns a durable operation handle as soon as a build, test or
+start is admitted. The operation journal, not the client connection, owns the
+execution. A disconnect cancels only the request or subscription; it never
+cancels admitted work or causes re-execution.
+
+## Protocol provenance
+
+The implementation targets protocol revision `2026-07-28` and negotiates two
+official extensions through per-request client capabilities:
+
+| Extension | Identifier | Source |
+| --- | --- | --- |
+| Tasks | `io.modelcontextprotocol/tasks` | `modelcontextprotocol/ext-tasks`, immutable `2026-07-28` schema |
+| Events | `io.modelcontextprotocol/events` | `modelcontextprotocol/ext-events`, Beta specification for `2026-07-28` |
+
+`@modelcontextprotocol/server`/`client` `2.4.0` ships the Tasks wire schemas and
+types, but explicitly states that `tasks/get`, `tasks/update`, `tasks/cancel`
+and `notifications/tasks` have no typed SDK runtime. It does implement
+`server/discover`, custom request handlers with explicit schemas,
+`subscriptions/listen` routing for core change notifications, and the modern
+per-request envelope. Environment MCP therefore uses narrow local adapters:
+
+- Tasks methods are validated custom request handlers on the SDK server.
+- `events/list` is a validated custom request handler.
+- `events/stream` is served by the authenticated HTTP route as an SSE response
+  of JSON-RPC notifications, because the SDK has no streaming custom-method
+  handler.
+- A task-augmented `tools/call` result is returned by the authenticated HTTP
+  route only after the same capability-registry admission used by ordinary
+  calls. No action handler is duplicated in a transport.
+
+The direct read-only stdio mode does not advertise either extension because it
+has no execution authority. The `--connect` bridge is a stateless JSON-RPC proxy
+over the authenticated shared listener; it constructs no journal, session,
+scope or runtime adapter. Skills uses the same `McpServerExtension` attach hook,
+and the transparent bridge forwards Skills, Resources, `server/discover` and
+Tasks/Events without transport-specific method tables.
+
+## Ordinary asynchronous receipts
+
+A client that does not declare Tasks keeps the existing tool-result shape:
+
+1. `env_execute` or `env_launch` returns an immediate `operation` receipt with
+   `receipt: null` while work is running.
+2. A repeated request with the same `requestId` and content returns the same
+   operation identity and never dispatches twice.
+3. `env_operation` reads the durable receipt, including bounded live output for
+   an issued operation. `env_wait` is an optional bounded observation, not an
+   agent polling loop.
+4. Success, execution failure, cancellation intent, readiness source and
+   inspection-required uncertainty remain observable in the receipt.
+
+This is the supported route for OpenCode versions whose native Tasks support is
+not established. OpenCode 2.4's merged MCP Events work
+(`anomalyco/opencode#65271`) supports Events push delivery and event
+automations; this repository does not claim native OpenCode Tasks support.
+
+## Negotiated Tasks
+
+When a modern request declares
+`extensions["io.modelcontextprotocol/tasks"]`, `env_execute` and `env_launch`
+may return `CreateTaskResult` (`resultType: "task"`). The task ID is the durable
+operation ID. The server returns it only after the journal record exists.
+
+- `tasks/get` returns `working`, `completed`, `failed` or `cancelled`.
+  A build/start failure is a normal completed tool result containing
+  `isError: true`, matching the extension's separation from JSON-RPC task
+  failures. An operation interrupted by controller restart, with no retained
+  terminal result, is reported as `failed` with an explicit interrupted code.
+- `tasks/cancel` records cooperative cancellation intent and aborts the current
+  in-process run when one exists. It never stops borrowed/shared resources and
+  never guarantees a `cancelled` terminal state; work that already finished
+  keeps its immutable outcome.
+- `tasks/update` is accepted for an owned task and acknowledges an empty result.
+  This implementation never enters `input_required`; no input requests are
+  manufactured.
+- Another client's task ID, or an unknown ID, is refused as task-not-found
+  without disclosing whether the ID exists.
+
+## Events push
+
+The server advertises one push-only event type,
+`environment.operation.settled`. Poll and webhook delivery are not advertised
+and are not implemented. The event descriptor's `inputSchema` accepts optional
+`repository` and `operationId` filters; `payloadSchema` contains only the
+operation/task identity, kind, outcome, application/target/action labels,
+repository, settle time, readiness when known, and a result-presence flag. It
+never contains logs, plans, credentials, output or borrowed-resource identities.
+
+`events/stream` follows the extension's push lifecycle:
+
+1. `notifications/events/active` reports the granted heartbeat interval and the
+   position the client may persist. `truncated: true` explicitly reports a
+   history gap.
+2. `notifications/events/event` carries stable `eventId`, timestamp, sanitized
+   `data`, and a cursor.
+3. `notifications/events/heartbeat` advances the cursor during quiet periods.
+4. Cancelling the HTTP request or closing stdio releases the subscription and
+   its buffered resources without touching admitted execution.
+
+Authorization is checked when the subscription is created and again for every
+delivered event. A client sees only its own durable scopes, even when several
+clients share one repository. Repository or operation filters that point
+outside the caller's authority are refused.
+
+Terminal state and its replayable event are written in one journal transaction.
+The bounded durable history retains the most recent 512 terminal events.
+Cursors remain monotonic across truncation, and a cursor older than retained
+history (or older than a requested `maxAgeMs` floor) produces
+`truncated: true` rather than a fabricated replay.
+
+## Pinned contract evidence
+
+The reviewable upstream snapshots are vendored under `docs/upstream/` with the
+exact commit IDs, paths and SHA-256 digests recorded in
+[`docs/upstream/SOURCE.md`](upstream/SOURCE.md):
+
+- Tasks: `modelcontextprotocol/ext-tasks` commit
+  `cc9aaac1047a9440b07486e38f37060bbebeef4c`, immutable
+  `schema/2026-07-28/` and `specification/2026-07-28/tasks.md`.
+- Events: `modelcontextprotocol/ext-events` commit
+  `c77b84395eff0ae32f53b0516c2214fe276ed050`,
+  `specification/beta/events/events.mdx`.
+
+The installed SDK `2.4.0` Tasks exports are deprecated `2025-11-25`
+interoperability vocabulary, not a modern Tasks runtime. The local adapters were
+checked against the pinned snapshots. In particular, task and intercepted
+admission results carry the modern `resultType` discriminator, and Tasks/Events
+are advertised only on the negotiated `2026-07-28` era; the static Skills
+extension keeps its legacy-era advertisement behavior.
+
+## Race-safe OpenCode-style workflow
+
+The host must establish its watch boundary before submitting work when it needs
+every event:
+
+1. Open an `events/stream` subscription for `environment.operation.settled`
+   with `cursor: null` (or the last persisted cursor) and, where useful, the
+   current repository filter.
+2. Read `notifications/events/active` and retain its cursor.
+3. Submit `env_execute`/`env_launch` with an idempotent `requestId`. On a
+   non-Tasks host, keep the ordinary `operation` receipt. On a Tasks host,
+   retain the returned `taskId`.
+4. Continue unrelated work. Do not poll in an agent loop.
+5. When the terminal event arrives, use its operation/task ID to call
+   `env_operation` or `tasks/get` for the authoritative receipt and bounded
+   output. Event receipt is not execution authority.
+6. On reconnect, pass the last retained cursor and a bounded `maxAgeMs`. If the
+   stream reports `truncated: true`, fetch authoritative state instead of
+   assuming the gap was empty.
+
+If the subscription was never established before a fast operation finished, the
+completion is still authoritative through `env_operation`/`tasks/get`; the
+server does not replay from `cursor: null`, because the extension defines that
+as "start from now".
+
+## OpenCode host automation contract
+
+The following host operations were verified from the OpenCode harness tool
+schemas available during implementation on 2026-12-03. They are host APIs, not
+MCP configuration syntax invented by this repository:
+
+- `opencode.list_mcp_events({ server })` lists events for a connected MCP
+  server as `{ server, event, description?, args?, data? }`. Use the returned
+  event name rather than guessing one.
+- `automation.create({ name, trigger, action })` accepts an event trigger of
+  `{ type: "event", server, event, args? }`. Its actions are `prompt`, `code`
+  or `shell`; event watches must be created from a local session, not by a
+  session ID over HTTP.
+- `automation.resume` documents that an event watch requests replay from its
+  saved cursor.
+
+An actionable host setup is therefore:
+
+1. Connect the environment server (for example the `environment-mcp` stdio
+   bridge entry) and call `opencode.list_mcp_events` for that server.
+2. Select `environment.operation.settled`. Register an automation whose trigger
+   is `{ type: "event", server: "<configured server name>", event:
+   "environment.operation.settled" }`. A pre-operation watch should use no
+   `operationId` filter (or a repository filter); an operation ID does not exist
+   until admission. The host owns the subscription and cursor.
+3. Treat the host event's stable `id` as the deduplication key within that
+   watch. `data.operationId` and `data.taskId` are the same durable identity;
+   `data.outcome`, readiness and cancellation flags summarize the terminal
+   state. The event cursor, not an agent polling loop, is the replay position.
+4. On each wake-up, call `env_operation` or `tasks/get` with the event's
+   operation/task ID. Only that response is the authoritative receipt; the
+   event itself grants no execution or cleanup authority.
+5. If the watch resumes with `truncated: true`, fetch the authoritative
+   operation state instead of assuming the gap was empty.
+
+This implementation does not call `automation.create`, write host automation
+configuration or claim a live wake-up was exercised. The local checks cover the
+HTTP/bridge contract and the OpenCode host contract above; end-to-end wake-up
+still requires the installed host's own automation runtime.

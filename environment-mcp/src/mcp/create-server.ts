@@ -2,13 +2,12 @@ import {
 	McpServer,
 	SUPPORTED_PROTOCOL_VERSIONS,
 } from "@modelcontextprotocol/server";
-import { DependencyBindingRefusal } from "../domain/dependency-binding.ts";
-import { OperationRefusal } from "../domain/operation.ts";
 import type { EnvironmentCapabilities } from "../interface/capabilities.ts";
+import { toolRefusal, toolResult } from "./tool-result.ts";
 import { mcpToolSurface } from "./tool-surface.ts";
 
 /** Legacy handshakes plus the modern revision that carries server/discover and
- * the Skills extension declaration. Modern clients only see 2026-07-28. */
+ * the Tasks/Events extension declarations. */
 export const environmentProtocolVersions = [
 	...SUPPORTED_PROTOCOL_VERSIONS,
 	"2026-07-28",
@@ -33,30 +32,13 @@ export function createMcpServer(
 	for (const tool of mcpToolSurface(capabilities)) {
 		server.registerTool(tool.name, tool.config, async (input, extra) => {
 			try {
-				const structuredContent = await capabilities.invoke(tool.name, input, {
-					signal: extra.mcpReq.signal,
-				});
-				return {
-					content: [
-						{ type: "text" as const, text: JSON.stringify(structuredContent) },
-					],
-					structuredContent,
-				};
+				return toolResult(
+					await capabilities.invoke(tool.name, input, {
+						signal: extra.mcpReq.signal,
+					}),
+				);
 			} catch (error) {
-				const code =
-					error instanceof OperationRefusal ||
-					error instanceof DependencyBindingRefusal
-						? error.code
-						: "operation-unavailable";
-				return {
-					isError: true,
-					content: [
-						{
-							type: "text" as const,
-							text: `Environment request refused: ${code}`,
-						},
-					],
-				};
+				return toolRefusal(error);
 			}
 		});
 	}

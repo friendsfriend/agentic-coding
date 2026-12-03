@@ -7,6 +7,12 @@ import {
 	operationView,
 	type ScopeRecord,
 } from "../domain/operation.ts";
+import {
+	type OperationEventPage,
+	type OperationEventRecord,
+	operationEventData,
+	operationEventSchema,
+} from "../domain/operation-event.ts";
 import type { SharedService } from "../domain/shared-service.ts";
 import {
 	type JournalDocument,
@@ -108,8 +114,41 @@ export function openOperationJournal(
 		DispatchPermit,
 		{ revision: number; digest: string }
 	>();
+	const terminalListeners = new Set<(event: OperationEventRecord) => void>();
+	const eventLimit = 512;
+	const appendTerminalEvent = (
+		document: JournalDocument,
+		operation: OperationRecord,
+	) => {
+		const scope = document.scopes[operation.scope];
+		if (!scope) return undefined;
+		document.eventSeq += 1;
+		const event: OperationEventRecord = {
+			seq: document.eventSeq,
+			eventId: operation.id,
+			scope: operation.scope,
+			operationId: operation.id,
+			repository: scope.workspace.directory,
+			at: operation.updatedAt ?? Date.now(),
+			type: "environment.operation.settled",
+			data: operationEventData(operation, scope.workspace.directory),
+		};
+		document.events.push(operationEventSchema.parse(event));
+		if (document.events.length > eventLimit) document.events.shift();
+		return event;
+	};
+	const emitTerminal = (event: OperationEventRecord | undefined) => {
+		if (!event) return;
+		for (const listener of terminalListeners)
+			try {
+				listener(event);
+			} catch {
+				/* A transport listener cannot fail durable publication. */
+			}
+	};
 	try {
 		store.transaction((document) => {
+			const now = Date.now();
 			for (const scope of Object.values(document.scopes))
 				if (scope.state === "active") {
 					scope.state = "interrupted";
@@ -121,7 +160,9 @@ export function openOperationJournal(
 				) {
 					operation.inspectionRequired = operation.state === "issued";
 					operation.state = "interrupted";
+					operation.updatedAt = now;
 					operation.revision++;
+					appendTerminalEvent(document, operation);
 				}
 			}
 			for (const service of Object.values(document.sharedServices)) {
@@ -171,6 +212,68 @@ export function openOperationJournal(
 		operationScope(id: string) {
 			if (!/^[0-9a-f-]{36}$/.test(id)) return undefined;
 			return store.read().operations[id]?.scope;
+		},
+		scopesFor(principal: string, repository: string) {
+			return Object.values(store.read().scopes).filter(
+				(scope) =>
+					scope.principal === principal &&
+					scope.workspace.directory === repository,
+			);
+		},
+		hasScope(id: string) {
+			return Boolean(store.read().scopes[id]);
+		},
+		operationEvents(query: {
+			afterSeq: number;
+			limit: number;
+			repository?: string;
+			operationId?: string;
+			maxAgeMs?: number;
+			now?: number;
+			authorize(event: OperationEventRecord): boolean;
+		}): OperationEventPage {
+			const document = store.read(),
+				head = document.eventSeq,
+				oldest = document.events[0]?.seq,
+				floor = oldest ? oldest - 1 : head;
+			let truncated = query.afterSeq < floor,
+				afterSeq = Math.max(query.afterSeq, floor);
+			let events = document.events.filter((event) => event.seq > afterSeq);
+			if (query.repository)
+				events = events.filter(
+					(event) => event.repository === query.repository,
+				);
+			if (query.operationId)
+				events = events.filter(
+					(event) => event.operationId === query.operationId,
+				);
+			if (query.maxAgeMs !== undefined) {
+				const cutoff = (query.now ?? Date.now()) - query.maxAgeMs,
+					withinAge = events.filter((event) => event.at >= cutoff);
+				if (withinAge.length !== events.length) {
+					truncated = true;
+					afterSeq = withinAge[0] ? withinAge[0].seq - 1 : head;
+				}
+				events = withinAge;
+			}
+			const limit = Math.min(Math.max(Math.floor(query.limit), 1), eventLimit),
+				authorized = events.filter((event) => query.authorize(event));
+			return {
+				events: authorized.slice(0, limit),
+				head,
+				floor,
+				afterSeq,
+				truncated,
+			};
+		},
+		subscribeOperationEvents(listener: (event: OperationEventRecord) => void) {
+			terminalListeners.add(listener);
+			return () => {
+				terminalListeners.delete(listener);
+			};
+		},
+		operationEventHead() {
+			return store.read().eventSeq;
 		},
 		liveOwned() {
 			return Object.values(store.read().owned);
@@ -365,11 +468,13 @@ export function openOperationJournal(
 						if (
 							operation.host !== host ||
 							operation.state !== "approved" ||
+							operation.cancelRequested ||
 							operation.digest !== expected.digest ||
 							operation.revision !== expected.revision
 						)
 							throw new OperationRefusal("operation-unavailable");
 						operation.state = "issued";
+						operation.updatedAt = Date.now();
 						operation.revision++;
 						return operation;
 					});
@@ -396,13 +501,44 @@ export function openOperationJournal(
 						)
 							throw new OperationRefusal("operation-unavailable");
 						operation.state = interrupted ? "interrupted" : "completed";
+						operation.updatedAt = Date.now();
 						operation.revision++;
 						operation.result = result;
 						operation.inspectionRequired = interrupted;
-						return operation;
+						const event = appendTerminalEvent(document, operation);
+						return { operation, event };
 					});
 					permits.delete(permit);
-					return completed;
+					emitTerminal(completed.event);
+					return completed.operation;
+				},
+				requestCancel(id: string) {
+					let event: OperationEventRecord | undefined;
+					const operation = store.transaction((document) => {
+						readScope(document, scopeId, principal);
+						const current = readOperation(document, id, scopeId);
+						if (
+							["completed", "interrupted", "rejected"].includes(current.state)
+						)
+							return current;
+						current.cancelRequested = true;
+						current.updatedAt = Date.now();
+						if (
+							current.state === "approved" ||
+							current.state === "awaiting-approval"
+						) {
+							current.state = "interrupted";
+							current.result = JSON.stringify({
+								error: "Cancellation requested before dispatch.",
+							});
+							current.inspectionRequired = false;
+							current.revision++;
+							event = appendTerminalEvent(document, current);
+						}
+						return current;
+					});
+					emitTerminal(event);
+					return operation;
 				},
 				sharedServices() {
 					return Object.values(store.read().sharedServices);

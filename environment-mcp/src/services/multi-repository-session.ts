@@ -17,17 +17,48 @@ export type RepositoryRuntime = {
 	active(): RepositoryBinding;
 	find(scopeId: string): RepositoryBinding | undefined;
 	all(): RepositoryBinding[];
+	/** Current and retired scopes owned by this process. Historical bindings
+	 * from a previous controller incarnation are read-only and excluded. */
+	executionBindings(): RepositoryBinding[];
 };
 
 /** A repository runtime owns the current scope plus closed scopes retained for
  * operation/history reads. A closed scope is reopened only by an action that
- * needs execution authority, never by observation. */
+ * needs execution authority, never by observation. Historical bindings are
+ * persisted principal/repository scopes from a previous controller process;
+ * they support authoritative retrieval and event replay but never execution,
+ * cleanup, shutdown or PID adoption. */
 export function createRepositoryRuntime(options: {
 	repository: string;
 	create: () => RepositoryBinding;
+	historical?: () => readonly RepositoryBinding[];
+	/** Durable-retention check. Historical/retired bindings disappear from
+	 * lookup and enumeration when their journal scope is pruned. The current
+	 * active scope is never filtered. */
+	retained?: (scopeId: string) => boolean;
 }): RepositoryRuntime {
+	const historical = new Map(
+		(options.historical?.() ?? []).map((binding) => [binding.scopeId, binding]),
+	);
 	let current = options.create();
+	historical.delete(current.scopeId);
 	const retired: RepositoryBinding[] = [];
+	const retained = (binding: RepositoryBinding) =>
+		options.retained?.(binding.scopeId) ?? true;
+	const pruneRetired = () => {
+		for (let index = retired.length - 1; index >= 0; index--) {
+			const binding = retired[index];
+			if (binding && !retained(binding)) retired.splice(index, 1);
+		}
+	};
+	const historicalBindings = () => {
+		const values: RepositoryBinding[] = [];
+		for (const [scopeId, binding] of historical) {
+			if (retained(binding)) values.push(binding);
+			else historical.delete(scopeId);
+		}
+		return values;
+	};
 	return {
 		repository: options.repository,
 		get current() {
@@ -45,9 +76,26 @@ export function createRepositoryRuntime(options: {
 		},
 		find(scopeId: string) {
 			if (current.scopeId === scopeId) return current;
-			return retired.find((binding) => binding.scopeId === scopeId);
+			const retiredBinding = retired.find(
+				(binding) => binding.scopeId === scopeId,
+			);
+			if (retiredBinding) {
+				if (retained(retiredBinding)) return retiredBinding;
+				pruneRetired();
+				return undefined;
+			}
+			const historicalBinding = historical.get(scopeId);
+			if (!historicalBinding) return undefined;
+			if (retained(historicalBinding)) return historicalBinding;
+			historical.delete(scopeId);
+			return undefined;
 		},
 		all() {
+			pruneRetired();
+			return [current, ...retired, ...historicalBindings()];
+		},
+		executionBindings() {
+			pruneRetired();
 			return [current, ...retired];
 		},
 	};
@@ -73,6 +121,15 @@ export async function closeIdleRepository(
 }
 
 type Intent = { app: string; target: string; repository?: string };
+
+/** Runtimes created before historical bindings existed still provide `all()`;
+ * preserve that test/custom runtime shape without granting historical
+ * execution authority where `executionBindings()` is available. */
+function executableBindings(runtime: RepositoryRuntime) {
+	return typeof runtime.executionBindings === "function"
+		? runtime.executionBindings()
+		: runtime.all();
+}
 
 function resolver(
 	manifest: ServerManifest,
@@ -237,10 +294,32 @@ export function createMultiRepositoryExecutionSession(
 			};
 		},
 		async execute(id: string, signal: AbortSignal) {
-			return operation(id).binding.execution.execute(id, signal);
+			const selected = operation(id);
+			if (
+				!selected.runtime ||
+				!executableBindings(selected.runtime).some(
+					(binding) => binding.scopeId === selected.binding.scopeId,
+				)
+			)
+				throw new OperationRefusal("operation-unavailable");
+			return selected.binding.execution.execute(id, signal);
 		},
 		async wait(id: string, waitSec: number, signal: AbortSignal) {
 			return operation(id).binding.execution.wait(id, waitSec, signal);
+		},
+		taskView(id: string) {
+			return operation(id).binding.execution.taskView(id);
+		},
+		cancelTask(id: string) {
+			const selected = operation(id);
+			if (
+				!selected.runtime ||
+				!executableBindings(selected.runtime).some(
+					(binding) => binding.scopeId === selected.binding.scopeId,
+				)
+			)
+				return selected.binding.execution.taskView(id);
+			return selected.binding.execution.cancelTask(id);
 		},
 		async containerStats(signal: AbortSignal) {
 			const containers: Awaited<
@@ -315,8 +394,8 @@ export function createMultiRepositoryExecutionSession(
 			if (repository && !selected)
 				throw new OperationRefusal("repository-unauthorized");
 			const candidates = selected
-				? selected.all()
-				: runtimes.flatMap((runtime) => runtime.all());
+				? executableBindings(selected)
+				: runtimes.flatMap((runtime) => executableBindings(runtime));
 			const owned = candidates.filter((binding) =>
 				binding.execution.hasInstance(app, worktree),
 			);
@@ -354,7 +433,7 @@ export function createMultiRepositoryExecutionSession(
 				value: ReturnType<ExecutionSession["telemetry"]>;
 			}[] = [];
 			for (const runtime of selected ? [selected] : runtimes) {
-				for (const binding of runtime.all())
+				for (const binding of executableBindings(runtime))
 					try {
 						values.push({
 							repository: runtime.repository,
@@ -376,7 +455,9 @@ export function createMultiRepositoryExecutionSession(
 			return { repository: first.repository, ...first.value };
 		},
 		async shutdown() {
-			const bindings = new Set(runtimes.flatMap((runtime) => runtime.all()));
+			const bindings = new Set(
+				runtimes.flatMap((runtime) => executableBindings(runtime)),
+			);
 			const results = await Promise.allSettled(
 				[...bindings].map((binding) => binding.execution.shutdown()),
 			);

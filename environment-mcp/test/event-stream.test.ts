@@ -2,6 +2,13 @@ import { expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type {
+	OperationEventRecord,
+	OperationEventSource,
+} from "../src/domain/operation-event.ts";
+import { serveMcpHttp } from "../src/mcp/serve-http.ts";
+import type { createCatalogService } from "../src/services/catalog-service.ts";
+import type { ExecutionSession } from "../src/services/execution-service.ts";
 import { startSharedServer } from "../src/services/shared-server.ts";
 
 test("authenticated SSE sends a snapshot frame", async () => {
@@ -61,5 +68,214 @@ test("authenticated SSE sends a snapshot frame", async () => {
 	} finally {
 		await server.stop();
 		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("disconnecting an extension event stream releases its source subscription", async () => {
+	const token = "s".repeat(64);
+	const released = Promise.withResolvers<void>();
+	let subscribed = 0;
+	const source: OperationEventSource = {
+		operationEventHead: () => 0,
+		operationEvents: () => ({
+			events: [],
+			head: 0,
+			floor: 0,
+			afterSeq: 0,
+			truncated: false,
+		}),
+		subscribeOperationEvents() {
+			subscribed++;
+			return () => released.resolve();
+		},
+	};
+	const server = serveMcpHttp(
+		{} as ReturnType<typeof createCatalogService>,
+		[
+			{
+				token,
+				repositories: ["/repository"],
+				execution: {
+					taskView() {
+						throw new Error("unused");
+					},
+					cancelTask() {
+						throw new Error("unused");
+					},
+				} as unknown as ExecutionSession,
+				eventScopes: () => new Set(["scope"]),
+			},
+		],
+		{ port: 0, operationEvents: source },
+	);
+	const controller = new AbortController();
+	try {
+		const response = await fetch(server.url, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${token}`,
+				"content-type": "application/json",
+				accept: "text/event-stream",
+				"MCP-Protocol-Version": "2026-07-28",
+				"Mcp-Method": "events/stream",
+				"Mcp-Name": "environment.operation.settled",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: "stream-1",
+				method: "events/stream",
+				params: {
+					name: "environment.operation.settled",
+					arguments: {},
+					cursor: null,
+					_meta: {
+						"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+						"io.modelcontextprotocol/clientInfo": {
+							name: "event-fixture",
+							version: "1.0.0",
+						},
+						"io.modelcontextprotocol/clientCapabilities": {
+							extensions: { "io.modelcontextprotocol/events": {} },
+						},
+					},
+				},
+			}),
+			signal: controller.signal,
+		});
+		expect(response.status).toBe(200);
+		expect(response.headers.get("content-type")).toContain("text/event-stream");
+		expect(subscribed).toBe(1);
+		controller.abort();
+		await released.promise;
+		expect(subscribed).toBe(1);
+	} finally {
+		controller.abort();
+		await server.stop();
+	}
+});
+
+async function readFrame(
+	reader: ReadableStreamDefaultReader<Uint8Array>,
+	buffer: { text: string },
+	decoder: TextDecoder,
+) {
+	for (;;) {
+		const boundary = buffer.text.search(/\r?\n\r?\n/);
+		if (boundary >= 0) {
+			const raw = buffer.text.slice(0, boundary);
+			buffer.text = buffer.text.slice(
+				boundary + (buffer.text[boundary] === "\r" ? 4 : 2),
+			);
+			const data = raw
+				.split(/\r?\n/)
+				.filter((line) => line.startsWith("data:"))
+				.map((line) => line.slice(5).trimStart())
+				.join("\n");
+			if (data) return JSON.parse(data) as Record<string, unknown>;
+		}
+		const { value, done } = await reader.read();
+		if (done) return undefined;
+		buffer.text += decoder.decode(value, { stream: true });
+	}
+}
+
+test("an event stream terminates a slow consumer at its bounded replay budget", async () => {
+	const token = "u".repeat(64);
+	const released = Promise.withResolvers<void>();
+	const events: OperationEventRecord[] = Array.from(
+		{ length: 400 },
+		(_, index) => ({
+			seq: index + 1,
+			eventId: `event-${index + 1}`,
+			scope: "scope",
+			operationId: `operation-${index + 1}`,
+			repository: "/repository",
+			at: Date.now(),
+			type: "environment.operation.settled" as const,
+			data: {
+				operationId: `operation-${index + 1}`,
+				blob: "x".repeat(8192),
+			},
+		}),
+	);
+	const source: OperationEventSource = {
+		operationEventHead: () => 0,
+		operationEvents: () => ({
+			events,
+			head: 0,
+			floor: 0,
+			afterSeq: 0,
+			truncated: false,
+		}),
+		subscribeOperationEvents() {
+			return () => released.resolve();
+		},
+	};
+	const server = serveMcpHttp(
+		{} as ReturnType<typeof createCatalogService>,
+		[
+			{
+				token,
+				repositories: ["/repository"],
+				execution: {
+					taskView() {
+						throw new Error("unused");
+					},
+					cancelTask() {
+						throw new Error("unused");
+					},
+				} as unknown as ExecutionSession,
+				eventScopes: () => new Set(["scope"]),
+			},
+		],
+		{ port: 0, operationEvents: source },
+	);
+	try {
+		const response = await fetch(server.url, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${token}`,
+				"content-type": "application/json",
+				accept: "text/event-stream",
+				"MCP-Protocol-Version": "2026-07-28",
+				"Mcp-Method": "events/stream",
+				"Mcp-Name": "environment.operation.settled",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: "slow-stream",
+				method: "events/stream",
+				params: {
+					name: "environment.operation.settled",
+					arguments: { repository: "/repository" },
+					cursor: "0",
+					_meta: {
+						"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+						"io.modelcontextprotocol/clientInfo": {
+							name: "slow-fixture",
+							version: "1.0.0",
+						},
+						"io.modelcontextprotocol/clientCapabilities": {
+							extensions: { "io.modelcontextprotocol/events": {} },
+						},
+					},
+				},
+			}),
+		});
+		const reader = response.body?.getReader();
+		if (!reader) throw new Error("expected event stream");
+		const buffer = { text: "" };
+		const decoder = new TextDecoder();
+		let delivered = 0;
+		for (;;) {
+			const frame = await readFrame(reader, buffer, decoder);
+			if (!frame) break;
+			if (frame.method === "notifications/events/event") delivered++;
+		}
+		await released.promise;
+		expect(delivered).toBeGreaterThan(0);
+		expect(delivered).toBeLessThan(events.length);
+	} finally {
+		await server.stop();
 	}
 });

@@ -7,6 +7,7 @@ import {
 	operationRecordSchema,
 	scopeRecordSchema,
 } from "../domain/operation.ts";
+import { operationEventSchema } from "../domain/operation-event.ts";
 import { ownedResourceSchema } from "../domain/owned-resource.ts";
 import { sharedServiceSchema } from "../domain/shared-service.ts";
 
@@ -35,6 +36,10 @@ const documentSchema = z.strictObject({
 		.default({}),
 	owned: z.record(z.string(), ownedResourceSchema),
 	sharedServices: z.record(z.string(), sharedServiceSchema).default({}),
+	/** Bounded durable terminal-event outbox. `eventSeq` is monotonic even when
+	 * older records have been truncated. */
+	eventSeq: z.number().int().min(0).default(0),
+	events: z.array(operationEventSchema).max(512).default([]),
 });
 export type JournalDocument = z.output<typeof documentSchema>;
 const initial = (): JournalDocument => ({
@@ -46,6 +51,8 @@ const initial = (): JournalDocument => ({
 	acknowledgements: {},
 	owned: {},
 	sharedServices: {},
+	eventSeq: 0,
+	events: [],
 });
 const applicationId = 0x454d4350;
 const unavailable = () => new OperationRefusal("journal-unavailable");

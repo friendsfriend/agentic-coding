@@ -2902,7 +2902,19 @@ export function createExecutionService(
 						releaseTransition();
 						throw new OperationRefusal("operation-unavailable");
 					}
-					const issued = session.issue(id, operation);
+					const issued = (() => {
+						try {
+							return session.issue(id, operation);
+						} catch (error) {
+							try {
+								if (namespace && namespaceInvocation)
+									releaseProject(namespace, id, namespaceInvocation);
+							} finally {
+								releaseTransition();
+							}
+							throw error;
+						}
+					})();
 					const permit = issued.permit;
 					if (!permit) {
 						if (namespace && namespaceInvocation)
@@ -3013,6 +3025,7 @@ export function createExecutionService(
 							workspace: normalizeInstance(intent.app, executionWorkspace),
 							scope: scopeId,
 						});
+						let committedId: string | undefined;
 						try {
 							const descriptorFor = (
 								candidate: (typeof app.targets)[number],
@@ -3197,6 +3210,7 @@ export function createExecutionService(
 								plan,
 								"launch",
 							);
+							committedId = operation.id;
 							commitAdmission(arbiterKey, admission, operation.id);
 							if (operation.state === "approved")
 								return await this.executeLaunch(operation.id, signal);
@@ -3208,6 +3222,8 @@ export function createExecutionService(
 									: null,
 							};
 						} catch (error) {
+							if (committedId)
+								releaseCommittedAdmission(arbiterKey, admission, committedId);
 							releaseAdmission(arbiterKey, admission);
 							throw error;
 						}
@@ -3245,6 +3261,19 @@ export function createExecutionService(
 						? (JSON.parse(operation.result) as ExecutionReceipt)
 						: null;
 					return { operation: operationView(operation, journal.host), receipt };
+				},
+				taskView(id: string) {
+					return operationView(session.read(id), journal.host);
+				},
+				cancelTask(id: string) {
+					const operation = session.read(id);
+					if (
+						["completed", "interrupted", "rejected"].includes(operation.state)
+					)
+						return operationView(operation, journal.host);
+					const cancelled = session.requestCancel(id);
+					if (cancelled.state === "issued") runs.get(id)?.controller.abort();
+					return operationView(cancelled, journal.host);
 				},
 				async containerStats(signal: AbortSignal) {
 					const targets = new Map<

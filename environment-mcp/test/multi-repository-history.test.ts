@@ -84,3 +84,107 @@ test("public history pagination includes later repository bindings without repea
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("capacity pruning after historical bindings initialize leaves surviving history retrievable", () => {
+	const root = fs.realpathSync(
+		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-history-capacity-")),
+	);
+	const repository = path.join(root, "repo");
+	const state = path.join(root, "state");
+	fs.mkdirSync(repository);
+	fs.mkdirSync(state, { mode: 0o700 });
+	const planFor = (scope: {
+		id: string;
+		principal: string;
+		workspace: unknown;
+	}) =>
+		JSON.stringify({
+			kind: "dependency-bindings",
+			scope: scope.id,
+			principal: scope.principal,
+			workspace: scope.workspace,
+		});
+	const completeOperation = (
+		journal: ReturnType<typeof openOperationJournal>,
+		scope: { id: string; principal: string; workspace: unknown },
+		requestId: string,
+	) => {
+		const session = journal.bind(scope.principal, scope.id);
+		const operation = session.admit(
+			requestId,
+			`identity-${requestId}`,
+			planFor(scope),
+		);
+		const issued = session.issue(operation.id, {
+			digest: operation.digest,
+			revision: operation.revision,
+		});
+		session.complete(issued.permit, JSON.stringify({ status: "completed" }));
+		return operation.id;
+	};
+	const seeded = openOperationJournal(state, [repository]);
+	const prunable = seeded.createScope("a", repository, "a-prunable");
+	const surviving = seeded.createScope("a", repository, "a-surviving");
+	const survivingOperation = completeOperation(
+		seeded,
+		surviving,
+		"surviving-operation",
+	);
+	seeded.close();
+
+	const journal = openOperationJournal(state, [repository]);
+	const historical = journal.scopesFor("a", repository);
+	const runtime = createRepositoryRuntime({
+		repository,
+		historical: () =>
+			historical.map((scope) => ({
+				repository,
+				scopeId: scope.id,
+				scope,
+				execution: journal.bind("a", scope.id) as unknown as ExecutionSession,
+			})),
+		retained: (scopeId) => journal.hasScope(scopeId),
+		create: () => {
+			const scope = journal.createScope("a", repository, "a-current");
+			return {
+				repository,
+				scopeId: scope.id,
+				scope,
+				execution: journal.bind("a", scope.id) as unknown as ExecutionSession,
+			};
+		},
+	});
+	const createOtherScope = (index: number) => {
+		const scope = journal.createScope("b", repository, `b-${index}`);
+		completeOperation(journal, scope, `b-operation-${index}`);
+	};
+	try {
+		expect(runtime.all().map(({ scopeId }) => scopeId)).toContain(prunable.id);
+		for (let index = 0; index < 61; index++) createOtherScope(index);
+		expect(journal.hasScope(prunable.id)).toBe(true);
+		createOtherScope(61);
+		expect(journal.hasScope(prunable.id)).toBe(false);
+		expect(runtime.find(prunable.id)).toBeUndefined();
+		expect(runtime.all().map(({ scopeId }) => scopeId)).not.toContain(
+			prunable.id,
+		);
+		const session = createMultiRepositoryExecutionSession(
+			serverManifestSchema.parse({
+				version: 1,
+				repositories: [repository],
+				services: [],
+				apps: [],
+			}),
+			journal,
+			[runtime],
+		);
+		const history = session.history(0, 20);
+		expect(history.total).toBe(1);
+		expect(history.operations.map(({ id }) => id)).toContain(
+			survivingOperation,
+		);
+	} finally {
+		journal.close();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});

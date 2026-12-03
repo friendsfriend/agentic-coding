@@ -5,7 +5,15 @@
 ```text
 src/cli.ts                       executable composition, stdio lifecycle
 src/cli/options.ts               server launch argument parsing
-src/mcp/create-server.ts         MCP tool names/schemas/results; no runtime rules
+src/mcp/create-server.ts         MCP tool names/schemas/results plus the
+                                 McpServerExtension attach hook; no runtime rules
+src/mcp/extensions.ts            Tasks/Events capability negotiation, typed
+                                 request adapters and push event descriptor
+src/skills/environment-authoring.ts
+                                 bundled reuse-first Agent Skill over the
+                                 official Skills extension
+src/domain/operation-task.ts     pure terminal task/result projection
+src/domain/operation-event.ts    durable sanitized terminal event schema
 src/services/catalog-service.ts  authorized, bounded catalog reads
 src/services/dependency-binding-service.ts
                                  scope-bound preparation and revalidation
@@ -148,6 +156,14 @@ is deliberately bounded and does not automatically prune durable evidence.
 Startup interrupts old active scopes and pending/approved/issued operations;
 issued uncertainty is inspection-required, while completed receipts remain
 historical. Lock takeover by PID/age is not implemented.
+
+Terminal operations are also projected into a bounded durable event outbox in
+the same transaction that records the immutable result. `env_operation` and
+`tasks/get` remain the authority; event replay only says what settled and which
+handle to inspect. The outbox retains 512 events, uses a monotonic sequence as
+the opaque cursor, and reports a gap rather than fabricating replay after
+truncation. Subscription ownership is rechecked per delivery against exact
+client scopes, not just a shared repository path.
 
 These records have kind `dependency-bindings`: they authorize observations only.
 They are **not executable app plans**, a source snapshot, a database permission or

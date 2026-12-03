@@ -40,6 +40,13 @@ export const operationRecordSchema = z.strictObject({
 	]),
 	revision: z.number().int().positive(),
 	createdAt: z.number().int(),
+	/** Last durable state transition; absent in journals written before async
+	 * completion events. */
+	updatedAt: z.number().int().optional(),
+	/** Cooperative cancellation intent. A terminal outcome remains immutable;
+	 * this flag only distinguishes a requested cancellation from an
+	 * interrupted/unknown operation. */
+	cancelRequested: z.boolean().optional(),
 	inspectionRequired: z.boolean(),
 	result: z.string().optional(),
 });
@@ -165,6 +172,7 @@ export function operationView(record: OperationRecord, currentHost: string) {
 	const subject = operationSubject(record);
 	return {
 		...view,
+		updatedAt: record.updatedAt ?? record.createdAt,
 		...(subject ? { subject } : {}),
 		historical: host !== currentHost,
 	};
