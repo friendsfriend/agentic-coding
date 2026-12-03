@@ -232,7 +232,7 @@ test("the standalone server reads the v2 environments.json structure directly", 
 	expect(app?.targets[1]?.executable).toMatchObject({
 		kind: "compose",
 		source: expect.stringContaining("fixture-stack"),
-		project: expect.stringMatching(/^environment-mcp-[a-z0-9-]+$/),
+		project: "environment-mcp",
 		services: ["api", "redis", "collector"],
 		serviceEnvRefs: {
 			api: { API_TOKEN: "TEST_TOKEN", "API-TOKEN": "TEST_TOKEN_TWO" },
@@ -247,7 +247,7 @@ test("the standalone server reads the v2 environments.json structure directly", 
 		target.executable?.kind === "compose" ? [target.executable.project] : [],
 	);
 	expect(composeProjects?.length).toBeGreaterThan(1);
-	expect(new Set(composeProjects).size).toBe(composeProjects?.length);
+	expect(new Set(composeProjects)).toEqual(new Set(["environment-mcp"]));
 	expect(
 		readV2Configuration(configDir).apps[0]?.targets.flatMap((target) =>
 			target.executable?.kind === "compose" ? [target.executable.project] : [],

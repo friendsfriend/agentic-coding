@@ -112,6 +112,8 @@ export const composeExecutableSchema = z
 			.optional(),
 		source: z.string().min(1).max(65536).optional(),
 		project: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/),
+		/** v2-generated grouping does not receive a worktree suffix. */
+		sharedProject: z.literal(true).optional(),
 		services: z.array(commandName).min(1).max(16),
 		readinessService: commandName.optional(),
 		/** Compose interpolation references; these become the Compose process
@@ -520,6 +522,8 @@ export type ExecutionPort = {
 		/** Prevent Compose from rebuilding or substituting an image. */
 		noBuild?: boolean;
 		redact: (value: string) => string;
+		/** Operation-specific label used to verify post-start identity. */
+		startupId?: string;
 		signal: AbortSignal;
 	}): Promise<{
 		exitCode: number | null;
@@ -531,12 +535,12 @@ export type ExecutionPort = {
 		executable: Extract<Executable, { kind: "compose" }>;
 		cwd: string;
 		env: Record<string, string>;
-		/** Observe every project container, including dependencies not listed in
-		 * the selected service set. */
-		all?: boolean;
+		/** Includes stopped containers; returns only verified workload IDs. */
 		allowEmpty?: boolean;
+		/** Operation-specific label used to verify post-start identity. */
+		startupId?: string;
 		signal: AbortSignal;
-	}): Promise<string[]>;
+	}): Promise<string[] | { verified: string[]; uncertain: true }>;
 	helmInstall?(input: {
 		executable: Extract<Executable, { kind: "helm-release" }>;
 		cluster: {

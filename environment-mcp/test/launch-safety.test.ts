@@ -89,6 +89,20 @@ test("launch transitions serialize and an incomplete replacement is refused", as
 						},
 					},
 					{
+						id: "podman",
+						action: "run",
+						runtime: "compose",
+						launch: { build: [] },
+						executable: {
+							kind: "compose",
+							provider: "podman",
+							socket: "/fixture/podman.sock",
+							source: "services: {api: {image: example}}",
+							project: "fixture",
+							services: ["api"],
+						},
+					},
+					{
 						id: "direct",
 						action: "run",
 						runtime: "compose",
@@ -211,6 +225,16 @@ test("launch transitions serialize and an incomplete replacement is refused", as
 			),
 		).toMatchObject({ operation: { id: first.operation.id } });
 		expect(composeCount).toBe(1);
+
+		const beforePodman = stopped.length;
+		await expect(
+			agent.launch(
+				"replace-podman",
+				{ app: "api", target: "podman", worktree: linked, replace: true },
+				signal,
+			),
+		).rejects.toThrow("launch-unavailable");
+		expect(stopped).toHaveLength(beforePodman);
 
 		failStop = true;
 		await expect(

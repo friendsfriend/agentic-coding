@@ -273,7 +273,9 @@ test("direct and launch uncertainty retain shared-service leases until exact cle
 		);
 		await direct.execute(partial.id, signal);
 		expect((await direct.wait(partial.id, 5, signal)).receipt).toMatchObject({
-			error: expect.any(String),
+			status: "failed",
+			kind: "compose",
+			inspectionRequired: true,
 		});
 		expect(infra.sharedService("cache")).toMatchObject({
 			state: "ready",
