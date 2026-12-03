@@ -60,6 +60,7 @@ export class OperationRefusal extends Error {
 			| "journal-unavailable"
 			| "scope-unavailable"
 			| "operation-unavailable"
+			| "compose-model-too-large"
 			| "operation-in-progress"
 			| "request-conflict"
 			| "journal-capacity"

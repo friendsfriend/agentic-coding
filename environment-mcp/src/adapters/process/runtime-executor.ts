@@ -2,9 +2,24 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+	ComposeStartupRefusal,
+	checkComposeSelection,
+	composeName,
+	composeRecord,
+	defaultBridgeLabel,
+	fullContainerId,
+	verifyDockerResourceCreation,
+	verifyDockerResourceReuse,
+} from "../../domain/compose-workload.ts";
 import type { Executable, ExecutionPort } from "../../domain/execution.ts";
 
+const startupLabel = "environment-mcp-compose-startup";
+const dockerProjectLabel = "com.docker.compose.project";
+const podmanProjectLabel = "io.podman.compose.project";
+
 const outputLimit = 64 * 1024;
+const composeModelLimit = 4 * 1024 * 1024;
 const inherited = ["PATH", "HOME", "LANG", "TMPDIR", "TERM", "TZ"] as const;
 const clusterScopedHelmKinds = new Set([
 	"Namespace",
@@ -154,10 +169,13 @@ export function createRuntimeExecutor(
 			signal: AbortSignal;
 			redact: (value: string) => string;
 			onOutput?: (chunk: string) => void;
+			stdoutOnly?: boolean;
+			captureLimit?: number;
 		},
 	): Promise<RunResult> => {
 		const timeout = AbortSignal.timeout(options.timeoutSec * 1000);
 		const signal = AbortSignal.any([options.signal, timeout]);
+		signal.throwIfAborted();
 		const child = Bun.spawn([program, ...args], {
 			cwd: options.cwd,
 			env: {
@@ -176,14 +194,20 @@ export function createRuntimeExecutor(
 			child.kill("SIGKILL");
 		};
 		signal.addEventListener("abort", stop, { once: true });
+		if (signal.aborted) stop();
+		const captureLimit = options.captureLimit ?? outputLimit;
 		let buffer = Buffer.alloc(0);
 		let truncated = false;
-		const collect = async (stream: ReadableStream<Uint8Array>) => {
+		const collect = async (
+			stream: ReadableStream<Uint8Array>,
+			include = true,
+		) => {
 			const decoder = new TextDecoder();
 			for await (const chunk of stream) {
+				if (!include) continue;
 				buffer = Buffer.concat([buffer, chunk]);
-				if (buffer.length > outputLimit) {
-					buffer = buffer.subarray(buffer.length - outputLimit);
+				if (buffer.length > captureLimit) {
+					buffer = buffer.subarray(buffer.length - captureLimit);
 					truncated = true;
 				}
 				options.onOutput?.(decoder.decode(chunk, { stream: true }));
@@ -194,7 +218,7 @@ export function createRuntimeExecutor(
 		try {
 			await Promise.all([
 				collect(child.stdout),
-				collect(child.stderr),
+				collect(child.stderr, !options.stdoutOnly),
 				child.exited,
 			]);
 		} finally {
@@ -372,15 +396,15 @@ export function createRuntimeExecutor(
 		serviceMounts:
 			| Record<string, { source: string; target: string }[]>
 			| undefined,
-		action: (files: string[]) => Promise<T>,
+		action: (files: string[], temp: string) => Promise<T>,
 		serviceImages?: Record<string, string>,
+		startupId?: string,
 	) => {
-		const temp = fs.mkdtempSync(
-			path.join(os.tmpdir(), "environment-mcp-compose-"),
-		);
-		fs.chmodSync(temp, 0o700);
+		let temp: string | undefined;
+		const files: string[] = [];
 		try {
-			const files: string[] = [];
+			temp = fs.mkdtempSync(path.join(os.tmpdir(), "environment-mcp-compose-"));
+			fs.chmodSync(temp, 0o700);
 			if (executable.file) files.push(executable.file);
 			else {
 				const file = path.join(temp, "compose.yaml");
@@ -391,12 +415,14 @@ export function createRuntimeExecutor(
 				...Object.keys(serviceEnv ?? {}),
 				...Object.keys(serviceMounts ?? {}),
 				...Object.keys(serviceImages ?? {}),
+				...(startupId ? executable.services : []),
 			]);
 			if (services.size) {
 				const selected: Record<
 					string,
 					{
 						image?: string;
+						labels?: Record<string, string>;
 						pull_policy?: "never";
 						environment?: Record<string, string>;
 						volumes?: {
@@ -423,7 +449,8 @@ export function createRuntimeExecutor(
 					if (
 						!Object.keys(environment).length &&
 						!mounts.length &&
-						image === undefined
+						image === undefined &&
+						!startupId
 					)
 						continue;
 					for (const mount of mounts)
@@ -435,6 +462,7 @@ export function createRuntimeExecutor(
 						)
 							throw new Error("compose-mount-unavailable");
 					selected[service] = {
+						...(startupId ? { labels: { [startupLabel]: startupId } } : {}),
 						...(image !== undefined
 							? { image, pull_policy: "never" as const }
 							: {}),
@@ -459,10 +487,357 @@ export function createRuntimeExecutor(
 					files.push(override);
 				}
 			}
-			return await action(files);
-		} finally {
-			fs.rmSync(temp, { recursive: true, force: true });
+		} catch {
+			if (temp) {
+				try {
+					fs.rmSync(temp, { recursive: true, force: true });
+				} catch {
+					/* Do not expose private paths. */
+				}
+			}
+			throw new ComposeStartupRefusal();
 		}
+		const cleanup = () => {
+			try {
+				fs.rmSync(temp, { recursive: true, force: true });
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		let result: T;
+		try {
+			result = await action(files, temp);
+		} catch (error) {
+			// Cleanup must not mask the action's refusal or expose a private path.
+			cleanup();
+			throw error;
+		}
+		if (!cleanup()) throw new Error("compose-private-cleanup-unavailable");
+		return result;
+	};
+	const composeProjectContainers = async (
+		executable: Extract<Executable, { kind: "compose" }>,
+		signal: AbortSignal,
+		allowPartial = false,
+	) => {
+		const { provider, socket, project } = executable;
+		const command = engine(provider);
+		if (!command) throw new Error("compose-identity-unavailable");
+		const observe = (args: string[], stdoutOnly = false) =>
+			run(command, [...enginePrefix(provider, socket), ...args], {
+				env: engineEnv(provider, socket),
+				timeoutSec: 30,
+				stdoutOnly,
+				signal,
+				redact: (value) => value,
+			});
+		const ids = new Set<string>();
+		for (const label of provider === "docker"
+			? [dockerProjectLabel]
+			: [podmanProjectLabel, dockerProjectLabel]) {
+			const result = await observe([
+				"ps",
+				"--all",
+				"--no-trunc",
+				"--filter",
+				`label=${label}=${project}`,
+				"--format",
+				"{{.ID}}",
+			]);
+			if (result.exitCode !== 0 || result.truncated)
+				throw new Error("compose-identity-unavailable");
+			for (const id of result.output.trim()
+				? result.output.trim().split("\n")
+				: []) {
+				if (!fullContainerId.test(id))
+					throw new Error("compose-identity-unavailable");
+				ids.add(id);
+			}
+		}
+		if (!ids.size) return { observed: [], uncertain: false };
+		if (ids.size > 128) throw new Error("compose-identity-unavailable");
+		const result = await observe(
+			[
+				"container",
+				"inspect",
+				"--format",
+				"{{.Id}}\t{{json .Config.Labels}}",
+				...ids,
+			],
+			true,
+		);
+		let uncertain =
+			result.exitCode !== 0 || result.truncated || result.timedOut;
+		const observed = new Map<
+			string,
+			{ id: string; service: string; startupId: unknown }
+		>();
+		const seen = new Set<string>();
+		// A truncated capture may begin mid-row. Do not treat that fragment
+		// as a complete engine observation.
+		const rows = result.output.trimEnd().split("\n");
+		if (result.truncated) rows.shift();
+		for (const line of rows) {
+			const fields = line.split("\t");
+			const [id = "", rawLabels = ""] = fields;
+			if (!ids.has(id) || seen.has(id) || fields.length !== 2) {
+				uncertain = true;
+				if (ids.has(id)) {
+					seen.add(id);
+					observed.delete(id);
+				}
+				continue;
+			}
+			seen.add(id);
+			try {
+				const labels = object(JSON.parse(rawLabels));
+				const dockerProject = labels[dockerProjectLabel];
+				const podmanProject =
+					provider === "podman" ? labels[podmanProjectLabel] : undefined;
+				const service = labels["com.docker.compose.service"];
+				if (
+					(dockerProject !== project && podmanProject !== project) ||
+					(dockerProject !== undefined && dockerProject !== project) ||
+					(podmanProject !== undefined && podmanProject !== project) ||
+					typeof service !== "string" ||
+					!composeName.test(service)
+				) {
+					uncertain = true;
+					continue;
+				}
+				observed.set(id, { id, service, startupId: labels[startupLabel] });
+			} catch {
+				uncertain = true;
+			}
+		}
+		uncertain ||= observed.size !== ids.size;
+		if (uncertain && !allowPartial)
+			throw new Error("compose-identity-unavailable");
+		return { observed: [...observed.values()], uncertain };
+	};
+
+	const prepareDockerCompose = async (
+		command: string,
+		executable: Extract<Executable, { kind: "compose" }>,
+		files: string[],
+		temp: string,
+		projectDirectory: string,
+		attribution: string,
+		options: { cwd: string; env: Record<string, string>; signal: AbortSignal },
+	) => {
+		const observe = async (
+			args: string[],
+			stdoutOnly = false,
+			captureLimit?: number,
+		) => {
+			const result = await run(command, args, {
+				...options,
+				timeoutSec: 30,
+				stdoutOnly,
+				captureLimit,
+				redact: (value) => value,
+			});
+			if (captureLimit && result.truncated)
+				throw new ComposeStartupRefusal("compose-model-too-large");
+			if (result.exitCode !== 0 || result.truncated || result.timedOut)
+				throw new ComposeStartupRefusal();
+			return result.output.trim();
+		};
+		const version = /^v?(\d+)\.(\d+)\.(\d+)(?:-desktop\.\d+)?$/.exec(
+			await observe(["compose", "version", "--short"], true),
+		);
+		const [, major, minor, patch] = version?.map(Number) ?? [];
+		if (
+			!(
+				major === 5 ||
+				(major === 2 &&
+					(Number(minor) > 39 || (minor === 39 && Number(patch) >= 4)))
+			)
+		)
+			throw new ComposeStartupRefusal();
+		const prefix = ["--project-directory", projectDirectory, "--profile", "*"];
+		const model = composeRecord(
+			JSON.parse(
+				await observe(
+					composeArgs("docker", files, executable.project, [
+						...prefix,
+						"config",
+						"--format",
+						"json",
+					]),
+					true,
+					composeModelLimit,
+				),
+			),
+		);
+		if (
+			model.name !== executable.project ||
+			Object.keys(model).some(
+				(key) =>
+					![
+						"name",
+						"services",
+						"networks",
+						"volumes",
+						"configs",
+						"secrets",
+					].includes(key) && !key.startsWith("x-"),
+			)
+		)
+			throw new ComposeStartupRefusal();
+		checkComposeSelection(model, executable.services);
+		// Use the checked, interpolated model, not a second read of mutable
+		// Compose YAML / .env. Retain the original directory for relative paths.
+		const definitions = composeRecord(model.services);
+		const references = {
+			networks: new Set<string>(),
+			volumes: new Set<string>(),
+			configs: new Set<string>(),
+			secrets: new Set<string>(),
+		};
+		const add = (kind: keyof typeof references, source: unknown) => {
+			if (
+				typeof source !== "string" ||
+				!Object.hasOwn(composeRecord(model[kind] ?? {}), source)
+			)
+				throw new ComposeStartupRefusal();
+			references[kind].add(source);
+		};
+		const list = (value: unknown) => {
+			if (value === undefined) return [];
+			if (!Array.isArray(value)) throw new ComposeStartupRefusal();
+			return value;
+		};
+		for (const service of executable.services) {
+			const definition = composeRecord(definitions[service]);
+			if (composeRecord(definition.labels)[startupLabel] !== attribution)
+				throw new ComposeStartupRefusal();
+			if (definition.network_mode === undefined) {
+				const names = Object.keys(composeRecord(definition.networks));
+				if (!names.length) throw new ComposeStartupRefusal();
+				for (const name of names) add("networks", name);
+			}
+			for (const raw of list(definition.volumes)) {
+				const mount = composeRecord(raw);
+				if (mount.type === "volume" && mount.source !== undefined)
+					add("volumes", mount.source);
+			}
+			for (const kind of ["configs", "secrets"] as const)
+				for (const raw of list(definition[kind]))
+					add(kind, composeRecord(raw).source);
+			for (const raw of list(object(definition.build).secrets))
+				add("secrets", composeRecord(raw).source);
+		}
+		for (const kind of ["networks", "volumes", "configs", "secrets"] as const) {
+			const declared = composeRecord(model[kind] ?? {});
+			model[kind] = Object.fromEntries(
+				[...references[kind]].map((name) => [name, declared[name]]),
+			);
+		}
+		model.services = Object.fromEntries(
+			executable.services.map((service) => [service, definitions[service]]),
+		);
+		for (const kind of ["configs", "secrets"] as const) {
+			// Local file/inline definitions are materialized by Docker Compose
+			// for these containers; do not allow external/driver-backed mutation.
+			for (const definition of Object.values(
+				composeRecord(model[kind] ?? {}),
+			)) {
+				const fields = composeRecord(definition);
+				if (
+					Object.keys(fields).some(
+						(key) => !["name", "file", "environment", "content"].includes(key),
+					)
+				)
+					throw new ComposeStartupRefusal();
+			}
+		}
+		for (const kind of ["network", "volume"] as const) {
+			const resources = composeRecord(model[`${kind}s`] ?? {});
+			if (!Object.keys(resources).length) continue;
+			const listing = await observe([
+				kind,
+				"ls",
+				"--format",
+				kind === "network" ? "{{.ID}}\t{{.Name}}" : "{{.Name}}",
+				...(kind === "network" ? ["--no-trunc"] : []),
+			]);
+			const listed = new Map<string, string[]>();
+			for (const line of listing ? listing.split("\n") : []) {
+				const fields = line.split("\t");
+				const [id, name] = kind === "network" ? fields : [line, line];
+				if (
+					!name ||
+					!composeName.test(name) ||
+					!id ||
+					(kind === "network" &&
+						(fields.length !== 2 || !fullContainerId.test(id)))
+				)
+					throw new ComposeStartupRefusal();
+				listed.set(name, [...(listed.get(name) ?? []), id]);
+			}
+			const seen = new Set<string>();
+			for (const [key, raw] of Object.entries(resources)) {
+				const spec = composeRecord(raw);
+				const name = spec.name;
+				if (
+					typeof name !== "string" ||
+					!composeName.test(name) ||
+					seen.has(name)
+				)
+					throw new ComposeStartupRefusal();
+				seen.add(name);
+				const matches = listed.get(name) ?? [];
+				if (!matches.length && spec.external !== true) {
+					verifyDockerResourceCreation(kind, spec);
+					if (kind === "network") {
+						const labels = composeRecord(spec.labels ?? {});
+						if (Object.hasOwn(labels, defaultBridgeLabel))
+							throw new ComposeStartupRefusal();
+						if (!Object.keys(composeRecord(spec.ipam ?? {})).length)
+							spec.labels = { ...labels, [defaultBridgeLabel]: "true" };
+					}
+					continue;
+				}
+				const [id] = matches;
+				if (matches.length !== 1 || !id) throw new ComposeStartupRefusal();
+				const live = composeRecord(
+					JSON.parse(
+						await observe([kind, "inspect", "--format", "{{json .}}", id]),
+					),
+				);
+				if (live.Name !== name || (kind === "network" && live.Id !== id))
+					throw new ComposeStartupRefusal();
+				verifyDockerResourceReuse(kind, spec, live, executable.project, key);
+				if (kind === "network") {
+					// Default addressing works without changing the existing network.
+					// We do not prove compatibility for static endpoint requests.
+					for (const service of executable.services) {
+						const definition = composeRecord(definitions[service]);
+						const attachment = object(object(definition.networks)[key]);
+						if (
+							[
+								"ipv4_address",
+								"ipv6_address",
+								"link_local_ips",
+								"mac_address",
+								"driver_opts",
+							].some((field) => attachment[field] !== undefined)
+						)
+							throw new ComposeStartupRefusal();
+					}
+				}
+				// Match the unique exact name and verify its current ID above.
+				// Use the exact name for broad Compose v2 external resolution.
+				resources[key] = { name, external: true };
+			}
+		}
+		const file = path.join(temp, "verified.json");
+		// Supported Compose releases escape dollars in the interpolated
+		// `config` output for round-tripping. Do not escape them a second time.
+		fs.writeFileSync(file, JSON.stringify(model), { mode: 0o600 });
+		return [file];
 	};
 	const inspect = async (
 		provider: "docker" | "podman",
@@ -672,7 +1047,7 @@ export function createRuntimeExecutor(
 				fs.rmSync(temp, { recursive: true, force: true });
 			}
 		},
-		composeUp: ({
+		composeUp: async ({
 			executable,
 			cwd,
 			env,
@@ -680,87 +1055,113 @@ export function createRuntimeExecutor(
 			serviceMounts,
 			serviceImages,
 			noBuild,
+			startupId,
 			redact,
 			signal,
 		}) => {
-			const provider = executable.provider ?? "docker";
+			const { provider, socket, project } = executable;
 			const command = composeProgram(provider);
-			if (!command)
-				return Promise.resolve({
-					exitCode: null,
-					timedOut: false,
-					output: `${provider}-unavailable`,
-					truncated: false,
-				});
+			if (
+				provider !== "docker" ||
+				!command ||
+				Object.keys(env).some((key) =>
+					/^(COMPOSE|DOCKER|CONTAINER|PODMAN)_/.test(key),
+				)
+			)
+				throw new ComposeStartupRefusal();
+			const attribution = startupId ?? crypto.randomUUID();
 			return withComposeFiles(
 				executable,
 				serviceEnv,
 				serviceMounts,
-				(files) =>
-					run(
-						command,
-						composeArgs(provider, files, executable.project, [
-							"up",
-							"-d",
-							...(noBuild ? ["--no-build"] : []),
-							...executable.services,
-						]),
-						{
-							cwd,
-							env: { ...engineEnv(provider, executable.socket), ...env },
-							timeoutSec: executable.timeoutSec,
-							signal,
-							redact,
+				async (files, temp) => {
+					const options = {
+						cwd,
+						env: {
+							...env,
+							...engineEnv(provider, socket),
+							COMPOSE_REMOVE_ORPHANS: "false",
 						},
-					),
+						signal,
+					};
+					const common = [
+						"up",
+						"-d",
+						"--no-recreate",
+						...(noBuild ? ["--no-build"] : []),
+					];
+					let args: string[];
+					try {
+						const { observed: candidates } = await composeProjectContainers(
+							executable,
+							signal,
+						);
+						if (
+							candidates.some(({ service }) =>
+								executable.services.includes(service),
+							)
+						)
+							throw new ComposeStartupRefusal();
+						const projectDirectory = executable.file
+							? path.dirname(executable.file)
+							: cwd;
+						const verified = await prepareDockerCompose(
+							command,
+							executable,
+							files,
+							temp,
+							projectDirectory,
+							attribution,
+							options,
+						);
+						args = composeArgs(provider, verified, project, [
+							"--project-directory",
+							projectDirectory,
+							"--profile",
+							"*",
+							...common,
+							...executable.services,
+						]);
+						signal.throwIfAborted();
+					} catch (error) {
+						if (error instanceof ComposeStartupRefusal) throw error;
+						throw new ComposeStartupRefusal();
+					}
+					return run(command, args, {
+						...options,
+						timeoutSec: executable.timeoutSec,
+						redact,
+					});
+				},
 				serviceImages,
+				attribution,
 			);
 		},
 		composeContainers: async ({
 			executable,
-			cwd,
-			env,
-			all,
 			allowEmpty,
+			startupId,
 			signal,
 		}) => {
-			const provider = executable.provider ?? "docker";
-			const command = composeProgram(provider);
-			if (!command) throw new Error(`${provider}-unavailable`);
-			const result = await withComposeFiles(
-				executable,
-				undefined,
-				undefined,
-				(files) =>
-					run(
-						command,
-						composeArgs(provider, files, executable.project, [
-							"ps",
-							"-a",
-							"-q",
-							...(provider === "podman" || all ? [] : executable.services),
-						]),
-						{
-							cwd,
-							env: { ...engineEnv(provider, executable.socket), ...env },
-							timeoutSec: 30,
-							signal,
-							redact: (value) => value,
-						},
-					),
+			const { observed: candidates, uncertain } =
+				await composeProjectContainers(
+					executable,
+					signal,
+					startupId !== undefined,
+				);
+			const selected = candidates.filter(({ service }) =>
+				executable.services.includes(service),
 			);
-			if (result.exitCode !== 0) throw new Error("compose-ps-unavailable");
-			const ids = result.output
-				.split("\n")
-				.map((line) => line.trim())
-				.filter((line) => /^[a-f0-9]{12,64}$/.test(line));
-			if (allowEmpty && !ids.length) return [];
-			if (
-				!ids.length ||
-				ids.length > (all ? 128 : executable.services.length * 8)
-			)
+			const verified = selected
+				.filter(
+					(item) => startupId === undefined || item.startupId === startupId,
+				)
+				.map(({ id }) => id);
+			if (uncertain || verified.length !== selected.length)
+				return { verified, uncertain: true };
+			if (!allowEmpty && !verified.length)
 				throw new Error("compose-identity-unavailable");
-			return [...new Set(ids)];
+			return verified;
 		},
 		networkCreate: async ({ executable, signal, redact }) => {
 			const provider = executable.provider;
@@ -1408,17 +1809,23 @@ export function createRuntimeExecutor(
 			if (!command) throw new Error(`${provider}-unavailable`);
 			const stopped: string[] = [];
 			for (const id of containers.slice(0, 32)) {
-				const result = await run(
-					command,
-					[...enginePrefix(provider, socket), "rm", "-f", id],
-					{
-						env: engineEnv(provider, socket),
-						timeoutSec: 30,
-						signal,
-						redact: (value) => value,
-					},
-				);
-				if (result.exitCode === 0) stopped.push(id);
+				if (signal.aborted) break;
+				try {
+					const result = await run(
+						command,
+						[...enginePrefix(provider, socket), "rm", "-f", id],
+						{
+							env: engineEnv(provider, socket),
+							timeoutSec: 30,
+							signal,
+							redact: (value) => value,
+						},
+					);
+					if (result.exitCode === 0) stopped.push(id);
+				} catch (error) {
+					if (signal.aborted) break;
+					throw error;
+				}
 			}
 			return stopped;
 		},

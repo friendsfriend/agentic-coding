@@ -125,7 +125,7 @@ Targets are normalized for execution without changing the file structure:
 | `shell`/`systemshell` run with `command` | owned detached `/bin/sh -lc <configured command>` process group, optional loopback `readyUrl` or `readyText`, bounded startup timeout; logs/stop are owned-only |
 | `docker`/`podman` build with `container.dockerfileSource` | provider-specific `build` using the inline Dockerfile and configured BuildKit `buildSecrets` template/file/env modes |
 | `docker` build with `container.dockerfile` | `docker build -f` with the declared image/socket |
-| `compose` run with `file` or inline `source` | Docker Compose or `podman-compose -p <name> -f <file> up -d <services>`; project/services read from the YAML; service `x-secret-refs`/target `secretRefs` are injected through a private override file, and declared collector telemetry is supported |
+| `compose` run with `file` or inline `source` | Docker Compose; Podman startup is unavailable; v2 uses the `environment-mcp` project and reads service names from the YAML; service `x-secret-refs`/target `secretRefs` are private, and declared collector telemetry is supported |
 | `compose` run with `networkOnly: true` | one owned bridge named from the exact app/target; readiness is bridge creation only |
 | `compose` with `networkFrom` | member containers attach to the prerequisite bridge; an existing bridge is borrowed, an absent approved network-only prerequisite is created under the member and owned until empty |
 | `docker`/`podman` run with `container` | provider-specific detached `run` with generated `environment-mcp-<app>-<target>` name, loopback publications and declared env references |
@@ -204,17 +204,55 @@ without it, dependency readiness preparation refuses rather than guessing from a
 name. Compose connectivity remains exactly what the reviewed Compose source
 declares; the server never attaches or reconfigures an existing service.
 
-Each v2 Compose run target uses a stable project name derived from its repository,
-app and target, prefixed with `environment-mcp-`. Independent workloads therefore
-do not block each other's project-wide ownership checks. Worktrees add a further
-isolation suffix. Explicit container names must still start with `environment-mcp-`
-and are not rewritten; the configured source may attach to external networks.
+All v2 Compose workloads use the `environment-mcp` project, including linked
+worktrees. This is one Docker Desktop group, not worktree or app isolation.
+Disjoint Docker service names can coexist. An existing container for any
+selected service, even stopped or owned by another workspace, blocks startup.
+Explicit container names still require the `environment-mcp-` prefix; names,
+host ports and shared resource identities are not rewritten. Workloads in the
+same group can use different networks: for example, a backend can declare the
+existing `devenv-local` network as external while frontends use the compatible
+`environment-mcp_default` bridge.
 
-Upgrade from the former shared `environment-mcp` project requires a controlled
-stop/relaunch of affected workloads through the controller that owns them, ideally
-before upgrading. Existing containers are never adopted or removed merely because
-project naming changed. Check explicit names, host ports and implicit default-network
-connectivity before relaunching; use declared shared networks for cross-app traffic.
+Docker Compose v2.39.4 and later v2 releases, and v5 releases, are admitted
+when they can render the checked JSON launch model. The controller verifies
+applicable existing network and named volume identities before `up`. Compatible
+project-owned bridge networks with default settings and plain local volumes,
+or exact explicitly external resources, are declared external in a private
+launch model so Compose cannot reconcile their settings. Ambiguous names,
+incompatible or unsupported settings, and missing external resources refuse
+before `up`. New managed resources must have unused names and supported local
+drivers. Only local file/inline/environment configs and secrets are supported;
+external or driver-backed definitions refuse.
+
+**During an MCP launch, let the controller be the only writer to the project.**
+The project lock serializes controller operations but cannot fence an independent
+Docker or Compose caller. If another caller creates or changes a selected-service
+container after preflight, Docker Compose may start or reconcile it. The startup
+label prevents the controller from claiming or cleaning up that container; it
+does not prevent Compose from mutating it in the race.
+
+Podman Compose startup is unavailable, including for an empty project: its
+creation command can reconcile a project that becomes populated after
+preflight. Read-only inspection still verifies Podman project and service
+labels. Fake-backed tests do not establish live provider compatibility.
+
+A managed default bridge must have controller-recorded default IPAM provenance
+and a compatible live IPv4 allocation. An existing `environment-mcp_default`
+from earlier grouping does not have that provenance and may block startup.
+Review the actual allocation and use an explicitly external network only if
+that exact network is intended. Do not remove or relabel a legacy bridge based
+on its name. Rendered launch models over 4 MiB refuse with
+`compose-model-too-large`; reduce or split the Compose definition.
+
+Moving from per-target/worktree projects requires controlled stop and relaunch
+through the controller that owns the old instances. Existing containers are not
+relabeled, adopted or removed because grouping changed. Review old and new
+project-prefixed network and named-volume identities (including Azure login
+caches), fixed host ports and explicit container names. An old volume is not
+mounted automatically by the new project; select any retained volume explicitly
+as an external resource only after verifying its identity and intended reuse.
+No automatic copying or migration occurs.
 
 The internal strict manifest used by package fixtures remains available only via
 `--config FILE --format manifest` (and the explicit metadata-only
@@ -341,14 +379,14 @@ leases even when its owned ledger is empty; only confirmed pre-dispatch refusal
 releases them. A controller crash makes each supervisor kill its group
 instead of leaving an orphan. A later controller never adopts a saved PID; a
 surviving process is inspection-only and is never killed by PID reuse. `compose`
-runs `docker compose -p PROJECT -f FILE up -d SERVICES`, discovers every created
-container including stopped/exited replicas through Compose `ps -a -q`, records
-those IDs as owned, and waits (at most 60 s) for readiness. Compose start
-observes the complete project before/after and claims only exact newly created
-handles; an existing project container, or a pre-start observation that cannot
-prove absence, refuses before `up` instead of adopting or reconfiguring external
-state. A nonzero partial start retains operation leases and inspection when
-absence or discovery is unknown rather than releasing a shared dependency.
+starts only a verified service selection. Dependencies must already be in the
+selection, including implicit service dependencies; unsupported selections
+refuse before `up`. The controller observes running and stopped containers by
+engine project and service labels, and records only exact IDs labeled by this
+startup. Unclassified identities do not prove absence. Readiness (at most 60 s),
+logs, image verification, replacement and stop operate on the owned IDs, not on
+the project as a whole. A failed start records only attributable IDs; unknown
+discovery retains inspection and relevant leases instead of assuming cleanup.
 An explicit stop with an empty owned ledger does not override unresolved
 inspection: it refuses or reports retained uncertainty instead of releasing that
 lease. Only exact cleanup recorded by the original issuance, or a truthful
@@ -419,9 +457,9 @@ paths. `env_execute` accepts an optional `worktree` for a linked worktree of the
 app repository. Shell/process commands, Docker builds, Compose, container-run
 and Helm targets run there. Repository-local program/argument, Dockerfile,
 Compose-file, Helm chart and chart-digest values are rewritten to the worktree.
-Compose projects, container names and Helm releases receive a deterministic
-`-wt-<hash>` suffix to avoid collisions; Compose files and Helm charts must be
-repository-local. Linked-worktree and launch Docker builds publish an
+Custom strict-manifest Compose projects, container names and Helm releases
+receive a deterministic `-wt-<hash>` suffix to avoid collisions; v2 Compose
+keeps its shared project. Compose files and Helm charts must be repository-local. Linked-worktree and launch Docker builds publish an
 invocation-scoped private build reference and record the engine image ID; the
 configured image remains a logical output name and is never retagged or
 rewritten. A Compose target with declared image bindings, or a container-run
@@ -525,8 +563,8 @@ namespace. Another client's live preview cannot be replaced, stopped or adopted;
 claiming an already-live identity refuses rather than acquiring cleanup
 authority. Compose runtime namespaces are additionally arbitrated by canonical
 provider/socket/project across apps and scopes, from before pre-observation
-until dispatch ownership cleanup; only exact newly created project IDs are
-claimed. These are live in-memory ownership facts, never restored persisted
+until dispatch ownership cleanup; only exact verified workload IDs bearing the
+operation-specific startup label are claimed. These are live in-memory ownership facts, never restored persisted
 handles.
 
 ### Conservative workspace retirement

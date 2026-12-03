@@ -15,6 +15,7 @@ import {
 	type SecretSource,
 } from "../configuration/secrets.ts";
 import type { ServerManifest } from "../configuration/server-manifest.ts";
+import { ComposeStartupRefusal } from "../domain/compose-workload.ts";
 import type { ContainerStatsPort } from "../domain/container-stats.ts";
 import type { ControllerSafetyInventory } from "../domain/controller-safety.ts";
 import {
@@ -190,7 +191,8 @@ export function rewriteWorktreeExecutable(
 		// Keep the configured output name immutable. A linked worktree never
 		// retags a shared build name; launch binds the concrete image identity.
 	} else if (executable.kind === "compose") {
-		executable.project = suffixedName(executable.project, suffix, 63);
+		if (!executable.sharedProject)
+			executable.project = suffixedName(executable.project, suffix, 63);
 		if (executable.file) {
 			const inside = (() => {
 				try {
@@ -835,6 +837,9 @@ export function createExecutionService(
 				const effectState = { dispatched: false, uncertain: false };
 				operationEffects.set(permit.id, effectState);
 				try {
+					let executable = frozen.descriptor.executable;
+					if (executable.kind === "compose" && executable.provider === "podman")
+						throw new ComposeStartupRefusal();
 					if (sharedServiceIds.length)
 						session.acquireSharedLeases(
 							sharedServiceIds,
@@ -844,7 +849,6 @@ export function createExecutionService(
 							permit.id,
 						);
 					let receipt: ExecutionReceipt;
-					let executable = frozen.descriptor.executable;
 					if (executable.kind === "process") {
 						if (!executor.processStart)
 							throw new Error("process-runtime-unavailable");
@@ -1478,16 +1482,16 @@ export function createExecutionService(
 						}
 						let beforeIds: string[] | undefined;
 						try {
-							beforeIds = await executor.composeContainers({
+							const observed = await executor.composeContainers({
 								executable: composeExecutable,
 								cwd,
 								env,
-								all: true,
 								allowEmpty: true,
 								signal,
 							});
+							if (Array.isArray(observed)) beforeIds = observed;
 						} catch {
-							/* Absence remains unknown; never adopt arbitrary project IDs. */
+							/* Absence remains unknown; never adopt unverified workload IDs. */
 						}
 						if (beforeIds === undefined) {
 							receiver?.close();
@@ -1497,11 +1501,14 @@ export function createExecutionService(
 							receiver?.close();
 							throw new OperationRefusal("operation-in-progress");
 						}
+						const startupId = crypto.randomUUID();
+						const priorDispatch = effectState.dispatched;
 						let result: Awaited<ReturnType<ExecutionPort["composeUp"]>>;
 						try {
 							effectState.dispatched = true;
 							result = await executor.composeUp({
 								executable: composeExecutable,
+								startupId,
 								cwd,
 								env,
 								serviceEnv,
@@ -1515,29 +1522,41 @@ export function createExecutionService(
 							});
 						} catch (error) {
 							receiver?.close();
-							throw error;
-						}
-						if (result.exitCode !== 0) {
-							receiver?.close();
-							let createdIds: string[] = [];
-							let uncertain = true;
-							try {
-								const afterIds = await executor.composeContainers({
-									executable: composeExecutable,
-									cwd,
-									env,
-									all: true,
-									allowEmpty: true,
-									signal,
-								});
-								if (beforeIds !== undefined) {
-									const before = new Set(beforeIds);
-									createdIds = afterIds.filter((id) => !before.has(id));
-									uncertain = false;
-								}
-							} catch {
-								/* Discovery failed: retain leases and require inspection. */
+							if (error instanceof ComposeStartupRefusal) {
+								effectState.dispatched = priorDispatch;
+								throw error;
 							}
+							result = {
+								exitCode: null,
+								timedOut: signal.aborted,
+								output: "Compose dispatch did not settle normally.",
+								truncated: false,
+							};
+						}
+						let createdIds: string[] = [];
+						let uncertain =
+							result.exitCode === null || result.timedOut || signal.aborted;
+						try {
+							const observed = await executor.composeContainers({
+								executable: composeExecutable,
+								startupId,
+								cwd,
+								env,
+								allowEmpty: result.exitCode !== 0,
+								signal: AbortSignal.timeout(30_000),
+							});
+							const before = new Set(beforeIds);
+							const ids = Array.isArray(observed)
+								? observed
+								: observed.verified;
+							createdIds = ids.filter((id) => !before.has(id));
+							uncertain ||= !Array.isArray(observed);
+						} catch {
+							uncertain = true;
+						}
+						if (result.exitCode !== 0 || uncertain || !createdIds.length) {
+							receiver?.close();
+							uncertain ||= result.exitCode === 0 && !createdIds.length;
 							if (createdIds.length)
 								try {
 									session.claimOwned(
@@ -1551,14 +1570,15 @@ export function createExecutionService(
 										cwd,
 									);
 								} catch {
+									createdIds = [];
 									uncertain = true;
 								}
 							effectState.uncertain = uncertain;
-							/* A failed start with confirmed empty project state has no
+							/* A failed start with confirmed empty workload state has no
 							 * runtime effects to protect; a nonzero with created handles keeps
 							 * them in the owned ledger. */
 							if (!uncertain && !createdIds.length)
-								effectState.dispatched = false;
+								effectState.dispatched = priorDispatch;
 							return finish(
 								{
 									status: "failed",
@@ -1576,16 +1596,7 @@ export function createExecutionService(
 						}
 						if (receiver)
 							installTelemetry(frozen.intent.app, cwd, permit.id, receiver);
-						const afterIds = await executor.composeContainers({
-							executable: composeExecutable,
-							cwd,
-							env,
-							all: true,
-							signal,
-						});
-						const before = new Set(beforeIds);
-						const ids = afterIds.filter((id) => !before.has(id));
-						if (!ids.length) throw new Error("compose-identity-unavailable");
+						const ids = createdIds;
 						const owned = session.claimOwned(
 							permit,
 							frozen.intent.app,
@@ -1964,7 +1975,7 @@ export function createExecutionService(
 					imageId: string;
 				}[] = [];
 				const artifactByOutput = new Map<string, string>();
-				let runAttempted = false;
+				let enteredRun = false;
 				let failedStep: "prepare" | "build" | "run" = "run";
 				let failureCode: string | undefined;
 				const errorCode = (error: unknown) => {
@@ -2055,7 +2066,7 @@ export function createExecutionService(
 						throw new OperationRefusal("artifact-unavailable");
 					failedStep = "run";
 					signal.throwIfAborted();
-					runAttempted = true;
+					enteredRun = true;
 					const runReceipt = await dispatch(
 						permit,
 						{
@@ -2098,6 +2109,13 @@ export function createExecutionService(
 						isolation: {
 							state: "not-guaranteed",
 							notes: [
+								...(frozen.launch.run.descriptor.executable.kind ===
+									"compose" &&
+								frozen.launch.run.descriptor.executable.sharedProject
+									? [
+											"The environment-mcp Compose project groups workloads across workspaces; it does not isolate networks or volumes.",
+										]
+									: []),
 								"Fixed host ports and explicit container, volume and external resource names are not rewritten.",
 								"Conflicts with unrelated host workloads are not prevented or reported as isolated.",
 							],
@@ -2135,19 +2153,25 @@ export function createExecutionService(
 					}
 					completeLaunch(permit, receipt, false);
 				} catch (error) {
+					const effects = operationEffects.get(permit.id);
+					const unresolved =
+						effects?.uncertain === true ||
+						(enteredRun &&
+							effects?.dispatched === true &&
+							!(error instanceof ComposeStartupRefusal));
 					const cleanup = await cleanupLaunchOwned(
 						permit,
 						frozen.intent.app,
 						cwd,
 						AbortSignal.timeout(30_000),
-						{ releaseLeases: !runAttempted },
+						{ releaseLeases: !unresolved },
 					).catch(() => undefined);
 					const cleanupUncertain =
 						cleanup === undefined ||
 						cleanup.cleaned !== true ||
 						cleanup.remaining > 0 ||
 						cleanup.inspectionRequired === true;
-					const interrupted = runAttempted || cleanupUncertain;
+					const interrupted = unresolved || cleanupUncertain;
 					const receipt: LaunchReceipt = {
 						status: "failed",
 						kind: "launch",
@@ -2813,6 +2837,12 @@ export function createExecutionService(
 								: null,
 						};
 					const stored = JSON.parse(operation.plan) as FrozenLaunch;
+					const runExecutable = stored.launch.run.descriptor.executable;
+					if (
+						runExecutable.kind === "compose" &&
+						runExecutable.provider === "podman"
+					)
+						throw new OperationRefusal("launch-unavailable");
 					const scope = session.scope(true);
 					const arbiterKey = transitionKey(
 						stored.intent.app,
@@ -3109,6 +3139,8 @@ export function createExecutionService(
 							// first-class provider path. Other explicit combinations refuse
 							// before dispatch instead of inferring equivalent behavior.
 							if (
+								(runDescriptor.executable.kind === "compose" &&
+									runDescriptor.executable.provider === "podman") ||
 								builds.some(
 									(build) =>
 										build.descriptor.executable.kind !== "docker-build" ||

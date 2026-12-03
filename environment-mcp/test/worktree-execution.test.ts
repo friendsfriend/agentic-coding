@@ -49,6 +49,18 @@ test("worktrees rewrite compose, container and helm identities", () => {
 		);
 		expect(compose.project).toMatch(/^fixture-wt-[a-f0-9]{8}$/);
 
+		const shared = {
+			...compose,
+			file: path.join(repository, "compose.yaml"),
+			project: "environment-mcp",
+			sharedProject: true as const,
+		};
+		rewriteWorktreeExecutable(shared, repository, linked);
+		expect(shared).toMatchObject({
+			project: "environment-mcp",
+			file: path.join(linked, "compose.yaml"),
+		});
+
 		const outside = {
 			...compose,
 			file: path.join(root, "outside.yaml"),

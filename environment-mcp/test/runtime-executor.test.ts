@@ -182,96 +182,151 @@ test("podman builds use the podman binary and --url prefix", async () => {
 	}
 });
 
-test("podman compose uses podman-compose and the declared project", async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-podman-compose-"));
-	const argsFile = path.join(root, "args.txt");
-	const podmanCompose = path.join(root, "podman-compose");
-	fs.writeFileSync(
-		podmanCompose,
-		`#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(argsFile)}\nexit 0\n`,
-		{ mode: 0o700 },
-	);
-	try {
-		const result = await createRuntimeExecutor({
-			podmanCompose,
-		}).composeUp({
-			executable: {
-				kind: "compose",
-				provider: "podman",
-				socket: "/tmp/podman.sock",
-				source: "services:\n  api:\n    image: example:latest\n",
-				project: "environment-mcp",
-				services: ["api"],
-				envRefs: {},
-				serviceEnvRefs: {},
-				timeoutSec: 5,
-			},
-			cwd: root,
-			env: {},
-			redact: (value) => value,
-			signal: new AbortController().signal,
-		});
-		expect(result.exitCode).toBe(0);
-		const args = fs.readFileSync(argsFile, "utf8").trim().split("\n");
-		expect(args.slice(0, 5)).toEqual([
-			"-p",
-			"environment-mcp",
-			"-f",
-			expect.stringContaining("compose.yaml"),
-			"up",
-		]);
-	} finally {
-		fs.rmSync(root, { recursive: true, force: true });
-	}
-});
-
-test("compose service environment is injected through a private override file", async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-compose-override-"));
-	const argsFile = path.join(root, "args.txt");
-	const overrideFile = path.join(root, "override.txt");
+test("Docker Compose launches with verified external resources and a closed service selection", async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-compose-safe-up-"));
 	const docker = path.join(root, "docker");
+	const source = path.join(root, "compose.yaml");
+	fs.writeFileSync(
+		source,
+		"services: {api: {image: example}, redis: {image: redis}}\n",
+	);
+	const launched = path.join(root, "launched.json");
+	const network = path.join(root, "network.json");
+	const model = path.join(root, "model.json");
+	const id = "b".repeat(64);
+	const sibling = "a".repeat(64);
+	const labels = { "environment-mcp-compose-startup": "fixture-startup" };
 	fs.writeFileSync(
 		docker,
 		`#!/bin/sh
-printf '%s\\n' "$@" > ${JSON.stringify(argsFile)}
+case "$1 $2" in
+  'ps --all') printf '%s\n' '${sibling}'; exit 0 ;;
+  'container inspect') printf '%s\t%s\n' '${sibling}' '{"com.docker.compose.project":"environment-mcp","com.docker.compose.service":"sibling"}'; exit 0 ;;
+  'compose version') echo 2.39.4; exit 0 ;;
+  'network ls') printf '%s\t%s\n' '${id}' 'environment-mcp_default' '${"d".repeat(64)}' 'devenv-local'; exit 0 ;;
+  'network inspect')
+    if [ "$5" = '${"d".repeat(64)}' ]; then echo '{"Id":"${"d".repeat(64)}","Name":"devenv-local"}'; else cat '${network}'; fi
+    exit 0 ;;
+  'volume ls') echo environment-mcp_cache; exit 0 ;;
+  'volume inspect') echo '{"Name":"environment-mcp_cache","Driver":"local","Scope":"local","Labels":{"com.docker.compose.project":"environment-mcp","com.docker.compose.volume":"cache"}}'; exit 0 ;;
+esac
 previous=
 for arg in "$@"; do
-  if [ "$previous" = "-f" ] && [ "$arg" != "${root}/compose.yaml" ]; then
-    cp "$arg" ${JSON.stringify(overrideFile)}
-  fi
+  if [ "$previous" = "-f" ]; then file="$arg"; fi
+  case "$arg" in
+    config) grep -Fq 'private-$$value' "$file" || exit 2; cat '${model}'; exit 0 ;;
+    up) [ "$COMPOSE_REMOVE_ORPHANS" = false ] || exit 2; cp "$file" '${launched}'; exit 0 ;;
+  esac
   previous="$arg"
 done
-exit 0
+exit 1
 `,
 		{ mode: 0o700 },
 	);
+	const compose = {
+		name: "environment-mcp",
+		services: {
+			api: {
+				image: "example:latest",
+				labels,
+				volumes: [{ type: "volume", source: "cache", target: "/cache" }],
+				networks: { default: null },
+				depends_on: { redis: { condition: "service_healthy" } },
+				environment: { "API-TOKEN": "private-$$value" },
+			},
+			redis: { image: "redis:latest", labels, networks: { local: null } },
+			worker: { image: "example:latest", networks: { absent: null } },
+		},
+		networks: {
+			default: { name: "environment-mcp_default" },
+			local: { name: "devenv-local", external: true, ipam: {} },
+			absent: { name: "absent", external: true },
+		},
+		volumes: { cache: { name: "environment-mcp_cache" } },
+	};
+	const bridge = {
+		Id: id,
+		Name: "environment-mcp_default",
+		Driver: "bridge",
+		Scope: "local",
+		Internal: false,
+		Attachable: false,
+		EnableIPv6: false,
+		IPAM: {
+			Driver: "default",
+			Config: [{ Subnet: "172.19.0.0/16", Gateway: "172.19.0.1" }],
+		},
+		Labels: {
+			"com.docker.compose.project": "environment-mcp",
+			"com.docker.compose.network": "default",
+			"environment-mcp-default-ipam-v1": "true",
+		},
+	};
+	const executor = createRuntimeExecutor({ docker });
+	const input: Parameters<typeof executor.composeUp>[0] = {
+		executable: {
+			kind: "compose",
+			provider: "docker",
+			socket: "/tmp/docker.sock",
+			file: source,
+			project: "environment-mcp",
+			services: ["api", "redis"],
+			envRefs: {},
+			serviceEnvRefs: {},
+			timeoutSec: 5,
+		},
+		cwd: root,
+		startupId: "fixture-startup",
+		env: {},
+		serviceEnv: { api: { "API-TOKEN": "private-$value" } },
+		redact: (value) => value,
+		signal: new AbortController().signal,
+	};
 	try {
-		const result = await createRuntimeExecutor({ docker }).composeUp({
-			executable: {
-				kind: "compose",
-				provider: "docker",
-				socket: "/tmp/docker.sock",
-				source: "services:\n  api:\n    image: example:latest\n",
-				project: "environment-mcp",
-				services: ["api"],
-				envRefs: {},
-				serviceEnvRefs: {},
-				timeoutSec: 5,
+		fs.writeFileSync(
+			model,
+			JSON.stringify({ ...compose, "x-large-fixture": "x".repeat(80_000) }),
+		);
+		fs.writeFileSync(network, JSON.stringify(bridge));
+		expect(await executor.composeUp(input)).toMatchObject({ exitCode: 0 });
+		expect(JSON.parse(fs.readFileSync(launched, "utf8"))).toMatchObject({
+			networks: {
+				default: { name: "environment-mcp_default", external: true },
+				local: { name: "devenv-local", external: true },
 			},
-			cwd: root,
-			env: {},
-			serviceEnv: { api: { "API-TOKEN": "private-$value" } },
-			redact: (value) => value,
-			signal: new AbortController().signal,
+			volumes: { cache: { name: "environment-mcp_cache", external: true } },
+			services: { api: compose.services.api, redis: compose.services.redis },
 		});
-		expect(result.exitCode).toBe(0);
-		const args = fs.readFileSync(argsFile, "utf8").trim().split("\n");
-		expect(args.filter((arg) => arg === "-f")).toHaveLength(2);
-		expect(JSON.parse(fs.readFileSync(overrideFile, "utf8"))).toEqual({
-			services: {
-				api: { environment: { "API-TOKEN": "private-$$value" } },
-			},
-		});
+		fs.rmSync(launched);
+		const signal = AbortSignal.abort();
+		await expect(executor.composeUp({ ...input, signal })).rejects.toThrow(
+			"operation-unavailable",
+		);
+		fs.writeFileSync(
+			network,
+			JSON.stringify({
+				...bridge,
+				Labels: {
+					...bridge.Labels,
+					"environment-mcp-default-ipam-v1": undefined,
+				},
+			}),
+		);
+		await expect(executor.composeUp(input)).rejects.toThrow(
+			"operation-unavailable",
+		);
+		fs.writeFileSync(network, JSON.stringify(bridge));
+		await expect(
+			executor.composeUp({
+				...input,
+				executable: { ...input.executable, services: ["api"] },
+			}),
+		).rejects.toThrow("operation-unavailable");
+		fs.writeFileSync(network, JSON.stringify({ ...bridge, Internal: true }));
+		await expect(executor.composeUp(input)).rejects.toThrow(
+			"operation-unavailable",
+		);
+		expect(fs.existsSync(launched)).toBe(false);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
@@ -585,46 +640,91 @@ esac
 	}
 });
 
-test("podman-compose ps does not pass service names unsupported by podman-compose", async () => {
+test("Podman project observation excludes verified siblings and refuses a populated startup", async () => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-podman-ps-"));
-	const argsFile = path.join(root, "args.txt");
+	const podman = path.join(root, "podman");
 	const podmanCompose = path.join(root, "podman-compose");
+	const launched = path.join(root, "launched");
+	const unknown = path.join(root, "unknown");
+	const empty = path.join(root, "empty");
+	const selected = "a".repeat(64);
+	const sibling = "b".repeat(64);
 	fs.writeFileSync(
-		podmanCompose,
+		podman,
 		`#!/bin/sh
-printf '%s\\n' "$@" > ${JSON.stringify(argsFile)}
-case " $* " in
-  *" -a "*) printf '%064d\\n' 0 | tr '0' 'a'; printf '%064d\\n' 0 | tr '0' 'b' ;;
-  *) printf '%064d\\n' 0 | tr '0' 'a' ;;
+shift 2
+case "$1 $2" in
+  'ps --all')
+    if [ ! -f '${empty}' ]; then printf '%s\n' '${selected}' '${sibling}'
+    elif [ -f '${launched}' ]; then printf '%s\n' '${selected}'; fi ;;
+  'container inspect')
+    printf '%s\t%s\n' '${selected}' '{"io.podman.compose.project":"environment-mcp","com.docker.compose.service":"api","environment-mcp-compose-startup":"owned"}'
+    if [ -f '${unknown}' ]; then printf '%s\t%s\n' '${sibling}' '{invalid'; exit 1; fi
+    if [ ! -f '${empty}' ]; then printf '%s\t%s\n' '${sibling}' '{"io.podman.compose.project":"environment-mcp","com.docker.compose.service":"sibling"}'; fi ;;
+  *) exit 2 ;;
 esac
 `,
 		{ mode: 0o700 },
 	);
+	fs.writeFileSync(
+		podmanCompose,
+		`#!/bin/sh
+if [ "$1" = --version ]; then echo 'podman-compose version 1.5.0'; exit 0; fi
+case " $* " in
+  *' -p environment-mcp '*' up '*' --no-start '*) touch '${launched}' ;;
+  *) exit 2 ;;
+esac
+`,
+		{ mode: 0o700 },
+	);
+	const executor = createRuntimeExecutor({ podman, podmanCompose });
+	const input: Parameters<typeof executor.composeUp>[0] = {
+		executable: {
+			kind: "compose",
+			provider: "podman",
+			socket: "/tmp/podman.sock",
+			source: "services:\n  api:\n    image: example:latest\n",
+			project: "environment-mcp",
+			services: ["api"],
+			envRefs: {},
+			serviceEnvRefs: {},
+			timeoutSec: 5,
+		},
+		cwd: root,
+		env: {},
+		redact: (value) => value,
+		signal: new AbortController().signal,
+	};
 	try {
-		const ids = await createRuntimeExecutor({
-			podmanCompose,
-		}).composeContainers({
-			executable: {
-				kind: "compose",
-				provider: "podman",
-				socket: "/tmp/podman.sock",
-				source: "services:\n  api:\n    image: example:latest\n",
-				project: "environment-mcp",
-				services: ["api"],
-				envRefs: {},
-				serviceEnvRefs: {},
-				timeoutSec: 5,
-			},
-			cwd: root,
-			env: {},
-			signal: new AbortController().signal,
-		});
-		expect(ids).toEqual(["a".repeat(64), "b".repeat(64)]);
-		const args = fs.readFileSync(argsFile, "utf8").trim().split("\n");
-		expect(args).toContain("ps");
-		expect(args).toContain("-a");
-		expect(args).toContain("-q");
-		expect(args).not.toContain("api");
+		expect(
+			await executor.composeContainers({ ...input, startupId: "owned" }),
+		).toEqual([selected]);
+		expect(
+			await executor.composeContainers({ ...input, startupId: "other" }),
+		).toEqual({ verified: [], uncertain: true });
+		await expect(
+			executor.composeUp({
+				...input,
+				executable: {
+					...input.executable,
+					source: "services: {new: {image: example}}",
+					services: ["new"],
+				},
+			}),
+		).rejects.toThrow("operation-unavailable");
+		expect(fs.existsSync(launched)).toBe(false);
+		fs.writeFileSync(unknown, "");
+		expect(
+			await executor.composeContainers({ ...input, startupId: "owned" }),
+		).toEqual({ verified: [selected], uncertain: true });
+		await expect(
+			executor.composeContainers({ ...input, allowEmpty: true }),
+		).rejects.toThrow("compose-identity-unavailable");
+		fs.writeFileSync(empty, "");
+		await expect(
+			executor.composeUp({ ...input, startupId: "owned" }),
+		).rejects.toThrow("operation-unavailable");
+		expect(fs.existsSync(launched)).toBe(false);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}

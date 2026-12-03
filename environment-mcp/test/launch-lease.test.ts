@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createRuntimeExecutor } from "../src/adapters/process/runtime-executor.ts";
 import { serverManifestSchema } from "../src/configuration/server-manifest.ts";
 import type { ExecutionPort } from "../src/domain/execution.ts";
 import { createExecutionService } from "../src/services/execution-service.ts";
@@ -54,6 +55,19 @@ test("a failed launch releases its exact shared-service lease even without owned
 				repository,
 				targets: [
 					{
+						id: "net",
+						action: "run",
+						runtime: "compose",
+						executable: {
+							kind: "network-only",
+							provider: "podman",
+							socket: "/fixture/podman.sock",
+							network: "environment-mcp-fixture",
+							app: "infra",
+							target: "net",
+						},
+					},
+					{
 						id: "start-postgres",
 						action: "run",
 						runtime: "compose",
@@ -99,6 +113,26 @@ test("a failed launch releases its exact shared-service lease even without owned
 						},
 					},
 					{
+						id: "podman",
+						action: "run",
+						runtime: "compose",
+						dependsOn: [{ service: "postgres", lifecycle: "shared" }],
+						prerequisites: [{ app: "infra", target: "net" }],
+						executable: {
+							kind: "compose",
+							provider: "podman",
+							socket: "/fixture/podman.sock",
+							source: "services: {api: {image: example}}",
+							project: "environment-mcp",
+							services: ["api"],
+							networkFrom: {
+								app: "infra",
+								target: "net",
+								network: "environment-mcp-fixture",
+							},
+						},
+					},
+					{
 						id: "app-ok",
 						action: "run",
 						runtime: "compose",
@@ -119,6 +153,24 @@ test("a failed launch releases its exact shared-service lease even without owned
 	const apiId = "b".repeat(64);
 	const partialId = "e".repeat(64);
 	let apiDiscovery = 0;
+	let failPrivatePrep = false;
+	let networkCreates = 0;
+	const docker = path.join(root, "fake-docker");
+	fs.writeFileSync(
+		docker,
+		`#!/bin/sh
+case "$1 $2" in
+  'ps --all') exit 0 ;;
+  'compose version') echo 2.39.4; exit 0 ;;
+esac
+case " $* " in
+  *' config --format json '*) head -c 4194305 /dev/zero ;;
+  *) exit 2 ;;
+esac
+`,
+		{ mode: 0o700 },
+	);
+	const runtime = createRuntimeExecutor({ docker });
 	let partialMode: "none" | "known" | "unknown" = "none";
 	const stopped: string[][] = [];
 	const containers = {
@@ -151,12 +203,30 @@ test("a failed launch releases its exact shared-service lease even without owned
 		},
 	};
 	const executor = {
-		async composeUp({
-			executable,
-		}: Parameters<NonNullable<ExecutionPort["composeUp"]>>[0]) {
+		async networkInspect() {
+			return null;
+		},
+		async networkCreate() {
+			networkCreates++;
+			throw new Error("must not create a network");
+		},
+		async composeUp(input: Parameters<ExecutionPort["composeUp"]>[0]) {
+			const { executable } = input;
+			if (failPrivatePrep && executable.services.includes("api")) {
+				// The adapter prepares its private files synchronously before its first await.
+				const previous = process.env.TMPDIR;
+				process.env.TMPDIR = compose; // A regular file cannot hold a temp directory.
+				try {
+					return runtime.composeUp(input);
+				} finally {
+					if (previous === undefined) delete process.env.TMPDIR;
+					else process.env.TMPDIR = previous;
+				}
+			}
 			const success =
 				executable.services.includes("postgres") ||
 				executable.services.includes("api-ok");
+			if (!success && partialMode === "none") return runtime.composeUp(input);
 			return {
 				exitCode: success ? 0 : 1,
 				timedOut: false,
@@ -234,15 +304,73 @@ test("a failed launch releases its exact shared-service lease even without owned
 			leases: [],
 		});
 
-		const launched = await api.launch(
-			"api-fail",
+		const remove = fs.rmSync;
+		const leftBehind: string[] = [];
+		const failCleanup = spyOn(fs, "rmSync").mockImplementation(
+			(target, options) => {
+				if (
+					typeof target === "string" &&
+					path.basename(target).startsWith("environment-mcp-compose-")
+				) {
+					leftBehind.push(target);
+					throw new Error(`mock private cleanup failure: ${target}`);
+				}
+				return remove(target, options);
+			},
+		);
+		let receipt: Awaited<ReturnType<typeof api.wait>>["receipt"];
+		try {
+			const launched = await api.launch(
+				"api-fail",
+				{ app: "api", target: "app" },
+				signal,
+			);
+			receipt = (await api.wait(launched.operation.id, 5, signal)).receipt;
+		} finally {
+			failCleanup.mockRestore();
+			for (const directory of leftBehind)
+				remove(directory, { recursive: true, force: true });
+		}
+		expect(leftBehind).toHaveLength(1);
+		expect(receipt).toMatchObject({
+			status: "failed",
+			kind: "launch",
+			failure: { code: "compose-model-too-large" },
+		});
+		expect(receipt).not.toHaveProperty("inspectionRequired");
+		expect(infra.sharedService("postgres")?.leases ?? []).toEqual([]);
+		expect(infra.sharedService("postgres")?.state).toBe("released");
+
+		await startInfra("restart-file-prep");
+		const podman = await api.admit(
+			"podman-direct",
+			{ app: "api", target: "podman" },
+			signal,
+		);
+		await api.execute(podman.id, signal);
+		expect((await api.wait(podman.id, 5, signal)).receipt).toMatchObject({
+			error: "Execution failed before runtime effects; no cleanup is implied.",
+		});
+		expect(networkCreates).toBe(0);
+		expect(infra.sharedService("postgres")).toMatchObject({
+			state: "ready",
+			leases: [],
+		});
+		failPrivatePrep = true;
+		const local = await api.launch(
+			"private-file-prep",
 			{ app: "api", target: "app" },
 			signal,
 		);
-		const receipt = (await api.wait(launched.operation.id, 5, signal)).receipt;
-		expect(receipt).toMatchObject({ status: "failed", kind: "launch" });
+		const localReceipt = (await api.wait(local.operation.id, 5, signal))
+			.receipt;
+		expect(localReceipt).toMatchObject({
+			status: "failed",
+			failure: { step: "run", code: "operation-unavailable" },
+		});
+		expect(localReceipt).not.toHaveProperty("inspectionRequired");
 		expect(infra.sharedService("postgres")?.leases ?? []).toEqual([]);
-		expect(infra.sharedService("postgres")?.state).toBe("released");
+		failPrivatePrep = false;
 
 		await startInfra("restart-known");
 		partialMode = "known";
