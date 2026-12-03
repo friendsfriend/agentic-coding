@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-# Thin shim: forwards generic transactional workflow commands.
-set -euo pipefail
-exec agentic-coding workflow "$@"

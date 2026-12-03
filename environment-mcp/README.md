@@ -54,7 +54,9 @@ another directory and run with Bun; no sibling package or checkout is needed.
 Default mode speaks standard MCP on stdin/stdout, not an interactive CLI or HTTP listener.
 `--help` and sanitized errors go to stderr. Disconnect releases the transport;
 default inspection creates no processes, resources, state stores or runtime handles.
-The root application installer does not install this package yet.
+The repository-root `scripts/install.sh` installs and builds this package and
+links `environment-mcp` into `~/.local/bin`; it does not start the server or
+create environment configuration.
 
 ## Configuration: v2 structure reused
 
