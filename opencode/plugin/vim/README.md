@@ -6,6 +6,10 @@ workspace selection or a moved session's directory. Neovim (`nvim`) must be on `
 Requires OpenCode 2.4.3 with OpenTUI's `EmbeddedTerminalRenderable` and a Bun
 runtime supporting `Bun.spawn` terminals.
 
+The repository-root [`./scripts/install.sh`](../../../README.md#install)
+installs frozen dependencies and adds this local TUI plugin to `cli.json`.
+For manual setup, use the following configuration instead.
+
 Merge this entry into `plugins` in your global `~/.config/opencode/cli.json`:
 
 ```json

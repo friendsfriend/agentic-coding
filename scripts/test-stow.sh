@@ -6,8 +6,8 @@ trap 'rm -rf "$home"' EXIT
 
 # Fresh and repeat installation link only the remaining assets.
 HOME="$home" "$root/scripts/stow.sh"
-asset="$home/.config/opencode/command/openspec.md"
-[[ "$(readlink "$asset")" == "$root/opencode/command/openspec.md" ]]
+asset="$home/.config/opencode/agent/openspec.md"
+[[ "$(readlink "$asset")" == "$root/opencode/agent/openspec.md" ]]
 [[ ! -e "$home/.pi" && ! -e "$home/.config/agentic-coding" ]]
 printf 'user configuration\n' > "$home/.config/opencode/opencode.json"
 ln -s "$root/opencode/deleted-asset.md" "$home/.config/opencode/deleted-asset.md"
@@ -27,11 +27,11 @@ HOME="$home" "$root/scripts/stow.sh"
 
 # User-owned conflicts are refused, not overwritten.
 rm "$asset"
-printf 'local command\n' > "$asset"
+printf 'local agent\n' > "$asset"
 if HOME="$home" "$root/scripts/stow.sh" > "$home/output" 2>&1; then
     echo 'Expected a conflicting local file to be refused' >&2
     exit 1
 fi
 grep -q 'Refusing to overwrite local files' "$home/output"
-[[ "$(cat "$asset")" == 'local command' ]]
+[[ "$(cat "$asset")" == 'local agent' ]]
 echo 'stow checks passed'

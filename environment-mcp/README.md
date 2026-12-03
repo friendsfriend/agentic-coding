@@ -83,7 +83,37 @@ Agents are not required to poll as a permanent workflow.
 
 ## Install, build and run
 
-From this directory:
+For the complete local setup, run from the repository root:
+
+```sh
+./scripts/install.sh --repository /absolute/extra-repository
+```
+
+`--repository` is optional and repeatable. A fresh setup authorizes this
+checkout and the additional repositories, generates build/test/lint/type-check
+targets, creates private agent and UI token files and client bindings under
+`~/.config/environment-mcp`, and creates `~/.local/state/environment-mcp`.
+The installer merges the OpenCode bridge and TUI plugin settings and backs up
+changed OpenCode configs and compatible units to `.bak` or numbered backups. It
+preserves existing Environment MCP config and token contents, and reuses
+registered token files from existing client bindings. Bindings using `tokenEnv`
+require manual attention; their OpenCode entries are left untouched. If it warns that the checkout isn't
+authorized, review and update the existing allowlist manually. Browser
+automation (`browse`) is installed and configured separately.
+
+On Linux the installer writes a user service for loopback port `38471` and
+starts it if a user manager is available. An active service is restarted when its unit changes or its installed content
+has not been recorded as activated. A recorded, unchanged run does not restart it. If service management was skipped, you can
+run the shared server manually using the installed CLI after adding
+`~/.local/bin` to `PATH`:
+
+```sh
+environment-mcp --serve --config-dir "$HOME/.config/environment-mcp" \
+  --state-dir "$HOME/.local/state/environment-mcp" \
+  --clients "$HOME/.config/environment-mcp/clients.json" --port 38471
+```
+
+For a standalone build, from this directory:
 
 ```sh
 bun install --frozen-lockfile
@@ -96,9 +126,6 @@ another directory and run with Bun; no sibling package or checkout is needed.
 Default mode speaks standard MCP on stdin/stdout, not an interactive CLI or HTTP listener.
 `--help` and sanitized errors go to stderr. Disconnect releases the transport;
 default inspection creates no processes, resources, state stores or runtime handles.
-The repository-root `scripts/install.sh` installs and builds this package and
-links `environment-mcp` into `~/.local/bin`; it does not start the server or
-create environment configuration.
 
 ## Configuration: v2 structure reused
 
@@ -811,7 +838,7 @@ approval surface or approval capability.
 
 ### OpenCode TUI plugin
 
-`opencode-plugin/` is a local OpenCode 2.0.22 TUI plugin that presents the
+`opencode-plugin/` is a local OpenCode 2.4.3 TUI plugin that presents the
 environment inventory and execution surfaces, not the MCP tool list. It
 registers a full-screen `environment` route, `/environment`, `<leader>v`,
 `/git`, `/issues`, `/changes`, and a clickable home-footer chip. The shell has Applications,
@@ -826,13 +853,8 @@ covers missed events and external changes. Build/test/run execute directly and
 stream progress before showing the settled receipt. The plugin never constructs MCP registration, listeners, journals,
 runtime adapters or an approval surface.
 
-Install locally by linking the package where OpenCode discovers local plugins:
-
-```sh
-mkdir -p ~/.config/opencode/plugins
-ln -sfn "$PWD/opencode-plugin" ~/.config/opencode/plugins/environment-mcp
-opencode plugin list
-```
+Use the [repository installer](#install-build-and-run) or follow the
+[manual `cli.json` setup](opencode-plugin/README.md#install).
 
 Open with `/environment` or `<leader>v` (default `ctrl+x v`). Override
 `ENVIRONMENT_MCP_URL`/`ENVIRONMENT_MCP_TOKEN_FILE` or pass `url`/`tokenFile`

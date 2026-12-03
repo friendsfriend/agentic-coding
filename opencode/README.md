@@ -11,17 +11,17 @@ adapted from `agentic-coding-v2`.
 
 ## Install
 
-The canonical files live here and are symlinked into the OpenCode config:
+From the repository root, run `./scripts/install.sh` for the
+[full local setup](../README.md#install). It links these workflow assets and
+merges the Environment MCP bridge under `mcp.servers` in the OpenCode JSON/JSONC
+config and the three local plugins under `plugins` in `~/.config/opencode/cli.json`
+(OpenCode 2.4.3). The bridge uses a private agent token on loopback port `38471`;
+the Environment MCP TUI uses its own token. Existing `browse` settings are
+preserved, and browser automation remains a separate install.
 
-```sh
-CONFIG=~/.config/opencode
-REPO=$PWD/opencode
-mkdir -p "$CONFIG/agent" "$CONFIG/command" "$CONFIG/skills" "$CONFIG/plugin"
-for f in "$REPO"/agent/*.md; do ln -sfn "$f" "$CONFIG/agent/$(basename "$f")"; done
-for d in "$REPO"/skills/*; do ln -sfn "$d" "$CONFIG/skills/$(basename "$d")"; done
-ln -sfn "$REPO/command/openspec.md" "$CONFIG/command/openspec.md"
-ln -sfn "$REPO/plugin/openspec-worktree" "$CONFIG/plugin/openspec-worktree"
-```
+To link only the OpenCode assets, run `./scripts/stow.sh` from the repository
+root. This does not install dependencies, configure the bridge or load the TUI
+plugins.
 
 Add the nested-verification limit to `~/.config/opencode/opencode.json`:
 

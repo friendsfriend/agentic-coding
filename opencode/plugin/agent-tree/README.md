@@ -61,6 +61,10 @@ Agents · Active [All]
 
 ## Load locally
 
+The repository-root [`./scripts/install.sh`](../../../README.md#install)
+installs frozen dependencies and adds this local TUI plugin to `cli.json`.
+For manual setup, use the following configuration instead.
+
 Merge the following into the existing global `~/.config/opencode/cli.json`
 without replacing other settings or plugin entries:
 

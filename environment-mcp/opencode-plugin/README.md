@@ -1,6 +1,6 @@
 # OpenCode TUI plugin
 
-The app-centric OpenCode 2.0.22 TUI for `environment-mcp`. It presents the
+The app-centric OpenCode 2.4.3 TUI for `environment-mcp`. It presents the
 configured environments — applications, libraries, infrastructure, services,
 receipts, logs and telemetry — rather than the agent's MCP tool list.
 
@@ -10,16 +10,24 @@ gate, and it has no plugin-local action table.
 
 ## Install
 
-The plugin is a local package beside the server:
+From the repository root, run [`./scripts/install.sh`](../../README.md#install)
+to install dependencies and merge this plugin into `~/.config/opencode/cli.json`.
+OpenCode 2.4.3 reads it from `plugins` as a local package with options:
 
-```sh
-mkdir -p ~/.config/opencode/plugins
-ln -sfn "$PWD/opencode-plugin" ~/.config/opencode/plugins/environment-mcp
-opencode plugin list
+```json
+{
+  "plugins": [{
+    "package": "/absolute/checkout/environment-mcp/opencode-plugin",
+    "options": {
+      "url": "http://127.0.0.1:38471",
+      "tokenFile": "/absolute/home/.config/environment-mcp/client-token"
+    }
+  }]
+}
 ```
 
-OpenCode discovers `<config>/plugins/<directory>` automatically and hot-reloads
-the source; there is no build step for local use.
+For a manual setup, merge this entry into your existing plugin list and use the
+UI token file for your shared server. There is no separate plugin build step.
 
 The optional configuration-editing skill can be linked into the same config:
 

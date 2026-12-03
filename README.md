@@ -13,25 +13,34 @@ host, and Pi configuration are no longer included or installed.
 
 ## Install
 
-Requires [Bun](https://bun.sh/) 1.4 or newer and Git. Package installs resolve
-from the public npm registry, pinned in each package's `bunfig.toml`. From this
-checkout:
+Requires [Bun](https://bun.sh/) 1.4 or newer and Git. From this checkout:
 
 ```sh
 ./scripts/install.sh
+# Optionally authorize additional existing repository directories on first setup:
+./scripts/install.sh --repository /absolute/first --repository /absolute/second
 ```
 
-The installer installs Environment MCP dependencies using its frozen lockfile,
-builds the server and UI, links `environment-mcp` into `~/.local/bin`, and
-symlinks OpenCode assets into `~/.config/opencode`. Add `~/.local/bin` to
-`PATH` and keep this checkout in place. Bun must remain on `PATH`.
+Set `BUN` to select a different Bun executable. The installer uses frozen
+lockfiles and the public npm registry for Environment MCP and the three local
+TUI plugins. It builds the server and UI, links `environment-mcp` into
+`~/.local/bin`, and links the OpenCode assets into `~/.config/opencode`.
+Keep this checkout in place and keep Bun and `~/.local/bin` on `PATH`.
 
-Installation does not start a server, install OpenCode or external runtime tools,
-configure credentials, or change existing environment configuration. See the
-[Environment MCP setup](environment-mcp/README.md#install-build-and-run) for
-configuration, shared HTTP mode, and the OpenCode bridge. See the
-[OpenCode README](opencode/README.md) for workflow entry points, plugin loading,
-and nested-verification configuration.
+Fresh setup creates private Environment MCP configuration, state, and separate
+agent and UI tokens. It configures the OpenCode 2.4.3 MCP bridge and TUI plugins
+on loopback port `38471`. On Linux it writes a systemd user unit and enables and
+starts it when a user manager is available. An active service is restarted only
+when the unit changes or its installed content has not been recorded as activated. Without a supported user manager, service management is
+skipped; see [Environment MCP setup](environment-mcp/README.md#install-build-and-run)
+for manual startup.
+
+Existing Environment MCP files and token contents are preserved; `--repository`
+does not update an existing allowlist. Changed OpenCode files and compatible
+units are backed up to sibling `.bak` files (or numbered backups if needed). JSONC comments and formatting are
+not carried over to a rewritten file. The installer does not install OpenCode,
+external runtime tools, or the `browse` server or extension; configure browser
+automation separately. Existing `browse` settings are left unchanged.
 
 To link only OpenCode assets, without installing or building packages:
 

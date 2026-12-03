@@ -3,6 +3,7 @@
 	"files": {
 		"includes": [
 			"src/**",
+			"scripts/**/*.ts",
 			"test/**",
 			"opencode-plugin/src/**",
 			"opencode-plugin/test/**",
