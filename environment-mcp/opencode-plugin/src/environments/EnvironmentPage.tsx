@@ -2154,6 +2154,18 @@ export function EnvironmentPage(props: {
 		commands: [
 			...gitCommonCommands(),
 			{
+				bind: "[",
+				title: "Previous changes or workspaces tab",
+				group: "Environments",
+				run: () => store.toggleGitTab(),
+			},
+			{
+				bind: "]",
+				title: "Next changes or workspaces tab",
+				group: "Environments",
+				run: () => store.toggleGitTab(),
+			},
+			{
 				bind: "t",
 				title: "Changes or Workspaces tab",
 				group: "Environments",

@@ -30,7 +30,7 @@ describe("environment keybind catalog", () => {
 	test("git panels expose different actions and footers", () => {
 		const files = gitPanelKeybinds("files").map((entry) => entry.key);
 		expect(files).toEqual(
-			expect.arrayContaining(["Enter", "Space", "c", "a", "s", "S"]),
+			expect.arrayContaining(["Enter", "Space", "c", "a", "s", "S", "[", "]"]),
 		);
 		expect(files).not.toContain("P");
 		expect(files).not.toContain("d");
@@ -77,6 +77,7 @@ describe("environment keybind catalog", () => {
 			(entry) => entry.key,
 		);
 		expect(filesFooter).toContain("c");
+		expect(filesFooter).toEqual(expect.arrayContaining(["[", "]"]));
 		expect(filesFooter).not.toContain("P");
 		expect(filesFooter).not.toContain("↑/↓");
 

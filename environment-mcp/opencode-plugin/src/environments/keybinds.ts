@@ -192,6 +192,8 @@ const GIT_COMMON: readonly Keybind[] = [
 ];
 
 const GIT_FILES: readonly Keybind[] = [
+	{ key: "[", action: "previous pane tab", short: "prev tab" },
+	{ key: "]", action: "next pane tab", short: "next tab" },
 	{ key: "Enter", action: "open diff or toggle directory", short: "open" },
 	{ key: "Space", action: "mark change", short: "mark" },
 	{ key: "c", action: "commit marked or all changes", short: "commit" },
