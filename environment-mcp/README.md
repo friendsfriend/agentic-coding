@@ -39,6 +39,53 @@ OpenCode `environment-mcp` bridge now uses one client bound to every authorized
 repository; the legacy `agentic-environments` entry is removed. Existing
 PostgreSQL has not been modified.
 
+## Agent Skills
+
+The built server serves one bundled Agent Skill through the official
+`io.modelcontextprotocol/skills` extension (SEP-2640 / SDK 2.4.0). It does not
+add custom skill tools or a second action table.
+
+- Skill: `environment-authoring`
+- URI: `skill://environment-authoring/SKILL.md`
+- Discovery: `skills/list` and direct `skills/get`
+- Content: `resources/read` for `SKILL.md` and every bundled reference
+- Cache metadata: `ttlMs: 300000`, `cacheScope: "public"` on negotiated
+  2026-07-28 connections
+- Directory reading: not advertised; every served URI comes from the exact
+  embedded manifest
+
+The skill teaches a reuse-first authoring workflow: inventory authorized
+applications, targets, service bindings and current ownership; check runtime,
+network, identity and readiness compatibility; prefer supported shared/external
+dependencies; create new infrastructure only for an explained incompatibility or
+unmet need; keep secrets as references; use preview/digest/confirm configuration
+writes; and report readiness from its declared source. Shared and external
+services are never adopted, stopped, reconfigured or deleted as application
+cleanup. Cross-server reuse requires host-provided authorized connections and
+explicit approvals. Skill instructions do not grant execution authority.
+
+The assets are embedded at build time, so a copied `dist/cli.js` serves the same
+bytes and SHA-256 manifest outside the checkout. Direct stdio (via the SDK's
+`serveStdio` era negotiation), authenticated HTTP and the stdio bridge all
+forward the skill. HTTP still requires its bearer credential; the bridge keeps
+credential values private. The bridge advertises 2026-07-28 `server/discover`
+only when its authenticated remote negotiated the modern era, and otherwise
+preserves the remote legacy surface. A 2025-era client still receives the
+extension capability in the `initialize` result and can call `skills/list` and
+`skills/get`; `server/discover` and its cache metadata are available only on the
+negotiated 2026-07-28 era.
+
+Host support for Skills is still evolving. A host must understand the extension
+and the Resources primitive; extension-aware clients discover the entry through
+`skills/list` or `skills/get`, then load only the files they need. This server
+does not activate skills, approve host-side tool permissions or cache skill
+content for a host. Operation completion is still observed through
+`env_operation`/`env_history` or one bounded `env_wait`; this version does not
+advertise MCP Tasks or operation-completion events, so agents must not treat
+polling as a permanent workflow.
+
+
+
 ## Install, build and run
 
 From this directory:

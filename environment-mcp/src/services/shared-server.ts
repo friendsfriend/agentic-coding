@@ -16,6 +16,7 @@ import { identifier } from "../configuration/server-manifest.ts";
 import { readV2Configuration } from "../configuration/v2-configuration.ts";
 import { serveMcpHttp } from "../mcp/serve-http.ts";
 import { openDiagnosticsLog } from "../persistence/diagnostics-log.ts";
+import { createEnvironmentAuthoringSkills } from "../skills/environment-authoring.ts";
 import { createCatalogService } from "./catalog-service.ts";
 import { createConfigurationRefresh } from "./configuration-refresh.ts";
 import { createConfigurationWriteService } from "./configuration-write-service.ts";
@@ -290,6 +291,7 @@ export async function startSharedServer(
 						id: app.id,
 						repository: app.repository,
 					})),
+				extensions: [await createEnvironmentAuthoringSkills()],
 			},
 		);
 		diagnostics.append({ event: "startup", count: bindings.length });

@@ -1,5 +1,8 @@
 #!/usr/bin/env bun
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import {
+	StdioServerTransport,
+	serveStdio,
+} from "@modelcontextprotocol/server/stdio";
 import { parseConnectOptions } from "./cli/connect-options.ts";
 import { parseDoctorOptions } from "./cli/doctor-options.ts";
 import { parseServerOptions } from "./cli/options.ts";
@@ -14,6 +17,7 @@ import { createCatalogService } from "./services/catalog-service.ts";
 import { createGitActionService } from "./services/git-action-service.ts";
 import { createGitStatusService } from "./services/git-status-service.ts";
 import { startSharedServer } from "./services/shared-server.ts";
+import { createEnvironmentAuthoringSkills } from "./skills/environment-authoring.ts";
 
 if (process.argv.slice(2).length === 1 && process.argv[2] === "--help") {
 	process.stderr.write(
@@ -94,23 +98,32 @@ if (process.argv.slice(2).length === 1 && process.argv[2] === "--help") {
 		const catalog = createCatalogService(
 			parseServerOptions(process.argv.slice(2)),
 		);
-		const server = createMcpServer(
-			createCapabilities({
-				catalog,
-				repositories: catalog.list({ offset: 0, limit: 1 }).repositories,
-				git: createGitStatusService(),
-				gitActions: createGitActionService(),
+		const capabilities = createCapabilities({
+			catalog,
+			repositories: catalog.list({ offset: 0, limit: 1 }).repositories,
+			git: createGitStatusService(),
+			gitActions: createGitActionService(),
+		});
+		const skills = await createEnvironmentAuthoringSkills();
+		const server = serveStdio(() => createMcpServer(capabilities, [skills]), {
+			maxSubscriptions: 8,
+			transport: new StdioServerTransport(undefined, undefined, {
+				maxBufferSize: 65536,
 			}),
-		);
-		process.once("SIGINT", () => {
-			void server.close();
 		});
-		process.once("SIGTERM", () => {
-			void server.close();
-		});
-		await server.connect(
-			new StdioServerTransport(undefined, undefined, { maxBufferSize: 65536 }),
-		);
+		const closed = Promise.withResolvers<void>();
+		const stop = () => {
+			void server.close().finally(() => closed.resolve());
+		};
+		process.once("SIGINT", stop);
+		process.once("SIGTERM", stop);
+		try {
+			await closed.promise;
+		} finally {
+			process.removeListener("SIGINT", stop);
+			process.removeListener("SIGTERM", stop);
+			await server.close();
+		}
 	} catch {
 		process.stderr.write(
 			"Environment MCP startup failed; check configuration, format and explicit repository paths. Details withheld.\n",

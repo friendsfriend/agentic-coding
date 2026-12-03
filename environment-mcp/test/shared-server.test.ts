@@ -6,6 +6,7 @@ import {
 	Client,
 	StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
+import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createHttpUiCapabilityApi } from "../src/ui/http-capability-api.ts";
 
@@ -86,8 +87,16 @@ test("the copied standalone CLI shares private state and one direct capability s
 		}
 		ready.reject(new Error("Standalone server exited before readiness"));
 	})();
-	const client = new Client({ name: "shared-cli-fixture", version: "1.0.0" });
-	const bridge = new Client({ name: "bridge-fixture", version: "1.0.0" });
+	const client = new Client(
+		{ name: "shared-cli-fixture", version: "1.0.0" },
+		{ versionNegotiation: { mode: "auto" } },
+	);
+	const bridge = new Client(
+		{ name: "bridge-fixture", version: "1.0.0" },
+		{ versionNegotiation: { mode: "auto" } },
+	);
+	let directManifestText = "";
+	let directReferenceText = "";
 	try {
 		const url = await ready.promise;
 		await client.connect(
@@ -95,6 +104,7 @@ test("the copied standalone CLI shares private state and one direct capability s
 				requestInit: { headers: { authorization: `Bearer ${token}` } },
 			}),
 		);
+		expect(client.getProtocolEra()).toBe("modern");
 		const ui = createHttpUiCapabilityApi({ url, token });
 		const actions = await ui.list();
 		const tools = await client.listTools();
@@ -102,6 +112,27 @@ test("the copied standalone CLI shares private state and one direct capability s
 		expect(actions.map((action) => action.name)).toEqual(names);
 		expect(names).toContain("env_execute");
 		expect(names).toContain("env_refresh");
+		const directSkills = new SkillsClient(client);
+		expect(client.getServerCapabilities()).toMatchObject({
+			extensions: { "io.modelcontextprotocol/skills": {} },
+		});
+		const directListing = await directSkills.list();
+		expect(directListing).toMatchObject({
+			ttlMs: 300_000,
+			cacheScope: "public",
+		});
+		const [directSkill] = directListing.skills;
+		if (!directSkill) throw new Error("Expected the bundled authoring skill");
+		directManifestText = (await directSkills.read(directSkill)).text ?? "";
+		directReferenceText =
+			(
+				await directSkills.read(
+					directSkill,
+					"references/inventory-and-reuse.md",
+				)
+			).text ?? "";
+		expect(directManifestText).toContain("## Working rules");
+		expect(directReferenceText).toContain("Inventory and reuse");
 		expect(await ui.invoke("env_refresh", {})).toMatchObject({
 			refreshed: true,
 			authorizationChanged: false,
@@ -157,6 +188,43 @@ test("the copied standalone CLI shares private state and one direct capability s
 				})
 			).structuredContent,
 		).toMatchObject({ mode: "inspection-only", executionAvailable: true });
+		const bridgeSkills = new SkillsClient(bridge);
+		const bridgeListing = await bridgeSkills.list();
+		expect(bridgeListing).toMatchObject({
+			ttlMs: 300_000,
+			cacheScope: "public",
+		});
+		const [bridgeSkill] = bridgeListing.skills;
+		if (!bridgeSkill) throw new Error("Expected the bridge authoring skill");
+		expect(bridgeSkill.uri).toBe(directSkill.uri);
+		expect((await bridgeSkills.read(bridgeSkill)).text).toBe(
+			directManifestText,
+		);
+		expect(
+			(
+				await bridgeSkills.read(
+					bridgeSkill,
+					"references/inventory-and-reuse.md",
+				)
+			).text,
+		).toBe(directReferenceText);
+		expect(
+			(
+				await fetch(url, {
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						accept: "application/json, text/event-stream",
+					},
+					body: JSON.stringify({
+						jsonrpc: "2.0",
+						id: 1,
+						method: "skills/list",
+						params: {},
+					}),
+				})
+			).status,
+		).toBe(401);
 		expect(
 			(
 				await fetch(`${new URL(url).origin}/capabilities`, {

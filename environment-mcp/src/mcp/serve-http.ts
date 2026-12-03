@@ -19,7 +19,7 @@ import { createGitActionService } from "../services/git-action-service.ts";
 import { createGitStatusService } from "../services/git-status-service.ts";
 import { matchesBearerCredential } from "../transports/http/authentication.ts";
 import { readBoundedBody } from "../transports/http/read-body.ts";
-import { createMcpServer } from "./create-server.ts";
+import { createMcpServer, type McpServerExtension } from "./create-server.ts";
 
 const securityHeaders = {
 	"Cache-Control": "no-store",
@@ -54,6 +54,7 @@ export function serveMcpHttp(
 		refresh?: () => Record<string, unknown>;
 		safety?: ControllerSafetyInventory;
 		workspaceApps?: () => readonly { id: string; repository: string }[];
+		extensions?: readonly McpServerExtension[];
 	} = {},
 ) {
 	if (
@@ -127,10 +128,13 @@ export function serveMcpHttp(
 				token,
 				repositories,
 				capabilities,
-				handler: createMcpHandler(() => createMcpServer(capabilities), {
-					maxRequestBodySize: 65536,
-					maxSubscriptions: 8,
-				}),
+				handler: createMcpHandler(
+					() => createMcpServer(capabilities, options.extensions),
+					{
+						maxRequestBodySize: 65536,
+						maxSubscriptions: 8,
+					},
+				),
 			};
 		},
 	);

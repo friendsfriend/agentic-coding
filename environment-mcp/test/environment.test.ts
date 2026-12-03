@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
+import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { configByteLimit } from "../src/configuration/read-json.ts";
 import { serverManifestSchema } from "../src/configuration/server-manifest.ts";
@@ -132,7 +133,10 @@ test("copied build speaks real stdio MCP outside the checkout with no sibling pa
 	transport.stderr?.on("data", (value) => {
 		diagnostics += String(value);
 	});
-	const client = new Client({ name: "standalone-fixture", version: "1.0.0" });
+	const client = new Client(
+		{ name: "standalone-fixture", version: "1.0.0" },
+		{ versionNegotiation: { mode: "auto" } },
+	);
 	try {
 		await client.connect(transport);
 		expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([
@@ -154,6 +158,34 @@ test("copied build speaks real stdio MCP outside the checkout with no sibling pa
 			"env_git_tags",
 			"env_git_stashes",
 		]);
+		const skills = new SkillsClient(client);
+		expect(client.getProtocolEra()).toBe("modern");
+		expect(client.getServerCapabilities()).toMatchObject({
+			extensions: { "io.modelcontextprotocol/skills": {} },
+		});
+		const listing = await skills.list();
+		expect(listing).toMatchObject({
+			ttlMs: 300_000,
+			cacheScope: "public",
+		});
+		const [skillEntry] = listing.skills;
+		if (!skillEntry) throw new Error("Expected the bundled authoring skill");
+		expect(skillEntry).toMatchObject({
+			uri: "skill://environment-authoring/SKILL.md",
+			frontmatter: { name: "environment-authoring" },
+		});
+		const skillFile = await skills.read(skillEntry);
+		expect(skillFile.verified).toBe(true);
+		expect(skillFile.text).toContain("## Working rules");
+		const reference = await skills.read(
+			skillEntry,
+			"references/ownership-and-readiness.md",
+		);
+		expect(reference.verified).toBe(true);
+		expect(reference.text).toContain("Shared services and leases");
+		await expect(
+			skills.get("skill://environment-authoring/unknown/SKILL.md"),
+		).rejects.toMatchObject({ code: -32602 });
 		const result = await client.callTool({
 			name: "env_list",
 			arguments: { offset: 40 },
