@@ -13,7 +13,9 @@ host, and Pi configuration are no longer included or installed.
 
 ## Install
 
-Requires [Bun](https://bun.sh/) and Git. From this checkout:
+Requires [Bun](https://bun.sh/) 1.4 or newer and Git. Package installs resolve
+from the public npm registry, pinned in each package's `bunfig.toml`. From this
+checkout:
 
 ```sh
 ./scripts/install.sh

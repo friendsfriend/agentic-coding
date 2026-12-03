@@ -279,7 +279,24 @@ Defaults:
 | Token file | `~/.config/environment-mcp/client-token` |
 
 Override with `ENVIRONMENT_MCP_URL` / `ENVIRONMENT_MCP_TOKEN_FILE`, or pass
-`url` / `tokenFile` plugin options through an explicit `cli.json` entry.
+`url` / `tokenFile` plugin options through an explicit `cli.json` entry:
+
+```json
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "plugins": [
+    {
+      "package": "/absolute/path/to/environment-mcp/opencode-plugin",
+      "options": {
+        "url": "http://127.0.0.1:38471",
+        "tokenFile": "/home/you/.config/environment-mcp/client-token"
+      }
+    }
+  ]
+}
+```
+
+Use an absolute token path; option paths are read as written.
 
 ## Current backend limits
 
