@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -64,8 +65,32 @@ test("a controller crash makes the detached supervisor stop the process group", 
 	const root = fs.mkdtempSync(
 		path.join(os.tmpdir(), "mcp-process-supervisor-"),
 	);
-	const appPidFile = path.join(root, "app.pid");
-	const supervisorPidFile = path.join(root, "supervisor.pid");
+	const socketPath = path.join(root, "app.sock");
+	const app = path.join(root, "app.ts");
+	const connected = Promise.withResolvers<number>();
+	const disconnected = Promise.withResolvers<void>();
+	const server = net.createServer((socket) => {
+		let text = "";
+		socket.on("data", (chunk) => {
+			text += chunk.toString();
+			if (text.includes("\n")) connected.resolve(Number(text.trim()));
+		});
+		socket.on("end", () => disconnected.resolve());
+		socket.on("error", (error) => disconnected.reject(error));
+	});
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(socketPath, resolve);
+	});
+	fs.writeFileSync(
+		app,
+		`import net from "node:net";
+const socket = net.createConnection(${JSON.stringify(socketPath)}, () => {
+  socket.write(String(process.pid) + "\\n");
+  console.log("ready");
+});
+`,
+	);
 	const script = path.join(root, "controller.ts");
 	const runtime = new URL(
 		"../src/adapters/process/runtime-executor.ts",
@@ -73,83 +98,77 @@ test("a controller crash makes the detached supervisor stop the process group", 
 	).pathname;
 	fs.writeFileSync(
 		script,
-		`import fs from "node:fs";
-import { createRuntimeExecutor } from ${JSON.stringify(runtime)};
+		`import { createRuntimeExecutor } from ${JSON.stringify(runtime)};
 const start = createRuntimeExecutor().processStart;
 if (!start) throw new Error("missing process runtime");
 const handle = await start({
   executable: {
     kind: "process",
-    program: "/bin/sh",
-    args: ["-lc", ${JSON.stringify(`echo $$ > ${appPidFile}; exec sleep 30`)}],
-    env: {}, envRefs: {}, timeoutSec: 5,
+    program: ${JSON.stringify(process.execPath)},
+    args: [${JSON.stringify(app)}],
+    env: {}, envRefs: {}, timeoutSec: 5, readyText: "ready",
   },
   cwd: ${JSON.stringify(root)},
   env: {},
   signal: new AbortController().signal,
 });
-fs.writeFileSync(${JSON.stringify(supervisorPidFile)}, String(handle.pid));
+if (!(await handle.ready(new AbortController().signal))) throw new Error("app did not connect");
+console.log(handle.pid);
 process.exit(0);
 `,
 	);
 	const child = Bun.spawn([process.execPath, script], {
 		cwd: root,
-		stdout: "ignore",
+		stdout: "pipe",
 		stderr: "pipe",
 	});
-	const appPid = await waitForPid(appPidFile);
-	const supervisorPid = await waitForPid(supervisorPidFile);
+	let appPid: number | undefined;
+	let supervisorPid: number | undefined;
 	try {
 		expect(await child.exited).toBe(0);
-		expect(await gone(appPid, 3_000)).toBe(true);
+		appPid = await connected.promise;
+		supervisorPid = Number((await new Response(child.stdout).text()).trim());
+		expect(supervisorPid).toBeGreaterThan(0);
+		expect(appPid).toBeGreaterThan(0);
+		// The fixture keeps this connection open for its entire lifetime. EOF is
+		// observable process cleanup, without racing the OS's PID-reaping step.
+		await disconnected.promise;
 	} finally {
+		if (child.exitCode === null) child.kill("SIGKILL");
+		await child.exited;
 		try {
-			process.kill(-supervisorPid, "SIGKILL");
+			if (supervisorPid) process.kill(-supervisorPid, "SIGKILL");
 		} catch {
 			/* Already stopped by the supervisor. */
 		}
 		try {
-			process.kill(appPid, "SIGKILL");
+			if (appPid) process.kill(appPid, "SIGKILL");
 		} catch {
 			/* Already stopped by the supervisor. */
 		}
+		await new Promise<void>((resolve) => server.close(() => resolve()));
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
 
-async function waitForPid(file: string) {
-	for (let attempt = 0; attempt < 100; attempt++) {
-		try {
-			const pid = Number(fs.readFileSync(file, "utf8"));
-			if (Number.isInteger(pid) && pid > 0) return pid;
-		} catch {
-			/* Retry until the fixture writes it. */
-		}
-		await Bun.sleep(25);
-	}
-	throw new Error("Fixture did not publish a PID");
-}
-
-async function gone(pid: number, timeoutMs: number) {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		try {
-			process.kill(pid, 0);
-		} catch {
-			return true;
-		}
-		await Bun.sleep(50);
-	}
-	return false;
-}
-
-test("podman builds use the podman binary and --url prefix", async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-podman-"));
-	const argsFile = path.join(root, "args.txt");
+test("the build adapter selects Podman, reads its image identity and removes private inputs", async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-build-adapter-"));
 	const podman = path.join(root, "podman");
+	const directoryFile = path.join(root, "directory");
+	const imageId = `sha256:${"a".repeat(64)}`;
 	fs.writeFileSync(
 		podman,
-		`#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(argsFile)}\nexit 0\n`,
+		`#!/bin/sh
+[ "$CONTAINER_HOST" = unix:///fixture/podman.sock ] || exit 2
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --iidfile ]; then
+    shift
+    printf '%s' '${imageId}' > "$1"
+    dirname "$1" > '${directoryFile}'
+  fi
+  shift
+done
+`,
 		{ mode: 0o700 },
 	);
 	try {
@@ -157,10 +176,10 @@ test("podman builds use the podman binary and --url prefix", async () => {
 			executable: {
 				kind: "docker-build",
 				provider: "podman",
-				socket: "/tmp/podman.sock",
+				socket: "/fixture/podman.sock",
 				context: root,
 				dockerfileSource: "FROM scratch\n",
-				image: "example:podman",
+				image: "fixture:latest",
 				secrets: [],
 				timeoutSec: 5,
 			},
@@ -169,14 +188,10 @@ test("podman builds use the podman binary and --url prefix", async () => {
 			redact: (value) => value,
 			signal: new AbortController().signal,
 		});
-		expect(result.exitCode).toBe(0);
-		const args = fs.readFileSync(argsFile, "utf8").trim().split("\n");
-		expect(args.slice(0, 4)).toEqual([
-			"--url",
-			"unix:///tmp/podman.sock",
-			"build",
-			"-t",
-		]);
+		expect(result).toMatchObject({ exitCode: 0, imageId });
+		expect(fs.existsSync(fs.readFileSync(directoryFile, "utf8").trim())).toBe(
+			false,
+		);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
@@ -327,55 +342,6 @@ exit 1
 			"operation-unavailable",
 		);
 		expect(fs.existsSync(launched)).toBe(false);
-	} finally {
-		fs.rmSync(root, { recursive: true, force: true });
-	}
-});
-
-test("container runs pass published ports and environment names without secret values", async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-container-"));
-	const argsFile = path.join(root, "args.txt");
-	const docker = path.join(root, "docker");
-	fs.writeFileSync(
-		docker,
-		`#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(argsFile)}\nprintf '%064d\\n' 0 | tr '0' 'a'\nexit 0\n`,
-		{ mode: 0o700 },
-	);
-	try {
-		const result = await createRuntimeExecutor({ docker }).containerRun?.({
-			executable: {
-				kind: "container-run",
-				provider: "docker",
-				socket: "/tmp/docker.sock",
-				image: "example:latest",
-				name: "environment-mcp-test",
-				ports: [{ host: 8075, container: 80, address: "127.0.0.1" }],
-				env: { LITERAL: "public" },
-				envRefs: { TOKEN: "TOKEN" },
-				readiness: "running",
-				telemetry: "otlp-http-json",
-				timeoutSec: 5,
-			},
-			cwd: root,
-			env: { TOKEN: "secret-value" },
-			telemetry: { certificate: "/tmp/ca.pem" },
-			redact: (value) => value,
-			signal: new AbortController().signal,
-		});
-		if (!result) throw new Error("Container runtime unavailable");
-		expect(result.containerId).toBe("a".repeat(64));
-		const args = fs.readFileSync(argsFile, "utf8").trim().split("\n");
-		expect(args).toContain("--name");
-		expect(args).toContain("environment-mcp-test");
-		expect(args).toContain("-p");
-		expect(args).toContain("127.0.0.1:8075:80");
-		expect(args).toContain("-e");
-		expect(args).toContain("LITERAL");
-		expect(args).toContain("TOKEN");
-		expect(args).toContain("--add-host");
-		expect(args).toContain("host.docker.internal:host-gateway");
-		expect(args).toContain("/tmp/ca.pem:/environment-mcp-otel-ca.pem:ro");
-		expect(args).not.toContain("secret-value");
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}

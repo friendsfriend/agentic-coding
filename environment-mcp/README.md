@@ -1096,8 +1096,8 @@ bun run type-check
 bun run test
 ```
 
-The complete standalone suite is currently 58 tests across 26 files. It
-covers v1 lifecycle decisions, strict manifest validation, the copied-artifact
+The complete standalone suite (including `opencode-plugin/test/`) covers
+v1 lifecycle decisions, strict manifest validation, the copied-artifact
 stdio contract, the Unix-socket Docker observer, direct execution/idempotency,
 owned-only cleanup, multi-repository routing, idle scope closure/rebinding, container telemetry, trace browsing,
 the environment model/keybind helpers,
@@ -1117,6 +1117,9 @@ container ID, created a bridge, ran a container, attached it, confirmed removal
 refusal while attached, then removed all resources. No test resource remained;
 the Podman machine was stopped afterward.
 See the OpenSpec change verification notes for measured runs and limits.
+
+See [test performance and coverage trade-offs](docs/test-performance.md) for the
+saved local baseline, rule-test conversions and remaining test-cost hotspots.
 
 A separate lightweight local Unix-socket HTTP fixture verifies the read-only
 Docker adapter and dependency binding service: ready reuse, identity freezing/

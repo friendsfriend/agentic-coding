@@ -6,8 +6,10 @@ import path from "node:path";
 import { serverManifestSchema } from "../src/configuration/server-manifest.ts";
 import type { ExecutionPort } from "../src/domain/execution.ts";
 import { createExecutionService } from "../src/services/execution-service.ts";
+import { createIdleReaper } from "../src/services/idle-reaper.ts";
 import {
 	closeIdleRepository,
+	createMultiRepositoryExecutionSession,
 	createRepositoryRuntime,
 } from "../src/services/multi-repository-session.ts";
 import { openOperationJournal } from "../src/services/operation-journal.ts";
@@ -20,6 +22,23 @@ test("an idle repository scope closes and reopens while retaining historical sco
 	const state = path.join(root, "state");
 	fs.mkdirSync(repository);
 	fs.mkdirSync(state, { mode: 0o700 });
+	for (const args of [
+		["init", "--quiet"],
+		[
+			"-c",
+			"user.name=Fixture",
+			"-c",
+			"user.email=fixture@example.invalid",
+			"commit",
+			"--allow-empty",
+			"--quiet",
+			"-m",
+			"fixture",
+		],
+	]) {
+		const result = Bun.spawnSync(["git", "-C", repository, ...args]);
+		if (result.exitCode !== 0) throw new Error("Fixture Git failed");
+	}
 	const manifest = serverManifestSchema.parse({
 		version: 1,
 		repositories: [repository],
@@ -50,7 +69,14 @@ test("an idle repository scope closes and reopens while retaining historical sco
 		manifest,
 		journal,
 		{ inspect: async () => ({ status: "absent" as const }) },
-		{} as ExecutionPort,
+		{
+			command: async () => ({
+				exitCode: 0,
+				timedOut: false,
+				output: "completed",
+				truncated: false,
+			}),
+		} as unknown as ExecutionPort,
 		{ get: () => undefined },
 	);
 	const runtime = createRepositoryRuntime({
@@ -66,14 +92,51 @@ test("an idle repository scope closes and reopens while retaining historical sco
 		},
 	});
 	const first = runtime.current.scopeId;
+	const session = createMultiRepositoryExecutionSession(manifest, journal, [
+		runtime,
+	]);
+	const signal = new AbortController().signal;
+	let now = 0;
+	let activity = now;
+	const reaper = createIdleReaper(
+		[
+			{
+				lastActivity: () => activity,
+				touch: (at) => {
+					activity = at;
+				},
+				isBusy: () => session.isBusy(),
+				ownedApps: () => [],
+				stopApp: async () => {
+					throw new Error("This scenario owns no applications");
+				},
+				close: async () => {
+					await closeIdleRepository(runtime, journal);
+				},
+			},
+		],
+		60_000,
+		{ now: () => now, signal },
+	);
 	try {
-		expect(await closeIdleRepository(runtime, journal)).toBe(true);
-		expect(runtime.current.scope).toMatchObject({ state: "closed" });
-		expect(runtime.find(first)?.execution).toBeDefined();
-		const reopened = runtime.active();
-		expect(reopened.scope.state).toBe("active");
-		expect(reopened.scopeId).not.toBe(first);
-		expect(runtime.retired.map((binding) => binding.scopeId)).toEqual([first]);
+		await reaper.tick();
+		expect(session.status().scope.state).toBe("active");
+		now = 60_000;
+		await reaper.tick();
+		expect(session.status().scope.state).toBe("closed");
+		expect(session.history().operations).toEqual([]);
+		expect(session.status().scope.state).toBe("closed");
+		const issued = await session.executeIntent(
+			"idle-reopen",
+			{ app: "api", target: "run" },
+			signal,
+		);
+		expect(await session.wait(issued.operation.id, 5, signal)).toMatchObject({
+			operation: { state: "completed" },
+			receipt: { status: "completed", kind: "command", output: "completed" },
+		});
+		expect(session.status().scope.state).toBe("active");
+		expect(session.status().scope.id).not.toBe(first);
 		expect(runtime.find(first)?.scope.state).toBe("closed");
 	} finally {
 		journal.close();

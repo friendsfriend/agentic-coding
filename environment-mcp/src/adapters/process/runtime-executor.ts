@@ -13,6 +13,11 @@ import {
 	verifyDockerResourceReuse,
 } from "../../domain/compose-workload.ts";
 import type { Executable, ExecutionPort } from "../../domain/execution.ts";
+import {
+	buildArgs,
+	containerRunArgs,
+	enginePrefix,
+} from "../../domain/runtime-commands.ts";
 
 const startupLabel = "environment-mcp-compose-startup";
 const dockerProjectLabel = "com.docker.compose.project";
@@ -359,8 +364,6 @@ export function createRuntimeExecutor(
 					CONTAINER_HOST: `unix://${socket}`,
 				}
 			: { DOCKER_HOST: `unix://${socket}` };
-	const enginePrefix = (provider: "docker" | "podman", socket: string) =>
-		provider === "podman" ? ["--url", `unix://${socket}`] : [];
 	const helmClusterArgs = (cluster: {
 		context: string;
 		kubeconfig?: string;
@@ -922,36 +925,11 @@ export function createRuntimeExecutor(
 					output: `${provider}-unavailable`,
 					truncated: false,
 				};
-			if (Object.keys(executable.env).some((key) => Object.hasOwn(env, key)))
-				throw new Error("container-environment-conflict");
-			const values = { ...executable.env, ...env };
-			const args = [
-				...enginePrefix(provider, executable.socket),
-				"run",
-				"-d",
-				"--name",
-				executable.name,
-			];
-			for (const port of executable.ports)
-				args.push(
-					"-p",
-					`${port.address === "::1" ? "[::1]" : port.address}:${port.host}:${port.container}`,
-				);
-			if (telemetry) {
-				if (
-					!telemetry.certificate.startsWith("/") ||
-					/[\0\r\n,]/.test(telemetry.certificate)
-				)
-					throw new Error("container-telemetry-mount-unavailable");
-				args.push(
-					"--add-host",
-					"host.docker.internal:host-gateway",
-					"-v",
-					`${telemetry.certificate}:/environment-mcp-otel-ca.pem:ro`,
-				);
-			}
-			for (const key of Object.keys(values)) args.push("-e", key);
-			args.push(executable.image);
+			const { args, env: values } = containerRunArgs(
+				executable,
+				env,
+				telemetry,
+			);
 			const result = await run(command, args, {
 				cwd,
 				env: { ...engineEnv(provider, executable.socket), ...values },
@@ -1003,26 +981,23 @@ export function createRuntimeExecutor(
 			try {
 				fs.chmodSync(temp, 0o700);
 				const iidFile = path.join(temp, "image-id");
-				const args = [
-					...enginePrefix(provider, executable.socket),
-					"build",
-					"-t",
-					executable.image,
-					"--iidfile",
-					iidFile,
-				];
+				let dockerfile = executable.dockerfile;
 				if (executable.dockerfileSource) {
 					const file = path.join(temp, "Dockerfile");
 					fs.writeFileSync(file, executable.dockerfileSource, { mode: 0o600 });
-					args.push("-f", file);
-				} else if (executable.dockerfile)
-					args.push("-f", executable.dockerfile);
+					dockerfile = file;
+				}
+				const secretFiles: { id: string; file: string }[] = [];
 				for (const secret of executable.secrets) {
 					const file = path.join(temp, `secret-${secret.id}`);
 					fs.writeFileSync(file, secrets[secret.id] ?? "", { mode: 0o600 });
-					args.push("--secret", `id=${secret.id},src=${file}`);
+					secretFiles.push({ id: secret.id, file });
 				}
-				args.push(executable.context);
+				const args = buildArgs(executable, {
+					imageId: iidFile,
+					dockerfile,
+					secrets: secretFiles,
+				});
 				const result = await run(command, args, {
 					cwd,
 					env: {

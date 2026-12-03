@@ -101,13 +101,9 @@ test("two linked worktrees launch their own immutable builds without mutating so
 	let buildCount = 0;
 	let composeCount = 0;
 	let failBuild = false;
-	let omitBuildId = false;
-	let largeOutput = false;
-	let mismatch = false;
 	let replicas = false;
 	let wrongReplica = false;
 	let lastServiceImages: Record<string, string> = {};
-	let discoveryCalls = 0;
 	const builds: { context: string; image: string }[] = [];
 	const stoppedContainers: string[][] = [];
 	const composeCalls: {
@@ -127,15 +123,13 @@ test("two linked worktrees launch their own immutable builds without mutating so
 					truncated: false,
 				};
 			builds.push({ context: executable.context, image: executable.image });
-			const imageId = omitBuildId
-				? undefined
-				: `sha256:${(++buildCount).toString(16).padStart(64, "0")}`;
+			const imageId = `sha256:${(++buildCount).toString(16).padStart(64, "0")}`;
 			return {
 				exitCode: 0,
 				timedOut: false,
-				output: largeOutput ? "x".repeat(100_000) : "built",
+				output: "built",
 				truncated: false,
-				...(imageId ? { imageId } : {}),
+				imageId,
 			};
 		},
 		async composeUp({
@@ -154,9 +148,9 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		},
 		async composeContainers({
 			executable,
+			startupId,
 		}: Parameters<NonNullable<ExecutionPort["composeContainers"]>>[0]) {
-			discoveryCalls++;
-			if (discoveryCalls % 2 === 1) return [];
+			if (!startupId) return [];
 			if (replicas) return ["c".repeat(64), "d".repeat(64)];
 			return [
 				Bun.hash(executable.project)
@@ -169,7 +163,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 			return containers.map((container, index) => ({
 				container,
 				imageId:
-					mismatch || (wrongReplica && index === 1)
+					wrongReplica && index === 1
 						? `sha256:${"f".repeat(64)}`
 						: (lastServiceImages.api ?? ""),
 				service: "api",
@@ -291,17 +285,6 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		expect(composeCount).toBe(2);
 		failBuild = false;
 
-		mismatch = true;
-		const mismatchLaunch = await launch("launch-mismatch", linkedOne, true);
-		expect(mismatchLaunch.receipt).toMatchObject({
-			status: "failed",
-			kind: "launch",
-		});
-		expect(
-			agent.status().owned.filter((item) => item.workspace === linkedOne),
-		).toHaveLength(0);
-		mismatch = false;
-
 		replicas = true;
 		wrongReplica = true;
 		const replicaLaunch = await launch("launch-replica", linkedOne, true);
@@ -315,29 +298,6 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		expect(stoppedContainers.flat()).toEqual(
 			expect.arrayContaining(["c".repeat(64), "d".repeat(64)]),
 		);
-		replicas = false;
-		wrongReplica = false;
-
-		omitBuildId = true;
-		const identityBefore = composeCount;
-		const missingIdentity = await launch("launch-no-id", linkedTwo, true);
-		expect(missingIdentity.receipt).toMatchObject({
-			status: "failed",
-			kind: "launch",
-			failure: { step: "build", code: "artifact-unavailable" },
-		});
-		expect(composeCount).toBe(identityBefore);
-		omitBuildId = false;
-
-		largeOutput = true;
-		const bounded = await launch("launch-bounded", linkedTwo, true);
-		expect(bounded.receipt).toMatchObject({
-			status: "completed",
-			kind: "launch",
-		});
-		expect(
-			Buffer.byteLength(JSON.stringify(bounded.receipt)),
-		).toBeLessThanOrEqual(32 * 1024);
 	} finally {
 		journal.close();
 		fs.rmSync(root, { recursive: true, force: true });

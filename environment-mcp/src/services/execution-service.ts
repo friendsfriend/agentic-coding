@@ -33,6 +33,13 @@ import {
 	launchIntentSchema,
 	type ProcessHandle,
 } from "../domain/execution.ts";
+import {
+	launchArtifact,
+	launchReceiptText,
+	receiptOutputLimit,
+	truncateReceiptOutput as truncate,
+	verifyComposeArtifacts,
+} from "../domain/launch-rules.ts";
 import { OperationRefusal, operationView } from "../domain/operation.ts";
 import type { OwnedResource } from "../domain/owned-resource.ts";
 import type { SharedService } from "../domain/shared-service.ts";
@@ -40,12 +47,6 @@ import { createTelemetryReceiver } from "../telemetry/receiver.ts";
 import { createDependencyBindingService } from "./dependency-binding-service.ts";
 import type { EnvironmentEventInput } from "./event-bus.ts";
 import type { OperationJournal } from "./operation-journal.ts";
-
-const receiptOutputLimit = 24 * 1024;
-const truncate = (value: string) =>
-	value.length > receiptOutputLimit
-		? `[truncated]\n${value.slice(value.length - receiptOutputLimit)}`
-		: value;
 
 type FrozenDependency = {
 	service: string;
@@ -1617,31 +1618,12 @@ export function createExecutionService(
 								containers: ids,
 								signal,
 							});
-							const observedIds = new Set(
-								identities.map((identity) => identity.container),
-							);
-							if (
-								identities.length !== ids.length ||
-								ids.some((id) => !observedIds.has(id)) ||
-								identities.some(
-									(identity) =>
-										!identity.service ||
-										!composeExecutable.services.includes(identity.service),
-								)
-							)
-								throw new OperationRefusal("artifact-verification-unavailable");
-							for (const [service, imageId] of Object.entries(
+							verifyComposeArtifacts(
+								ids,
+								composeExecutable.services,
+								identities,
 								dispatchOptions.serviceImages,
-							)) {
-								const observed = identities.filter(
-									(identity) => identity.service === service,
-								);
-								if (
-									!observed.length ||
-									observed.some((identity) => identity.imageId !== imageId)
-								)
-									throw new OperationRefusal("artifact-unavailable");
-							}
+							);
 						}
 						if (networkId) {
 							if (!executor.networkConnect)
@@ -1881,57 +1863,6 @@ export function createExecutionService(
 					: {}),
 				...(outputName ? { outputName } : {}),
 			});
-			const launchReceiptText = (receipt: LaunchReceipt) => {
-				const compact: LaunchReceipt = {
-					...receipt,
-					steps: receipt.steps.map((step) => ({
-						...step,
-						output: truncate(step.output),
-					})),
-					...(receipt.run
-						? {
-								run: {
-									...receipt.run,
-									output: truncate(receipt.run.output),
-								},
-							}
-						: {}),
-				};
-				const limit = (value: string, bytes: number) =>
-					Buffer.byteLength(value) <= bytes
-						? value
-						: `[truncated]\n${value.slice(-bytes)}`;
-				compact.steps = compact.steps.map((step) => ({
-					...step,
-					output: limit(step.output, 2048),
-				}));
-				if (compact.run)
-					compact.run = {
-						...compact.run,
-						output: limit(compact.run.output, 4096),
-					};
-				let text = JSON.stringify(compact);
-				if (Buffer.byteLength(text) > 30_000) {
-					compact.steps = compact.steps.map((step) => ({
-						...step,
-						output: "",
-						truncated: true,
-					}));
-					if (compact.run)
-						compact.run = {
-							...compact.run,
-							output: "",
-							truncated: true,
-						};
-					text = JSON.stringify(compact);
-				}
-				if (Buffer.byteLength(text) > 30_000) {
-					compact.steps = [];
-					delete compact.run;
-					text = JSON.stringify(compact);
-				}
-				return text;
-			};
 			const completeLaunch = (
 				permit: NonNullable<
 					Awaited<ReturnType<typeof session.issue>>["permit"]
@@ -2038,16 +1969,12 @@ export function createExecutionService(
 							failureCode = "build-failed";
 							throw new OperationRefusal("artifact-unavailable");
 						}
-						if (result.kind !== "docker-build" || !result.imageId) {
-							failureCode = "artifact-unavailable";
-							throw new OperationRefusal("artifact-unavailable");
-						}
+						const artifact = launchArtifact(result);
 						artifacts.push({
 							output: build.output,
-							image: result.image,
-							imageId: result.imageId,
+							...artifact,
 						});
-						artifactByOutput.set(build.output, result.imageId);
+						artifactByOutput.set(build.output, artifact.imageId);
 					}
 					const serviceImages = Object.fromEntries(
 						Object.entries(frozen.launch.serviceImages).map(
