@@ -17,6 +17,14 @@ HOME="$home" "$root/scripts/stow.sh"
 [[ ! -L "$home/.config/opencode/deleted-asset.md" ]]
 [[ -L "$home/.config/opencode/user-link.md" ]]
 
+# Existing directory symlinks from the documented manual installation are valid.
+skill="$home/.config/opencode/skills/openspec-workflow"
+rm "$skill/SKILL.md"
+rmdir "$skill"
+ln -s "$root/opencode/skills/openspec-workflow" "$skill"
+HOME="$home" "$root/scripts/stow.sh"
+[[ "$skill/SKILL.md" -ef "$root/opencode/skills/openspec-workflow/SKILL.md" ]]
+
 # User-owned conflicts are refused, not overwritten.
 rm "$asset"
 printf 'local command\n' > "$asset"

@@ -20,7 +20,7 @@ link_tree() {
         relative=${path#"$source"/}
         destination="$target/$relative"
         if [[ -e "$destination" || -L "$destination" ]]; then
-            [[ -L "$destination" && "$(readlink "$destination")" == "$path" ]] || conflicts+=("$destination")
+            [[ "$destination" -ef "$path" ]] || conflicts+=("$destination")
         fi
     done
 
