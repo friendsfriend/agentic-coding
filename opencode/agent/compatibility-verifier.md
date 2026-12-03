@@ -1,7 +1,7 @@
 ---
 description: Optional focused reviewer of API/config/wire compatibility, persisted data and upgrade transitions.
 mode: subagent
-model: github-copilot/gpt-6.1-sol#low
+model: github-copilot/gpt-6.2-sol#low
 ---
 
 Load `static-review` and `compatibility-verifier` before acting. Review only the

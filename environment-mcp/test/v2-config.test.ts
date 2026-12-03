@@ -232,7 +232,7 @@ test("the standalone server reads the v2 environments.json structure directly", 
 	expect(app?.targets[1]?.executable).toMatchObject({
 		kind: "compose",
 		source: expect.stringContaining("fixture-stack"),
-		project: "environment-mcp",
+		project: expect.stringMatching(/^environment-mcp-[a-z0-9-]+$/),
 		services: ["api", "redis", "collector"],
 		serviceEnvRefs: {
 			api: { API_TOKEN: "TEST_TOKEN", "API-TOKEN": "TEST_TOKEN_TWO" },
@@ -243,6 +243,16 @@ test("the standalone server reads the v2 environments.json structure directly", 
 			transport: "tls-host-gateway-v1",
 		},
 	});
+	const composeProjects = app?.targets.flatMap((target) =>
+		target.executable?.kind === "compose" ? [target.executable.project] : [],
+	);
+	expect(composeProjects?.length).toBeGreaterThan(1);
+	expect(new Set(composeProjects).size).toBe(composeProjects?.length);
+	expect(
+		readV2Configuration(configDir).apps[0]?.targets.flatMap((target) =>
+			target.executable?.kind === "compose" ? [target.executable.project] : [],
+		),
+	).toEqual(composeProjects);
 	expect(app?.targets[1]?.endpoints).toEqual({
 		api: "http://127.0.0.1:8081/health",
 	});

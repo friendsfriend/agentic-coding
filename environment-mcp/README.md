@@ -209,10 +209,17 @@ without it, dependency readiness preparation refuses rather than guessing from a
 name. Compose connectivity remains exactly what the reviewed Compose source
 declares; the server never attaches or reconfigures an existing service.
 
-All MCP-owned Compose workloads use the single project/group name
-`environment-mcp`; explicit container names must start with `environment-mcp-`.
-Docker therefore shows them together under one group. The configured source may
-still attach to an external network for borrowed services.
+Each v2 Compose run target uses a stable project name derived from its repository,
+app and target, prefixed with `environment-mcp-`. Independent workloads therefore
+do not block each other's project-wide ownership checks. Worktrees add a further
+isolation suffix. Explicit container names must still start with `environment-mcp-`
+and are not rewritten; the configured source may attach to external networks.
+
+Upgrade from the former shared `environment-mcp` project requires a controlled
+stop/relaunch of affected workloads through the controller that owns them, ideally
+before upgrading. Existing containers are never adopted or removed merely because
+project naming changed. Check explicit names, host ports and implicit default-network
+connectivity before relaunching; use declared shared networks for cross-app traffic.
 
 The internal strict manifest used by package fixtures remains available only via
 `--config FILE --format manifest` (and the explicit metadata-only
@@ -963,7 +970,7 @@ scopes and in-flight operations. Only previously issued uncertainty is marked
 inspection-required; it is never reissued automatically. Historical receipts
 remain readable.
 
-The initial journal caps retained scopes at 64, operations at 128, plans at 128 KiB and result receipts at 32 KiB. At scope capacity the journal
+The initial journal caps retained scopes at 64, operations at 128, plans at 128 KiB and result receipts at 32 KiB. At scope or operation capacity the journal
 evicts only the oldest inactive scope with no owned resources, no live review/
 issuance and no inspection-required uncertainty; active/scoped-resource history is
 never silently deleted, and capacity refuses when no safe scope exists. This is

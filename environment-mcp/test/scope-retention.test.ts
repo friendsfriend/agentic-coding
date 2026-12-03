@@ -62,3 +62,43 @@ test("scope capacity evicts only the oldest inactive scope", () => {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("operation capacity retains active history but reclaims safely closed scopes", () => {
+	const { root, repository, state } = fixture();
+	const journal = openOperationJournal(state, [repository]);
+	try {
+		const old = journal.createScope("principal", repository, "old");
+		const history = journal.bind("principal", old.id);
+		const current = journal.createScope("principal", repository, "current");
+		const agent = journal.bind("principal", current.id);
+		const plan = (scope: typeof old) =>
+			JSON.stringify({
+				kind: "dependency-bindings",
+				scope: scope.id,
+				principal: "principal",
+				workspace: scope.workspace,
+			});
+		for (let index = 0; index < 128; index++) {
+			const operation = history.admit(
+				`operation-${index}`,
+				"history",
+				plan(old),
+			);
+			const { permit } = history.issue(operation.id, operation);
+			history.complete(permit, "completed");
+		}
+		expect(() => agent.admit("next", "next", plan(current))).toThrow(
+			"journal-capacity",
+		);
+		expect(history.history().total).toBe(128);
+		const closing = history.beginClose(old.revision);
+		history.finishClose(closing.scope.revision, true);
+		const admitted = agent.admit("next", "next", plan(current));
+		expect(admitted.state).toBe("approved");
+		expect(agent.admit("next", "next", plan(current)).id).toBe(admitted.id);
+		expect(() => history.scope()).toThrow("scope-unavailable");
+	} finally {
+		journal.close();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});

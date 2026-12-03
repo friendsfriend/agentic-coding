@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import * as z from "zod/v4";
@@ -646,8 +647,14 @@ function normalizeTarget(
 			throw new Error(
 				"Compose networkFrom must name a configured network-only target",
 			);
-		// All MCP-owned Compose workloads share one named group.
-		const project = "environment-mcp";
+		// Project-wide ownership checks must not encounter unrelated workloads.
+		// Include the repository and target so apps and alternate run targets
+		// remain independent; worktree isolation adds its own suffix later.
+		const identity = createHash("sha256")
+			.update(JSON.stringify([repository, appId, id]))
+			.digest("hex")
+			.slice(0, 16);
+		const project = `environment-mcp-${appId.slice(0, 30)}-${identity}`;
 		executable = executableSchema.parse({
 			kind: "compose",
 			provider: compose.provider ?? "docker",

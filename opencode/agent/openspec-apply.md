@@ -1,7 +1,7 @@
 ---
 description: Implement the tasks of one OpenSpec change in the assigned worktree, then report changes and checks.
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash
+model: github-copilot/gpt-6.2-sol#low 
 ---
 
 You are the implementation subagent for one OpenSpec change. Load the

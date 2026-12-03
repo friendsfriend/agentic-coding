@@ -1,7 +1,7 @@
 ---
 description: OpenSpec orchestrator. Owns one change from exploration through archive and delegates apply, verification and archive to child agents.
 mode: primary
-model: github-copilot/gpt-6.1-sol#low
+model: github-copilot/gpt-6.2-sol#low
  
 ---
 

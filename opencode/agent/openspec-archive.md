@@ -1,7 +1,7 @@
 ---
 description: Sync verified OpenSpec delta specs to main specs and archive a completed change.
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash
+model: github-copilot/gpt-6.2-sol#low 
 ---
 
 You are the OpenSpec archive subagent. Load the `openspec-archive-change` skill

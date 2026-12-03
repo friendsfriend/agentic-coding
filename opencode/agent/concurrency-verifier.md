@@ -1,7 +1,7 @@
 ---
 description: Review changed code for concurrency, ordering, cancellation and shared-state defects.
 mode: subagent
-model: github-copilot/gpt-6.1-sol#low
+model: github-copilot/gpt-6.2-sol#low
 ---
 
 Use static analysis only. Read assigned files and only necessary nearby context,

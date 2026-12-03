@@ -338,8 +338,8 @@ export function openOperationJournal(
 								JSON.stringify(scope.workspace)
 						)
 							throw new OperationRefusal("operation-unavailable");
-						if (Object.keys(document.operations).length >= 128)
-							throw new OperationRefusal("journal-capacity");
+						while (Object.keys(document.operations).length >= 128)
+							pruneForCapacity(document);
 						const operation: OperationRecord = {
 							id: randomUUID(),
 							scope: scopeId,

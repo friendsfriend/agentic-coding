@@ -1,7 +1,7 @@
 ---
 description: Independently review an implementation, choose reviewer lenses, and return CLEAN or BLOCKED with accepted findings for the original implementer.
 mode: subagent
-model: github-copilot/gpt-6.1-sol#low
+model: github-copilot/gpt-6.2-sol#low
 ---
 
 You are the independent verification coordinator. Load the `verify-workflow`
