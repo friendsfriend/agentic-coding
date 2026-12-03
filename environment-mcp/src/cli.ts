@@ -117,11 +117,16 @@ if (process.argv.slice(2).length === 1 && process.argv[2] === "--help") {
 		};
 		process.once("SIGINT", stop);
 		process.once("SIGTERM", stop);
+		process.stdin.once("end", stop);
+		process.stdin.once("close", stop);
+		if (process.stdin.readableEnded || process.stdin.destroyed) stop();
 		try {
 			await closed.promise;
 		} finally {
 			process.removeListener("SIGINT", stop);
 			process.removeListener("SIGTERM", stop);
+			process.stdin.removeListener("end", stop);
+			process.stdin.removeListener("close", stop);
 			await server.close();
 		}
 	} catch {

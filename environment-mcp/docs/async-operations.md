@@ -40,6 +40,19 @@ Tasks/Events without transport-specific method tables.
 
 ## Ordinary asynchronous receipts
 
+The agent-facing `env_wait` action has been removed from the shared registry,
+including MCP and UI discovery. Completion workflows must establish the host
+event watch before dispatch and read the authoritative result after the event.
+Do not replace the removed action with polling or scheduled status checks.
+Hosts without event handling must report the integration gap rather than promise
+automatic completion. Ordinary receipts and Tasks remain supported result
+formats; neither requires a blocking wait tool.
+
+This is a breaking tool-surface change. Rebuild/deploy the server and refresh the
+host's MCP discovery so existing sessions stop seeing the removed action. Watches
+are host-owned and must still be established in each relevant session; removing
+the tool does not create subscriptions automatically.
+
 A client that does not declare Tasks keeps the existing tool-result shape:
 
 1. `env_execute` or `env_launch` returns an immediate `operation` receipt with
@@ -47,8 +60,8 @@ A client that does not declare Tasks keeps the existing tool-result shape:
 2. A repeated request with the same `requestId` and content returns the same
    operation identity and never dispatches twice.
 3. `env_operation` reads the durable receipt, including bounded live output for
-   an issued operation. `env_wait` is an optional bounded observation, not an
-   agent polling loop.
+   an issued operation. Agents retrieve completion results after the
+   `environment.operation.settled` event, not through blocking waits or polling.
 4. Success, execution failure, cancellation intent, readiness source and
    inspection-required uncertainty remain observable in the receipt.
 
@@ -191,7 +204,28 @@ An actionable host setup is therefore:
 5. If the watch resumes with `truncated: true`, fetch the authoritative
    operation state instead of assuming the gap was empty.
 
-This implementation does not call `automation.create`, write host automation
-configuration or claim a live wake-up was exercised. The local checks cover the
-HTTP/bridge contract and the OpenCode host contract above; end-to-end wake-up
-still requires the installed host's own automation runtime.
+The server implementation does not create host automations itself. Host watches
+remain explicitly configured by the user or agent.
+
+### Live host verification (2026-12-03)
+
+An explicitly authorized check exercised the connected `environment-mcp` server
+and the installed host's event automation runtime:
+
+1. Created a temporary prompt automation for `environment.operation.settled`,
+   filtered to the authorized `grid-allocation-frontend` repository, before
+   dispatching its existing offline `test-shell` target.
+2. `env_execute` returned an ordinary asynchronous operation receipt for
+   `cffe1b79-c898-4985-b199-86208fd69b20` without waiting for the tests.
+3. The completion event woke the original session through the host's prompt
+   action. The agent then fetched `env_operation`, confirming `completed`, exit
+   code 0, no timeout, and **958 tests across 70 files passed in 63.98 s**.
+4. Deleted the temporary automation after receipt retrieval. No application
+   service, database or container was started for this check.
+
+This verifies the live watch → dispatch → prompt wake-up → authoritative receipt
+path with ordinary operation receipts, not native host Tasks support, replay
+after a host restart, or ongoing health monitoring. An earlier code-action watch
+reached the automation runtime but failed host result validation with
+`SchemaError(Expected Automation.CodeResult | null)`; that temporary watch was
+also deleted. Code-action result handling remains unverified.

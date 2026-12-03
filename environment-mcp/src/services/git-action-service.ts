@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -26,6 +25,12 @@ import type {
 	GitRemotes,
 	GitWriteRequest,
 } from "../domain/git-actions.ts";
+import {
+	gitWriteDigest,
+	validRemoteName,
+	validRemoteUrl,
+	validStagePath,
+} from "../domain/git-write-rules.ts";
 import { OperationRefusal } from "../domain/operation.ts";
 
 function refused(
@@ -43,39 +48,6 @@ function refused(
 		reason,
 		...extra,
 	};
-}
-
-function validRemoteName(value: string) {
-	return Boolean(
-		value &&
-			!value.startsWith("-") &&
-			!value.includes("\0") &&
-			!value.includes("\n") &&
-			!value.includes("\r"),
-	);
-}
-
-function validRemoteUrl(value: string) {
-	if (
-		!value ||
-		value.length > 4096 ||
-		value.startsWith("-") ||
-		value.includes("\0") ||
-		value.includes("\n") ||
-		value.includes("\r")
-	)
-		return false;
-	try {
-		const parsed = new URL(value);
-		if (
-			(parsed.protocol === "https:" || parsed.protocol === "http:") &&
-			(parsed.username || parsed.password)
-		)
-			return false;
-	} catch {
-		// SSH/scp-like and local paths are allowed.
-	}
-	return true;
 }
 
 function validPath(value: string) {
@@ -153,14 +125,6 @@ function resolveForceLease(repository: string, remote: string, branch: string) {
 	if (result.exitCode !== 0) return undefined;
 	const value = result.stdout.toString().trim();
 	return /^[a-f0-9]{40,64}$/.test(value) ? value : undefined;
-}
-
-function writeDigest(repository: string, request: GitWriteRequest) {
-	const stable: Record<string, unknown> = { ...request };
-	delete stable.passphrase;
-	return createHash("sha256")
-		.update(JSON.stringify([repository, stable]))
-		.digest("hex");
 }
 
 function writeTarget(request: GitWriteRequest) {
@@ -242,12 +206,7 @@ export function createGitActionService(): GitActionPort {
 				if (request.action === "fetch")
 					return await runGitAction(repository, request, signal);
 				if (request.action === "stage" || request.action === "unstage") {
-					if (
-						!request.path ||
-						request.path.startsWith("/") ||
-						request.path.includes("\0") ||
-						request.path.split("/").includes("..")
-					)
+					if (!validStagePath(request.path))
 						return refused(repository, request.action, "path-invalid");
 					const changes = await readGitChanges(repository, signal);
 					if (changes.note)
@@ -514,7 +473,7 @@ export function createGitActionService(): GitActionPort {
 				if (!lease) throw new OperationRefusal("force-lease-missing");
 				resolved = { ...request, lease };
 			}
-			const digest = writeDigest(context.root, resolved);
+			const digest = gitWriteDigest(context.root, resolved);
 			if (confirm !== digest)
 				return {
 					status: "confirmation-required",

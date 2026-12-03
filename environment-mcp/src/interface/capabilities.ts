@@ -2411,7 +2411,7 @@ export function createCapabilities(deps: {
 			capability(
 				"env_execute",
 				"Execute target",
-				"Execute one configured build, test or run target. Admission and dispatch are one step; missing declared secret references refuse before dispatch. Nonzero exits are failures. Borrowed dependencies are revalidated before dispatch and never enter cleanup. Pass worktree to run shell/process commands, Docker builds, Compose, container-run or Helm targets from a linked worktree; Compose files and Helm charts must be repository-local, and network-only targets refuse. Targets with declared image/service bindings require env_launch instead. Use env_wait for a bounded observation of the settled receipt.",
+				"Execute one configured build, test or run target. Establish a host watch for environment.operation.settled before dispatch; this returns an asynchronous handle immediately. On the event, retrieve the authoritative result with env_operation or tasks/get. Do not poll for completion. Admission and dispatch are one step; missing declared secret references refuse before dispatch. Nonzero exits are failures. Borrowed dependencies are revalidated before dispatch and never enter cleanup. Pass worktree to run shell/process commands, Docker builds, Compose, container-run or Helm targets from a linked worktree; Compose files and Helm charts must be repository-local, and network-only targets refuse. Targets with declared image/service bindings require env_launch instead.",
 				executionIntentSchema.extend({
 					requestId: z.string().trim().min(1).max(256),
 				}),
@@ -2427,7 +2427,7 @@ export function createCapabilities(deps: {
 			capability(
 				"env_launch",
 				"Launch configured environment",
-				"Run one configured prepare/build/run launch relationship. Only recorded build image identities feed declared Compose services or container-run images; pull, rebuild and shared-tag substitution are disabled. A failed or unverifiable build prevents the run. Replaying the same request returns the same operation. Pass replace: true to restart an existing instance in the same workspace.",
+				"Run one configured prepare/build/run launch relationship. Establish a host watch for environment.operation.settled before dispatch; this returns an asynchronous handle immediately. On the event, retrieve the authoritative result with env_operation or tasks/get. Do not poll for completion. Only recorded build image identities feed declared Compose services or container-run images; pull, rebuild and shared-tag substitution are disabled. A failed or unverifiable build prevents the run. Replaying the same request returns the same operation. Pass replace: true to restart an existing instance in the same workspace.",
 				launchIntentSchema.extend({
 					requestId: z.string().trim().min(1).max(256),
 				}),
@@ -2439,18 +2439,6 @@ export function createCapabilities(deps: {
 				},
 				async ({ requestId, ...intent }, { signal }) =>
 					execution.launch(requestId, intent, signal),
-			),
-			capability(
-				"env_wait",
-				"Wait for operation",
-				"Wait up to waitSec for one dispatched operation to settle, then return its current receipt. A timeout leaves it issued/running.",
-				z.strictObject({
-					operationId: z.uuid(),
-					waitSec: z.number().int().min(1).max(120).default(30),
-				}),
-				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-				async ({ operationId, waitSec }, { signal }) =>
-					execution.wait(operationId, waitSec, signal),
 			),
 			capability(
 				"env_status",

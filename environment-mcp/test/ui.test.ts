@@ -8,15 +8,15 @@ test("UI controller derives typed input from the capability schema and shows the
 		async list() {
 			return [
 				{
-					name: "env_wait",
-					label: "Wait for operation",
-					description: "Bounded wait",
+					name: "env_operation",
+					label: "Read operation receipt",
+					description: "Immediate observation",
 					annotations: {},
 					inputSchema: {
 						type: "object",
 						properties: {
 							operationId: { type: "string" },
-							waitSec: { type: "integer", default: 30 },
+							progressOffset: { type: "integer", default: 0 },
 						},
 						required: ["operationId"],
 						additionalProperties: false,
@@ -35,16 +35,16 @@ test("UI controller derives typed input from the capability schema and shows the
 	controller.openSelected();
 	expect(controller.getSnapshot().values).toEqual({
 		operationId: "",
-		waitSec: "30",
+		progressOffset: "0",
 	});
 	controller.setValue("operationId", "00000000-0000-4000-8000-000000000000");
 	await controller.submit();
 	expect(calls).toEqual([
 		{
-			name: "env_wait",
+			name: "env_operation",
 			input: {
 				operationId: "00000000-0000-4000-8000-000000000000",
-				waitSec: 30,
+				progressOffset: 0,
 			},
 		},
 	]);

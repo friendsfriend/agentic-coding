@@ -17,21 +17,15 @@ const changesLimit = 512 * 1024;
 const diffLimit = 48 * 1024;
 
 export function gitPathContext(repository: string) {
-	const root = Bun.spawnSync(
-		["git", "-C", repository, "rev-parse", "--show-toplevel"],
+	const context = Bun.spawnSync(
+		["git", "-C", repository, "rev-parse", "--show-toplevel", "--show-prefix"],
 		{ stdin: "ignore", stdout: "pipe", stderr: "ignore" },
 	);
-	const prefix = Bun.spawnSync(
-		["git", "-C", repository, "rev-parse", "--show-prefix"],
-		{ stdin: "ignore", stdout: "pipe", stderr: "ignore" },
-	);
-	const top =
-		root.exitCode === 0
-			? root.stdout.toString().trim() || repository
-			: repository;
-	const raw = prefix.exitCode === 0 ? prefix.stdout.toString().trim() : "";
+	const [top, prefix = ""] =
+		context.exitCode === 0 ? context.stdout.toString().trim().split("\n") : [];
+	const raw = prefix.trim();
 	return {
-		root: top,
+		root: top?.trim() || repository,
 		prefix: raw ? (raw.endsWith("/") ? raw : `${raw}/`) : "",
 	};
 }

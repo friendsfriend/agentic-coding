@@ -65,16 +65,38 @@ version.
 
 ## Asynchronous work
 
-`env_execute` and `env_launch` return an operation receipt immediately. Do not
-block the agent session on a build or start when other work can proceed. When a
-bounded wait is genuinely required, call `env_wait` once for that operation; use
-`env_operation` for later output and `env_history` for durable summaries.
+Shared execution mode supports the negotiated MCP Tasks and Events extensions;
+direct read-only stdio does not. The `--connect` bridge forwards the shared
+server's capabilities. Discover what the connected server and host support
+rather than assuming every host can consume these extensions.
 
-Do not build a permanent polling loop around `env_wait` or `env_operation`. This
-server version does not advertise MCP Tasks or completion events for operations,
-so it cannot wake an agent when a build or start finishes. If a host advertises
-those mechanisms in the future, prefer host-provided task and event handling
-over polling, without changing the ownership and validation rules here.
+1. **Watch before dispatch.** Establish a host event
+   watch for `environment.operation.settled` before calling `env_execute` or
+   `env_launch`. Use an authorized repository filter if needed; the new operation
+   ID is not available until admission. Let the host retain the active cursor.
+2. **Submit once, retain the handle.** Use an idempotent `requestId`. A client
+   negotiating Tasks can receive a task handle; other clients receive an ordinary
+   operation receipt immediately. Do unrelated work instead of blocking the
+   session or building a permanent polling loop.
+3. **Read the authoritative result.** On completion, use `env_operation` or, on a
+   Tasks-capable host, `tasks/get`. Events summarize outcomes but do not contain
+   full results or grant execution or cleanup authority. A completed task can
+   contain a failed tool result; inspect the receipt, not just the task status.
+4. **Resume safely.** The host should deduplicate event IDs and resume from its
+   saved cursor. A null cursor starts from now and cannot recover an earlier
+   completion. If replay reports `truncated: true`, re-read authoritative state
+   with `env_operation` or `env_history` rather than assuming no events occurred.
+5. **Require host event handling.** If the host cannot establish the watch, report
+   the integration gap before starting work that requires a completion wake-up.
+   Do not replace events with a wait tool, scheduled status checks or a polling
+   loop. `env_operation` and `env_history` remain immediate inspection tools for
+   event-triggered result retrieval, explicit user inspection and replay recovery.
+
+Task cancellation is cooperative and never authorizes stopping borrowed/shared
+resources. Disconnecting does not cancel admitted work. Durable handles do not
+mean interrupted execution resumes after a controller restart; inspect the
+receipt before retrying. An operation settling is not ongoing application health
+monitoring: report readiness only from the receipt's declared source.
 
 ## References
 

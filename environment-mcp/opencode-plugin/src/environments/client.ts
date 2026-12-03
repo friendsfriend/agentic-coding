@@ -195,19 +195,6 @@ export class EnvironmentMcpClient {
 		);
 	}
 
-	async wait(
-		id: string,
-		waitSec = 30,
-	): Promise<{
-		operation?: OperationSummary;
-		receipt: ExecutionReceipt | null;
-	}> {
-		const result = parseExecution(
-			await this.invoke("env_wait", { operationId: id, waitSec }),
-		);
-		return result;
-	}
-
 	async gitBranches(repository: string, session = false): Promise<GitBranches> {
 		return parseGitBranches(
 			await this.invoke("env_git_branches", {

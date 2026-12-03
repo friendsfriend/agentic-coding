@@ -25,6 +25,11 @@ import type {
 	GitWorktrees,
 	GitWriteRequest,
 } from "../../domain/git-actions.ts";
+import {
+	boundGitCommitDetail,
+	truncateGitText as truncateText,
+} from "../../domain/git-presentation.ts";
+import { gitWriteArgs } from "../../domain/git-write-rules.ts";
 import type { RepositoryFamily } from "../../domain/workspace.ts";
 import { gitPathContext } from "./git-status.ts";
 
@@ -513,52 +518,6 @@ export async function readGitCherryPlan(
 	}
 }
 
-const commitDiffLimit = 48 * 1024;
-const commitResultLimit = 120 * 1024;
-
-function truncateText(value: string, maxBytes: number) {
-	if (maxBytes <= 0) return { text: "", truncated: value.length > 0 };
-	let end = Math.min(value.length, maxBytes);
-	while (end > 0 && Buffer.byteLength(value.slice(0, end)) > maxBytes) end--;
-	return { text: value.slice(0, end), truncated: end < value.length };
-}
-
-/** Keep a commit result below the capability transport limit. Large diffs are
- * reduced first; pathological file lists or messages are trimmed afterwards. */
-function fitCommitDetail(detail: GitCommitDetail): GitCommitDetail {
-	const size = () => Buffer.byteLength(JSON.stringify(result));
-	if (Buffer.byteLength(JSON.stringify(detail)) <= commitResultLimit)
-		return detail;
-	const result: GitCommitDetail = { ...detail, diff: "", truncated: true };
-	if (size() > commitResultLimit) {
-		const files = detail.files;
-		result.files = [];
-		for (const file of files) {
-			result.files = [...result.files, file];
-			if (size() > commitResultLimit - 1024) {
-				result.files = result.files.slice(0, -1);
-				break;
-			}
-		}
-	}
-	if (size() > commitResultLimit) {
-		const excess = size() - commitResultLimit;
-		const bodyBudget = Math.max(
-			0,
-			Buffer.byteLength(detail.body) - excess - 256,
-		);
-		result.body = truncateText(detail.body, bodyBudget).text;
-	}
-	let budget = Math.max(0, commitResultLimit - size());
-	while (budget > 0) {
-		result.diff = truncateText(detail.diff, budget).text;
-		if (size() <= commitResultLimit) break;
-		budget = Math.floor(budget / 2);
-	}
-	if (size() > commitResultLimit) result.diff = "";
-	return result;
-}
-
 export async function readGitCommit(
 	repository: string,
 	sha: string,
@@ -639,8 +598,7 @@ export async function readGitCommit(
 			if (files.length >= 200) break;
 		}
 		const message = body.trim();
-		const diff = truncateText(diffResult.stdout, commitDiffLimit);
-		return fitCommitDetail({
+		return boundGitCommitDetail({
 			sha: full,
 			shortSha,
 			subject: message.split("\n")[0] ?? "",
@@ -650,12 +608,9 @@ export async function readGitCommit(
 			parents: parents.split(" ").filter(Boolean),
 			body: message,
 			files,
-			diff: diff.text,
+			diff: diffResult.stdout,
 			truncated:
-				metadata.truncated ||
-				filesResult.truncated ||
-				diffResult.truncated ||
-				diff.truncated,
+				metadata.truncated || filesResult.truncated || diffResult.truncated,
 		});
 	} catch {
 		return unavailable();
@@ -1196,110 +1151,6 @@ function writeReason(action: GitWriteRequest["action"], output: string) {
 	return undefined;
 }
 
-function writeArgs(
-	request: GitWriteRequest,
-	lease?: string,
-): {
-	args: string[];
-	timeoutMs: number;
-} {
-	switch (request.action) {
-		case "push":
-			return {
-				args: [
-					"push",
-					...(request.setUpstream ? ["-u"] : []),
-					request.remote,
-					request.branch,
-				],
-				timeoutMs: 120_000,
-			};
-		case "push-force":
-			return {
-				args: [
-					"push",
-					`--force-with-lease=${request.branch}:${lease ?? ""}`,
-					request.remote,
-					request.branch,
-				],
-				timeoutMs: 120_000,
-			};
-		case "branch-create":
-			return { args: ["branch", request.name], timeoutMs: 30_000 };
-		case "push-tag":
-			return {
-				args: ["push", request.remote, `refs/tags/${request.name}`],
-				timeoutMs: 60_000,
-			};
-		case "tag":
-			return {
-				args: request.message
-					? ["tag", "-a", request.name, "-m", request.message]
-					: ["tag", request.name],
-				timeoutMs: 30_000,
-			};
-		case "tag-delete":
-			return { args: ["tag", "-d", request.name], timeoutMs: 30_000 };
-		case "stash-pop":
-			return {
-				args: ["stash", "pop", `stash@{${request.index}}`],
-				timeoutMs: 60_000,
-			};
-		case "stash-apply":
-			return {
-				args: ["stash", "apply", `stash@{${request.index}}`],
-				timeoutMs: 60_000,
-			};
-		case "stash-drop":
-			return {
-				args: ["stash", "drop", `stash@{${request.index}}`],
-				timeoutMs: 30_000,
-			};
-		case "branch-rename":
-			return {
-				args: ["branch", "-m", request.branch, request.name],
-				timeoutMs: 30_000,
-			};
-		case "remote-set-url":
-			return {
-				args: ["remote", "set-url", request.name, request.url],
-				timeoutMs: 30_000,
-			};
-		case "commit":
-		case "commit-all":
-			return { args: ["commit", "-m", request.message], timeoutMs: 60_000 };
-		case "commit-paths":
-			return {
-				args: ["commit", "-m", request.message, "--", ...request.paths],
-				timeoutMs: 60_000,
-			};
-		case "commit-amend":
-		case "commit-amend-paths":
-			return {
-				args: ["commit", "--amend", "-m", request.message],
-				timeoutMs: 60_000,
-			};
-		case "stash":
-			return {
-				args: [
-					"stash",
-					"push",
-					...(request.message ? ["-m", request.message] : []),
-				],
-				timeoutMs: 60_000,
-			};
-		case "merge":
-			return {
-				args: ["merge", "--no-edit", request.branch],
-				timeoutMs: 60_000,
-			};
-		case "rebase":
-			return { args: ["rebase", request.branch], timeoutMs: 60_000 };
-		case "rebase-abort":
-			return { args: ["rebase", "--abort"], timeoutMs: 60_000 };
-	}
-}
-
 export async function runGitWrite(
 	repository: string,
 	request: GitWriteRequest,
@@ -1340,7 +1191,7 @@ export async function runGitWrite(
 				truncated: false,
 				reason: "force-lease-missing",
 			};
-		const { args, timeoutMs } = writeArgs(request, lease);
+		const { args, timeoutMs } = gitWriteArgs(request, lease);
 		const passphrase =
 			request.action === "push" ||
 			request.action === "push-force" ||

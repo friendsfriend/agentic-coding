@@ -254,7 +254,10 @@ Build, test and run execute directly:
 
 1. The plugin calls `env_execute` with the exact app/target and a fresh request id.
 2. The operation is admitted and dispatched in one step.
-3. `env_wait` observes the settled receipt; `r` refreshes if it is still running.
+3. The operation handle is retained for immediate receipt inspection; `r`
+   refreshes the UI. Agent completion handling uses a pre-established host watch
+   for `environment.operation.settled`, then `env_operation` for the result.
+   No blocking wait action is exposed.
 
 Stop is owned-only and does not touch borrowed/shared services. There is no
 approval surface.

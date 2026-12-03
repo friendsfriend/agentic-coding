@@ -247,6 +247,30 @@ test("copied build speaks real stdio MCP outside the checkout with no sibling pa
 		);
 		expect(fs.existsSync(marker)).toBe(false);
 		expect(diagnostics).toBe("");
+		await client.close();
+
+		// EOF is a normal CLI shutdown, not a request for the client's eventual
+		// signal-based teardown. Reuse the copied artifact and disposable root.
+		const eofConfig = path.join(root, "eof.json");
+		fs.writeFileSync(
+			eofConfig,
+			JSON.stringify({ version: 1, repositories: [repository], apps: [] }),
+		);
+		const eof = Bun.spawn([process.execPath, artifact, "--config", eofConfig], {
+			cwd: root,
+			stdin: "pipe",
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		try {
+			eof.stdin.end();
+			expect(await eof.exited).toBe(0);
+			expect(await new Response(eof.stdout).text()).toBe("");
+			expect(await new Response(eof.stderr).text()).toBe("");
+		} finally {
+			if (eof.exitCode === null) eof.kill("SIGKILL");
+			await eof.exited;
+		}
 	} finally {
 		await client.close();
 		await transport.close();

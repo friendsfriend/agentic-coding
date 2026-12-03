@@ -66,15 +66,30 @@ readiness requires declared loopback `endpoints` plus matching
 success. `helm-deployments` proves Deployment availability, not every endpoint.
 Process ready text proves only the declared observation.
 
-## Asynchronous operations and future task support
+## Asynchronous operations, Tasks and Events
 
-`env_execute` and `env_launch` return an operation receipt immediately. Continue
-other work while the operation runs. Use `env_wait` for one bounded wait where
-the next step truly depends on settlement, then `env_operation` or
-`env_history` later. Do not use a fixed polling loop as the permanent workflow.
+Shared execution mode advertises negotiated MCP Tasks and the push-only
+`environment.operation.settled` event; direct read-only stdio does not. The
+`--connect` bridge forwards the shared server's capabilities. Native host support
+must be established separately; server support alone does not create a wake-up.
 
-This server version does not advertise MCP Tasks or operation-completion events,
-so an agent cannot rely on a server wake-up. If a future host advertises those
-features, use them for scheduling and wake-up while keeping the same ownership,
-authorization and readiness rules. Never let a task result or an event payload
-imply ownership of a borrowed service.
+Establish the host event watch before dispatch, retain its active cursor, then
+submit `env_execute` or `env_launch` with an idempotent `requestId`. Tasks-aware
+clients can receive a durable task handle; other clients receive an ordinary
+operation receipt immediately. Continue other work while the operation runs.
+On an event, fetch the authoritative receipt through `env_operation` or, where
+supported, `tasks/get`; a completed task can contain a failed tool result.
+
+The host should deduplicate event IDs and resume from its saved cursor. A null
+cursor starts from now; `truncated: true` requires authoritative state inspection
+rather than assuming an empty gap. Completion handling is event-based only: if
+the host cannot establish a watch, report the integration gap before dispatching
+work that needs a completion wake-up. Do not substitute a wait tool, scheduled
+status checks or a polling loop. `env_operation` and `env_history` are for
+event-triggered retrieval, explicit user inspection and replay recovery.
+
+Cancellation is cooperative, disconnect does not cancel admitted work, and a
+durable handle does not resume interrupted execution after controller restart.
+Inspect before retrying. Completion is not ongoing health monitoring. Neither a
+task result nor an event payload grants ownership or cleanup authority over a
+borrowed/shared service; readiness still requires its declared evidence source.

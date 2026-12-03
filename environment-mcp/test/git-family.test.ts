@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readGitChanges } from "../src/adapters/process/git-status.ts";
 import { createGitActionService } from "../src/services/git-action-service.ts";
 
 function git(cwd: string, ...args: string[]) {
@@ -54,6 +55,10 @@ test("ordinary checkout app subdirectories and linked worktrees resolve the same
 			commonDirectory: checkout.commonDirectory,
 			prefix: "apps/api",
 		});
+		fs.writeFileSync(path.join(appDirectory, "file.txt"), "changed\n");
+		expect((await readGitChanges(appDirectory, signal)).changes).toContainEqual(
+			expect.objectContaining({ path: "file.txt", kind: "modified" }),
+		);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}

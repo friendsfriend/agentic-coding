@@ -129,10 +129,13 @@ image identities feed the run.
 
 ## Validation and readiness
 
-Run the configured target with `env_execute` or `env_launch`, then observe the
-returned operation. `env_wait` performs one bounded wait for a genuinely needed
-settle; `env_operation` and `env_history` are for later inspection. Do not poll
-forever and do not treat an issued operation as success.
+Establish a host watch for `environment.operation.settled` before running the
+configured target with `env_execute` or `env_launch`. Retain the returned handle,
+then retrieve the authoritative result with `env_operation` or `tasks/get` after
+the event. Do not poll, schedule status checks or use a blocking wait. If the
+host cannot establish a watch, report the integration gap. `env_history` remains
+available for explicit inspection and replay recovery. An issued operation is
+not success.
 
 Readiness sources are explicit:
 

@@ -203,6 +203,19 @@ test("worktree-root controls select app-subdirectory instances for logs, telemet
 		expect(stop.remaining).toBe(0);
 		expect(agent.status().owned).toEqual([]);
 		expect(stopped.flat()).toContain(composeId);
+
+		// A previously valid selector must not retain family authority after its
+		// directory is replaced by an unrelated Git repository.
+		fs.renameSync(linked, path.join(root, "old-linked"));
+		fs.mkdirSync(linked);
+		git(linked, "init", "--quiet");
+		await expect(
+			agent.admit(
+				"replaced-worktree",
+				{ app: "api", target: "compose", worktree: linked },
+				signal,
+			),
+		).rejects.toMatchObject({ code: "worktree-unsupported" });
 	} finally {
 		journal.close();
 		fs.rmSync(root, { recursive: true, force: true });

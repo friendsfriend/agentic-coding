@@ -10,7 +10,7 @@ Read-only stdio advertises `env_workspaces`, `env_workspace_retirement`,
 `env_list`, `env_git`, `env_git_changes`,
 `env_git_diff`, `env_git_branches`, `env_git_worktrees`, `env_git_remotes`,
 `env_git_log`, `env_git_commit`, `env_git_tags` and `env_git_stashes`. Shared HTTP mode additionally advertises `env_git_action`,
-`env_git_write`, `env_execute`, `env_launch`, `env_workspace_retire`, `env_operation`, `env_status`, `env_stop`, `env_wait`,
+`env_git_write`, `env_execute`, `env_launch`, `env_workspace_retire`, `env_operation`, `env_status`, `env_stop`,
 `env_refresh`, `env_telemetry`, `env_logs`, `env_container_stats`, `env_clusters`,
 `env_cluster_resources`, `env_cluster_namespaces`, `env_cluster_events`,
 `env_cluster_describe` and `env_pod_logs`, backed by private state, plus the read-only
@@ -713,8 +713,10 @@ account's latest approval after re-reading the head.
 `env_execute` and `env_launch` return a durable operation handle immediately;
 the accepted work continues independently of the request or event subscription.
 Repeating the same `requestId` and content returns the same operation without a
-second dispatch. `env_operation` reads the authoritative receipt, and `env_wait`
-is an optional bounded observation. This ordinary asynchronous tool-result shape
+second dispatch. Establish a host watch for `environment.operation.settled`
+before dispatch, then retrieve the authoritative receipt with `env_operation`
+after the event. Completion handling is event-based; no blocking wait tool is
+advertised. This ordinary asynchronous tool-result shape
 is the supported route for OpenCode, whose native MCP Tasks support is not
 established.
 
@@ -987,8 +989,6 @@ as a shared-controller manifest. No application starts automatically.
   clean worktree and refuse the current branch. `commit` keeps the current
   index; `commit-all` stages every change first. Replay protection is
   process-local; git itself is the durable record of the result.
-- `env_wait({operationId, waitSec?})` waits up to 120 seconds for an issued
-  operation to settle and returns its current receipt.
 - `env_status({})` reads scope state and owned container IDs. Borrowed services
   never appear and are never stoppable through this surface.
 - `env_stop({app})` removes only containers or stops only shell-process groups
@@ -1008,7 +1008,8 @@ as a shared-controller manifest. No application starts automatically.
 ### Execution and diagnostics
 
 Execution is direct: `env_execute` admits and dispatches the exact configured
-target in one step, and `env_wait` observes the receipt. There is no approval
+target in one step. A pre-established `environment.operation.settled` host watch
+wakes the agent, which retrieves the receipt with `env_operation`. There is no approval
 listener, access file or operator API. The private bounded diagnostics log at
 `STATE_DIR/diagnostics.jsonl` remains available for local troubleshooting; it is
 never an HTTP surface and never contains plans, arguments or credentials.

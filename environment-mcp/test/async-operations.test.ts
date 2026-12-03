@@ -7,6 +7,7 @@ import {
 	StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { startSharedServer } from "../src/services/shared-server.ts";
+import { watchOperations } from "./helpers/operation-events.ts";
 
 const version = "2026-07-28";
 const tasks = "io.modelcontextprotocol/tasks";
@@ -247,6 +248,7 @@ test("async receipts, negotiated tasks, event replay and ownership", async () =>
 		new StreamableHTTPClientTransport(new URL(server.url), {
 			requestInit: { headers: { authorization: `Bearer ${token}` } },
 		});
+	let completionWatch: Awaited<ReturnType<typeof watchOperations>> | undefined;
 	try {
 		await clientA.connect(transport(tokenA));
 		await clientB.connect(transport(tokenB));
@@ -300,16 +302,14 @@ test("async receipts, negotiated tasks, event replay and ownership", async () =>
 				},
 			],
 		});
+		completionWatch = await watchOperations(bodyUrl, tokenA);
 		const invoked = await taskCall(tokenA, "ok-1", "ok", "ok-1");
 		expect(invoked.resultType).toBe("task");
 		const taskId = invoked.taskId as string;
 		expect(taskId).toMatch(/^[0-9a-f-]{36}$/);
 		const repeated = await taskCall(tokenA, "ok-1-repeat", "ok", "ok-1");
 		expect(repeated.taskId).toBe(taskId);
-		await clientA.callTool({
-			name: "env_wait",
-			arguments: { operationId: taskId, waitSec: 5 },
-		});
+		await completionWatch.settled(taskId);
 		const completed = await taskGet(tokenA, "get-ok", taskId);
 		expect(completed).toMatchObject({
 			resultType: "complete",
@@ -329,10 +329,7 @@ test("async receipts, negotiated tasks, event replay and ownership", async () =>
 			"failed-1",
 		);
 		const failedId = failedTask.taskId as string;
-		await clientA.callTool({
-			name: "env_wait",
-			arguments: { operationId: failedId, waitSec: 5 },
-		});
+		await completionWatch.settled(failedId);
 		const failed = await taskGet(tokenA, "get-failed", failedId);
 		expect(failed.status).toBe("completed");
 		expect((failed.result as Record<string, unknown>).isError).toBe(true);
@@ -355,13 +352,7 @@ test("async receipts, negotiated tasks, event replay and ownership", async () =>
 		expect(await taskCancel(tokenA, "cancel-slow", slowId)).toMatchObject({
 			resultType: "complete",
 		});
-		const waitedSlow = await clientA.callTool({
-			name: "env_wait",
-			arguments: { operationId: slowId, waitSec: 5 },
-		});
-		expect(
-			(waitedSlow.structuredContent as Record<string, unknown>).operation,
-		).toMatchObject({ state: expect.not.stringMatching(/issued|approved/) });
+		await completionWatch.settled(slowId);
 		const slowSettled = await taskGet(tokenA, "get-slow", slowId);
 		expect(["completed", "cancelled", "failed"]).toContain(
 			slowSettled.status as string,
@@ -456,6 +447,7 @@ test("async receipts, negotiated tasks, event replay and ownership", async () =>
 			error: { code: -32024 },
 		});
 	} finally {
+		await completionWatch?.close().catch(() => {});
 		await clientA.close().catch(() => {});
 		await clientB.close().catch(() => {});
 		await clientPlain.close().catch(() => {});

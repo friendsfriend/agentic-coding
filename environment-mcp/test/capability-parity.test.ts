@@ -13,7 +13,6 @@ const fakeCatalog = { list: () => ({ mode: "fixture" }) } as never;
 const fakeExecution = {
 	admit: async () => ({ id: "operation" }),
 	execute: async () => ({ receipt: null }),
-	wait: async () => ({ receipt: null }),
 	status: async () => ({ owned: [] }),
 	containerStats: async () => ({
 		containers: [],
@@ -265,6 +264,7 @@ test("MCP and UI expose exactly the same capabilities from one registry", async 
 	const actions = await ui.list();
 	const names = capabilities.list().map((capability) => capability.name);
 	expect(mcp.map((tool) => tool.name)).toEqual(names);
+	expect(names).not.toContain("env_wait");
 	expect(actions.map((action) => action.name)).toEqual(names);
 	expect(new Set(names).size).toBe(names.length);
 	expect(names).toContain("env_refresh");

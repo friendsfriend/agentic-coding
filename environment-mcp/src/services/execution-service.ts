@@ -95,26 +95,34 @@ export function resolveWorktreeContext(repository: string, worktree: string) {
 	} catch {
 		throw new OperationRefusal("worktree-unsupported");
 	}
-	const top = gitOutput(root, ["rev-parse", "--show-toplevel"]);
-	if (!top || fs.realpathSync(top) !== root)
-		throw new OperationRefusal("worktree-unsupported");
-	const common = (directory: string) => {
-		const value = gitOutput(directory, ["rev-parse", "--git-common-dir"]);
-		if (!value) return undefined;
+	const context = (directory: string) => {
+		const value = gitOutput(directory, [
+			"rev-parse",
+			"--show-toplevel",
+			"--git-common-dir",
+			"--show-prefix",
+		]);
+		if (value === undefined) return undefined;
+		const [top, common, prefix = ""] = value.split("\n");
+		if (!top || !common) return undefined;
 		try {
-			return fs.realpathSync(path.resolve(directory, value));
+			return {
+				top: fs.realpathSync(top),
+				common: fs.realpathSync(path.resolve(directory, common)),
+				prefix: prefix.replace(/\/+$/, ""),
+			};
 		} catch {
 			return undefined;
 		}
 	};
-	const configuredCommon = common(repository);
-	const worktreeCommon = common(root);
-	if (!configuredCommon || configuredCommon !== worktreeCommon)
+	const worktreeContext = context(root);
+	if (!worktreeContext || worktreeContext.top !== root)
 		throw new OperationRefusal("worktree-unsupported");
-	const prefix = (
-		gitOutput(repository, ["rev-parse", "--show-prefix"]) ?? ""
-	).replace(/\/+$/, "");
-	const directory = path.resolve(root, prefix);
+	const configuredContext =
+		repository === root ? worktreeContext : context(repository);
+	if (!configuredContext || configuredContext.common !== worktreeContext.common)
+		throw new OperationRefusal("worktree-unsupported");
+	const directory = path.resolve(root, configuredContext.prefix);
 	try {
 		if (!fs.lstatSync(directory).isDirectory())
 			throw new OperationRefusal("worktree-unsupported");
@@ -352,6 +360,14 @@ export function createExecutionService(
 		const configured = appFor(app);
 		if (!configured) return path.resolve(workspace);
 		try {
+			// A configured, still-canonical app directory is already an instance
+			// key. This comparison does not grant admission or cleanup authority;
+			// those boundaries still validate the current scope and Git family.
+			if (
+				path.resolve(workspace) === configured.repository &&
+				fs.realpathSync(workspace) === configured.repository
+			)
+				return configured.repository;
 			return resolveWorktreeContext(configured.repository, workspace).directory;
 		} catch {
 			return path.resolve(workspace);
@@ -723,17 +739,26 @@ export function createExecutionService(
 			};
 			const selectInstance = (app: string, workspace?: string) => {
 				const all = session.releaseOwned(app);
+				// Deduplicate only within this synchronous selection. Do not retain
+				// resolutions across awaits, later requests or configuration refresh.
+				const keys = new Map<string, string>();
+				const normalize = (value: string) => {
+					let key = keys.get(value);
+					if (key === undefined) {
+						key = normalizeInstance(app, value);
+						keys.set(value, key);
+					}
+					return key;
+				};
 				const normalized = all.map((item) => ({
 					item,
 					key:
 						item.workspace === undefined
 							? undefined
-							: normalizeInstance(app, item.workspace),
+							: normalize(item.workspace),
 				}));
 				const selector =
-					workspace === undefined
-						? undefined
-						: normalizeInstance(app, workspace);
+					workspace === undefined ? undefined : normalize(workspace);
 				const instances = [...new Set(normalized.map((entry) => entry.key))];
 				const selectedKey =
 					selector !== undefined
@@ -3340,12 +3365,19 @@ export function createExecutionService(
 						.sharedServices()
 						.flatMap((service) => service.leases)
 						.filter((lease) => lease.scope === scopeId && lease.app === app);
-					const normalizeKey = (value: string | undefined) =>
-						value === undefined ? undefined : normalizeInstance(app, value);
-					const selector =
-						workspace === undefined
-							? undefined
-							: normalizeInstance(app, workspace);
+					// The same instance can own several handles and leases. Resolve
+					// each distinct key once during this synchronous stop preflight.
+					const normalizedKeys = new Map<string, string>();
+					const normalizeKey = (value: string | undefined) => {
+						if (value === undefined) return undefined;
+						let key = normalizedKeys.get(value);
+						if (key === undefined) {
+							key = normalizeInstance(app, value);
+							normalizedKeys.set(value, key);
+						}
+						return key;
+					};
+					const selector = normalizeKey(workspace);
 					const ownedEntries = allOwned.map((item) => ({
 						item,
 						key: normalizeKey(item.workspace),

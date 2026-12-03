@@ -5,6 +5,7 @@ import path from "node:path";
 import { openOperationJournal } from "../src/services/operation-journal.ts";
 import { startSharedServer } from "../src/services/shared-server.ts";
 import { createHttpUiCapabilityApi } from "../src/ui/http-capability-api.ts";
+import { watchOperations } from "./helpers/operation-events.ts";
 
 const version = "2026-07-28";
 const tasks = "io.modelcontextprotocol/tasks";
@@ -162,6 +163,7 @@ test("restart preserves owner task/event retrieval without restoring execution a
 
 	let server: Awaited<ReturnType<typeof startSharedServer>> | undefined;
 	let completedId = "";
+	let completionWatch: Awaited<ReturnType<typeof watchOperations>> | undefined;
 	try {
 		server = await startSharedServer({
 			configDir,
@@ -171,13 +173,16 @@ test("restart preserves owner task/event retrieval without restoring execution a
 			idleTimeoutSec: 0,
 		});
 		const first = createHttpUiCapabilityApi({ url: server.url, token: tokenA });
+		completionWatch = await watchOperations(server.url, tokenA);
 		const executed = await first.invoke("env_execute", {
 			app: "api",
 			target: "ok",
 			requestId: "completed-before-restart",
 		});
 		completedId = (executed.operation as { id: string }).id;
-		await first.invoke("env_wait", { operationId: completedId, waitSec: 5 });
+		await completionWatch.settled(completedId);
+		await completionWatch.close();
+		completionWatch = undefined;
 		await server.stop();
 		server = undefined;
 
@@ -340,16 +345,15 @@ test("restart preserves owner task/event retrieval without restoring execution a
 			error: { code: -32024 },
 		});
 
+		completionWatch = await watchOperations(server.url, tokenA);
 		const after = await owner.invoke("env_execute", {
 			app: "api",
 			target: "ok",
 			requestId: "completed-after-restart",
 		});
-		await owner.invoke("env_wait", {
-			operationId: (after.operation as { id: string }).id,
-			waitSec: 5,
-		});
+		await completionWatch.settled((after.operation as { id: string }).id);
 	} finally {
+		await completionWatch?.close().catch(() => {});
 		await server?.stop().catch(() => {});
 		fs.rmSync(root, { recursive: true, force: true });
 		delete process.env.MCP_RESTART_A;
