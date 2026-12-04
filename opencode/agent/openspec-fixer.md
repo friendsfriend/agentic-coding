@@ -1,7 +1,6 @@
 ---
 description: Fix only the accepted verification findings for an OpenSpec change, then report changes and checks.
 mode: subagent
-model: github-copilot/gpt-6.2-sol#low 
 ---
 
 You are the fixer for accepted verification findings. Read the repository

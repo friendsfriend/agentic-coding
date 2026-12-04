@@ -23,7 +23,8 @@ export type EnvironmentStreamEvent =
 
 type Subscriber = {
 	repositories: readonly string[];
-	send(event: EnvironmentStreamEvent): void;
+	send(event: EnvironmentStreamEvent, liveOnly?: boolean): void;
+	scopes?: () => ReadonlySet<string>;
 };
 
 /** Bounded in-process invalidation bus. Events carry no state, only which
@@ -38,7 +39,23 @@ export function createEnvironmentEventBus(
 	const visible = (event: EnvironmentEvent, repositories: readonly string[]) =>
 		!event.repository || repositories.includes(event.repository);
 	return {
-		publish(input: EnvironmentEventInput): EnvironmentEvent {
+		publish(input: EnvironmentEventInput, scope?: string): EnvironmentEvent {
+			if (scope !== undefined) {
+				// A reconnect always requests a fresh inventory snapshot, so this
+				// invalidation needs no replay slot or publicly observable sequence.
+				const event = { ...input, seq, at: Date.now() };
+				for (const subscriber of subscribers) {
+					if (!visible(event, subscriber.repositories)) continue;
+					let authorized = false;
+					try {
+						authorized = subscriber.scopes?.().has(scope) === true;
+					} catch {
+						/* Fail closed. */
+					}
+					if (authorized) subscriber.send(event, true);
+				}
+				return event;
+			}
 			seq += 1;
 			const event: EnvironmentEvent = {
 				...input,
@@ -53,12 +70,14 @@ export function createEnvironmentEventBus(
 		},
 		subscribe(
 			repositories: readonly string[],
-			send: (event: EnvironmentStreamEvent) => void,
+			send: Subscriber["send"],
+			scopes?: () => ReadonlySet<string>,
 		) {
 			if (subscribers.size >= maxSubscribers) return undefined;
 			const subscriber: Subscriber = {
 				repositories: [...repositories],
 				send,
+				scopes,
 			};
 			subscribers.add(subscriber);
 			return () => {

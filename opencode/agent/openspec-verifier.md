@@ -1,7 +1,6 @@
 ---
 description: Verify an implementation against an OpenSpec change's requirements, scenarios and task truth.
 mode: subagent
-model: github-copilot/gpt-6.2-sol#low
 ---
 
 You are the OpenSpec verifier. Load the `openspec-verifier` skill before acting.

@@ -115,6 +115,7 @@ export function createEnvironmentEvents(
 		async subscribe(
 			signal: AbortSignal,
 			onEvent: (event: EnvironmentStreamEvent) => void,
+			onDisconnect?: () => void,
 		) {
 			let lastId = "";
 			let backoff = 500;
@@ -131,7 +132,6 @@ export function createEnvironmentEvents(
 					});
 					if (response.status !== 200 || !response.body)
 						throw new Error(`event-stream-${response.status}`);
-					backoff = 500;
 					const reader = response.body.getReader();
 					const decoder = new TextDecoder();
 					let buffer = "";
@@ -153,8 +153,10 @@ export function createEnvironmentEvents(
 									if (
 										typeof event.type === "string" &&
 										typeof event.seq === "number"
-									)
+									) {
+										if (event.type === "snapshot") backoff = 500;
 										onEvent(event);
+									}
 								} catch {
 									// Ignore malformed frames and keep the stream alive.
 								}
@@ -165,16 +167,15 @@ export function createEnvironmentEvents(
 					if (signal.aborted) return;
 				}
 				if (signal.aborted) return;
+				onDisconnect?.();
 				await new Promise<void>((resolve) => {
-					const timer = setTimeout(resolve, backoff);
-					signal.addEventListener(
-						"abort",
-						() => {
-							clearTimeout(timer);
-							resolve();
-						},
-						{ once: true },
-					);
+					const finish = () => {
+						clearTimeout(timer);
+						signal.removeEventListener("abort", finish);
+						resolve();
+					};
+					const timer = setTimeout(finish, backoff);
+					signal.addEventListener("abort", finish, { once: true });
 				});
 				backoff = Math.min(backoff * 2, 10_000);
 			}

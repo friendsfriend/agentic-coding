@@ -1,17 +1,11 @@
+import type { LocationRef, OpenCodeClient } from "@opencode/client";
+import type { Plugin as HostTuiPlugin } from "@opencode/plugin/tui";
 import type { ColorInput } from "@opentui/core";
 import type { JSX } from "solid-js";
 
 /**
- * Minimal structural copy of the OpenCode 2.0.22 TUI plugin contract.
- *
- * The host validates the exported object shape at runtime and aliases the
- * plugin runtime imports itself. Keeping the contract structural avoids a
- * runtime dependency on the private `@opencode/plugin` package (whose
- * dependency graph is not installable outside the OpenCode workspace) while
- * still type-checking the surface this plugin actually uses.
- *
- * Source: anomalyco/opencode v2.0.22, packages/plugin/src/tui/context.ts and
- * packages/plugin/src/tui/plugin.ts.
+ * Structural view of the existing TUI adapter. New client and session
+ * observation fields are checked against the public OpenCode 2.4.3 packages.
  */
 
 export type Theme = {
@@ -157,8 +151,16 @@ export type Context = {
 	readonly options: Readonly<Record<string, unknown>>;
 	readonly app: { readonly version: string; readonly channel: string };
 	readonly theme: Theme;
-	readonly client?: {
+	readonly location?: LocationRef;
+	readonly data?: {
+		readonly session: Pick<HostTuiPlugin.Context["data"]["session"], "get">;
+		readonly on?: HostTuiPlugin.Context["data"]["on"];
+	};
+	readonly client?: Partial<
+		Pick<OpenCodeClient, "rpc" | "event" | "location">
+	> & {
 		readonly session: {
+			readonly get?: OpenCodeClient["session"]["get"];
 			create(input: {
 				readonly location: { readonly directory: string };
 				readonly title?: string;
@@ -195,6 +197,10 @@ export type Context = {
 				| { readonly name: string; readonly sessionID: string }
 				| undefined;
 		};
+		slot(claim: {
+			readonly append: "sidebar.content";
+			readonly render: (input: { readonly sessionID: string }) => JSX.Element;
+		}): () => void;
 		slot(claim: SlotClaim): () => void;
 	};
 };

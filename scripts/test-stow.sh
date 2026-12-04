@@ -9,11 +9,19 @@ HOME="$home" "$root/scripts/stow.sh"
 asset="$home/.config/opencode/agent/openspec.md"
 [[ "$(readlink "$asset")" == "$root/opencode/agent/openspec.md" ]]
 [[ ! -e "$home/.pi" && ! -e "$home/.config/agentic-coding" ]]
-printf 'user configuration\n' > "$home/.config/opencode/opencode.json"
+config='{"agents":{"openspec-apply":{"model":"user-provider/user-model#user-variant"}},"compaction":{"buffer":750000}}'
+printf '%s\n' "$config" > "$home/.config/opencode/opencode.json"
 ln -s "$root/opencode/deleted-asset.md" "$home/.config/opencode/deleted-asset.md"
 ln -s "$home/user-missing.md" "$home/.config/opencode/user-link.md"
 HOME="$home" "$root/scripts/stow.sh"
-[[ "$(cat "$home/.config/opencode/opencode.json")" == 'user configuration' ]]
+[[ "$(cat "$home/.config/opencode/opencode.json")" == "$config" ]]
+# Linked agent definitions must not override user-owned model preferences.
+for agent in "$home/.config/opencode/agent/"*.md; do
+    if sed -n '1,/^---$/!{ /^---$/q; p; }' "$agent" | grep -Eq '^[[:space:]]*model:'; then
+        echo "Shipped agent pins a model: $agent" >&2
+        exit 1
+    fi
+done
 [[ ! -L "$home/.config/opencode/deleted-asset.md" ]]
 [[ -L "$home/.config/opencode/user-link.md" ]]
 

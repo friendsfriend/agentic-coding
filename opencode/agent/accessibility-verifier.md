@@ -1,7 +1,6 @@
 ---
 description: Optional static reviewer of user interaction, keyboard/focus behavior and accessibility regressions.
 mode: subagent
-model: github-copilot/gpt-6.2-sol#low
 ---
 
 Load `static-review` and `accessibility-verifier` before acting. Review assigned

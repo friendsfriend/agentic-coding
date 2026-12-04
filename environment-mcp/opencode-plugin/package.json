@@ -15,10 +15,16 @@
 		"test": "bun test"
 	},
 	"devDependencies": {
+		"@opencode/client": "2.4.3",
+		"@opencode/plugin": "2.4.3",
 		"@opentui/core": "0.5.14",
 		"@opentui/solid": "0.5.14",
 		"@types/bun": "1.4.4",
 		"solid-js": "1.9.15",
 		"typescript": "7.0.2"
+	},
+	"dependencies": {
+		"@opencode/schema": "2.4.3",
+		"zod": "4.4.3"
 	}
 }

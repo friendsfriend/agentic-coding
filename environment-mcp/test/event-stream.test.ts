@@ -8,8 +8,59 @@ import type {
 } from "../src/domain/operation-event.ts";
 import { serveMcpHttp } from "../src/mcp/serve-http.ts";
 import type { createCatalogService } from "../src/services/catalog-service.ts";
+import { createEnvironmentEventBus } from "../src/services/event-bus.ts";
 import type { ExecutionSession } from "../src/services/execution-service.ts";
 import { startSharedServer } from "../src/services/shared-server.ts";
+
+test("UI event capacity refusal sends no snapshot and exit invalidation is scope-private", async () => {
+	const repository = "/repository";
+	const tokens = ["a".repeat(64), "b".repeat(64)];
+	const events = createEnvironmentEventBus(8, 2);
+	const server = serveMcpHttp(
+		{} as ReturnType<typeof createCatalogService>,
+		tokens.map((token, i) => ({
+			token,
+			repositories: [repository],
+			eventScopes: () => new Set([`scope-${i}`]),
+		})),
+		{ port: 0, events },
+	);
+	const abort = new AbortController();
+	const open = (token: string) =>
+		fetch(`${new URL(server.url).origin}/events`, {
+			signal: abort.signal,
+			headers: {
+				authorization: `Bearer ${token}`,
+				accept: "text/event-stream",
+			},
+		});
+	try {
+		const owner = (await open(tokens[0])).body?.getReader();
+		const other = (await open(tokens[1])).body?.getReader();
+		if (!owner || !other) throw new Error("Expected subscribed readers");
+		const decoder = new TextDecoder();
+		const frame = async (reader: typeof owner) =>
+			decoder.decode((await reader.read()).value);
+		expect(await frame(owner)).toContain("id: 0\nevent: snapshot");
+		expect(await frame(other)).toContain("event: snapshot");
+		const refused = await open(tokens[0]);
+		expect(refused.status).toBe(503);
+		expect(await refused.text()).not.toContain("snapshot");
+		events.publish({ type: "git", repository: "/unrelated-repository" });
+		events.publish({ type: "status", repository }, "scope-0");
+		const privateFrame = await frame(owner);
+		expect(privateFrame).toContain("event: status");
+		expect(privateFrame).not.toMatch(/^id:/m);
+		expect(events.currentSeq()).toBe(1);
+		events.publish({ type: "git", repository });
+		const unrelated = await frame(other);
+		expect(unrelated).toContain("id: 2\nevent: git");
+		expect(unrelated).not.toContain("event: status");
+	} finally {
+		abort.abort();
+		await server.stop();
+	}
+});
 
 test("authenticated SSE sends a snapshot frame", async () => {
 	const root = fs.realpathSync(

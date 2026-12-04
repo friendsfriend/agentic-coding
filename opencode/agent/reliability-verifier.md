@@ -1,7 +1,6 @@
 ---
 description: Optional focused reviewer of state transitions, concurrency, ownership, cancellation and partial failures.
 mode: subagent
-model: github-copilot/gpt-6.2-sol#low
 ---
 
 Load `static-review` and `reliability-verifier` before acting. Review only the

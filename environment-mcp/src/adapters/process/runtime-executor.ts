@@ -56,6 +56,27 @@ const object = (value: unknown): Record<string, unknown> =>
 		? (value as Record<string, unknown>)
 		: {};
 
+/** Parse the exact two-field format emitted by the container inspect template. */
+export function parseContainerInspection(output: string, count: number) {
+	// Remove only the transport newline, not field whitespace or extra rows.
+	const lines = output.replace(/\r?\n$/, "").split(/\r?\n/);
+	if (lines.length !== count) throw new Error("inspect-unavailable");
+	return lines.map((line) => {
+		const fields = line.split("\t");
+		const [running, health] = fields;
+		if (
+			fields.length !== 2 ||
+			(running !== "true" && running !== "false") ||
+			(health !== "none" &&
+				health !== "healthy" &&
+				health !== "unhealthy" &&
+				health !== "starting")
+		)
+			throw new Error("inspect-unavailable");
+		return { running: running === "true", health };
+	});
+}
+
 /** Rendered Helm manifest → the apps/v1 Deployments readiness may wait for.
  * Cross-namespace, cluster-scoped and list objects refuse before installation. */
 export function helmDeployments(manifest: string, namespace: string) {
@@ -882,8 +903,9 @@ export function createRuntimeExecutor(
 				redact: (value) => value,
 			},
 		);
-		if (result.exitCode !== 0) throw new Error("inspect-unavailable");
-		return result.output.trim().split("\n");
+		if (result.exitCode !== 0 || result.truncated)
+			throw new Error("inspect-unavailable");
+		return parseContainerInspection(result.output, ids.length);
 	};
 	return {
 		processStart: startProcess,
@@ -1775,12 +1797,7 @@ export function createRuntimeExecutor(
 					source: `${provider}-running` as const,
 				};
 			try {
-				const states = (
-					await inspect(provider, socket, containers, signal)
-				).map((line) => {
-					const [running, health = "none"] = line.split("\t");
-					return { running: running === "true", health };
-				});
+				const states = await inspect(provider, socket, containers, signal);
 				if (states.some((state) => !state.running))
 					return {
 						readiness: "waiting" as const,

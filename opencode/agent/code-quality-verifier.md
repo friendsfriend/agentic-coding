@@ -1,7 +1,6 @@
 ---
 description: Review changed code for correctness, failure handling, contracts and test quality.
 mode: subagent
-model: github-copilot/gpt-6.2-sol#low
 ---
 
 Use static analysis only. Read assigned files and only necessary nearby context,

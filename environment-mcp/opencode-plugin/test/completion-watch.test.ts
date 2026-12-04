@@ -79,7 +79,7 @@ test("session-owned completion routing handles fast events, duplicates and reloa
 		id: a,
 		scope: "scope-a",
 		state: "completed",
-		result: "success",
+		result: JSON.stringify({ status: "completed", exitCode: 0 }),
 	});
 	f.receipts.set(b, { id: b, scope: "scope-b", state: "issued" });
 	const event = (id: string) => ({
@@ -95,13 +95,20 @@ test("session-owned completion routing handles fast events, duplicates and reloa
 	});
 	await f.manager.event(event(a));
 	expect(f.notices.map((notice) => notice.sessionID)).toEqual(["session-a"]);
-	expect(f.notices[0]?.text).toContain('"result":"success"');
+	expect(f.notices[0]?.text).toContain(
+		"task completed. Tool result: completed. Exit code: 0.",
+	);
 
 	f.receipts.set(b, {
 		id: b,
 		scope: "scope-b",
 		state: "completed",
-		result: "test failure",
+		result: JSON.stringify({
+			status: "failed",
+			exitCode: 2,
+			output: "injected".repeat(20_000),
+			readinessSource: "injected",
+		}),
 	});
 	const restored = createCompletionWatches(f.host, f.api);
 	await restored.recover(); // One reconciliation for completion during downtime.
@@ -110,6 +117,12 @@ test("session-owned completion routing handles fast events, duplicates and reloa
 		"session-a",
 		"session-b",
 	]);
+	expect(f.notices[1]?.text).toContain(
+		"task completed. Tool result: failed. Exit code: 2.",
+	);
+	expect(f.notices[1]?.text).toContain(`env_operation with operationId ${b}`);
+	expect(f.notices[1]?.text).not.toContain("injected");
+	expect(f.notices[1]?.text.length).toBeLessThan(400);
 	await restored.remove("session-b");
 	expect(f.active.get("session-b")).toHaveLength(0);
 	expect(f.stored.has("completion-watch/session-b")).toBe(false);
@@ -131,10 +144,11 @@ test("runtime exits wake only the originating session, suppress planned stops an
 	await f.manager.admitted("owner", { operation: { id, scope: "scope" } });
 	receipt.runtimeExits.push({
 		operationId: id,
-		resourceId: "runtime-one",
+		resourceId: "00000000-0000-4000-8000-000000000005",
 		requested: false,
 		exitCode: 2,
 		source: "process-exit",
+		app: "injected".repeat(20_000),
 	});
 	const event = {
 		name: "environment.runtime.exited",
@@ -147,9 +161,13 @@ test("runtime exits wake only the originating session, suppress planned stops an
 		"owner",
 	]);
 	expect(f.notices[1]?.text).toContain("Do not restart");
+	expect(f.notices[1]?.text).toContain(
+		"Exit code: 2. Exit source: process-exit.",
+	);
+	expect(f.notices[1]?.text).not.toContain("injected");
 	receipt.runtimeExits.push({
 		operationId: id,
-		resourceId: "runtime-two",
+		resourceId: "00000000-0000-4000-8000-000000000006",
 		requested: true,
 		exitCode: 0,
 	});

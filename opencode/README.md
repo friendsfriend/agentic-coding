@@ -50,8 +50,8 @@ Add the orchestrator defaults and nested-verification limit to
 
 ## Entry points
 
-- Use the **orchestrator** primary agent (configured as `default_agent`). It has
-  no pinned model and uses the session's selected model.
+- Use the **orchestrator** primary agent (configured as `default_agent`). Model
+  preferences are user-owned; no shipped agent pins a model.
 - Small direct edits can be handled directly in the current checkout (with
   risk-based `verify-workflow` verification and no automatic commit/push).
 - Substantial features in OpenSpec repositories are delegated to
@@ -70,27 +70,58 @@ Add the orchestrator defaults and nested-verification limit to
 
 ## Agents
 
-| Agent | Mode | Model | Role |
-| --- | --- | --- | --- |
-| `orchestrator` | primary | session model (unset) | Default entry point; direct edits, OpenSpec delegation, multi-change coordination and local integration |
-| `openspec-workflow` | subagent | session model (unset) | Owns one OpenSpec change in a worktree from explore through archive, feature commit and push |
-| `openspec` | subagent | `github-copilot/gpt-6.2-sol#low` | Legacy single-change OpenSpec orchestrator |
-| `openspec-apply` | subagent | `github-copilot/gpt-6.2-sol#low` | Implement the change tasks |
-| `verify-workflow` | subagent | `github-copilot/gpt-6.2-sol#low` | Independent review and accepted findings |
-| `generalist-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Mandatory holistic correctness, requirements, integration and tests |
-| `security-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional attack paths and trust boundaries |
-| `reliability-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional state, concurrency, ownership and failures |
-| `compatibility-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional supported contracts and existing data |
-| `performance-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional cost amplification and resource bounds |
-| `accessibility-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional static interaction/keyboard/focus/accessibility review |
-| `openspec-verifier`, `code-quality-verifier`, `migration-verifier`, `concurrency-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Legacy standalone reviewers; not the automatic roster |
-| `openspec-fixer` | subagent | `github-copilot/gpt-6.2-sol#low` | Legacy standalone fixer; not used by the native workflow |
-| `openspec-archive` | subagent | `github-copilot/gpt-6.2-sol#low` | Sync specs and archive |
+| Agent | Mode | Role |
+| --- | --- | --- |
+| `orchestrator` | primary | Default entry point; direct edits, OpenSpec delegation, multi-change coordination and local integration |
+| `openspec-workflow` | subagent | Owns one OpenSpec change in a worktree from explore through archive, feature commit and push |
+| `openspec` | subagent | Legacy single-change OpenSpec orchestrator |
+| `openspec-apply` | subagent | Implement the change tasks |
+| `verify-workflow` | subagent | Independent review and accepted findings |
+| `generalist-verifier` | subagent | Mandatory holistic correctness, requirements, integration and tests |
+| `security-verifier` | subagent | Optional attack paths and trust boundaries |
+| `reliability-verifier` | subagent | Optional state, concurrency, ownership and failures |
+| `compatibility-verifier` | subagent | Optional supported contracts and existing data |
+| `performance-verifier` | subagent | Optional cost amplification and resource bounds |
+| `accessibility-verifier` | subagent | Optional static interaction/keyboard/focus/accessibility review |
+| `openspec-verifier`, `code-quality-verifier`, `migration-verifier`, `concurrency-verifier` | subagent | Legacy standalone reviewers; not the automatic roster |
+| `openspec-fixer` | subagent | Legacy standalone fixer; not used by the native workflow |
+| `openspec-archive` | subagent | Sync specs and archive |
 
-`orchestrator` and `openspec-workflow` intentionally omit `model:` so they
-inherit the active session model. The other OpenSpec/verifier subagents pin
-`github-copilot/gpt-6.2-sol#low` in frontmatter. There are no custom permission
-blocks; the agents inherit OpenCode's default permissions.
+### User-owned model preferences
+
+All shipped agents omit `model:`. Set native V2 `agents.<name>.model` in your
+`~/.config/opencode/opencode.json` (or JSONC), merging into existing settings.
+For example, this optional preference applies to just these two agents:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "orchestrator": { "model": "github-copilot/gpt-6.2-sol#low" },
+    "openspec-apply": { "model": "github-copilot/gpt-6.2-sol#low" }
+  }
+}
+```
+
+The model string is `provider/model#variant` (the variant suffix is optional).
+Add an entry for each agent you want to configure, including built-ins such as
+`explore` or `general`. The installer and stow script do not enforce model
+choices; reinstalling preserves your JSON preferences. Skills provide instructions,
+not model selection. Workflows delegate by agent name without model overrides;
+the worktree bridge honors the selected agent's resolved model, falling back to
+the parent session model when unset. No workflow should change a user's selected
+session model or override a child's configured preference.
+
+On OpenCode 2.4.3, a Markdown agent's `model:` overrides the same agent's global
+JSON preference. Remove pins from other installed Markdown agents too if you
+want JSON to own their preference. Project configuration can also override global
+settings. Use `opencode debug agents` from the target directory to inspect resolved
+agent models without making a model call; config changes reload live. This
+precedence was checked with a disposable-home fixture, with and without a
+Markdown pin. It does not establish provider availability or model-call success.
+
+There are no custom permission blocks; the agents inherit OpenCode's default
+permissions.
 
 ## Worktree and session bridge
 
@@ -186,7 +217,10 @@ not silently replaced with a fresh fixer. The legacy `openspec-fixer` definition
 remains available for explicit standalone use. This continuation path has not
 been exercised in a live pilot.
 
-## Verified
+## Historical runtime checks
+
+These checks predate the user-owned model preferences above and are not validation
+of the current model configuration:
 
 - `create_worktree`, `list_worktrees` and `remove_worktree` were exercised live
   against the native OpenCode worktree API.
@@ -219,10 +253,8 @@ committed or pushed.
 
 ## Limits
 
-- The eon Claude presets exhausted their current key budget; reviewers use
-  `github-copilot/gpt-6.2-sol#low` and the remaining agents use
-  `opencode-go/deepseek-v4.1-flash`. Change the `model:` line when the eon
-  budget is restored.
+- Model/provider availability and budgets are user-managed. No model calls were
+  made to validate the user-owned model configuration.
 - No custom `research` agent.
 - No `catalog`, `request_review`, schedules, topic IDs, request IDs, profiles or
   workspace selector.

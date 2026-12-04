@@ -601,6 +601,7 @@ export function serveMcpHttp(
 			let closed = false;
 			let unsubscribe: (() => void) | undefined;
 			let heartbeat: ReturnType<typeof setInterval> | undefined;
+			let refused = false;
 			const stream = new ReadableStream<Uint8Array>({
 				start(controller) {
 					const close = () => {
@@ -614,25 +615,26 @@ export function serveMcpHttp(
 							// The stream was already closed by the client.
 						}
 					};
-					const send = (event: EnvironmentStreamEvent) => {
+					const send = (event: EnvironmentStreamEvent, liveOnly = false) => {
 						if (closed) return;
+						const id = liveOnly ? "" : `id: ${event.seq}\n`;
 						try {
 							controller.enqueue(
 								encoder.encode(
-									`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+									`${id}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
 								),
 							);
 						} catch {
 							close();
 						}
 					};
-					unsubscribe = events.subscribe(client.repositories, send);
+					unsubscribe = events.subscribe(
+						client.repositories,
+						send,
+						client.eventScopes,
+					);
 					if (!unsubscribe) {
-						send({
-							type: "snapshot",
-							seq: events.currentSeq(),
-							at: Date.now(),
-						});
+						refused = true;
 						close();
 						return;
 					}
@@ -655,6 +657,11 @@ export function serveMcpHttp(
 					request.signal.addEventListener("abort", close, { once: true });
 				},
 			});
+			if (refused)
+				return errorResponse(
+					"Environment event subscriptions unavailable",
+					503,
+				);
 			return new Response(stream, {
 				headers: {
 					...securityHeaders,

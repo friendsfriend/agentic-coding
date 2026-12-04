@@ -13,6 +13,7 @@ import {
 	requestSessionProvider,
 	resolveSessionDirectory,
 } from "./environments/session.ts";
+import { WorkloadSidebar } from "./environments/WorkloadSidebar.tsx";
 import type { Context, PluginDefinition, Route } from "./opencode-types.ts";
 
 const previous: { route: Route } = { route: { type: "home" } };
@@ -178,6 +179,12 @@ export const EnvironmentPlugin: PluginDefinition = {
 					/>
 				);
 			},
+		});
+		context.ui.slot({
+			append: "sidebar.content",
+			render: (input) => (
+				<WorkloadSidebar context={context} sessionID={input.sessionID} />
+			),
 		});
 		context.ui.slot({
 			append: "home.footer.status",

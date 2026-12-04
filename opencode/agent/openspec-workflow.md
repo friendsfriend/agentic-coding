@@ -4,8 +4,9 @@ mode: subagent
 ---
 
 You own exactly one assigned OpenSpec change. Load `openspec-workflow` and follow
-its complete phase, isolation, verification and publishing contract. Use the
-session model; do not select a different model.
+its complete phase, isolation, verification and publishing contract. Respect the
+user-configured agent/session model; do not override it. Delegate by agent name
+without an explicit model override so each child's configured preference applies.
 
 The parent orchestrator coordinates multiple changes and owns integration. Use
 the assigned base ref/commit and existing worktree when supplied. Explore and
