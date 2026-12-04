@@ -176,20 +176,44 @@ function openCode(
 	if (!Array.isArray(plugins))
 		throw new Error(`Expected a plugins array: ${path}`);
 	const ui = join(checkout, "environment-mcp/opencode-plugin");
+	const events = join(checkout, "opencode/plugin/events");
+	// Match local path spellings relative to cli.json as OpenCode does. Do
+	// not resolve package names or rewrite the retained entry and its options.
+	const localPluginId = (entry: unknown) => {
+		const id = packageId(entry);
+		if (
+			typeof id === "string" &&
+			(isAbsolute(id) || id.startsWith("./") || id.startsWith("../")) &&
+			resolve(dir, id) === events
+		)
+			return events;
+		return id;
+	};
 
 	const local = [
 		join(checkout, "opencode/plugin/agent-tree"),
+		events,
 		join(checkout, "opencode/plugin/vim"),
 	];
 	if (!clientToken) {
-		const additions = local.filter(
-			(id) => !plugins.some((entry) => packageId(entry) === id),
+		const firstEvents = plugins.findIndex(
+			(entry) => localPluginId(entry) === events,
 		);
-		const desired = !additions.length
-			? before
-			: before !== undefined && Array.isArray(cli.plugins)
-				? appendPlugins(before, additions)
-				: json({ ...cli, plugins: additions });
+		const merged = plugins.filter(
+			(entry, index) =>
+				localPluginId(entry) !== events || index === firstEvents,
+		);
+		const additions = local.filter(
+			(id) => !merged.some((entry) => localPluginId(entry) === id),
+		);
+		const desired =
+			merged.length !== plugins.length
+				? json({ ...cli, plugins: [...merged, ...additions] })
+				: !additions.length
+					? before
+					: before !== undefined && Array.isArray(cli.plugins)
+						? appendPlugins(before, additions)
+						: json({ ...cli, plugins: additions });
 		return () => {
 			if (command) update(chosen.path, chosen.before, json(chosen.config));
 			if (desired !== undefined) update(path, before, desired);
@@ -199,7 +223,7 @@ function openCode(
 	const seen = new Set<string>();
 	cli.plugins = plugins
 		.filter((entry) => {
-			const id = packageId(entry);
+			const id = localPluginId(entry);
 			if (typeof id !== "string" || !local.includes(id)) return true;
 			if (seen.has(id)) return false;
 			seen.add(id);

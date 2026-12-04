@@ -6,7 +6,7 @@ This repository contains two independent pieces:
   server with repository inspection, build/test/run targets, owned-resource
   cleanup, telemetry, and an OpenCode bridge and UI.
 - **[OpenCode configuration](opencode/README.md)** — OpenSpec agents, commands,
-  skills, worktree/session tools, and standalone agent-tree and Vim TUI plugins.
+  skills, worktree/session tools, and standalone Agents, Events, and Vim TUI plugins.
 
 The former `agentic-coding` and `agentic-coding-v2` applications, bundled agent
 host, and Pi configuration are no longer included or installed.
@@ -22,7 +22,7 @@ Requires [Bun](https://bun.sh/) 1.4 or newer and Git. From this checkout:
 ```
 
 Set `BUN` to select a different Bun executable. The installer uses frozen
-lockfiles and the public npm registry for Environment MCP and the three local
+lockfiles and the public npm registry for Environment MCP and the four local
 TUI plugins. It builds the server and UI, links `environment-mcp` into
 `~/.local/bin`, and links the OpenCode assets into `~/.config/opencode`.
 Keep this checkout in place and keep Bun and `~/.local/bin` on `PATH`.
@@ -41,6 +41,11 @@ units are backed up to sibling `.bak` files (or numbered backups if needed). JSO
 not carried over to a rewritten file. The installer does not install OpenCode,
 external runtime tools, or the `browse` server or extension; configure browser
 automation separately. Existing `browse` settings are left unchanged.
+
+[Events](opencode/plugin/events/README.md) now loads independently of Agents and
+shows watches owned only by the open session. To migrate a manual setup that
+loaded only agent-tree, add the Events package path to `cli.json` or rerun the
+repository installer.
 
 To link only OpenCode assets, without installing or building packages:
 
@@ -73,8 +78,8 @@ bun run type-check
 bun run test
 ```
 
-The OpenCode plugin packages at `opencode/plugin/agent-tree` and
-`opencode/plugin/vim` each provide `lint`, `type-check`, and `test` scripts.
+The OpenCode plugin packages at `opencode/plugin/agent-tree`,
+`opencode/plugin/events`, and `opencode/plugin/vim` each provide `lint`, `type-check`, and `test` scripts.
 `scripts/test-stow.sh` checks asset linking without touching your real home.
 `scripts/checkout-fingerprint.sh` reports a review-freshness fingerprint.
 

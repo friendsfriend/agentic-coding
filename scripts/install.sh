@@ -44,7 +44,7 @@ fi
 helper="$root/environment-mcp/scripts/install-config.ts"
 "$bun" "$helper" --check-repositories --bun "$bun" "${repositories[@]}"
 
-for package in environment-mcp environment-mcp/opencode-plugin opencode/plugin/agent-tree opencode/plugin/vim; do
+for package in environment-mcp environment-mcp/opencode-plugin opencode/plugin/agent-tree opencode/plugin/events opencode/plugin/vim; do
     "$bun" install --cwd "$root/$package" --frozen-lockfile --registry https://registry.npmjs.org/
 done
 "$bun" run --cwd "$root/environment-mcp" build

@@ -6,6 +6,10 @@
 tree in the native session sidebar, with nested names and right-aligned statuses.
 It is a standalone TUI-only package; see its README for loading and checks.
 
+[`plugin/events/`](plugin/events/README.md) independently shows read-only event
+watch snapshots for the currently open session. If you previously loaded only
+agent-tree, add the Events package path to retain the section.
+
 OpenCode agent, skill and server-plugin definitions for the OpenSpec workflow
 adapted from `agentic-coding-v2`.
 
@@ -14,7 +18,7 @@ adapted from `agentic-coding-v2`.
 From the repository root, run `./scripts/install.sh` for the
 [full local setup](../README.md#install). It links these workflow assets and
 merges the Environment MCP bridge under `mcp.servers` in the OpenCode JSON/JSONC
-config and the three local plugins under `plugins` in `~/.config/opencode/cli.json`
+config and the four local plugins under `plugins` in `~/.config/opencode/cli.json`
 (OpenCode 2.4.3). The bridge uses a private agent token on loopback port `38471`;
 the Environment MCP TUI uses its own token. Existing `browse` settings are
 preserved, and browser automation remains a separate install.

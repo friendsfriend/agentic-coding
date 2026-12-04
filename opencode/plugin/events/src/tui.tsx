@@ -1,4 +1,4 @@
-import { usePlugin } from "@opencode/plugin/tui";
+import { Plugin, usePlugin } from "@opencode/plugin/tui";
 import { MouseButton, TextAttributes } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
 import {
@@ -17,32 +17,19 @@ import {
 	watchReader,
 } from "./event-watch-snapshot";
 
-export function EventWatches(props: { sessionID: string }) {
+function EventWatches(props: { sessionID: string }) {
 	const context = usePlugin();
 	const theme = () => context.theme;
 	const dimensions = useTerminalDimensions();
-	const scope = createMemo(
-		() => {
-			const root = context.data.session.root(props.sessionID);
-			const owners = [
-				...new Set([
-					root,
-					props.sessionID,
-					...context.data.session.family(root),
-				]),
-			].sort();
-			return { key: JSON.stringify([root, owners]), owners };
-		},
-		undefined,
-		{ equals: (a, b) => a.key === b.key },
-	);
 	const [snapshot, setSnapshot] = createSignal<{
 		key: string;
 		state: WatchSnapshot;
 	}>();
 	const state = (): WatchSnapshot => {
 		const current = snapshot();
-		return current?.key === scope().key ? current.state : { kind: "loading" };
+		return current?.key === props.sessionID
+			? current.state
+			: { kind: "loading" };
 	};
 	const rows = createMemo(() => {
 		const current = state();
@@ -56,15 +43,14 @@ export function EventWatches(props: { sessionID: string }) {
 		(key, state) => setSnapshot({ key, state }),
 	);
 	const refresh = () => {
-		const { key, owners } = scope();
-		void reader.refresh(key, owners);
+		void reader.refresh(props.sessionID);
 	};
-	createEffect(on(scope, refresh));
+	createEffect(on(() => props.sessionID, refresh));
 	onCleanup(reader.dispose);
 	context.keymap.layer(() => ({
 		commands: [
 			{
-				id: "agent-tree.event-watches.refresh",
+				id: "events.refresh",
 				title: "Refresh event watches",
 				palette: true,
 				bind: false,
@@ -89,22 +75,46 @@ export function EventWatches(props: { sessionID: string }) {
 			marginBottom={1}
 			backgroundColor={theme().background.raised.base}
 		>
-			<text fg={theme().text.base} attributes={TextAttributes.BOLD}>
-				Event watches
-			</text>
-			{/* biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI text; the same action is available in the keyboard command palette. */}
-			<text
-				fg={theme().hue.accent[200]}
-				selectable={false}
-				onMouseUp={(event) => {
-					if (event.button !== MouseButton.LEFT || event.isDragging) return;
-					event.preventDefault();
-					event.stopPropagation();
-					refresh();
-				}}
+			<box
+				flexDirection="row"
+				gap={1}
+				height={1}
+				flexShrink={0}
+				overflow="hidden"
 			>
-				[Refresh] · snapshot
-			</text>
+				<text
+					fg={theme().text.base}
+					attributes={TextAttributes.BOLD}
+					selectable={false}
+					flexShrink={0}
+					wrapMode="none"
+				>
+					Events
+				</text>
+				{/* biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI text; the same action is available in the keyboard command palette. */}
+				<text
+					fg={theme().hue.accent[200]}
+					selectable={false}
+					flexShrink={0}
+					wrapMode="none"
+					onMouseUp={(event) => {
+						if (event.button !== MouseButton.LEFT || event.isDragging) return;
+						event.preventDefault();
+						event.stopPropagation();
+						refresh();
+					}}
+				>
+					[Refresh]
+				</text>
+				<text
+					fg={theme().text.muted}
+					selectable={false}
+					minWidth={0}
+					wrapMode="none"
+				>
+					· snapshot
+				</text>
+			</box>
 			<Switch>
 				<Match when={state().kind === "loading"}>
 					<text fg={theme().text.muted}>Loading watches…</text>
@@ -155,3 +165,13 @@ export function EventWatches(props: { sessionID: string }) {
 		</box>
 	);
 }
+
+export default Plugin.define({
+	id: "events",
+	setup(context) {
+		return context.ui.slot({
+			prepend: "sidebar.content",
+			render: (props) => <EventWatches sessionID={props.sessionID} />,
+		});
+	},
+});

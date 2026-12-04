@@ -65,29 +65,24 @@ export function watchReader(
 	let pending: AbortController | undefined;
 	let disposed = false;
 	return {
-		async refresh(key: string, owners: readonly string[]) {
+		async refresh(owner: string) {
 			if (disposed) return;
 			pending?.abort();
 			if (!list) {
-				publish(key, { kind: "unavailable" });
+				publish(owner, { kind: "unavailable" });
 				return;
 			}
 			const request = new AbortController();
 			pending = request;
-			publish(key, { kind: "loading" });
+			publish(owner, { kind: "loading" });
 			try {
-				const rows = (
-					await Promise.all(
-						owners.map(async (owner) =>
-							ownedWatches(owner, await list(owner, request.signal)),
-						),
-					)
-				).flat();
-				if (!request.signal.aborted) publish(key, { kind: "ready", rows });
+				const records = await list(owner, request.signal);
+				if (!request.signal.aborted)
+					publish(owner, { kind: "ready", rows: ownedWatches(owner, records) });
 			} catch {
 				if (!request.signal.aborted) {
 					request.abort();
-					publish(key, { kind: "failed" });
+					publish(owner, { kind: "failed" });
 				}
 			} finally {
 				if (pending === request) pending = undefined;

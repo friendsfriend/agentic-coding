@@ -35,7 +35,6 @@ import {
 	scrollOffset,
 	stateGlyph,
 } from "./agent-tree-model";
-import { EventWatches } from "./event-watches";
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -506,14 +505,11 @@ export default Plugin.define({
 		return context.ui.slot({
 			prepend: "sidebar.content",
 			render: (props) => (
-				<>
-					<AgentTree
-						sessionID={props.sessionID}
-						filter={filter()}
-						setFilter={setFilter}
-					/>
-					<EventWatches sessionID={props.sessionID} />
-				</>
+				<AgentTree
+					sessionID={props.sessionID}
+					filter={filter()}
+					setFilter={setFilter}
+				/>
 			),
 		});
 	},

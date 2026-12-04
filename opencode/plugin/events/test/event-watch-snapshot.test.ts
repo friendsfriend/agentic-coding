@@ -13,7 +13,7 @@ const event = {
 	args: { private: "never render" },
 };
 const watch = {
-	sessionID: "root",
+	sessionID: "open",
 	name: "Completion\nwatch",
 	status: "active",
 	trigger: event,
@@ -28,7 +28,7 @@ test("only owned registered or paused events contribute safe metadata", () => {
 		{
 			...watch,
 			sessionID: "other",
-			action: { type: "prompt", to: { session: "root" } },
+			action: { type: "prompt", to: { session: "open" } },
 		},
 		{
 			...watch,
@@ -37,16 +37,16 @@ test("only owned registered or paused events contribute safe metadata", () => {
 			action: { type: "shell", command: "never render" },
 		},
 	];
-	expect(ownedWatches("root", records)).toEqual([
+	expect(ownedWatches("open", records)).toEqual([
 		{
-			owner: "root",
+			owner: "open",
 			name: "Completion watch",
 			status: "active",
 			server: "environment",
 			event: "operation.settled",
 		},
 		{
-			owner: "root",
+			owner: "open",
 			name: `${"x".repeat(63)}…`,
 			status: "paused",
 			server: "environment",
@@ -55,38 +55,53 @@ test("only owned registered or paused events contribute safe metadata", () => {
 	]);
 });
 
-test("family navigation and disposal suppress late watch reads; failures are not empty snapshots", async () => {
+test("navigation reads only the open session and ignores cancelled responses", async () => {
 	const old = Promise.withResolvers<readonly WatchRecord[]>();
+	const next = Promise.withResolvers<readonly WatchRecord[]>();
 	const closing = Promise.withResolvers<readonly WatchRecord[]>();
+	const requests: { owner: string; signal: AbortSignal }[] = [];
 	let current: { key: string; state: WatchSnapshot } | undefined;
 	let fail = false;
 	const reader = watchReader(
-		async (owner) => {
+		async (owner, signal) => {
+			requests.push({ owner, signal });
 			if (fail) throw new Error("private transport details");
-			if (owner === "root") return old.promise;
+			if (owner === "parent") return old.promise;
+			if (owner === "open") return next.promise;
 			if (owner === "closing") return closing.promise;
-			return owner === "child" ? [{ ...watch, sessionID: "child" }] : [];
+			return [];
 		},
 		(key, state) => {
 			current = { key, state };
 		},
 	);
-	const pending = reader.refresh("old", ["root"]);
-	expect(current).toEqual({ key: "old", state: { kind: "loading" } });
-	await reader.refresh("new", ["new-root", "child"]);
-	old.resolve([watch]);
+	const pending = reader.refresh("parent");
+	const opened = reader.refresh("open");
+	expect(current).toEqual({ key: "open", state: { kind: "loading" } });
+	expect(requests.map(({ owner }) => owner)).toEqual(["parent", "open"]);
+	expect(requests[0].signal.aborted).toBe(true);
+	next.resolve([
+		watch,
+		...["parent", "sibling", "child"].map((sessionID) => ({
+			...watch,
+			sessionID,
+			action: { type: "prompt", to: { session: "open" } },
+		})),
+	]);
+	await opened;
+	old.resolve([{ ...watch, sessionID: "parent" }]);
 	await pending;
-	expect(current).toMatchObject({
-		key: "new",
-		state: { kind: "ready", rows: [{ owner: "child" }] },
+	expect(current).toEqual({
+		key: "open",
+		state: { kind: "ready", rows: ownedWatches("open", [watch]) },
 	});
 	fail = true;
-	await reader.refresh("new", ["new-root", "child"]);
-	expect(current).toEqual({ key: "new", state: { kind: "failed" } });
+	await reader.refresh("open");
+	expect(current).toEqual({ key: "open", state: { kind: "failed" } });
 	fail = false;
-	await reader.refresh("empty", ["empty"]);
+	await reader.refresh("empty");
 	expect(current).toEqual({ key: "empty", state: { kind: "ready", rows: [] } });
-	const last = reader.refresh("closing", ["closing"]);
+	const last = reader.refresh("closing");
 	reader.dispose();
 	closing.resolve([]);
 	await last;
