@@ -102,6 +102,11 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 	const full = await ui.waitForFrame((frame) =>
 		frame.includes("43 + last new"),
 	);
+	const fullRows = full.split("\n");
+	expect(fullRows.find((line) => line.includes(path))).toStartWith(`  ${path}`);
+	expect(fullRows.find((line) => line.includes("PgUp/PgDn"))).toStartWith(
+		"  ↑/↓ select",
+	);
 	for (const token of [
 		`${path} +3 -2`,
 		"old mode 100644",

@@ -27,6 +27,7 @@ export interface GitTreeProps {
 	onVisibleCountChange?: (count: number) => void;
 	presentation?: {
 		fileDecoration?: (path: string) => string | undefined;
+		preferFileDecoration?: boolean;
 		markerColor: TuiColors["text"];
 		markerBackground: TuiColors["text"];
 		selectionBackground: TuiColors["text"];
@@ -218,19 +219,35 @@ export function GitTree(props: GitTreeProps) {
 			const { added, removed, indicator } = statWidths();
 			return added + removed + indicator + (indicator ? 3 : 2);
 		};
-		const showStats = () =>
-			width() >=
-			cursorWidth() + labelReserve + statWidths().marker + statsWidth();
 		const decoration = () =>
 			row.file ? props.presentation?.fileDecoration?.(row.id) : undefined;
 		const decorationWidth = () => {
 			const label = decoration();
 			return label ? 1 + Bun.stringWidth(label) : 0;
 		};
-		const trailingWidth = () =>
-			!showStats() && props.presentation?.fileDecoration && row.counts.indicator
+		const standaloneIndicatorWidth = () =>
+			props.presentation?.fileDecoration && row.counts.indicator
 				? 1 + Bun.stringWidth(row.counts.indicator)
 				: 0;
+		const decorationMinimum = () =>
+			cursorWidth() +
+			row.depth * 2 +
+			Math.max(labelReserve, Bun.stringWidth(row.label)) +
+			markerWidth() +
+			decorationWidth();
+		const showStats = () => {
+			const minimum =
+				cursorWidth() + labelReserve + statWidths().marker + statsWidth();
+			if (
+				props.presentation?.preferFileDecoration &&
+				decorationWidth() > 0 &&
+				width() >= decorationMinimum() + standaloneIndicatorWidth()
+			) {
+				return width() >= Math.max(minimum, decorationMinimum() + statsWidth());
+			}
+			return width() >= minimum;
+		};
+		const trailingWidth = () => (showStats() ? 0 : standaloneIndicatorWidth());
 		const showTrailing = () =>
 			trailingWidth() > 0 &&
 			width() >= cursorWidth() + labelReserve + trailingWidth();
@@ -243,12 +260,7 @@ export function GitTree(props: GitTreeProps) {
 		const showDecoration = () =>
 			decorationWidth() > 0 &&
 			width() >=
-				cursorWidth() +
-					row.depth * 2 +
-					Math.max(labelReserve, Bun.stringWidth(row.label)) +
-					markerWidth() +
-					(showStats() ? statsWidth() : trailingWidth()) +
-					decorationWidth();
+				decorationMinimum() + (showStats() ? statsWidth() : trailingWidth());
 		const labelRoom = () =>
 			width() -
 			cursorWidth() -

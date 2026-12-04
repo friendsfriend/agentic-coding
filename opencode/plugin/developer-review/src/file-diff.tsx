@@ -419,7 +419,7 @@ export function FileDiff(props: {
 				if (event.button === 0) completeDrag(event.x, event.y);
 			}}
 		>
-			<box flexDirection="row" flexShrink={0} gap={1}>
+			<box flexDirection="row" flexShrink={0} gap={1} paddingLeft={1}>
 				<text
 					wrapMode="none"
 					truncate
@@ -687,6 +687,7 @@ export function FileDiff(props: {
 				wrapMode="none"
 				truncate
 				flexShrink={0}
+				paddingLeft={1}
 				fg={
 					warning() || recoveryHint()
 						? theme.text.feedback.warning.base

@@ -48,8 +48,8 @@ function reviewColors(context: Context) {
 	};
 }
 
-const agentGlyph = "●";
-const developerGlyph = "✎";
+const agentGlyph = "";
+const developerGlyph = "󰻞";
 
 const controls = [
 	"summary",
@@ -123,7 +123,13 @@ function InlineReview(props: {
 	let previous: Renderable | null = null;
 	const [summaryRows, setSummaryRows] = createSignal(1);
 	const [treeRows, setTreeRows] = createSignal(1);
-	const [legendRows, setLegendRows] = createSignal(1);
+	const treeFiles = createMemo(() =>
+		props
+			.files()
+			.map((file) =>
+				file.indicator === "M" ? { ...file, indicator: undefined } : file,
+			),
+	);
 	const budget = () => Math.max(1, dimensions().height - 7);
 	const summaryHeight = () => Math.min(5, budget(), summaryRows());
 	const feedbackViewport = editorViewport(
@@ -142,8 +148,7 @@ function InlineReview(props: {
 		summaryHeight() +
 		feedbackViewport.rows() +
 		(editorPadding() ? 2 : 0) +
-		treeHeight() +
-		(props.files().length ? legendRows() : 0);
+		treeHeight();
 	const reviewHeight = () => Math.min(budget(), contentHeight());
 	const heading = (name: Control) =>
 		control() === name && ownsFocus() ? colors.accent : colors.text;
@@ -414,7 +419,7 @@ function InlineReview(props: {
 				}
 				selectable={name !== "finish"}
 			>
-				{label}
+				<b>{label}</b>
 			</text>
 		</box>
 	);
@@ -531,90 +536,75 @@ function InlineReview(props: {
 						</text>
 					}
 				>
-					<box flexDirection="column" flexShrink={0}>
-						<box
-							flexDirection="column"
-							flexShrink={0}
-							onSizeChange={function (this: BoxRenderable) {
-								setLegendRows(this.height);
+					<box
+						ref={(value) => {
+							treeField = value;
+						}}
+						flexShrink={0}
+						height={treeHeight()}
+					>
+						<GitTree
+							files={treeFiles()}
+							onVisibleCountChange={setTreeRows}
+							colors={colors}
+							presentation={{
+								preferFileDecoration: true,
+								fileDecoration: (path) => {
+									const count = feedbackCounts().get(path);
+									if (!count) return;
+									return [
+										count.agent ? `${agentGlyph}${count.agent}` : "",
+										count.developer
+											? `${developerGlyph}${count.developer}`
+											: "",
+									]
+										.filter(Boolean)
+										.join(" ");
+								},
+								get labelColor() {
+									return props.context.theme.text.muted;
+								},
+								get hoverColor() {
+									return props.enabled() && !minimized()
+										? colors.text
+										: undefined;
+								},
+								get markerColor() {
+									return colors.accent;
+								},
+								get markerBackground() {
+									return props.context.theme.background.raised.high;
+								},
+								get selectionBackground() {
+									return (
+										props.context.theme.background.selection ??
+										props.context.theme.background.raised.max
+									);
+								},
 							}}
-						>
-							<text
-								selectable={false}
-								fg={props.context.theme.text.muted}
-								wrapMode="word"
-								flexShrink={0}
-							>
-								{`${agentGlyph} Agent notes · ${developerGlyph} Developer comments · A Added · D Deleted · T Type changed · M Modified vs. frozen baseline`}
-							</text>
-						</box>
-						<box
-							ref={(value) => {
-								treeField = value;
+							keyboard={{
+								get focused() {
+									return props.enabled() && control() === "tree" && ownsFocus();
+								},
+								get height() {
+									return treeHeight();
+								},
 							}}
-							flexShrink={0}
-							height={treeHeight()}
-						>
-							<GitTree
-								files={props.files()}
-								onVisibleCountChange={setTreeRows}
-								colors={colors}
-								presentation={{
-									fileDecoration: (path) => {
-										const count = feedbackCounts().get(path);
-										if (!count) return;
-										return [
-											count.agent ? `${agentGlyph}${count.agent}` : "",
-											count.developer
-												? `${developerGlyph}${count.developer}`
-												: "",
-										]
-											.filter(Boolean)
-											.join(" ");
-									},
-									get labelColor() {
-										return props.context.theme.text.muted;
-									},
-									get hoverColor() {
-										return props.enabled() && !minimized()
-											? colors.text
-											: undefined;
-									},
-									get markerColor() {
-										return colors.accent;
-									},
-									get markerBackground() {
-										return props.context.theme.background.raised.high;
-									},
-									get selectionBackground() {
-										return (
-											props.context.theme.background.selection ??
-											props.context.theme.background.raised.max
-										);
-									},
-								}}
-								keyboard={{
-									get focused() {
-										return (
-											props.enabled() && control() === "tree" && ownsFocus()
-										);
-									},
-									get height() {
-										return treeHeight();
-									},
-								}}
-								onFileSelect={({ path }) => {
-									if (props.enabled()) {
-										focus("tree");
-										props.open(path);
-									}
-								}}
-							/>
-						</box>
+							onFileSelect={({ path }) => {
+								if (props.enabled()) {
+									focus("tree");
+									props.open(path);
+								}
+							}}
+						/>
 					</box>
 				</Show>
 			</box>
-			<box height={1} flexShrink={0} />
+			<box
+				height={1}
+				flexShrink={0}
+				backgroundColor={props.context.theme.background.raised.base}
+			/>
 			<box
 				flexDirection={stackActions() ? "column" : "row"}
 				alignItems="flex-start"

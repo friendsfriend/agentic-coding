@@ -45,7 +45,7 @@ The tree SHALL right-align colored file and rolled-up directory stats and traili
 - **THEN** the review remains inline, overflow stays accessible and focus can return to the prompt.
 
 ### Requirement: Inline review actions
-The expanded action row SHALL display plain Finish at the left edge and plain Minimize at the right edge when both fit on one row. The minimized row SHALL display plain Review at the right edge. The action row SHALL activate Finish on primary mouse release over Finish, excluding selection releases and captured drag releases (including synthetic releases on capture loss and hit-tested releases following a drop). Minimize and Review SHALL activate on primary mouse press. No action SHALL retain mouse press state or require `f`. Each action SHALL also activate on Enter while that action owns focus. Keyboard activation SHALL NOT consume Enter in the composer or draft. Finish SHALL use the native explicit confirmation and draft-safe completion in the current review scope.
+The expanded action row SHALL display Finish at the left edge and Minimize at the right edge when both fit on one row. The minimized row SHALL display Review at the right edge. The action row SHALL activate Finish on primary mouse release over Finish, excluding selection releases and captured drag releases (including synthetic releases on capture loss and hit-tested releases following a drop). Minimize and Review SHALL activate on primary mouse press. No action SHALL retain mouse press state or require `f`. Each action SHALL also activate on Enter while that action owns focus. Keyboard activation SHALL NOT consume Enter in the composer or draft. Finish SHALL use the native explicit confirmation and draft-safe completion in the current review scope.
 
 #### Scenario: Activate Finish
 - **WHEN** the developer makes a qualifying primary release over visible Finish or presses Enter on focused Finish
@@ -97,7 +97,7 @@ The general draft SHALL have a prompt-like left accent as its only focus styling
 - **THEN** a left accent frames the editable area and its two blank spacing rows; only the textarea takes input, and multiline content remains editable through its scrolling viewport.
 
 ### Requirement: Frozen native unified diff navigation and notes
-The dedicated diff modal SHALL present outer breathing room, a header with only the filename and colored `+added -deleted` line counts, a blank row, a single scrollable viewport with the unified frozen diff, anchored editor and notes, a blank row, keybind help, and bottom spacing. It SHALL preserve code, numbering, EOF markers, priority cues, and substantive mode, rename and other metadata-only changes in readable form, without exposing Git commands, raw diff/index/path/hunk headers or active line position chatter. Agent and developer notes SHALL use the same accent chrome with one blank interior row above and below each note; notes SHALL remain distinguishable by authorship labels and stay anchored in the scroll flow across navigation and resize.
+The dedicated diff modal SHALL present outer breathing room, a header with only the filename and colored `+added -deleted` line counts, a blank row, a single scrollable viewport with the unified frozen diff, anchored editor and notes, a blank row, keybind help, and bottom spacing. The filename header and keybind help SHALL each have a left inset. It SHALL preserve code, numbering, EOF markers, priority cues, and substantive mode, rename and other metadata-only changes in readable form, without exposing Git commands, raw diff/index/path/hunk headers or active line position chatter. Agent and developer notes SHALL use the same accent chrome with one blank interior row above and below each note; notes SHALL remain distinguishable by authorship labels and stay anchored in the scroll flow across navigation and resize.
 
 The modal SHALL open the shared left-accent comment editor with `c` on the active keyboard line or a mouse drag-selected code range. Before saving, the editor SHALL appear directly at the frozen anchor in the combined diff scroll flow (the normalized end for ranges, as for saved note placement), keeping surrounding lines and existing notes available. Enter outside the editor SHALL NOT start editing. Enter in a focused editor SHALL save nonblank feedback only to the current authorized review, consume the gesture without dismissing the modal and reveal the saved note in place. Failure SHALL retain the draft with visible feedback. Editor cancellation and modal dismissal SHALL preserve the general draft and existing review authority.
 
@@ -149,19 +149,23 @@ The general feedback and diff comment editors SHALL each fit the content to one,
 - **THEN** the viewport grows and shrinks according to the wrapped row count, preserves the draft and editing focus, and allows scrolling to edit content beyond three rows.
 
 ### Requirement: Review tree feedback and status annotations
-The expanded review SHALL distinguish nonzero agent-note counts from nonzero saved developer line or range comment counts on the corresponding file rows with separate glyphs. Each saved range SHALL count once; drafts and general feedback SHALL NOT count. The tree area SHALL explain its glyphs and trailing Git statuses, including M for modified relative to the frozen baseline, outside the keybind help bar. Annotations SHALL keep the tree usable at narrow widths and SHALL NOT affect non-opted-in tree consumers.
+The expanded review SHALL distinguish nonzero agent-note counts from nonzero saved developer line or range comment counts on the corresponding file rows with `` for agent notes and `󰻞` for developer comments. Each saved range SHALL count once; drafts and general feedback SHALL NOT count. The review tree SHALL omit the M status indicator and the entire legend, while preserving other status indicators. Annotations SHALL keep the tree usable at narrow widths and SHALL NOT affect non-opted-in tree consumers.
 
 #### Scenario: Save feedback on a changed file
 - **WHEN** a file has agent notes and the developer saves a line or range comment
 - **THEN** the tree reflects the new developer count without reopening the review, keeps the agent count separate, and leaves other file counts unchanged.
 
-#### Scenario: Read a status marker
-- **WHEN** the developer sees M at the end of a file row
-- **THEN** the review tree legend identifies it as modified relative to the frozen comparison.
+#### Scenario: Read a narrow review tree
+- **WHEN** modified and other changed files are displayed at a narrow width
+- **THEN** the tree has no legend or M marker, still shows other status indicators, and preserves distinct feedback glyphs and counts within the available width.
 
 ### Requirement: Expanded review action surface
-The Finish and Minimize row SHALL visually share the expanded review panel background while retaining its existing spacing, hover feedback, keyboard interaction and safe primary-mouse activation.
+The Finish and Minimize row SHALL visually share the expanded review panel background across the existing blank separator between the tree and actions, while retaining its existing spacing, hover feedback, keyboard interaction and safe primary-mouse activation. Finish, Minimize, and compact Review SHALL use bold labels without changing their layout or interaction.
 
 #### Scenario: Interact with expanded review actions
 - **WHEN** the expanded review actions are visible
 - **THEN** the row sits on the panel surface with unchanged action availability, spacing and interaction behavior.
+
+#### Scenario: Minimize the review
+- **WHEN** the compact Review action is shown
+- **THEN** its label is bold and existing interaction and layout are unchanged.

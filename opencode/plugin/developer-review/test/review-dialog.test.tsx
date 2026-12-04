@@ -4,7 +4,7 @@ import type {
 	KeymapLayer,
 	SlotMap,
 } from "@opencode/plugin/tui/context";
-import type { InputRenderable } from "@opentui/core";
+import { type InputRenderable, TextAttributes } from "@opentui/core";
 import { MouseButtons } from "@opentui/core/testing";
 import { testRender } from "@opentui/solid";
 import { createSignal, type JSX, onCleanup, Show } from "solid-js";
@@ -252,14 +252,18 @@ test("inline review keeps the composer visible and opens only the activated froz
 		expect(row).toBeGreaterThanOrEqual(0);
 		return [lines[row].indexOf(label), row] as const;
 	};
-	const styleAt = (label: string) => {
-		const [column, row] = locate(label);
+	const cellStyle = (column: number, row: number) => {
 		let right = 0;
 		return ui.captureSpans().lines[row].spans.find((span) => {
 			right += span.width;
 			return column < right;
 		});
 	};
+	const styleAt = (label: string) => cellStyle(...locate(label));
+	const expectBold = (label: string) =>
+		expect((styleAt(label)?.attributes ?? 0) & TextAttributes.BOLD).toBe(
+			TextAttributes.BOLD,
+		);
 	const foreground = (label: string) => styleAt(label)?.fg.toString();
 	const muted = "rgba(0.50, 0.50, 0.50, 1.00)";
 	const base = "rgba(1.00, 1.00, 1.00, 1.00)";
@@ -286,12 +290,12 @@ test("inline review keeps the composer visible and opens only the activated froz
 	expect(regular.split("\n")[summaryRow + 7].trim()).toStartWith("Changes");
 	expect(regular).not.toContain("Tab / Shift+Tab");
 	expect(regular).not.toContain("Activate action");
-	expect(regular).toContain("● Agent notes · ✎ Developer comments");
-	expect(regular).toMatch(/M Modified vs\.\s+frozen baseline/);
+	expect(regular).not.toContain("Agent notes");
+	expect(regular).not.toContain("Modified vs.");
 	expect(regular).not.toContain("Finish (navigation)");
 	expect(regular).toContain("◆");
-	expect(regular).toMatch(/type\.txt ◆\s+●1\s+\+1 −16 T/);
-	expect(regular).toMatch(/mode\.txt\s+\+0\s+−0 M/);
+	expect(regular).toMatch(/type\.txt ◆\s+1\s+\+1 −16 T/);
+	expect(regular).toMatch(/mode\.txt\s+\+0\s+−0 *$/m);
 	expect(regular.indexOf("Summary")).toBeLessThan(regular.indexOf("Changes"));
 	expect(regular.indexOf("Optional feedback")).toBeLessThan(
 		regular.indexOf("Changes"),
@@ -303,6 +307,11 @@ test("inline review keeps the composer visible and opens only the activated froz
 		styleAt("Summary")?.bg.toString(),
 	);
 	expect(regular.split("\n")[finishRow]).toMatch(/^ Finish +Minimize $/);
+	expectBold("Finish");
+	expectBold("Minimize");
+	expect(cellStyle(50, finishRow - 1)?.bg.toString()).toBe(
+		styleAt("Finish")?.bg.toString(),
+	);
 	const actionGap = [50, finishRow] as const;
 	await ui.mockMouse.moveTo(...actionGap);
 	await ui.flush();
@@ -602,11 +611,13 @@ test("inline review keeps the composer visible and opens only the activated froz
 	);
 	ui.mockInput.pressEscape();
 	await ui.waitFor(() => renderDialog() === undefined);
-	ui.resize(92, 36);
+	ui.resize(32, 36);
 	const savedTree = await ui.waitForFrame((frame) =>
-		/file\.txt ◆\s+●1 ✎3\s+\+1\s+−1 M/.test(frame),
+		/file\.txt ◆\s+1 󰻞3\s+\+1\s+−1 *$/m.test(frame),
 	);
-	expect(savedTree).toMatch(/type\.txt ◆\s+●1\s+\+1 −16 T/);
+	expect(savedTree).toMatch(/type\.txt ◆\s+1\s+\+1 −16 T/);
+	expect(savedTree).not.toContain("Agent notes");
+	ui.resize(92, 36);
 	const later = () => <text>Later dialog</text>;
 	setDialog(() => later);
 	staleReply.resolve({});
@@ -657,6 +668,7 @@ test("inline review keeps the composer visible and opens only the activated froz
 	await ui.mockMouse.pressDown(...minimize, MouseButtons.LEFT);
 
 	await ui.waitForFrame((frame) => frame.includes("Review"));
+	expectBold("Review");
 	expect(locate("Review")[0] + "Review".length).toBe(91);
 	expect(foreground("Review")).toBe(muted);
 	await ui.mockMouse.release(...minimize, MouseButtons.LEFT);
@@ -790,8 +802,18 @@ test("inline review keeps the composer visible and opens only the activated froz
 	);
 	expect(overflow).not.toContain("SummaryLine06");
 	expect(overflow).not.toContain("r20");
-	expect(overflow).toMatch(/r00[^\n]* M/);
-	expect(overflow).not.toContain("●1");
+	expect(overflow).toMatch(/r00\s+1\s+\+0 −0█? *$/m);
+	// The tree has one panel inset on each side: stats first fit at 18 cells.
+	for (const width of [19, 20]) {
+		ui.resize(width, 52);
+		await ui.flush();
+		const row = ui
+			.captureCharFrame()
+			.split("\n")
+			.find((line) => line.includes("r00"));
+		expect(row).toMatch(/r00\s+1█? *$/);
+	}
+	ui.resize(22, 52);
 	expect(submissions).toEqual(["! Draft feedback", "! Draft feedback revised"]);
 	expect(overflow).not.toContain("Draft feedback");
 	run("developer-review.open");
