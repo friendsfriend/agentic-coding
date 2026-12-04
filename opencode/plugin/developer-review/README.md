@@ -68,8 +68,9 @@ authorizes a merge or publication.
 ## Limits and checks
 
 For a quick TUI smoke test, make a small text edit and ask the agent to invoke
-`developer_review` in direct mode. Open the diff from the block above the
-prompt, then choose **Finish** to return a verdict to the agent.
+`developer_review` in direct mode. Open the review dialog from above the prompt,
+then select a file in the changes tree to inspect its diff. Try typing a general
+comment before choosing **Finish review** to check that it reaches the agent.
 
 The plugin refuses unsupported captures (for example binaries, submodules,
 unmerged or sparse index entries, configured external clean/process filters,
