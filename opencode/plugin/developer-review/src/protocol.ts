@@ -10,8 +10,12 @@ export const anchor = S.Struct({
 	newLine: S.optionalKey(S.Number),
 });
 export type Anchor = typeof anchor.Type;
+export const range = S.Struct({ start: anchor, end: anchor });
+export type Range = typeof range.Type;
 export const note = S.Struct({ anchor: S.optionalKey(anchor), text: S.String });
 export type Note = typeof note.Type;
+const rangeNote = S.Struct({ range, text: S.String });
+export type RangeNote = typeof rangeNote.Type;
 export const request = S.Struct({
 	mode: S.Literals(["direct", "feature"]),
 	branchOff: S.optionalKey(S.String),
@@ -25,7 +29,7 @@ export const review = S.Struct({
 	summary: S.String,
 	files: S.Array(S.Struct({ path: S.String, patch: S.String })),
 	annotations: S.Array(S.Struct({ anchor, text: S.String })),
-	comments: S.Array(note),
+	comments: S.Array(S.Union([rangeNote, note])),
 });
 export type Review = typeof review.Type;
 const reply = portable(S.Struct({ error: S.optionalKey(S.String) }));
@@ -38,6 +42,10 @@ export const rpc = Rpc.define({
 		},
 		comment: {
 			input: portable(S.Struct({ ...identity, comment: note })),
+			output: reply,
+		},
+		commentRange: {
+			input: portable(S.Struct({ ...identity, comment: rangeNote })),
 			output: reply,
 		},
 		finish: { input: portable(S.Struct(identity)), output: reply },
@@ -53,6 +61,9 @@ export const rpc = Rpc.define({
 export function splitPatchBlocks(patch: string) {
 	return patch ? patch.split(/(?<=\n)(?=diff --git )/) : [];
 }
+
+export const anchorKey = (a: Anchor) =>
+	JSON.stringify([a.path, a.oldLine, a.newLine]);
 
 export function diffRows(path: string, patch: string) {
 	let oldLine = 0;

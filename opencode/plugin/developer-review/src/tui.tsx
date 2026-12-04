@@ -24,7 +24,13 @@ import { GitTree, primaryClick } from "../../../tui-components/src/index";
 import { EditorChrome } from "./editor-chrome";
 import { FileDiff } from "./file-diff";
 import { type ReviewFile, reviewFiles } from "./frozen-diff";
-import { type Anchor, type Review, rpc } from "./protocol";
+import {
+	anchorKey,
+	type Note,
+	type RangeNote,
+	type Review,
+	rpc,
+} from "./protocol";
 
 function reviewColors(context: Context) {
 	return {
@@ -664,10 +670,7 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 	const dialog = context.ui.dialog;
 	let focusReview: ((restore?: Control) => void) | undefined;
 	const isCurrent = (target: Review) => mounted && review()?.id === target.id;
-	const act = (
-		kind: "finish" | "comment",
-		feedback?: { anchor: Anchor; text: string },
-	) => {
+	const finish = () => {
 		const target = review();
 		if (!target || !isCurrent(target) || busy()) return;
 		const sessionID = props.sessionID;
@@ -686,8 +689,7 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 			try {
 				const response = await action();
 				if (response?.error) throw new Error(response.error);
-				if (kind === "finish" && response !== undefined)
-					storeDraft(target.id, "");
+				if (response !== undefined) storeDraft(target.id, "");
 			} catch (error) {
 				if (current())
 					context.ui.toast.show({
@@ -704,33 +706,22 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 			}
 		};
 		const identity = { sessionID, reviewID: target.id };
-		if (feedback) {
-			void run(async () => {
-				dialog.clear();
-				if (feedback.text.trim() && current())
-					return client.comment(
-						{ ...identity, comment: feedback },
-						{ location: loc },
-					);
+		const confirmedDraft = drafts().get(target.id) ?? "";
+		void run(async () => {
+			const confirmed = await dialog.confirm({
+				title: "Finish developer review?",
+				message:
+					"Finish submits the current general feedback and saved line comments. With no developer feedback, the review is accepted.",
+				label: { confirm: "Finish", cancel: "Keep reviewing" },
 			});
-		} else {
-			const confirmedDraft = drafts().get(target.id) ?? "";
-			void run(async () => {
-				const confirmed = await dialog.confirm({
-					title: "Finish developer review?",
-					message:
-						"Finish submits the current general feedback and saved line comments. With no developer feedback, the review is accepted.",
-					label: { confirm: "Finish", cancel: "Keep reviewing" },
-				});
-				if (confirmed && current())
-					return confirmedDraft.trim()
-						? client.finishWithDraft(
-								{ ...identity, draft: confirmedDraft },
-								{ location: loc },
-							)
-						: client.finish(identity, { location: loc });
-			});
-		}
+			if (confirmed && current())
+				return confirmedDraft.trim()
+					? client.finishWithDraft(
+							{ ...identity, draft: confirmedDraft },
+							{ location: loc },
+						)
+					: client.finish(identity, { location: loc });
+		});
 	};
 	const openDiff = (path: string) => {
 		const target = review();
@@ -760,14 +751,47 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 						file={file}
 						annotations={target.annotations}
 						comments={review()?.comments ?? target.comments}
-						ordinal={index + 1}
-						total={frozenFiles.length}
 						current={current}
-						dismiss={() => {
-							if (current()) dialog.clear();
-						}}
-						comment={(anchor, text) => {
-							if (current()) act("comment", { anchor, text });
+						comment={async (comment: Note | RangeNote) => {
+							if (!current() || busy())
+								throw new Error("Review is no longer available for editing.");
+							const before = review()?.comments ?? [];
+							const identity = { sessionID, reviewID: target.id };
+							const options = { location: location() };
+							setActionOwner(target.id);
+							try {
+								const reply =
+									"range" in comment
+										? await client.commentRange(
+												{ ...identity, comment },
+												options,
+											)
+										: await client.comment({ ...identity, comment }, options);
+								if (reply.error) throw new Error(reply.error);
+								if (!current()) return;
+								const same = (note: Note | RangeNote) =>
+									note.text === comment.text &&
+									("range" in comment
+										? "range" in note &&
+											anchorKey(note.range.start) ===
+												anchorKey(comment.range.start) &&
+											anchorKey(note.range.end) === anchorKey(comment.range.end)
+										: !("range" in note) &&
+											!!note.anchor &&
+											!!comment.anchor &&
+											anchorKey(note.anchor) === anchorKey(comment.anchor));
+								setReview((pending) =>
+									pending?.id === target.id &&
+									pending.comments.filter(same).length <=
+										before.filter(same).length
+										? { ...pending, comments: [...pending.comments, comment] }
+										: pending,
+								);
+								void read();
+							} finally {
+								if (mounted && actionOwner() === target.id)
+									setActionOwner(undefined);
+							}
 						}}
 					/>
 				</Show>
@@ -821,7 +845,7 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 					draft={() => drafts().get(target) ?? ""}
 					edit={(value) => storeDraft(target, value)}
 					open={openDiff}
-					finish={() => act("finish")}
+					finish={finish}
 				/>
 			)}
 		</Show>

@@ -2,32 +2,38 @@ import { randomUUID } from "node:crypto";
 import {
 	type Anchor,
 	diffRows,
+	anchorKey as key,
 	type Note,
+	type RangeNote,
 	type Review,
 	type request,
+	splitPatchBlocks,
 } from "./protocol";
 import { capture } from "./snapshot";
 
 type Verdict =
 	| { status: "accepted" }
-	| { status: "failed"; instruction: string; findings?: readonly Note[] };
+	| {
+			status: "failed";
+			instruction: string;
+			findings?: readonly (Note | RangeNote)[];
+	  };
 const failed = (instruction: string): Verdict => ({
 	status: "failed",
 	instruction,
 });
-const validText = (text: string, limit: number) =>
+const validText = (text: string, limit = Infinity) =>
 	text.trim().length > 0 &&
 	text.length <= limit &&
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: Reject unsafe terminal input.
 	!/[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(text);
 type Entry = {
 	review?: Review;
-	anchors?: Map<string, Anchor>;
+	anchors?: Map<string, { anchor: Anchor; hunk: object; index: number }>;
 	stop: () => void;
 	settle: (result: Verdict) => void;
 	signal: AbortSignal;
 };
-const key = (a: Anchor) => JSON.stringify([a.path, a.oldLine, a.newLine]);
 
 export function pendingReviews(changed: (sessionID: string) => void) {
 	const entries = new Map<string, Entry>();
@@ -101,10 +107,18 @@ export function pendingReviews(changed: (sessionID: string) => void) {
 					active,
 				);
 				if (active.aborted) return result.promise;
-				const anchors = new Map<string, Anchor>();
-				for (const file of snapshot.files)
-					for (const row of diffRows(file.path, file.patch))
-						if (row.anchor) anchors.set(key(row.anchor), row.anchor);
+				const anchors: NonNullable<Entry["anchors"]> = new Map();
+				for (const file of snapshot.files) {
+					for (const block of splitPatchBlocks(file.patch)) {
+						const hunks = new Map<number, object>();
+						for (const [index, row] of diffRows(file.path, block).entries()) {
+							if (!row.anchor) continue;
+							const hunk = hunks.get(row.hunk) ?? {};
+							hunks.set(row.hunk, hunk);
+							anchors.set(key(row.anchor), { anchor: row.anchor, hunk, index });
+						}
+					}
+				}
 				if (
 					annotations.some((annotation) => !anchors.has(key(annotation.anchor)))
 				) {
@@ -143,24 +157,42 @@ export function pendingReviews(changed: (sessionID: string) => void) {
 		get(sessionID: string) {
 			return entries.get(sessionID)?.review ?? null;
 		},
-		comment(sessionID: string, reviewID: string, note: Note) {
+		comment(sessionID: string, reviewID: string, note: Note | RangeNote) {
 			const entry = current(sessionID, reviewID);
 			if (!entry?.review)
 				return { error: "Review is no longer pending in this session." };
-			const text = note.text.trim();
-			const anchor = note.anchor && entry.anchors?.get(key(note.anchor));
-			if (
-				!validText(text, 1000) ||
-				entry.review.comments.length >= 50 ||
-				!anchor
-			)
+			const { text } = note;
+			if (!validText(text) || entry.review.comments.length >= 50)
 				return {
 					error:
-						"Comment is empty, exceeds the review limits, or targets an invalid diff line.",
+						"Comment is empty, unsafe, or exceeds the review's comment count limit.",
 				};
+			let saved: Note | RangeNote;
+			if ("range" in note) {
+				const start = entry.anchors?.get(key(note.range.start));
+				const end = entry.anchors?.get(key(note.range.end));
+				if (
+					!start ||
+					!end ||
+					start.hunk !== end.hunk ||
+					start.index === end.index
+				)
+					return {
+						error: "Select multiple frozen diff lines within one hunk.",
+					};
+				const [first, last] =
+					start.index < end.index ? [start, end] : [end, start];
+				saved = { text, range: { start: first.anchor, end: last.anchor } };
+			} else {
+				const anchor =
+					note.anchor && entry.anchors?.get(key(note.anchor))?.anchor;
+				if (!anchor)
+					return { error: "Comment targets an invalid frozen diff line." };
+				saved = { text, anchor };
+			}
 			entry.review = {
 				...entry.review,
-				comments: [...entry.review.comments, { text, anchor }],
+				comments: [...entry.review.comments, saved],
 			};
 			changed(sessionID);
 			return {};
@@ -170,10 +202,7 @@ export function pendingReviews(changed: (sessionID: string) => void) {
 			if (!entry?.review)
 				return { error: "Review is no longer pending in this session." };
 			const text = draft?.trim() ? draft : undefined;
-			if (
-				text &&
-				(!validText(text, 1000) || entry.review.comments.length >= 50)
-			)
+			if (text && (!validText(text) || entry.review.comments.length >= 50))
 				return { error: "General feedback exceeds the review limits." };
 			const findings = text
 				? [...entry.review.comments, { text }]

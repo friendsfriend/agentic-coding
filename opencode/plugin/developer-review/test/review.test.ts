@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pendingReviews } from "../src/pending";
-import { diffRows } from "../src/protocol";
+import { diffRows, rpc } from "../src/protocol";
 import { capture } from "../src/snapshot";
 
 async function fixture() {
@@ -101,9 +101,10 @@ test("waits for Finish, isolates reviews, and only counts developer comments", a
 	let changed = Promise.withResolvers<string>();
 	const state = pendingReviews((id) => changed.resolve(id));
 	try {
-		await put("tracked.txt", "base\ncontext\n");
+		const separator = `context\n${"separator\n".repeat(10)}`;
+		await put("tracked.txt", `base\n${separator}before\n`);
 		git("commit", "-qam", "add context");
-		await put("tracked.txt", "updated\ncontext\n");
+		await put("tracked.txt", `updated\n${separator}after\n`);
 		const input = {
 			mode: "direct" as const,
 			summary: "Update text",
@@ -135,7 +136,7 @@ test("waits for Finish, isolates reviews, and only counts developer comments", a
 			(row) => row.text === "-base",
 		);
 		expect(line?.anchor).toEqual({ path: "tracked.txt", oldLine: 1 });
-		const overall = { text: " Explain why the text is changing. " };
+		const overall = { text: " Explain why the text is changing. ".repeat(100) };
 		expect(state.comment("owner", next.id, overall).error).toBeDefined();
 		expect(
 			state.comment("owner", next.id, {
@@ -143,20 +144,47 @@ test("waits for Finish, isolates reviews, and only counts developer comments", a
 				text: "Invalid",
 			}).error,
 		).toBeDefined();
-		expect(
-			state.finish("owner", next.id, "x".repeat(1001)).error,
-		).toBeDefined();
+		expect(state.finish("owner", next.id, "unsafe\u001b").error).toBeDefined();
 		expect(state.get("owner")?.comments).toEqual([]);
 		const anchored = {
 			anchor: line?.anchor,
 			text: "Keep the original wording.",
 		};
 		expect(state.comment("owner", next.id, anchored)).toEqual({});
+		const start = { path: "tracked.txt", oldLine: 1 };
+		const end = { path: "tracked.txt", oldLine: 2, newLine: 2 };
+		const text = " Keep both sides and the context. ".repeat(100);
+		const rangeNote = { range: { start, end }, text };
+		expect(
+			state.comment("owner", next.id, {
+				range: { start, end: { path: start.path, newLine: 13 } },
+				text,
+			}).error,
+		).toBeDefined();
+		const payload = {
+			sessionID: "owner",
+			reviewID: next.id,
+			comment: anchored,
+		};
+		expect(
+			await rpc.methods.comment.input["~standard"].validate(payload),
+		).toEqual({ value: payload });
+		expect(
+			state.comment("owner", next.id, {
+				range: { start: end, end: start },
+				text,
+			}),
+		).toEqual({});
+		const readback = state.get("owner");
+		expect(readback?.comments).toEqual([anchored, rangeNote]);
+		expect(
+			await rpc.methods.pending.output["~standard"].validate(readback),
+		).toEqual({ value: readback });
 		expect(state.finish("owner", next.id, overall.text)).toEqual({});
 		expect(await second).toEqual({
 			status: "failed",
 			instruction: expect.stringContaining("Address the developer findings"),
-			findings: [anchored, overall],
+			findings: [anchored, rangeNote, overall],
 		});
 
 		changed = Promise.withResolvers<string>();

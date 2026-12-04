@@ -29,6 +29,10 @@ export default Plugin.define({
 				(await local(sessionID)) && !signal.aborted
 					? state.comment(sessionID, reviewID, comment)
 					: moved,
+			commentRange: async ({ sessionID, reviewID, comment }, { signal }) =>
+				(await local(sessionID)) && !signal.aborted
+					? state.comment(sessionID, reviewID, comment)
+					: moved,
 			finish: async ({ sessionID, reviewID }, { signal }) =>
 				(await local(sessionID)) && !signal.aborted
 					? state.finish(sessionID, reviewID)

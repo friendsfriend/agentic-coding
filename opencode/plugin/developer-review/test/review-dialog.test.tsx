@@ -8,8 +8,9 @@ import type { InputRenderable } from "@opentui/core";
 import { MouseButtons } from "@opentui/core/testing";
 import { testRender } from "@opentui/solid";
 import { createSignal, type JSX, onCleanup, Show } from "solid-js";
-import type { Anchor, Review } from "../src/protocol";
+import type { Anchor, Note, Review } from "../src/protocol";
 import plugin from "../src/tui";
+import { modalKeymap } from "./host-keymap";
 
 test("inline review keeps the composer visible and opens only the activated frozen file", async () => {
 	const review: Review = {
@@ -49,13 +50,17 @@ test("inline review keeps the composer visible and opens only the activated froz
 		closeDialog = undefined;
 	};
 	let renderSlot!: (slot: SlotMap["session.composer.top"]) => JSX.Element;
+	const modal = modalKeymap(() => !!renderDialog(), dismiss);
 	const layers = new Set<() => KeymapLayer>();
-	const lineComments: Anchor[] = [];
+	const lineComments: (Note & { anchor: Anchor })[] = [];
 	const submissions: string[] = [];
 	let pendingReview: Review | null = review;
 	const [finishDialog, setFinishDialog] =
 		createSignal<(confirmed?: boolean) => void>();
 	const commentReply = Promise.withResolvers<object>();
+	const rejection = Promise.withResolvers<{ error: string }>();
+	const retryReply = Promise.withResolvers<object>();
+	const staleReply = Promise.withResolvers<object>();
 	const finishReply = Promise.withResolvers<{ error: string }>();
 	let reads = 0;
 	let confirmations = 0;
@@ -84,9 +89,25 @@ test("inline review keeps the composer visible and opens only the activated froz
 					submissions.push("");
 					return {};
 				},
-				comment: async ({ comment }: { comment: { anchor: Anchor } }) => {
-					lineComments.push(comment.anchor);
-					return commentReply.promise;
+				comment: async ({
+					comment,
+				}: {
+					comment: Note & { anchor: Anchor };
+				}) => {
+					lineComments.push(comment);
+					const reply = await (lineComments.length === 1
+						? commentReply.promise
+						: lineComments.length === 2
+							? rejection.promise
+							: lineComments.length === 3
+								? retryReply.promise
+								: staleReply.promise);
+					if (pendingReview && !("error" in reply))
+						pendingReview = {
+							...pendingReview,
+							comments: [...pendingReview.comments, comment],
+						};
+					return reply;
 				},
 				finishWithDraft: async ({ draft }: { draft: string }) => {
 					submissions.push(draft);
@@ -98,6 +119,7 @@ test("inline review keeps the composer visible and opens only the activated froz
 		},
 		keymap: {
 			layer: (layer: () => KeymapLayer) => {
+				modal.layer(layer);
 				layers.add(layer);
 				onCleanup(() => layers.delete(layer));
 			},
@@ -204,8 +226,9 @@ test("inline review keeps the composer visible and opens only the activated froz
 				</Show>
 			</box>
 		),
-		{ width: 100, height: 36, autoFocus: false },
+		{ width: 100, height: 36, autoFocus: false, kittyKeyboard: true },
 	);
+	modal.attach(ui.renderer);
 	const locate = (label: string) => {
 		const lines = ui.captureCharFrame().split("\n");
 		const row = lines.findIndex((line) => line.includes(label));
@@ -417,7 +440,8 @@ test("inline review keeps the composer visible and opens only the activated froz
 	await ui.waitForFrame(
 		(frame) =>
 			frame.includes("new file mode 120000") &&
-			/SECOND BLOCK[^\n]*\n[^\n]*Check symlink/.test(frame),
+			frame.includes("SECOND BLOCK") &&
+			frame.includes("Check symlink"),
 	);
 	dismiss();
 	await ui.flush();
@@ -433,20 +457,85 @@ test("inline review keeps the composer visible and opens only the activated froz
 	ui.mockInput.pressArrow("down");
 	ui.mockInput.pressArrow("down");
 	ui.mockInput.pressEnter();
-	await ui.waitForFrame((frame) => frame.includes("Add actionable feedback"));
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
+	const originalDiff = renderDialog();
 	await ui.mockInput.typeText("Keep the context");
 	ui.mockInput.pressEnter();
 	await ui.waitFor(() => lineComments.length > 0);
-	expect(lineComments).toEqual([
+	expect(lineComments.map(({ anchor }) => anchor)).toEqual([
 		{ path: "src/file.txt", oldLine: 2, newLine: 2 },
 	]);
-	setDialog(() => () => <text>Later dialog</text>);
-	const readsBeforeComment = reads;
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Saving…") && frame.includes("src/file.txt +1 -1"),
+	);
+	expect(renderDialog()).toBe(originalDiff);
 	commentReply.resolve({});
-	await ui.waitFor(() => reads > readsBeforeComment);
+	await ui.waitForFrame((frame) =>
+		frame.includes("Developer: Keep the context"),
+	);
+	expect(renderDialog()).toBe(originalDiff);
+
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
+	await ui.mockInput.typeText("Submitted before leaving");
+	ui.mockInput.pressEnter();
+	await ui.waitFor(() => lineComments.length === 2);
+	ui.mockInput.pressEscape();
+	await ui.waitForFrame((frame) =>
+		frame.includes("Write pending · Esc closes diff"),
+	);
+	expect(renderDialog()).toBe(originalDiff);
+	ui.resize(92, 16);
+	ui.mockInput.pressArrow("up");
+	ui.mockInput.pressArrow("up");
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("1 - hello") &&
+			!frame.includes("Developer: Keep the context"),
+	);
+	const diffFocus = ui.renderer.currentFocusedRenderable;
+	rejection.resolve({ error: "Write rejected" });
+	await ui.waitForFrame((frame) =>
+		frame.includes("c recovers draft · Write rejected"),
+	);
+	expect(renderDialog()).toBe(originalDiff);
+	expect(ui.renderer.currentFocusedRenderable).toBe(diffFocus);
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Submitted before leaving") &&
+			frame.includes("Enter saves"),
+	);
+	ui.mockInput.pressEnter();
+	await ui.waitFor(() => lineComments.length === 3);
+	expect(lineComments[2]).toEqual(lineComments[1]);
+	retryReply.resolve({});
+	await ui.waitForFrame((frame) =>
+		frame.includes("Developer: Submitted before leaving"),
+	);
+	expect(renderDialog()).toBe(originalDiff);
+	ui.resize(92, 22);
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
+	await ui.mockInput.typeText("Stale submitted feedback");
+	ui.mockInput.pressEnter();
+	await ui.waitFor(() => lineComments.length === 4);
+	ui.mockInput.pressEscape();
+	await ui.waitForFrame((frame) =>
+		frame.includes("Write pending · Esc closes diff"),
+	);
+	ui.mockInput.pressEscape();
+	await ui.waitFor(() => renderDialog() === undefined);
+	const later = () => <text>Later dialog</text>;
+	setDialog(() => later);
+	staleReply.resolve({});
+	await staleReply.promise;
 	await ui.flush();
+	expect(renderDialog()).toBe(later);
 	expect(ui.captureCharFrame()).toContain("Later dialog");
-	expect(ui.captureCharFrame()).not.toContain("Frozen diff");
+	expect(ui.captureCharFrame()).not.toContain("Stale submitted feedback");
 	dismiss();
 	await ui.flush();
 	prompt.focus();

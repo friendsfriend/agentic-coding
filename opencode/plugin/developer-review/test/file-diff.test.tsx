@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import type { Context } from "@opencode/plugin/tui/context";
-import { RGBA } from "@opentui/core";
 import { testRender } from "@opentui/solid";
-import { createSignal, Show } from "solid-js";
+import { createSignal } from "solid-js";
 import { FileDiff } from "../src/file-diff";
 import { reviewFiles } from "../src/frozen-diff";
-import type { Anchor, Review } from "../src/protocol";
+import type { Note, RangeNote, Review } from "../src/protocol";
+
+import { modalKeymap } from "./host-keymap";
 
 const context = {
 	theme: {
@@ -64,198 +65,160 @@ const review: Review = {
 	],
 };
 
-test("frozen rows retain native numbering, landmarks and independent exact notes through resize", async () => {
+test("the native wrapped drag composes mixed rows, refuses cross-hunk selection, and reveals a retry in place", async () => {
 	const [file] = reviewFiles(review);
-	const [visible, setVisible] = createSignal(true);
-	const [authorized, setAuthorized] = createSignal(true);
-	const submitted: { anchor: Anchor; text: string }[] = [];
+	const keymap = modalKeymap(
+		() => true,
+		() => {
+			throw new Error("unexpected host close");
+		},
+	);
+	const [comments, setComments] = createSignal(review.comments);
+	const submitted: (Note | RangeNote)[] = [];
 	await using ui = await testRender(
 		() => (
-			<Show when={visible()}>
-				<FileDiff
-					context={context}
-					file={file}
-					annotations={review.annotations}
-					comments={review.comments}
-					ordinal={2}
-					total={3}
-					current={() => visible() && authorized()}
-					dismiss={() => setVisible(false)}
-					comment={(anchor, text) => submitted.push({ anchor, text })}
-				/>
-			</Show>
+			<FileDiff
+				context={{ ...context, keymap: keymap as unknown as Context["keymap"] }}
+				file={file}
+				annotations={review.annotations}
+				comments={comments()}
+				current={() => true}
+				comment={async (note) => {
+					submitted.push(note);
+					if (submitted.length === 1) throw new Error("Write rejected; retry.");
+					setComments([...comments(), note]);
+				}}
+			/>
 		),
 		{ width: 100, height: 36, kittyKeyboard: true },
 	);
+	keymap.attach(ui.renderer);
 	const full = await ui.waitForFrame((frame) =>
 		frame.includes("43 + last new"),
 	);
 	for (const token of [
-		path,
-		"1/7",
+		`${path} +3 -2`,
 		"old mode 100644",
 		"new mode 100755",
-		"index 12345..67890",
-		"--- a/src/frozen.txt",
-		"+++ b/src/frozen.txt",
-		"@@ -10,3 +20,4 @@ landmark",
 		"20   first context",
 		"11 - old source",
 		"21 + fresh source",
-		"@@ -32 +43 @@ another",
+		"No newline at end of file",
 		"32 - last old",
+		"Developer: Saved developer note",
 	])
 		expect(full).toContain(token);
+	for (const token of [
+		"diff --git",
+		"index 12345",
+		"--- a/",
+		"+++ b/",
+		"@@",
+		"Wrong tuple",
+		"Wrong path",
+		"Overall only",
+	])
+		expect(full).not.toContain(token);
 	expect(full).toMatch(
-		/22 \+ extra wrapping source[^\n]*\n[^\n]*Priority note[^\n]*\n[^\n]*23 {3}final context[^\n]*\n[^\n]*No newline at end of file[^\n]*\n[^\n]*Saved developer note/,
+		/extra wrapping[^\n]*\n[^\n]*┃ *\n[^\n]*┃ ◆ Agent: Priority note[^\n]*\n[^\n]*┃ *\n/,
 	);
-	for (const absent of ["Wrong tuple", "Wrong path", "Overall only"])
-		expect(full).not.toContain(absent);
-	for (let i = 0; i < 3; i++) ui.mockInput.pressArrow("down");
+	ui.mockInput.pressEnter();
+	expect(ui.captureCharFrame()).not.toContain("Enter saves");
+	ui.resize(16, 36);
+	const narrowHeader = await ui.waitForFrame(
+		(frame) => frame.includes("+3 -2") && !frame.includes(path),
+	);
+	expect(
+		narrowHeader
+			.split("\n")
+			.find((line) => line.includes("+3 -2"))
+			?.trim(),
+	).toMatch(/^sr.* \+3 -2$/);
+	ui.resize(40, 36);
+	const narrow = await ui.waitForFrame((frame) =>
+		frame.includes("multiple visual lines"),
+	);
+	const locate = (frame: string, label: string) => {
+		const lines = frame.split("\n");
+		const y = lines.findIndex((line) => line.includes(label));
+		expect(y).toBeGreaterThanOrEqual(0);
+		return [lines[y].indexOf(label), y] as const;
+	};
+	await ui.mockMouse.drag(
+		...locate(narrow, "last old"),
+		...locate(narrow, "old source"),
+		0,
+		{ delayMs: 0 },
+	);
+	await ui.waitForFrame((frame) => frame.includes("within one diff hunk"));
+	ui.mockInput.pressKey("c");
 	await ui.flush();
-	ui.resize(34, 17);
-	await ui.waitForFrame(
-		(frame) => frame.includes("4/7") && frame.includes("Priority note"),
+	expect(ui.captureCharFrame()).not.toContain("Enter saves");
+	const frame = ui.captureCharFrame();
+	await ui.mockMouse.drag(
+		...locate(frame, "multiple visual lines"),
+		...locate(frame, "old source"),
+		0,
+		{ delayMs: 0 },
 	);
-	const row = ui
-		.captureSpans()
-		.lines.find(({ spans }) =>
-			spans.some(({ text }) => text.includes("extra wrapping")),
-		);
-	expect(
-		row?.spans.find(({ text }) => text.includes("extra wrapping"))?.bg.toInts(),
-	).toEqual(RGBA.fromHex("#29446d").toInts());
-	expect(
-		row?.spans.find(({ text }) => text.includes("+"))?.bg.toInts(),
-	).toEqual(RGBA.fromHex("#743a00").toInts());
-	ui.mockInput.pressArrow("down");
-	await ui.waitForFrame(
-		(frame) => frame.includes("5/7") && frame.includes("Saved developer note"),
+	expect(ui.renderer.getSelection()?.getSelectedText()).toContain(
+		"fresh source",
 	);
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
+	await ui.mockInput.typeText(`  ${"feedback ".repeat(240)}`);
+	ui.resize(40, 14);
+	await ui.waitForFrame((frame) => frame.includes("feedback"));
+	ui.resize(40, 36);
+	ui.mockInput.pressKey("c");
+	const text = `  ${"feedback ".repeat(240)}c`;
+	ui.mockInput.pressEnter();
+	await ui.waitForFrame((frame) => frame.includes("Write rejected; retry."));
 	ui.mockInput.pressEnter();
 	await ui.waitForFrame(
 		(frame) =>
-			frame.includes("Comment · old 12 / new 23") && frame.includes("┃"),
+			frame.includes("Developer: old") && !frame.includes("Enter saves"),
 	);
-	await ui.mockInput.typeText("discard me");
-	ui.mockInput.pressEscape();
-	await ui.waitForFrame((frame) => !frame.includes(path));
-	expect(submitted).toEqual([]);
-	setVisible(true);
-	await ui.waitForFrame(
-		(frame) => frame.includes("1/7") && frame.includes("first context"),
+	expect(submitted).toEqual(
+		Array(2).fill({
+			range: { start: { path, oldLine: 11 }, end: { path, newLine: 22 } },
+			text,
+		}),
 	);
-	for (let i = 0; i < 4; i++) ui.mockInput.pressArrow("down");
-	await ui.waitForFrame((frame) => frame.includes("23   final context"));
-	ui.mockInput.pressEnter();
-	await ui.waitForFrame((frame) => frame.includes("Add actionable feedback"));
-	ui.mockInput.pressEnter();
-	expect(submitted).toEqual([]);
-	await ui.mockInput.typeText("Keep this context");
-	setAuthorized(false);
-	ui.mockInput.pressEnter();
-	expect(submitted).toEqual([]);
-	setAuthorized(true);
-	ui.mockInput.pressEnter();
-	expect(submitted).toEqual([
-		{ anchor: { path, oldLine: 12, newLine: 23 }, text: "Keep this context" },
-	]);
 });
 
-test("metadata-only patches remain readable and cannot open an anchored editor", async () => {
+test("metadata-only patches show meaningful metadata and cannot open an editor", async () => {
 	const file = {
 		path,
 		patch:
-			"diff --git a/f b/f\nGIT binary patch\nliteral 4\nLpayload\n\nliteral 0\nHpayload\n",
+			"diff --git a/old b/new\nsimilarity index 100%\nrename from old\nrename to new\n",
 		additions: 0,
 		deletions: 0,
 		marker: undefined,
 		indicator: "M",
 	};
+	const keymap = modalKeymap(() => true);
 	await using ui = await testRender(
 		() => (
 			<FileDiff
-				context={context}
+				context={{ ...context, keymap: keymap as unknown as Context["keymap"] }}
 				file={file}
-				annotations={review.annotations}
-				comments={review.comments}
-				ordinal={2}
-				total={3}
+				annotations={[]}
+				comments={[]}
 				current={() => true}
-				dismiss={() => {
-					throw new Error("unexpected dismissal");
-				}}
 				comment={() => {
 					throw new Error("metadata is not an anchor");
 				}}
 			/>
 		),
-		{ width: 100, height: 24 },
+		{ width: 80, height: 20 },
 	);
-	ui.mockInput.pressEnter();
-	const frame = await ui.waitForFrame((frame) => frame.includes("Hpayload"));
-	expect(frame).toMatch(
-		/GIT binary patch.*literal 4.*Lpayload[^\n]*\n *\n[^\n]*literal 0/s,
-	);
-	expect(frame).not.toContain("Add actionable feedback");
-	expect(frame).toContain("File 2/3");
-});
-
-test("short layouts reveal the initial anchor and reserve the active editor across resize", async () => {
-	const [file] = reviewFiles(review);
-	const [comments, setComments] = createSignal<Review["comments"]>([]);
-	const submitted: { anchor: Anchor; text: string }[] = [];
-	await using ui = await testRender(
-		() => (
-			<FileDiff
-				context={context}
-				file={file}
-				ordinal={1}
-				total={3}
-				annotations={review.annotations}
-				comments={comments()}
-				current={() => true}
-				dismiss={() => {}}
-				comment={(anchor, text) => submitted.push({ anchor, text })}
-			/>
-		),
-		{ width: 60, height: 11, kittyKeyboard: true },
-	);
-	await ui.waitForFrame(
-		(frame) =>
-			frame.includes("File 1/3") && frame.includes("20   first context"),
-	);
-	ui.resize(50, 10);
-	await ui.waitForFrame((frame) => frame.includes("20   first context"));
-	ui.mockInput.pressKey("\x1b[6~");
-	await ui.waitForFrame((frame) => !frame.includes("20   first context"));
-	ui.mockInput.pressEnter();
-	await ui.waitForFrame((frame) => frame.includes("20   first context"));
-	expect(ui.captureCharFrame()).not.toContain("Comment ·");
-	ui.resize(70, 18);
-	ui.mockInput.pressArrow("down");
-	await ui.waitForFrame(
-		(frame) => frame.includes("2/7") && frame.includes("11 - old source"),
-	);
-	setComments([{ anchor: { path, oldLine: 11 }, text: "Incoming note" }]);
-	const updated = await ui.waitForFrame((frame) =>
-		frame.includes("Incoming note"),
-	);
-	expect(updated).toMatch(
-		/11 - old source[^\n]*\n[^\n]*Developer: Incoming note/,
-	);
-	expect(updated).toContain("2/7");
-	ui.mockInput.pressEnter();
-	await ui.waitForFrame((frame) => frame.includes("Comment · old 11 / new –"));
-	await ui.mockInput.typeText("keep this draft");
-	ui.resize(35, 10);
-	await ui.waitForFrame(
-		(frame) =>
-			frame.includes("Comment · old 11 / new –") &&
-			frame.includes("keep this draft"),
-	);
-	ui.mockInput.pressEnter();
-	expect(submitted).toEqual([
-		{ anchor: { path, oldLine: 11 }, text: "keep this draft" },
-	]);
+	keymap.attach(ui.renderer);
+	await ui.waitForFrame((frame) => frame.includes("rename to new"));
+	ui.mockInput.pressKey("c");
+	await ui.flush();
+	const frame = ui.captureCharFrame();
+	expect(frame).toContain(`${path} +0 -0`);
+	expect(frame).toContain("rename from old");
+	expect(frame).not.toContain("Enter saves");
 });

@@ -1,12 +1,11 @@
 import {
 	type Anchor,
+	anchorKey,
 	diffRows,
+	type Range,
 	type Review,
 	splitPatchBlocks,
 } from "./protocol";
-
-const anchorKey = ({ path, oldLine, newLine }: Anchor) =>
-	JSON.stringify([path, oldLine, newLine]);
 
 export function reviewFiles(review: Review) {
 	const marked = new Set(
@@ -43,8 +42,14 @@ export function reviewFiles(review: Review) {
 
 export type ReviewFile = ReturnType<typeof reviewFiles>[number];
 
-type Note = { text: string; agent: boolean };
-type Source = { anchor: Anchor; notes: Note[]; text: string; index: number };
+type Note = { text: string; agent: boolean; range?: Range };
+type Source = {
+	anchor: Anchor;
+	notes: Note[];
+	text: string;
+	index: number;
+	hunk: number;
+};
 export type Segment = {
 	kind: "source";
 	patch: string;
@@ -66,11 +71,20 @@ export function prepareDiff(
 	};
 	for (const { anchor, text } of review.annotations)
 		add(anchor, { text, agent: true });
-	for (const { anchor, text } of review.comments)
-		if (anchor) add(anchor, { text, agent: false });
+	for (const comment of review.comments) {
+		if ("range" in comment)
+			add(comment.range.end, { ...comment, agent: false });
+		else if (comment.anchor)
+			add(comment.anchor, { text: comment.text, agent: false });
+	}
 
 	const parts: Part[] = [];
-	const targets: { segment: Segment; line: number; anchor: Anchor }[] = [];
+	const targets: {
+		segment: Segment;
+		line: number;
+		anchor: Anchor;
+		hunk: number;
+	}[] = [];
 	let digits = 1;
 	let rows: Source[] = [];
 	let trailing: string[] = [];
@@ -91,13 +105,16 @@ export function prepareDiff(
 			trailing,
 		};
 		parts.push(segment);
-		for (const [line, { anchor }] of rows.entries())
-			targets.push({ segment, line, anchor });
+		for (const [line, { anchor, hunk }] of rows.entries())
+			targets.push({ segment, line, anchor, hunk });
 		rows = [];
 		trailing = [];
 	};
+	let hunk = -1;
 	for (const block of splitPatchBlocks(file.patch)) {
-		for (const { text, anchor } of diffRows(file.path, block)) {
+		for (const row of diffRows(file.path, block)) {
+			const { text, anchor } = row;
+			if (row.header) hunk++;
 			if (rows.length && text === "\\ No newline at end of file") {
 				trailing.push(text);
 				emit();
@@ -110,13 +127,18 @@ export function prepareDiff(
 				);
 				rows.push({
 					anchor,
+					hunk,
 					text,
 					notes: notes.get(anchorKey(anchor)) ?? [],
 					index: targets.length + rows.length,
 				});
 			} else {
 				emit();
-				parts.push({ kind: "landmark", text });
+				const metadata =
+					!row.header &&
+					!/^(?:diff --git |index |--- |\+\+\+ )/.test(text) &&
+					text;
+				if (metadata) parts.push({ kind: "landmark", text: metadata });
 			}
 		}
 		emit();

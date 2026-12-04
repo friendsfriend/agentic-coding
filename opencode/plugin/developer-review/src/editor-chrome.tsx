@@ -7,6 +7,7 @@ export function EditorChrome(props: {
 	surface: ColorInput;
 	ref?: (node: BoxRenderable) => void;
 	children: JSX.Element;
+	padded?: boolean;
 }) {
 	return (
 		<box
@@ -16,6 +17,7 @@ export function EditorChrome(props: {
 			borderStyle="heavy"
 			backgroundColor={props.surface}
 			paddingX={1}
+			paddingY={props.padded ? 1 : 0}
 			flexShrink={0}
 		>
 			{props.children}

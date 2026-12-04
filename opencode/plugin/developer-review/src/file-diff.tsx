@@ -3,8 +3,14 @@ import type {
 	BoxRenderable,
 	DiffRenderable,
 	ScrollBoxRenderable,
+	TextareaRenderable,
 } from "@opentui/core";
-import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
+import { CliRenderEvents } from "@opentui/core";
+import {
+	useKeyboard,
+	useRenderer,
+	useTerminalDimensions,
+} from "@opentui/solid";
 import {
 	createEffect,
 	createMemo,
@@ -20,18 +26,28 @@ import {
 	type ReviewFile,
 	type Segment,
 } from "./frozen-diff";
-import type { Anchor, Review } from "./protocol";
+import {
+	type Anchor,
+	anchorKey,
+	type Note,
+	type Range,
+	type RangeNote,
+	type Review,
+} from "./protocol";
+
+type MountedSegment = {
+	body?: DiffRenderable;
+	notes?: BoxRenderable;
+	latestDeveloperNote?: BoxRenderable;
+};
 
 export function FileDiff(props: {
 	context: Context;
 	file: ReviewFile;
 	annotations: Review["annotations"];
 	comments: Review["comments"];
-	ordinal: number;
-	total: number;
 	current: () => boolean;
-	dismiss: () => void;
-	comment: (anchor: Anchor, text: string) => void;
+	comment: (note: Note | RangeNote) => Promise<void>;
 }) {
 	const model = createMemo(() =>
 		prepareDiff(props.file, {
@@ -40,22 +56,40 @@ export function FileDiff(props: {
 		}),
 	);
 	const dimensions = useTerminalDimensions();
+	const renderer = useRenderer();
 	const theme = props.context.theme;
 	const [selected, select] = createSignal(0);
-	const [editing, edit] = createSignal<Anchor>();
-	const [draft, setDraft] = createSignal("");
-	const mounted = new Map<
-		Segment,
-		{ body?: DiffRenderable; notes?: BoxRenderable }
-	>();
+	type Target = { anchor: Anchor } | { range: Range };
+	const [editing, edit] = createSignal<{
+		target: Target;
+		initialText?: string;
+	}>();
+	const [recovery, setRecovery] = createSignal<{
+		target: Target;
+		text: string;
+		error: string;
+	}>();
+	const [range, setRange] = createSignal<Range>();
+	const [warning, setWarning] = createSignal("");
+	const [saving, setSaving] = createSignal(false);
+	let editor: TextareaRenderable | undefined;
+	let dragStart: number | undefined;
+	let invalidRange = false;
+	const mounted = new Map<Segment, MountedSegment>();
 	let root: BoxRenderable;
 	let scroll: ScrollBoxRenderable;
 	let follow = true;
+	let revealSaved = false;
 	let queued = false;
 	const rowPosition = () => {
 		const target = model().targets[selected()];
 		if (!target) return;
 		const entry = mounted.get(target.segment);
+		const note =
+			revealSaved && target.line === target.segment.rows.length - 1
+				? entry?.latestDeveloperNote
+				: undefined;
+		if (note) return { top: note.y, bottom: note.y + note.height };
 		const node = entry?.body;
 		const offsets = node?.getHunkRowOffsets();
 		const offset = offsets?.[target.line];
@@ -93,24 +127,174 @@ export function FileDiff(props: {
 	createEffect(() => {
 		if (props.current() && !editing()) root.focus();
 	});
+	const hit = (x: number, y: number) => {
+		if (!scroll) return;
+		const view = scroll.viewport;
+		if (
+			x < view.x ||
+			x >= view.x + view.width ||
+			y < view.y ||
+			y >= view.y + view.height
+		)
+			return;
+		for (const [segment, { body }] of mounted) {
+			if (
+				!body ||
+				x < body.x ||
+				x >= body.x + body.width ||
+				y < body.y ||
+				y >= body.y + body.height
+			)
+				continue;
+			const offsets = body.getHunkRowOffsets();
+			if (offsets.length !== segment.rows.length) return null;
+			const line = offsets.findLastIndex((offset) => offset <= y - body.y);
+			return segment.rows[line]?.index ?? null;
+		}
+	};
+	const completeDrag = (x: number, y: number) => {
+		const start = dragStart;
+		dragStart = undefined;
+		if (!props.current() || editing() || start === undefined) return;
+		const end = hit(x, y) ?? undefined;
+		const first = model().targets[Math.min(start, end ?? start)];
+		const last = model().targets[Math.max(start, end ?? start)];
+		if (end === undefined || !first || !last || first.hunk !== last.hunk) {
+			invalidRange = true;
+			setWarning("Select code rows within one diff hunk.");
+			return;
+		}
+		select(Math.max(start, end));
+		if (start !== end) setRange({ start: first.anchor, end: last.anchor });
+	};
+	const selectedText = (
+		selection: NonNullable<ReturnType<typeof renderer.getSelection>>,
+	) => {
+		if (
+			selection.anchor.x === selection.focus.x &&
+			selection.anchor.y === selection.focus.y
+		) {
+			dragStart = undefined;
+			return;
+		}
+		completeDrag(selection.focus.x, selection.focus.y);
+	};
+	renderer.on(CliRenderEvents.SELECTION, selectedText);
+	onCleanup(() => renderer.off(CliRenderEvents.SELECTION, selectedText));
+	const resetSelection = () => {
+		revealSaved = false;
+		setRange(undefined);
+		invalidRange = false;
+		setWarning("");
+	};
+	const save = async () => {
+		const target = editing();
+		const text = editor?.plainText ?? "";
+		if (!target || saving() || !props.current()) return;
+		if (!text.trim()) {
+			setWarning("Enter nonblank feedback.");
+			return;
+		}
+		setSaving(true);
+		setWarning("");
+		try {
+			await props.comment({ ...target.target, text });
+			if (!props.current()) return;
+			if (editing() === target) {
+				if (editor?.plainText === text) edit(undefined);
+				else
+					setWarning(
+						"Saved the submitted text. New edits remain in the editor.",
+					);
+			}
+			const endpoint =
+				"range" in target.target
+					? target.target.range.end
+					: target.target.anchor;
+			const key = anchorKey(endpoint);
+			const index = model().targets.findIndex(
+				({ anchor }) => anchorKey(anchor) === key,
+			);
+			if (index >= 0) {
+				if (!editing()) resetSelection();
+				select(index);
+				revealSaved = true;
+				follow = true;
+				reveal();
+			}
+		} catch (error) {
+			if (!props.current()) return;
+			const message =
+				error instanceof Error ? error.message : "Unable to save feedback.";
+			if (editing() === target) setWarning(message);
+			else setRecovery({ target: target.target, text, error: message });
+		} finally {
+			if (props.current()) setSaving(false);
+		}
+	};
+	props.context.keymap.layer(() => ({
+		mode: "modal",
+		priority: 2,
+		enabled: props.current,
+		commands: [
+			{
+				bind: "return",
+				run: (_input, event) => {
+					if (!event || !props.current() || !(root?.focused || editor?.focused))
+						return false;
+					if (editor?.focused && editing()) void save();
+				},
+			},
+			{
+				bind: "c",
+				enabled: () => !editing() && !saving(),
+				run: (_input, event) => {
+					if (!event || !props.current() || !root.focused) return false;
+					const rejected = recovery();
+					if (rejected) {
+						setRecovery(undefined);
+						setWarning("");
+						edit({ target: rejected.target, initialText: rejected.text });
+						return;
+					}
+					if (invalidRange) return;
+					const selectedRange = range();
+					const anchor = model().targets[selected()]?.anchor;
+					if (!anchor) return;
+					setWarning("");
+					revealSaved = false;
+					follow = true;
+					edit({
+						target: selectedRange ? { range: selectedRange } : { anchor },
+					});
+					reveal();
+				},
+			},
+			{
+				bind: "escape",
+				enabled: () => !!editing(),
+				run: (_input, event) => {
+					if (!event || !props.current()) return false;
+					// Leaving the editor does not cancel an already submitted write.
+					edit(undefined);
+					resetSelection();
+				},
+			},
+		],
+	}));
 	useKeyboard((key) => {
 		if (
 			!props.current() ||
+			editing() ||
+			!root.focused ||
 			key.defaultPrevented ||
 			key.ctrl ||
 			key.meta ||
 			key.super
 		)
 			return;
-		if (editing()) {
-			if (key.name === "escape") {
-				key.preventDefault();
-				key.stopPropagation();
-				props.dismiss();
-			}
-			return;
-		}
 		if (key.name === "up" || key.name === "down") {
+			resetSelection();
 			if (!model().targets.length) scroll.scrollBy(key.name === "up" ? -1 : 1);
 			else {
 				select(
@@ -128,24 +312,14 @@ export function FileDiff(props: {
 		} else if (key.name === "pageup" || key.name === "pagedown") {
 			follow = false;
 			scroll.scrollBy(key.name === "pageup" ? -1 : 1, "viewport");
-		} else if (key.name === "return") {
-			const anchor = model().targets[selected()]?.anchor;
-			if (!anchor) return;
-			const row = rowPosition();
-			const view = scroll.viewport;
-			follow = true;
-
-			if (row && row.top >= view.y && row.top < view.y + view.height) {
-				setDraft("");
-				edit(anchor);
-			}
-			reveal();
 		} else return;
 		key.preventDefault();
 		key.stopPropagation();
 	});
 	const height = () => Math.max(4, Math.min(30, dimensions().height - 6));
+	const spacing = () => (height() >= 8 ? 1 : 0);
 	return (
+		// biome-ignore lint/a11y/noStaticElementInteractions: Focusable terminal diff surface.
 		<box
 			ref={(node) => {
 				root = node;
@@ -153,26 +327,47 @@ export function FileDiff(props: {
 			focusable
 			flexDirection="column"
 			height={height()}
+			paddingX={1}
+			paddingY={spacing()}
+			onMouseDown={(event) => {
+				if (event.button !== 0 || !props.current() || editing()) return;
+				const row = hit(event.x, event.y);
+				dragStart = row ?? undefined;
+				resetSelection();
+				if (row === null) {
+					invalidRange = true;
+					setWarning("Unable to resolve the selected diff row.");
+				}
+				if (dragStart === undefined) return;
+				select(dragStart);
+				root.focus();
+			}}
+			onMouseUp={(event) => {
+				if (event.button === 0 && event.isDragging)
+					completeDrag(event.x, event.y);
+			}}
+			onMouseDragEnd={(event) => {
+				if (event.button === 0) completeDrag(event.x, event.y);
+			}}
 		>
-			<Show when={!editing() || height() >= 5}>
+			<box flexDirection="row" flexShrink={0} gap={1}>
 				<text
-					fg={theme.text.feedback.warning.base}
 					wrapMode="none"
 					truncate
-					flexShrink={0}
+					minWidth={0}
+					flexShrink={1}
+					fg={theme.text.base}
 				>
-					File {props.ordinal}/{props.total} · {props.file.path}
+					{props.file.path}
 				</text>
-			</Show>
-			<Show when={!editing() || height() >= 7}>
-				<text wrapMode="none" truncate flexShrink={0} fg={theme.text.base}>
-					{editing()
-						? "Enter saves · Esc cancels"
-						: model().targets.length
-							? `${selected() + 1}/${model().targets.length} · ${describeAnchor(model().targets[selected()].anchor)} · ↑/↓ select · PgUp/PgDn scroll · Enter comment`
-							: "Frozen diff · ↑/↓ or PgUp/PgDn scroll"}
+				<text wrapMode="none" flexShrink={0} fg={theme.diff.text.added}>
+					+{props.file.additions}
 				</text>
-			</Show>
+				<text wrapMode="none" flexShrink={0} fg={theme.diff.text.removed}>
+					-{props.file.deletions}
+				</text>
+			</box>
+			<box height={spacing()} flexShrink={0} />
 			<scrollbox
 				ref={(node) => {
 					scroll = node;
@@ -191,7 +386,7 @@ export function FileDiff(props: {
 									{part.text || " "}
 								</text>
 							);
-						const entry: { body?: DiffRenderable; notes?: BoxRenderable } = {};
+						const entry: MountedSegment = {};
 						mounted.set(part, entry);
 						onCleanup(() => mounted.delete(part));
 						const notes = part.rows.at(-1)?.notes ?? [];
@@ -275,18 +470,31 @@ export function FileDiff(props: {
 										</For>
 										<For each={notes}>
 											{(note) => (
-												<text
-													wrapMode="word"
-													flexShrink={0}
-													fg={
-														note.agent
-															? theme.text.feedback.warning.base
-															: theme.text.base
-													}
+												<EditorChrome
+													accent={theme.text.feedback.warning.base}
+													surface={theme.background.raised.high}
+													ref={(node) => {
+														if (!note.agent && note === notes.at(-1))
+															entry.latestDeveloperNote = node;
+													}}
+													padded
 												>
-													{note.agent ? "◆ Agent: " : "Developer: "}
-													{note.text}
-												</text>
+													<text
+														wrapMode="word"
+														flexShrink={0}
+														fg={
+															note.agent
+																? theme.text.feedback.warning.base
+																: theme.text.base
+														}
+													>
+														{note.agent ? "◆ Agent: " : "Developer: "}
+														{note.range
+															? `${describeAnchor(note.range.start)} → ${describeAnchor(note.range.end)} · `
+															: ""}
+														{note.text}
+													</text>
+												</EditorChrome>
 											)}
 										</For>
 									</box>
@@ -297,33 +505,57 @@ export function FileDiff(props: {
 				</For>
 			</scrollbox>
 			<Show when={editing()} keyed>
-				{(anchor) => (
-					<box flexDirection="column" flexShrink={0}>
-						<text wrapMode="none" truncate fg={theme.text.base}>
-							Comment · {describeAnchor(anchor)}
-						</text>
-						<EditorChrome
-							accent={theme.text.feedback.warning.base}
-							surface={theme.background.raised.high}
-						>
-							<input
-								focused
-								placeholder="Add actionable feedback"
-								maxLength={1000}
-								textColor={theme.text.base}
-								focusedTextColor={theme.text.base}
-								backgroundColor={theme.background.raised.high}
-								focusedBackgroundColor={theme.background.raised.high}
-								onInput={setDraft}
-								onSubmit={() => {
-									if (props.current() && editing() === anchor && draft().trim())
-										props.comment(anchor, draft());
-								}}
-							/>
-						</EditorChrome>
-					</box>
+				{({ target, initialText }) => (
+					<EditorChrome
+						accent={theme.text.feedback.warning.base}
+						surface={theme.background.raised.high}
+					>
+						<textarea
+							ref={(node) => {
+								editor = node;
+								node.focus();
+								onCleanup(() => {
+									if (editor === node) editor = undefined;
+								});
+							}}
+							initialValue={initialText}
+							placeholder={
+								"range" in target
+									? `${describeAnchor(target.range.start)} → ${describeAnchor(target.range.end)}`
+									: `Comment · ${describeAnchor(target.anchor)}`
+							}
+							height={Math.max(1, Math.min(3, height() - 9))}
+							wrapMode="word"
+							textColor={theme.text.base}
+							focusedTextColor={theme.text.base}
+							backgroundColor={theme.background.raised.high}
+							focusedBackgroundColor={theme.background.raised.high}
+						/>
+					</EditorChrome>
 				)}
 			</Show>
+			<box height={spacing()} flexShrink={0} />
+			<text
+				wrapMode="none"
+				truncate
+				flexShrink={0}
+				fg={
+					(recovery()
+						? `c recovers draft · ${recovery()?.error}`
+						: warning()) || recovery()
+						? theme.text.feedback.warning.base
+						: theme.text.base
+				}
+			>
+				{(recovery() ? `c recovers draft · ${recovery()?.error}` : warning()) ||
+					(saving()
+						? editing()
+							? "Saving… · Esc leaves editor"
+							: "Write pending · Esc closes diff"
+						: editing()
+							? "Enter saves · Esc cancels"
+							: "↑/↓ select · PgUp/PgDn scroll · c comment")}
+			</text>
 		</box>
 	);
 }
