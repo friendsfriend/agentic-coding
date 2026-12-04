@@ -42,6 +42,10 @@ function fixture() {
 				);
 		},
 		async notify(input) {
+			// OpenCode 2.4.3 SessionMessage.ID is a msg_-prefixed string.
+			// Reject at this external boundary as the live synthetic API does.
+			if (!input.id.startsWith("msg_"))
+				throw new Error("Invalid synthetic message ID");
 			if (!notices.some((notice) => notice.id === input.id))
 				notices.push(input);
 		},

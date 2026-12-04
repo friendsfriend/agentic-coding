@@ -64,7 +64,26 @@ type Context = {
 };
 
 function output(result: Result): unknown {
-	if (result.output !== undefined) return result.output;
+	if (result.output !== undefined) {
+		if (typeof result.output === "string") {
+			try {
+				return JSON.parse(result.output);
+			} catch {
+				return undefined;
+			}
+		}
+		const value = result.output as Record<string, unknown> | null;
+		if (
+			value &&
+			typeof value === "object" &&
+			"content" in value &&
+			!("operation" in value) &&
+			!("taskId" in value) &&
+			!("structuredContent" in value)
+		)
+			return output({ content: value.content });
+		return result.output;
+	}
 	const content =
 		typeof result.content === "string"
 			? result.content
@@ -204,7 +223,7 @@ export default {
 									...result,
 									content: Array.isArray(result.content)
 										? [...result.content, { type: "text", text: warning }]
-										: `${typeof result.content === "string" ? result.content + "\n" : ""}${warning}`,
+										: `${typeof result.content === "string" ? `${result.content}\n` : ""}${warning}`,
 									metadata: {
 										...result.metadata,
 										environmentCompletionError:

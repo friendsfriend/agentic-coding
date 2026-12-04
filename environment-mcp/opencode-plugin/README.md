@@ -8,7 +8,9 @@ adding tools or changing their input schemas or permissions. The `/tui` export
 remains the optional app-centric TUI described below.
 
 Before a session's first dispatch, the adapter creates one host event automation
-for `environment.operation.settled`. Its code action is deliberately `return
+through the invoking call's nested `automation.create` tool, preserving its
+local-session authority and the host's normal permission checks. It subscribes
+to `environment.operation.settled`. Its code action is deliberately `return
 null;`: OpenCode owns the subscription, replay cursor and reconnection; the
 adapter consumes `experimental.mcp.event` and routes only operation IDs returned
 to the originating session. Other sessions' events never start model turns.
@@ -41,6 +43,16 @@ and receipt-identity refusal. They do not establish live host restart recovery,
 synthetic-ID deduplication, or recovery if the process crashes before the returned
 operation handle is persisted. An unknown admission must be inspected, never
 automatically re-executed.
+
+Live verification on 2026-12-03/04 confirmed automatic watch creation before a
+Code Mode `env_execute` call and one successful event action. The existing offline
+frontend target passed 958 tests across 70 files in 49.68 s (exit 0). The first
+notice was rejected because its ID lacked the host-required `msg_` prefix. After
+correcting that contract, hot-reload recovery retrieved the retained receipt and
+the session inbox API confirmed the queued synthetic notice with `resume: true`
+requested by the adapter. A fresh post-fix idle-session event-to-wake-up and live
+two-session/reconnect verification remain outstanding; no additional operation
+was dispatched merely to recover this result.
 
 ## App-centric TUI
 
