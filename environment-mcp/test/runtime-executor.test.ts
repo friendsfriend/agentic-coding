@@ -266,7 +266,12 @@ exit 1
 		Scope: "local",
 		Internal: false,
 		Attachable: false,
+		EnableIPv4: true,
 		EnableIPv6: false,
+		Options: {
+			"com.docker.network.enable_ipv4": "true",
+			"com.docker.network.enable_ipv6": "false",
+		},
 		IPAM: {
 			Driver: "default",
 			Config: [{ Subnet: "172.19.0.0/16", Gateway: "172.19.0.1" }],

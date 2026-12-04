@@ -101,6 +101,16 @@ sessions, live completion/resumption, and coexistence with other sidebar slots
 in OpenCode before claiming runtime compatibility. Check hiding/showing the
 native sidebar and coexistence with its built-in sections as well.
 
+### Development reload caveat (OpenCode 2.4.3)
+
+The live CLI log reported `Export named 'scrollOffset' not found` from the old
+`src/tree.ts`, although the export existed on disk. Repeated reloads continued
+to use the old helper module. Helpers now use fresh paths (`tree-model.ts` and
+`agent-activity.ts`) to bypass that stale dependency cache. If a future edit
+changes a helper's exports, do not assume `/reload` invalidates its dependency
+module merely because the entrypoint is re-read. Local checks verify the files
+on disk, not the modules already loaded into a running TUI.
+
 API references were checked against the upstream `v2.4.3` sources:
 `packages/plugin/src/tui/context.ts`, `packages/client/src/solid/data.ts`, and
 the CLI plugin guide at `https://opencode.ai/docs/build/plugins/cli`.

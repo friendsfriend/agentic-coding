@@ -1,4 +1,48 @@
-# OpenCode TUI plugin
+# OpenCode Environment plugin
+
+## Automatic agent completion watches (OpenCode 2.4.3)
+
+The package root (`server.ts`) is a native server plugin. It wraps the existing
+`environment-mcp` namespace's `env_execute` and `env_launch` executors without
+adding tools or changing their input schemas or permissions. The `/tui` export
+remains the optional app-centric TUI described below.
+
+Before a session's first dispatch, the adapter creates one host event automation
+for `environment.operation.settled`. Its code action is deliberately `return
+null;`: OpenCode owns the subscription, replay cursor and reconnection; the
+adapter consumes `experimental.mcp.event` and routes only operation IDs returned
+to the originating session. Other sessions' events never start model turns.
+
+The adapter retrieves the authoritative receipt through the existing private
+loopback capability connection, verifies its operation/scope identity, and queues
+a synthetic notice in the originating session with `resume: true`. Receipt text
+is marked as untrusted tool data. One immediate read after admission closes the
+fast-completion race; later results are event-driven, never polled. Pending routing
+and delivered operation IDs are persisted in native plugin storage. On reload,
+one reconciliation covers completions during adapter downtime. Paused watches
+are not silently resumed; setup/listener failures refuse subsequent dispatch.
+
+Session deletion removes its automation and routing record. Plugin unload stops
+its listener but retains watches and routing for reload; it never cancels admitted
+environment work. A receipt-read failure produces an explicit tracking-error
+notice rather than a fabricated result. An admission followed by tracking failure
+keeps the original handle and warns against re-dispatch.
+
+Connection options are the same `url` and `tokenFile` used by the TUI; `server`
+selects the MCP namespace and defaults to `environment-mcp`. These must refer to
+the same authorized controller/client. Token values are neither returned nor
+stored in routing records. Hosts with automations disabled cannot execute through
+the wrapped tools. The host must support synthetic-message identity deduplication
+for the crash window between notice admission and storing its delivered marker.
+
+Functional checks use fake host boundaries and cover two-session isolation,
+fast completion, duplicates, reload recovery, session deletion, inactive watches
+and receipt-identity refusal. They do not establish live host restart recovery,
+synthetic-ID deduplication, or recovery if the process crashes before the returned
+operation handle is persisted. An unknown admission must be inspected, never
+automatically re-executed.
+
+## App-centric TUI
 
 The app-centric OpenCode 2.4.3 TUI for `environment-mcp`. It presents the
 configured environments — applications, libraries, infrastructure, services,

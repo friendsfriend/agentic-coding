@@ -9,7 +9,7 @@ import {
 	cachedActivity,
 	changeActivity,
 	statusLabel,
-} from "../src/activity";
+} from "../src/agent-activity";
 
 test("working status is replaced by its action while keeping the spinner and column aligned", () => {
 	expect(statusLabel("working", "thinking", "⠋", 12)).toBe("  ⠋ thinking");

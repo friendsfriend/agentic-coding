@@ -1,5 +1,5 @@
 import type { SessionMessageInfo } from "@opencode/client";
-import type { Status } from "./tree";
+import type { Status } from "./tree-model";
 
 export function statusLabel(
 	status: Status,

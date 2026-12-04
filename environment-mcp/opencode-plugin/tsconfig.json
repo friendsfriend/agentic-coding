@@ -13,5 +13,11 @@
 		"lib": ["ES2024", "DOM", "DOM.Iterable"],
 		"noUncheckedIndexedAccess": false
 	},
-	"include": ["tui.tsx", "src/**/*.ts", "src/**/*.tsx", "test/**/*.ts"]
+	"include": [
+		"server.ts",
+		"tui.tsx",
+		"src/**/*.ts",
+		"src/**/*.tsx",
+		"test/**/*.ts"
+	]
 }

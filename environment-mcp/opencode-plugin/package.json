@@ -5,6 +5,7 @@
 	"type": "module",
 	"description": "OpenCode TUI surface for the environment-mcp capability registry",
 	"exports": {
+		".": "./server.ts",
 		"./tui": "./tui.tsx"
 	},
 	"scripts": {
@@ -14,6 +15,7 @@
 		"test": "bun test"
 	},
 	"devDependencies": {
+		"effect": "4.1.0",
 		"@opentui/core": "0.5.14",
 		"@opentui/solid": "0.5.14",
 		"@types/bun": "1.4.4",

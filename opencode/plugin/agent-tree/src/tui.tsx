@@ -25,7 +25,7 @@ import {
 	cachedActivity,
 	changeActivity,
 	statusLabel,
-} from "./activity";
+} from "./agent-activity";
 import {
 	agentTree,
 	type FilterMode,
@@ -34,7 +34,7 @@ import {
 	type Status,
 	scrollOffset,
 	stateGlyph,
-} from "./tree";
+} from "./tree-model";
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 

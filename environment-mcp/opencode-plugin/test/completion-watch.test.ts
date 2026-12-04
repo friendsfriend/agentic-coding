@@ -1,0 +1,130 @@
+import { expect, test } from "bun:test";
+import type { UiCapabilityApi } from "../../src/ui/capability-api.ts";
+import {
+	type CompletionHost,
+	createCompletionWatches,
+} from "../src/completion-watch.ts";
+
+function fixture() {
+	const stored = new Map<
+		string,
+		Parameters<CompletionHost["storage"]["set"]>[1]
+	>();
+	const active = new Map<string, { id: string; status: string }[]>();
+	const receipts = new Map<string, Record<string, unknown>>();
+	const notices: { sessionID: string; id: string; text: string }[] = [];
+	let creations = 0;
+	const host: CompletionHost = {
+		storage: {
+			async set(key, value) {
+				stored.set(key, structuredClone(value));
+			},
+			async remove(key) {
+				stored.delete(key);
+			},
+			async scan() {
+				return { entries: [...stored].map(([key, value]) => ({ key, value })) };
+			},
+		},
+		async createWatch(sessionID) {
+			const watch = { id: `watch-${++creations}`, status: "active" };
+			active.set(sessionID, [watch]);
+			return watch;
+		},
+		async activeWatches(sessionID) {
+			return active.get(sessionID) ?? [];
+		},
+		async deleteWatch(id) {
+			for (const [session, watches] of active)
+				active.set(
+					session,
+					watches.filter((watch) => watch.id !== id),
+				);
+		},
+		async notify(input) {
+			if (!notices.some((notice) => notice.id === input.id))
+				notices.push(input);
+		},
+	};
+	const api: UiCapabilityApi = {
+		async list() {
+			return [{ name: "env_operation" }] as never;
+		},
+		async invoke(_name, input) {
+			const id = (input as { operationId: string }).operationId;
+			const receipt = receipts.get(id);
+			if (!receipt) throw new Error("operation-unavailable");
+			return receipt;
+		},
+	};
+	const manager = createCompletionWatches(host, api);
+	return { manager, host, api, stored, active, receipts, notices };
+}
+
+test("session-owned completion routing handles fast events, duplicates and reload without polling", async () => {
+	const f = fixture();
+	const a = "00000000-0000-4000-8000-000000000001";
+	const b = "00000000-0000-4000-8000-000000000002";
+	await Promise.all([
+		f.manager.before("session-a"),
+		f.manager.before("session-a"),
+		f.manager.before("session-b"),
+	]);
+	expect(f.active.get("session-a")).toHaveLength(1);
+	f.receipts.set(a, {
+		id: a,
+		scope: "scope-a",
+		state: "completed",
+		result: "success",
+	});
+	f.receipts.set(b, { id: b, scope: "scope-b", state: "issued" });
+	const event = (id: string) => ({
+		name: "environment.operation.settled",
+		data: { operationId: id, sessionID: "wrong-session", outcome: "untrusted" },
+	});
+	await f.manager.event(event(a)); // Completion before the handle returns.
+	await f.manager.admitted("session-a", {
+		operation: { id: a, scope: "scope-a" },
+	});
+	await f.manager.admitted("session-b", {
+		operation: { id: b, scope: "scope-b" },
+	});
+	await f.manager.event(event(a));
+	expect(f.notices.map((notice) => notice.sessionID)).toEqual(["session-a"]);
+	expect(f.notices[0]?.text).toContain('"result":"success"');
+
+	f.receipts.set(b, {
+		id: b,
+		scope: "scope-b",
+		state: "completed",
+		result: "test failure",
+	});
+	const restored = createCompletionWatches(f.host, f.api);
+	await restored.recover(); // One reconciliation for completion during downtime.
+	await restored.event(event(b));
+	expect(f.notices.map((notice) => notice.sessionID)).toEqual([
+		"session-a",
+		"session-b",
+	]);
+	await restored.remove("session-b");
+	expect(f.active.get("session-b")).toHaveLength(0);
+	expect(f.stored.has("completion-watch/session-b")).toBe(false);
+});
+
+test("inactive watches refuse dispatch and receipt identity mismatches never wake another session", async () => {
+	const f = fixture();
+	await f.manager.before("session-a");
+	const watch = f.active.get("session-a")?.[0];
+	if (!watch) throw new Error("Expected watch");
+	watch.status = "paused";
+	await expect(f.manager.before("session-a")).rejects.toThrow("not active");
+	watch.status = "active";
+	const id = "00000000-0000-4000-8000-000000000003";
+	f.receipts.set(id, { id, scope: "another-principal", state: "completed" });
+	await expect(
+		f.manager.admitted("session-a", {
+			operation: { id, scope: "expected-principal" },
+		}),
+	).rejects.toThrow("identity mismatch");
+	expect(f.notices).toHaveLength(0);
+});

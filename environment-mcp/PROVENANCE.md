@@ -5,6 +5,7 @@ paths below record design/code origin, not imports or runtime dependencies.
 
 | New package module | Reference | Adaptation |
 | --- | --- | --- |
+| `opencode-plugin/server.ts`, `opencode-plugin/src/completion-watch.ts` | Published `@opencode/plugin` and `@opencode/client` 2.4.3 Promise declarations: tool transform, plugin storage, event subscription, experimental automation and session synthetic APIs; retrieved from public npm on 2026-12-03 (`@opencode/plugin` tarball SHA-1 `8575480463671920250b2412c8e1abc338d90277`) | Structural host contract and fresh automatic completion routing; native host subscriptions/cursors, existing authorized capability proxy, no private host dependency, additional tool registry or environment server construction. Host restart/synthetic-ID semantics remain live-verification requirements |
 | `src/configuration/read-json.ts` | v2 `src/environment/definition-file.ts`, `definition-limits.ts` | Copied bounded no-follow descriptor read and changed-file checks; package-local 256 KiB budget, no Config/agent imports |
 | `src/domain/dependency-policy.ts` | v1 `src/server/actions/target-compile.ts`, `src/server/runtime/leases.ts`, `src/server/actions/coordinator.ts` | Extracted shared/external/owned readiness/cleanup decision as plain data; no state adoption, runtime handles or workflow identity |
 | `src/compatibility/v2-catalog.ts` | v2 environment catalog metadata, MCP catalog public projection | New explicit metadata-only reader, not copied executable validators or a claim of runtime plan validity |

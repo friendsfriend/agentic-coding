@@ -6,7 +6,7 @@ import {
 	moveSelection,
 	scrollOffset,
 	stateGlyph,
-} from "../src/tree";
+} from "../src/tree-model";
 
 const sessions: AgentSession[] = [
 	{

@@ -8,6 +8,7 @@
 			"opencode-plugin/src/**",
 			"opencode-plugin/test/**",
 			"opencode-plugin/tui.tsx",
+			"opencode-plugin/server.ts",
 			"package.json",
 			"opencode-plugin/package.json",
 			"tsconfig.json",

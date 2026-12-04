@@ -198,7 +198,12 @@ export function verifyDockerResourceReuse(
 		live.EnableIPv6 !== false ||
 		live.Internal !== false ||
 		live.Attachable !== false ||
-		!empty(live.Options) ||
+		// Newer engines report these default address-family flags as options.
+		Object.entries(composeRecord(live.Options ?? {})).some(
+			([key, value]) =>
+				!(key === "com.docker.network.enable_ipv4" && value === "true") &&
+				!(key === "com.docker.network.enable_ipv6" && value === "false"),
+		) ||
 		composeRecord(live.IPAM).Driver !== "default" ||
 		!empty(composeRecord(live.IPAM).Options)
 	)
