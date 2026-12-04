@@ -41,27 +41,35 @@ export function stateGlyph(status: Status, spinner: string): string {
 
 export type FilterMode = "active" | "all";
 
-/** Hidden ancestors do not force completed agents into Active. */
+/** Keep active rows and their full ancestor chain, without flattening the tree. */
 export function filterAgents(
 	rows: readonly AgentRow[],
 	mode: FilterMode,
 ): AgentRow[] {
 	if (mode === "all") return [...rows];
 	const ancestors: number[] = [];
-	const result: AgentRow[] = [];
-	for (const row of rows) {
-		while (ancestors.length && ancestors[ancestors.length - 1] >= row.depth)
-			ancestors.pop();
-		if (
-			row.status !== "working" &&
-			row.status !== "idle" &&
-			row.status !== "attention"
+	const parents: (number | undefined)[] = [];
+	const keep: boolean[] = [];
+	for (let index = 0; index < rows.length; index++) {
+		const row = rows[index];
+		while (
+			ancestors.length &&
+			rows[ancestors[ancestors.length - 1]].depth >= row.depth
 		)
-			continue;
-		result.push({ ...row, depth: ancestors.length });
-		ancestors.push(row.depth);
+			ancestors.pop();
+		parents.push(ancestors.at(-1));
+		keep.push(
+			row.status === "working" ||
+				row.status === "idle" ||
+				row.status === "attention",
+		);
+		ancestors.push(index);
 	}
-	return result;
+	for (let index = rows.length - 1; index >= 0; index--) {
+		const parent = parents[index];
+		if (keep[index] && parent !== undefined) keep[parent] = true;
+	}
+	return rows.filter((_, index) => keep[index]);
 }
 
 export function moveSelection(

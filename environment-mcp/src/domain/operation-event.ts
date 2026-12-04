@@ -12,7 +12,7 @@ export const operationEventSchema = z.strictObject({
 	operationId: z.uuid(),
 	repository: z.string().min(1).max(4096),
 	at: z.number().int().positive(),
-	type: z.literal("environment.operation.settled"),
+	type: z.enum(["environment.operation.settled", "environment.runtime.exited"]),
 	data: z.record(z.string(), z.unknown()),
 });
 export type OperationEventRecord = z.output<typeof operationEventSchema>;
@@ -46,6 +46,7 @@ export type OperationEventSource = {
 };
 
 export const operationEventName = "environment.operation.settled";
+export const runtimeExitEventName = "environment.runtime.exited";
 
 function parsedResult(result: string | undefined) {
 	if (!result) return undefined;

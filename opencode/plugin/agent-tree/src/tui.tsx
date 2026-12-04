@@ -26,7 +26,6 @@ import {
 	changeActivity,
 	statusLabel,
 } from "./agent-activity";
-import { EventWatches } from "./event-watches";
 import {
 	agentTree,
 	type FilterMode,
@@ -35,7 +34,8 @@ import {
 	type Status,
 	scrollOffset,
 	stateGlyph,
-} from "./tree-model";
+} from "./agent-tree-model";
+import { EventWatches } from "./event-watches";
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 

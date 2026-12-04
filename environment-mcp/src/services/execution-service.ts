@@ -649,6 +649,8 @@ export function createExecutionService(
 					telemetry?: ReturnType<typeof createTelemetryReceiver>;
 				}
 			>();
+			const runtimeObservers = new Map<string, AbortController>();
+			const runtimeStops = new Set<string>();
 			const telemetryByInstance = new Map<
 				string,
 				{
@@ -852,9 +854,11 @@ export function createExecutionService(
 					value: ExecutionReceipt,
 					interrupted = false,
 				): ExecutionReceipt => {
-					if (!dispatchOptions?.deferCompletion)
+					if (!dispatchOptions?.deferCompletion) {
 						session.complete(permit, JSON.stringify(value), interrupted);
-					else if (interrupted)
+						if (!interrupted && value.status === "completed")
+							observeRuntime(permit.id);
+					} else if (interrupted)
 						(
 							value as ExecutionReceipt & { inspectionRequired?: boolean }
 						).inspectionRequired = true;
@@ -1909,6 +1913,8 @@ export function createExecutionService(
 				for (const text of [launchReceiptText(receipt), minimal]) {
 					try {
 						session.complete(permit, text, interrupted);
+						if (!interrupted && receipt.status === "completed")
+							observeRuntime(permit.id);
 						return true;
 					} catch {
 						/* Try the smaller terminal receipt. */
@@ -2175,6 +2181,66 @@ export function createExecutionService(
 				)
 					throw new OperationRefusal("operation-unavailable");
 				return descriptor.executable.socket;
+			};
+			const observeRuntime = (operationId: string) => {
+				if (shuttingDown || session.sharedServiceOwners([operationId]).length)
+					return;
+				for (const item of session
+					.owned()
+					.filter((item) => item.operation === operationId)) {
+					if (
+						runtimeObservers.has(item.id) ||
+						!["process", "container"].includes(item.kind)
+					)
+						continue;
+					const controller = new AbortController();
+					const source =
+						item.kind === "process" ? "process-exit" : "container-wait";
+					const observed =
+						item.kind === "process"
+							? processHandles
+									.get(operationId)
+									?.handle.waitForExit?.(controller.signal)
+							: executor.waitContainerExit?.({
+									provider: providerOf(item),
+									socket: socketOf(item),
+									container: item.runtimeId,
+									signal: controller.signal,
+								});
+					if (!observed) continue;
+					runtimeObservers.set(item.id, controller);
+					void observed
+						.then((observation) => {
+							if (!observation || controller.signal.aborted || shuttingDown)
+								return;
+							if (item.kind === "process") {
+								const entry = processHandles.get(operationId);
+								if (entry) {
+									const key = instanceKey(
+										item.app,
+										item.workspace ?? session.scope().workspace.directory,
+									);
+									if (retainedLogs.size >= 128 && !retainedLogs.has(key))
+										retainedLogs.delete(
+											retainedLogs.keys().next().value as string,
+										);
+									retainedLogs.set(key, {
+										output: redact(entry.handle.output()),
+										retainedAt: Date.now(),
+									});
+								}
+							}
+							session.recordRuntimeExit(item.id, {
+								...observation,
+								source,
+								requested: runtimeStops.has(item.id),
+							});
+						})
+						.catch(() => {
+							// Observer/transport failure is unknown, not an application exit.
+						})
+						.finally(() => runtimeObservers.delete(item.id));
+				}
 			};
 			async function cleanupLaunchOwned(
 				permit: NonNullable<
@@ -3438,6 +3504,7 @@ export function createExecutionService(
 							scope: scopeId,
 						});
 					const capturedTelemetry = telemetryByInstance.get(logKey);
+					for (const item of owned) runtimeStops.add(item.id);
 					try {
 						if (!owned.length) {
 							if (
@@ -3663,6 +3730,13 @@ export function createExecutionService(
 							retainedLogsAvailable: retainedLogs.has(logKey),
 						};
 					} finally {
+						const retained = new Set(session.owned().map((item) => item.id));
+						for (const item of owned) {
+							if (!retained.has(item.id)) {
+								runtimeObservers.get(item.id)?.abort();
+								runtimeStops.delete(item.id);
+							}
+						}
 						if (controlAdmission)
 							releaseAdmission(controlKey, controlAdmission);
 					}
@@ -3787,6 +3861,7 @@ export function createExecutionService(
 				},
 				async shutdown() {
 					shuttingDown = true;
+					for (const observer of runtimeObservers.values()) observer.abort();
 					const pendingRuns = [...runs.values()].map((run) => run.promise);
 					for (const { controller } of runs.values()) controller.abort();
 					await Promise.allSettled(pendingRuns);

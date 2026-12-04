@@ -2,6 +2,15 @@
 
 ## Automatic agent completion watches (OpenCode 2.4.3)
 
+The adapter also creates an `environment.runtime.exited` watch before dispatch.
+Successful runtime operation handles remain routed to their originating session
+after the initial completion. Runtime events fetch authoritative
+`env_operation.runtimeExits`; only unexpected exits queue notices. Planned stops
+stay quiet and no application is restarted automatically. Both watches are
+removed on session deletion. Per-resource deduplication survives reload. Runtime
+routing is bounded to 128 operations per session; a full routing table refuses
+further dispatch instead of forgetting an active runtime.
+
 The package root (`server.ts`) is a native server plugin. It wraps the existing
 `environment-mcp` namespace's `env_execute` and `env_launch` executors without
 adding tools or changing their input schemas or permissions. The `/tui` export

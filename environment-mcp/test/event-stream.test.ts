@@ -75,6 +75,9 @@ test("disconnecting an extension event stream releases its source subscription",
 	const token = "s".repeat(64);
 	const released = Promise.withResolvers<void>();
 	let subscribed = 0;
+	let emit:
+		| Parameters<OperationEventSource["subscribeOperationEvents"]>[0]
+		| undefined;
 	const source: OperationEventSource = {
 		operationEventHead: () => 0,
 		operationEvents: () => ({
@@ -84,7 +87,8 @@ test("disconnecting an extension event stream releases its source subscription",
 			afterSeq: 0,
 			truncated: false,
 		}),
-		subscribeOperationEvents() {
+		subscribeOperationEvents(listener) {
+			emit = listener;
 			subscribed++;
 			return () => released.resolve();
 		},
@@ -118,14 +122,14 @@ test("disconnecting an extension event stream releases its source subscription",
 				accept: "text/event-stream",
 				"MCP-Protocol-Version": "2026-07-28",
 				"Mcp-Method": "events/stream",
-				"Mcp-Name": "environment.operation.settled",
+				"Mcp-Name": "environment.runtime.exited",
 			},
 			body: JSON.stringify({
 				jsonrpc: "2.0",
 				id: "stream-1",
 				method: "events/stream",
 				params: {
-					name: "environment.operation.settled",
+					name: "environment.runtime.exited",
 					arguments: {},
 					cursor: null,
 					_meta: {
@@ -145,6 +149,33 @@ test("disconnecting an extension event stream releases its source subscription",
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toContain("text/event-stream");
 		expect(subscribed).toBe(1);
+		const reader = response.body?.getReader();
+		if (!reader || !emit) throw new Error("Expected runtime stream");
+		const buffer = { text: "" };
+		const decoder = new TextDecoder();
+		expect((await readFrame(reader, buffer, decoder))?.method).toBe(
+			"notifications/events/active",
+		);
+		const base = {
+			seq: 1,
+			eventId: "runtime-exit",
+			scope: "scope",
+			operationId: "operation",
+			repository: "/repository",
+			at: Date.now(),
+			data: { requested: false },
+		};
+		emit({ ...base, type: "environment.operation.settled" });
+		emit({
+			...base,
+			type: "environment.runtime.exited",
+			scope: "foreign-scope",
+		});
+		emit({ ...base, type: "environment.runtime.exited" });
+		expect((await readFrame(reader, buffer, decoder))?.params).toMatchObject({
+			name: "environment.runtime.exited",
+			eventId: "runtime-exit",
+		});
 		controller.abort();
 		await released.promise;
 		expect(subscribed).toBe(1);

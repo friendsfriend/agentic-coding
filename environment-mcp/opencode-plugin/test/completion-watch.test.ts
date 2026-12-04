@@ -28,7 +28,7 @@ function fixture() {
 		},
 		async createWatch(sessionID) {
 			const watch = { id: `watch-${++creations}`, status: "active" };
-			active.set(sessionID, [watch]);
+			active.set(sessionID, [...(active.get(sessionID) ?? []), watch]);
 			return watch;
 		},
 		async activeWatches(sessionID) {
@@ -74,7 +74,7 @@ test("session-owned completion routing handles fast events, duplicates and reloa
 		f.manager.before("session-a"),
 		f.manager.before("session-b"),
 	]);
-	expect(f.active.get("session-a")).toHaveLength(1);
+	expect(f.active.get("session-a")).toHaveLength(2);
 	f.receipts.set(a, {
 		id: a,
 		scope: "scope-a",
@@ -113,6 +113,53 @@ test("session-owned completion routing handles fast events, duplicates and reloa
 	await restored.remove("session-b");
 	expect(f.active.get("session-b")).toHaveLength(0);
 	expect(f.stored.has("completion-watch/session-b")).toBe(false);
+});
+
+test("runtime exits wake only the originating session, suppress planned stops and deduplicate replay", async () => {
+	const f = fixture();
+	const id = "00000000-0000-4000-8000-000000000004";
+	await f.manager.before("owner");
+	await f.manager.before("unrelated");
+	const receipt = {
+		id,
+		scope: "scope",
+		state: "completed",
+		result: JSON.stringify({ status: "completed", kind: "process" }),
+		runtimeExits: [] as Record<string, unknown>[],
+	};
+	f.receipts.set(id, receipt);
+	await f.manager.admitted("owner", { operation: { id, scope: "scope" } });
+	receipt.runtimeExits.push({
+		operationId: id,
+		resourceId: "runtime-one",
+		requested: false,
+		exitCode: 2,
+		source: "process-exit",
+	});
+	const event = {
+		name: "environment.runtime.exited",
+		data: { operationId: id, requested: true },
+	};
+	await f.manager.event(event);
+	await f.manager.event(event);
+	expect(f.notices.map((notice) => notice.sessionID)).toEqual([
+		"owner",
+		"owner",
+	]);
+	expect(f.notices[1]?.text).toContain("Do not restart");
+	receipt.runtimeExits.push({
+		operationId: id,
+		resourceId: "runtime-two",
+		requested: true,
+		exitCode: 0,
+	});
+	await f.manager.event(event);
+	expect(f.notices).toHaveLength(2);
+	const restored = createCompletionWatches(f.host, f.api);
+	await restored.recover();
+	expect(f.notices).toHaveLength(2);
+	await restored.remove("owner");
+	expect(f.active.get("owner")).toHaveLength(0);
 });
 
 test("inactive watches refuse dispatch and receipt identity mismatches never wake another session", async () => {

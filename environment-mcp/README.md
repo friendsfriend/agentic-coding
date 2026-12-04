@@ -756,14 +756,22 @@ operation ID. Build/start failures remain ordinary completed tool results with
 never receive a task-shaped result.
 
 For completion push, the server advertises the official
-`io.modelcontextprotocol/events` extension with one push-only event type,
-`environment.operation.settled`. Terminal state and its replayable event are
+`io.modelcontextprotocol/events` extension with two push-only event types:
+`environment.operation.settled` and `environment.runtime.exited`. Terminal state and its replayable event are
 written in one journal transaction. Events carry sanitized operation/task
 identity, outcome, repository/app/target labels and readiness when known; they
 never carry plans, logs, credentials or borrowed-resource identities. History is
 bounded, cursors are resumable, and `truncated: true` reports a gap. Subscription
 authorization is checked at subscribe and delivery, so two clients in the same
 repository cannot observe one another's operations.
+
+Runtime exits are observed only for exact process/container handles created by
+this controller after successful startup. `env_operation.runtimeExits` retains
+the authoritative observation without changing the startup result. Planned stops
+are marked requested (or suppressed when cleanup already released the record).
+Controller restart, missing observers and engine/connection failures are unknown,
+not evidence of an application exit. The host adapter wakes only the originating
+session for unexpected exits and never restarts applications automatically.
 
 See [`docs/async-operations.md`](docs/async-operations.md) for the verified
 protocol provenance, extension limits and the race-safe OpenCode-style

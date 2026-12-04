@@ -94,8 +94,8 @@ operation ID. The server returns it only after the journal record exists.
 
 ## Events push
 
-The server advertises one push-only event type,
-`environment.operation.settled`. Poll and webhook delivery are not advertised
+The server advertises push-only operation-completion and runtime-exit events.
+`environment.operation.settled` describes startup/build/test settlement. Poll and webhook delivery are not advertised
 and are not implemented. The event descriptor's `inputSchema` accepts optional
 `repository` and `operationId` filters; `payloadSchema` contains only the
 operation/task identity, kind, outcome, application/target/action labels,
@@ -123,6 +123,58 @@ The bounded durable history retains the most recent 512 terminal events.
 Cursors remain monotonic across truncation, and a cursor older than retained
 history (or older than a requested `maxAgeMs` floor) produces
 `truncated: true` rather than a fabricated replay.
+
+## Runtime exits
+
+`environment.runtime.exited` reports a later exit of a process or container that
+the current controller actually created. It is not a second completion of the
+startup task. The operation retains `runtimeExits` with a stable event/resource
+ID, owning operation, app, target, exact workspace, runtime kind, observation time,
+exit code when available, `requested` flag and evidence source. The projection
+and replay event are committed atomically. Payloads contain no PID, container
+identity, socket, logs, telemetry or secrets.
+
+Processes are observed through the current live child handle (`process-exit`).
+Docker/Podman containers use a read-only CLI `wait` against their exact immutable
+owned ID (`container-wait`), with at most one observer per owned resource (the
+controller's owned-resource limit is 256). Observer cancellation kills only the
+wait client, not the container. Compose-created owned containers are included;
+borrowed/shared services, images, networks and Helm workloads are not watched.
+Each owned resource contributes at most one exit record, with up to 32 exit
+records per operation and the existing shared 512-event replay budget.
+
+Only successful startup receipts establish these observers. Missing observer
+capabilities, disconnected engines, CLI failures, controller shutdown and restart
+do not establish an exit. Saved PIDs/containers are never adopted for monitoring.
+Startup readiness remains historical evidence, not ongoing application health.
+No event is a guarantee of continued availability if no exit has been observed.
+
+Before a planned stop, the controller records stop intent in its live observer
+state. Any exit observed during that stop is requested; already released records
+are suppressed. Intent remains attached to a retained resource after an uncertain
+stop. Graceful controller shutdown cancels observers without manufacturing crash
+events. Exit observation never releases ownership or grants cleanup authority.
+
+The OpenCode adapter establishes a second host-owned watch before execution,
+retains routing for successful process/container/Compose/launch operations after
+their initial completion, and retrieves `env_operation` on runtime events. It
+uses the authoritative exit record, not the incoming event's requested flag, to
+suppress planned stops. Unexpected exits queue one stable-ID notice to the
+originating session advising state/log inspection, never automatic restart.
+Reload recovery performs one receipt reconciliation; no agent polling loop is
+introduced. Retained runtime routing is bounded to 128 operations per session;
+reaching the limit refuses further execution rather than silently dropping an
+active watch. Session deletion removes both subscriptions.
+
+This adds optional operation fields and a new durable event variant. Existing
+journals load in the new version without restoring runtime authority. Older
+binaries with strict schemas cannot read journals containing these new records;
+do not roll back a populated journal without a reviewed backup/upgrade plan.
+
+Functional checks cover a process crash after startup, planned-stop suppression,
+container-exit publication, durable runtime observations after journal reopen,
+event-name/client-scope filtering, host session routing and duplicate/reload
+handling. Fake-backed container checks do not prove live engine compatibility.
 
 ## Pinned contract evidence
 

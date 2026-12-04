@@ -26,8 +26,10 @@ Agents · Active [All]
   **All** also shows completed, failed, and interrupted agents. Focus the tree
   with **Ctrl+A**, then press **f** to switch modes, or click **Active**/**All**
   in the header directly. The chosen mode survives
-  session navigation until the plugin is reloaded. Hidden completed ancestors
-  are omitted in Active; visible descendants are indented under visible ancestors.
+  session navigation until the plugin is reloaded. Active also retains the full
+  ancestor chain of every visible agent, even when a parent is completed,
+  failed, or interrupted. Ancestors keep their real state glyph and indentation;
+  unrelated finished branches remain hidden.
 - Pending permissions and input forms show `attention`, overriding execution
   status until resolved. The host's cached request lists are synced once when
   a family is mounted or changes, then updated through host events; failures
@@ -138,7 +140,9 @@ The live CLI log reported `Export named 'scrollOffset' not found` from the old
 to use the old helper module. Helpers now use fresh paths (`tree-model.ts` and
 `agent-activity.ts`) to bypass that stale dependency cache. If a future edit
 changes a helper's exports, do not assume `/reload` invalidates its dependency
-module merely because the entrypoint is re-read. Local checks verify the files
+module merely because the entrypoint is re-read. The current tree helper uses
+`agent-tree-model.ts` to ensure the parent-preserving filter is freshly loaded.
+Local checks verify the files
 on disk, not the modules already loaded into a running TUI.
 
 API references were checked against the upstream `v2.4.3` sources:

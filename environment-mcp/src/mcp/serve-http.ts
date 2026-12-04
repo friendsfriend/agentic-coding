@@ -323,7 +323,10 @@ export function serveMcpHttp(
 				jsonRpcError(call.id, invalidParams, "Invalid event subscription"),
 			);
 		}
-		if (parsed.name !== operationEventName)
+		if (
+			parsed.name !== operationEventName &&
+			parsed.name !== "environment.runtime.exited"
+		)
 			return json(
 				jsonRpcError(call.id, notFound, "Unknown event type", {
 					kind: "event",
@@ -370,6 +373,7 @@ export function serveMcpHttp(
 			60_000,
 		);
 		const authorized = (event: OperationEventRecord) => {
+			if (event.type !== parsed.name) return false;
 			if (!entry.repositories.includes(event.repository)) return false;
 			let scopes: ReadonlySet<string>;
 			try {
@@ -438,7 +442,7 @@ export function serveMcpHttp(
 							method: "notifications/events/event",
 							params: {
 								eventId: event.eventId,
-								name: operationEventName,
+								name: event.type,
 								timestamp: new Date(event.at).toISOString(),
 								data: event.data,
 								cursor: String(event.seq),

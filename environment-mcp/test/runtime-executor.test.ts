@@ -57,7 +57,9 @@ test("process handles observe readiness text and stop the process group", async 
 	expect(await handle.ready(new AbortController().signal)).toBe(true);
 	expect(handle.output()).toContain("ready");
 	expect(handle.pid).toBeGreaterThan(0);
+	const observed = handle.waitForExit?.(new AbortController().signal);
 	expect(await handle.stop()).toBe(true);
+	expect(await observed).toHaveProperty("exitCode");
 	expect(handle.exited()).toBe(true);
 });
 

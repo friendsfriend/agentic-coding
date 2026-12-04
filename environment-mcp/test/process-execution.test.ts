@@ -84,6 +84,7 @@ test("direct shell run keeps process ownership, logs and stop in the scope", asy
 	let startedCwd: string | undefined;
 	let startedProgram: string | undefined;
 	let telemetryEnvironment: Record<string, string> | undefined;
+	let crash = Promise.withResolvers<{ exitCode: number | null } | null>();
 	const handle: ProcessHandle = {
 		pid: 4242,
 		async ready() {
@@ -92,14 +93,18 @@ test("direct shell run keeps process ownership, logs and stop in the scope", asy
 		output: () => "ready\nline",
 		exited: () => exited,
 		exitCode: () => (exited ? 0 : null),
+		waitForExit: () => crash.promise,
 		async stop() {
 			stopped++;
 			exited = true;
+			crash.resolve({ exitCode: 0 });
 			return true;
 		},
 	};
 	const executor: ExecutionPort = {
 		async processStart({ executable, cwd, env }) {
+			exited = false;
+			crash = Promise.withResolvers<{ exitCode: number | null } | null>();
 			startedCwd = cwd;
 			startedProgram = executable.program;
 			telemetryEnvironment = env;
@@ -130,7 +135,7 @@ test("direct shell run keeps process ownership, logs and stop in the scope", asy
 			throw new Error("unexpected container logs");
 		},
 	};
-	const journal = openOperationJournal(state, [repository]);
+	let journal = openOperationJournal(state, [repository]);
 	const scope = journal.createScope("client", repository, "scope");
 	const service = createExecutionService(
 		manifest,
@@ -226,6 +231,69 @@ test("direct shell run keeps process ownership, logs and stop in the scope", asy
 			historical: true,
 			output: expect.stringContaining("line"),
 		});
+		const restarted = await agent.executeIntent(
+			"crash-run",
+			{ app: "web", target: "dev", worktree: linked },
+			signal,
+		);
+		await agent.wait(restarted.operation.id, 5, signal);
+		const publication = Promise.withResolvers<void>();
+		const unsubscribe = journal.subscribeOperationEvents((event) => {
+			if (
+				event.type === "environment.runtime.exited" &&
+				event.operationId === restarted.operation.id
+			)
+				publication.resolve();
+		});
+		exited = true;
+		crash.resolve({ exitCode: 7 });
+		await publication.promise;
+		unsubscribe();
+		const observed = agent.read(restarted.operation.id);
+		expect(observed).toMatchObject({
+			state: "completed",
+			runtimeExits: [
+				{
+					kind: "process",
+					exitCode: 7,
+					requested: false,
+					source: "process-exit",
+					workspace: linked,
+				},
+			],
+		});
+		expect(JSON.parse(String(observed.result))).toMatchObject({
+			status: "completed",
+			readiness: "ready",
+		});
+		const events = journal.operationEvents({
+			afterSeq: 0,
+			limit: 512,
+			authorize: () => true,
+		}).events;
+		expect(
+			events.filter(
+				(event) =>
+					event.type === "environment.runtime.exited" &&
+					event.data.requested === false,
+			),
+		).toHaveLength(1);
+		expect(
+			events.some(
+				(event) =>
+					event.operationId === operation.id &&
+					event.type === "environment.runtime.exited" &&
+					event.data.requested === false,
+			),
+		).toBe(false);
+		await agent.stop("web", signal);
+		const head = journal.operationEventHead();
+		journal.close();
+		journal = openOperationJournal(state, [repository]);
+		expect(
+			journal.bind("client", scope.id).read(restarted.operation.id),
+		).toMatchObject({ runtimeExits: [{ exitCode: 7, requested: false }] });
+		expect(journal.operationEventHead()).toBe(head);
 	} finally {
 		journal.close();
 		fs.rmSync(root, { recursive: true, force: true });

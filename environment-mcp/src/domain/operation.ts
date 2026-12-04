@@ -1,6 +1,20 @@
 import * as z from "zod/v4";
 
 const boundedIdentity = z.string().trim().min(1).max(256);
+export const runtimeExitSchema = z.strictObject({
+	eventId: z.string().min(1).max(128),
+	resourceId: z.uuid(),
+	operationId: z.uuid(),
+	app: boundedIdentity,
+	target: boundedIdentity,
+	workspace: z.string().min(1).max(4096),
+	kind: z.enum(["process", "container"]),
+	exitedAt: z.string().datetime(),
+	exitCode: z.number().int().nullable(),
+	requested: z.boolean(),
+	source: z.enum(["process-exit", "container-wait"]),
+});
+export type RuntimeExit = z.output<typeof runtimeExitSchema>;
 export const operationIntentSchema = z.strictObject({
 	app: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
 	target: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
@@ -49,6 +63,8 @@ export const operationRecordSchema = z.strictObject({
 	cancelRequested: z.boolean().optional(),
 	inspectionRequired: z.boolean(),
 	result: z.string().optional(),
+	/** Later runtime observations do not rewrite the immutable startup result. */
+	runtimeExits: z.array(runtimeExitSchema).max(32).optional(),
 });
 export type OperationIntent = z.output<typeof operationIntentSchema>;
 export type ScopeRecord = z.output<typeof scopeRecordSchema>;

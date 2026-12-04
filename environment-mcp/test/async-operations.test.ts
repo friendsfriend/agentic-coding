@@ -300,6 +300,7 @@ test("async receipts, negotiated tasks, event replay and ownership", async () =>
 					name: "environment.operation.settled",
 					delivery: ["push"],
 				},
+				{ name: "environment.runtime.exited", delivery: ["push"] },
 			],
 		});
 		completionWatch = await watchOperations(bodyUrl, tokenA);

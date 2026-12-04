@@ -758,6 +758,73 @@ export function openOperationJournal(
 						(owned) => owned.scope === scopeId,
 					);
 				},
+				recordRuntimeExit(
+					resourceId: string,
+					observation: {
+						exitCode: number | null;
+						requested: boolean;
+						source: "process-exit" | "container-wait";
+					},
+				) {
+					const event = store.transaction((document) => {
+						readScope(document, scopeId, principal, true);
+						const owned = document.owned[resourceId];
+						if (
+							!owned ||
+							owned.scope !== scopeId ||
+							!["process", "container"].includes(owned.kind)
+						)
+							return;
+						const operation = readOperation(document, owned.operation, scopeId);
+						if (operation.host !== host || operation.state !== "completed")
+							return;
+						if (
+							Object.values(document.sharedServices).some(
+								(service) => service.operation === operation.id,
+							)
+						)
+							return;
+						if (
+							operation.runtimeExits?.some(
+								(exit) => exit.resourceId === resourceId,
+							)
+						)
+							return;
+						const subject = operationSubject(operation);
+						if (!subject) return;
+						const at = Date.now();
+						const exit = {
+							eventId: `runtime-exit:${resourceId}`,
+							resourceId,
+							operationId: operation.id,
+							app: owned.app,
+							target: subject.target,
+							workspace:
+								owned.workspace ??
+								document.scopes[scopeId]?.workspace.directory ??
+								"",
+							kind: owned.kind as "process" | "container",
+							exitedAt: new Date(at).toISOString(),
+							...observation,
+						};
+						operation.runtimeExits = [...(operation.runtimeExits ?? []), exit];
+						const event: OperationEventRecord = {
+							seq: ++document.eventSeq,
+							eventId: exit.eventId,
+							scope: scopeId,
+							operationId: operation.id,
+							repository: document.scopes[scopeId]?.workspace.directory ?? "",
+							at,
+							type: "environment.runtime.exited",
+							data: exit,
+						};
+						document.events.push(operationEventSchema.parse(event));
+						if (document.events.length > eventLimit) document.events.shift();
+						return event;
+					});
+					emitTerminal(event);
+					return event;
+				},
 				/** Controller-wide live handles for conflict/refusal checks. This is
 				 * observation only; control still requires exact owning scope. */
 				liveOwned() {

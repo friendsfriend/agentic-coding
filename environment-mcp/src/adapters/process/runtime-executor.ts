@@ -300,6 +300,22 @@ export function createRuntimeExecutor(
 			output: () => output,
 			exited: () => hasExited,
 			exitCode: () => child.exitCode,
+			async waitForExit(signal: AbortSignal) {
+				if (signal.aborted) return null;
+				let cancel: () => void = () => {};
+				try {
+					return await Promise.race([
+						exited.then(() => ({ exitCode: child.exitCode })),
+						new Promise<null>((resolve) => {
+							cancel = () => resolve(null);
+							signal.addEventListener("abort", cancel, { once: true });
+							if (signal.aborted) cancel();
+						}),
+					]);
+				} finally {
+					signal.removeEventListener("abort", cancel);
+				}
+			},
 			async ready(readySignal: AbortSignal) {
 				const deadline = Date.now() + executable.timeoutSec * 1000;
 				if (!executable.readyText && !executable.readyUrl) {
@@ -871,6 +887,53 @@ export function createRuntimeExecutor(
 	};
 	return {
 		processStart: startProcess,
+		async waitContainerExit({ provider, socket, container, signal }) {
+			// The service supplies only controller-recorded immutable IDs. No name
+			// lookup, adopted container or command that mutates the workload.
+			if (!/^[0-9a-f]{64}$/.test(container) || signal.aborted) return null;
+			const command = engine(provider);
+			if (!command) return null;
+			const child = Bun.spawn(
+				[command, ...enginePrefix(provider, socket), "wait", container],
+				{
+					env: {
+						...Object.fromEntries(
+							inherited.flatMap((key) =>
+								process.env[key] ? [[key, process.env[key] as string]] : [],
+							),
+						),
+						...engineEnv(provider, socket),
+					},
+					stdin: "ignore",
+					stdout: "pipe",
+					stderr: "ignore",
+				},
+			);
+			const cancel = () => child.kill("SIGKILL");
+			signal.addEventListener("abort", cancel, { once: true });
+			if (signal.aborted) cancel();
+			try {
+				let output = "";
+				for await (const chunk of child.stdout) {
+					output += new TextDecoder().decode(chunk);
+					if (output.length > 256) {
+						cancel();
+						return null;
+					}
+				}
+				const code = await child.exited;
+				if (signal.aborted || code !== 0 || !/^\d+$/.test(output.trim()))
+					return null;
+				const exitCode = Number(output.trim());
+				return Number.isSafeInteger(exitCode) ? { exitCode } : null;
+			} catch {
+				return null;
+			} finally {
+				signal.removeEventListener("abort", cancel);
+				cancel();
+				await child.exited;
+			}
+		},
 		containerIdentities: async ({ provider, socket, containers, signal }) => {
 			const command = engine(provider);
 			if (!command) throw new Error(`${provider}-unavailable`);

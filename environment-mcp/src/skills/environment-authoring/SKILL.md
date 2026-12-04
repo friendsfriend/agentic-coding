@@ -98,6 +98,13 @@ mean interrupted execution resumes after a controller restart; inspect the
 receipt before retrying. An operation settling is not ongoing application health
 monitoring: report readiness only from the receipt's declared source.
 
+The host adapter also watches `environment.runtime.exited` for owned shell and
+container runtimes started by the session. After an unexpected-exit notice,
+inspect `env_operation.runtimeExits`, current state and retained logs. Planned
+stops should stay quiet. Never restart, adopt or clean up resources merely because
+an exit event arrived. A controller restart or lost observer is unknown, not
+proof of an application crash; absence of an event is not a health guarantee.
+
 ## References
 
 - [Inventory and reuse](references/inventory-and-reuse.md)

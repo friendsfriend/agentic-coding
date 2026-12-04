@@ -114,7 +114,10 @@ export default {
 		const manager = createCompletionWatches(
 			{
 				storage: context.storage,
-				createWatch: async (sessionID) => {
+				createWatch: async (
+					sessionID,
+					event = "environment.operation.settled",
+				) => {
 					const call = localCall.getStore();
 					if (!call || call.sessionID !== sessionID || !createAutomation)
 						throw new Error(
@@ -126,7 +129,7 @@ export default {
 							trigger: {
 								type: "event",
 								server,
-								event: "environment.operation.settled",
+								event,
 							},
 							// Host owns subscription/cursor persistence; only this adapter
 							// routes completions. Unrelated events spend no model turns.

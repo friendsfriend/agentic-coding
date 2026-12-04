@@ -6,7 +6,7 @@ import {
 	moveSelection,
 	scrollOffset,
 	stateGlyph,
-} from "../src/tree-model";
+} from "../src/agent-tree-model";
 
 const sessions: AgentSession[] = [
 	{
@@ -29,7 +29,52 @@ const sessions: AgentSession[] = [
 ];
 
 describe("agent tree", () => {
-	test("Active excludes finished agents but keeps attention and resumed work; All retains every agent", () => {
+	test("a running descendant retains every finished ancestor but not finished sibling branches", () => {
+		const family: AgentSession[] = [
+			{ id: "root", outcome: "failed", time: { created: 0 } },
+			{
+				id: "parent",
+				parentID: "root",
+				outcome: "succeeded",
+				time: { created: 1 },
+			},
+			{
+				id: "middle",
+				parentID: "parent",
+				outcome: "interrupted",
+				time: { created: 2 },
+			},
+			{ id: "worker", parentID: "middle", time: { created: 3 } },
+			{
+				id: "finished-sibling",
+				parentID: "parent",
+				outcome: "succeeded",
+				time: { created: 4 },
+			},
+		];
+		const active = filterAgents(
+			agentTree(family, "root", (id) => id === "worker"),
+			"active",
+		);
+		expect(active.map(({ id, depth, status }) => [id, depth, status])).toEqual([
+			["root", 0, "failed"],
+			["parent", 1, "completed"],
+			["middle", 2, "interrupted"],
+			["worker", 3, "working"],
+		]);
+		const finished = family.map((session) =>
+			session.id === "worker"
+				? { ...session, outcome: "succeeded" as const }
+				: session,
+		);
+		expect(
+			filterAgents(
+				agentTree(finished, "root", () => false),
+				"active",
+			),
+		).toEqual([]);
+	});
+	test("Active keeps active agents and their parents; All retains every agent", () => {
 		const family = sessions.map((session) =>
 			session.id === "implement"
 				? { ...session, outcome: "succeeded" as const }
@@ -45,7 +90,8 @@ describe("agent tree", () => {
 		expect(active.map(({ id, depth, status }) => [id, depth, status])).toEqual([
 			["main", 0, "idle"],
 			["research", 1, "working"],
-			["review", 1, "attention"],
+			["implement", 1, "completed"],
+			["review", 2, "attention"],
 		]);
 		expect(filterAgents(rows, "all").map((row) => row.id)).toEqual([
 			"main",
@@ -64,7 +110,7 @@ describe("agent tree", () => {
 				"active",
 			).at(-1)?.status,
 		).toBe("working");
-		expect(moveSelection(active, "implement", 1)).toBe("research");
+		expect(moveSelection(active, "implement", 1)).toBe("review");
 		expect(
 			filterAgents(
 				rows.filter((row) => row.status === "completed"),

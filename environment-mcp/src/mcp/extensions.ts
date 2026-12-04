@@ -5,7 +5,10 @@ import {
 } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { OperationRefusal } from "../domain/operation.ts";
-import { operationEventName } from "../domain/operation-event.ts";
+import {
+	operationEventName,
+	runtimeExitEventName,
+} from "../domain/operation-event.ts";
 import { operationTask, type TaskSource } from "../domain/operation-task.ts";
 import type { McpServerExtension } from "./create-server.ts";
 
@@ -292,7 +295,52 @@ export type EventsListResult = {
 };
 
 export function eventsListResult(): EventsListResult {
-	return { resultType: "complete", events: [eventDescriptor] };
+	return {
+		resultType: "complete",
+		events: [
+			eventDescriptor,
+			{
+				name: runtimeExitEventName,
+				description:
+					"An exact controller-owned process or container exited after successful startup. Read env_operation.runtimeExits for authoritative observations; this event never authorizes restart or cleanup.",
+				delivery: ["push"],
+				inputSchema: eventDescriptor.inputSchema,
+				payloadSchema: {
+					type: "object",
+					additionalProperties: false,
+					required: [
+						"eventId",
+						"resourceId",
+						"operationId",
+						"app",
+						"target",
+						"workspace",
+						"kind",
+						"exitedAt",
+						"exitCode",
+						"requested",
+						"source",
+					],
+					properties: {
+						eventId: { type: "string" },
+						resourceId: { type: "string", format: "uuid" },
+						operationId: { type: "string", format: "uuid" },
+						app: { type: "string" },
+						target: { type: "string" },
+						workspace: { type: "string" },
+						kind: { type: "string", enum: ["process", "container"] },
+						exitedAt: { type: "string", format: "date-time" },
+						exitCode: { type: ["integer", "null"] },
+						requested: { type: "boolean" },
+						source: {
+							type: "string",
+							enum: ["process-exit", "container-wait"],
+						},
+					},
+				},
+			},
+		],
+	};
 }
 
 /** Advertise only push delivery. The authenticated HTTP route owns the

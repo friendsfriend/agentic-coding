@@ -455,9 +455,21 @@ export type ProcessHandle = {
 	output(): string;
 	exited(): boolean;
 	exitCode(): number | null;
+	/** Exact live child handle only; never reconstructed from a saved PID. */
+	waitForExit?(
+		signal: AbortSignal,
+	): Promise<{ exitCode: number | null } | null>;
 	stop(): Promise<boolean>;
 };
 export type ExecutionPort = {
+	/** Read-only wait for the exact created immutable container ID. Null means
+	 * observation unavailable/cancelled, never proof of application failure. */
+	waitContainerExit?(input: {
+		provider: "docker" | "podman";
+		socket: string;
+		container: string;
+		signal: AbortSignal;
+	}): Promise<{ exitCode: number | null } | null>;
 	containerRun?(input: {
 		executable: Extract<Executable, { kind: "container-run" }>;
 		cwd: string;

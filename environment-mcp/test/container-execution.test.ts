@@ -112,7 +112,12 @@ test("direct container run records identity, readiness, logs and owned stop", as
 	const statsCalls: string[] = [];
 	let telemetryEnv: Record<string, string> | undefined;
 	let telemetryMount: { certificate: string } | undefined;
+	const exit = Promise.withResolvers<{ exitCode: number | null } | null>();
 	const executor: ExecutionPort = {
+		async waitContainerExit({ container }) {
+			expect(container).toBe(containerId);
+			return exit.promise;
+		},
 		async containerRun(input) {
 			calls.push("run");
 			telemetryEnv = input.env;
@@ -195,6 +200,23 @@ test("direct container run records identity, readiness, logs and owned stop", as
 		expect(agent.status().owned).toMatchObject([
 			{ app: "web", kind: "container", runtimeId: containerId },
 		]);
+		const publication = Promise.withResolvers<void>();
+		const unsubscribe = journal.subscribeOperationEvents((event) => {
+			if (event.type === "environment.runtime.exited") publication.resolve();
+		});
+		exit.resolve({ exitCode: 137 });
+		await publication.promise;
+		unsubscribe();
+		expect(agent.read(operation.id)).toMatchObject({
+			runtimeExits: [
+				{
+					kind: "container",
+					exitCode: 137,
+					requested: false,
+					source: "container-wait",
+				},
+			],
+		});
 		expect(await agent.containerStats(signal)).toMatchObject({
 			containers: [
 				{
