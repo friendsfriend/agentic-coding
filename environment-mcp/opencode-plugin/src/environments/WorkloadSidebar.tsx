@@ -5,6 +5,8 @@ import type { Context } from "../opencode-types.ts";
 import type { PushHealth } from "../push-health.ts";
 import { watchPushHealth } from "./push-health-client.ts";
 import {
+	type InventoryIssue,
+	inventoryGuidance,
 	type SidebarInventory,
 	watchWorkloads,
 	workloadPushIndicator,
@@ -16,6 +18,9 @@ export function WorkloadSidebar(props: {
 }) {
 	const context = props.context;
 	const [inventory, setInventory] = createSignal<SidebarInventory>();
+	const [issue, setIssue] = createSignal<
+		InventoryIssue | "setup-unavailable"
+	>();
 	const [stale, setStale] = createSignal(true);
 	const [reading, setReading] = createSignal(false);
 	const [push, setPush] = createSignal<PushHealth>();
@@ -59,6 +64,7 @@ export function WorkloadSidebar(props: {
 	createEffect(() => {
 		const selected = session();
 		setInventory(undefined);
+		setIssue(undefined);
 		setRefresh(undefined);
 		setReading(false);
 		setStale(true);
@@ -71,13 +77,20 @@ export function WorkloadSidebar(props: {
 				? context.location
 				: { directory };
 		onCleanup(watchPushHealth(context.client, location, setPush));
+		let events: ReturnType<typeof createEnvironmentEvents> | undefined;
+		try {
+			events = createEnvironmentEvents(context.options);
+		} catch {
+			// Inventory observation does not require an event stream.
+		}
 		try {
 			const watch = watchWorkloads({
 				workspace: directory,
 				api: createEnvironmentApi(context.options),
-				events: createEnvironmentEvents(context.options),
+				events,
 				show(state) {
 					setInventory(state.inventory);
+					setIssue(state.issue);
 					setStale(state.stale);
 					setReading(state.reading);
 				},
@@ -85,7 +98,7 @@ export function WorkloadSidebar(props: {
 			setRefresh(() => watch.refresh);
 			onCleanup(watch.dispose);
 		} catch {
-			/* Missing configuration is unavailable. */
+			setIssue("setup-unavailable");
 		}
 	});
 	const pushIndicator = () =>
@@ -99,6 +112,12 @@ export function WorkloadSidebar(props: {
 	};
 	const visible = () =>
 		session()?.id === props.sessionID ? inventory() : undefined;
+	const guidance = () => {
+		const failure = session()?.id === props.sessionID ? issue() : undefined;
+		if (failure === "setup-unavailable")
+			return "Can’t check apps. Check the Environment controller connection settings.";
+		return failure ? inventoryGuidance[failure] : "Waiting for workspace…";
+	};
 	const canRefresh = () =>
 		session()?.id === props.sessionID && Boolean(refresh()) && !reading();
 	const requestRefresh = () => {
@@ -151,7 +170,7 @@ export function WorkloadSidebar(props: {
 				when={visible()}
 				fallback={
 					<text fg={context.theme.text.muted}>
-						{reading() ? "Checking apps…" : "Can’t check apps"}
+						{reading() ? "Checking apps…" : guidance()}
 					</text>
 				}
 			>

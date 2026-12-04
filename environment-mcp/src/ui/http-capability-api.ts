@@ -5,7 +5,10 @@ import type { UiActionDescriptor, UiCapabilityApi } from "./capability-api.ts";
 export { loopbackBaseUrl } from "../transports/http/loopback-url.ts";
 
 export class UiCapabilityError extends Error {
-	constructor(readonly code: string) {
+	constructor(
+		readonly code: string,
+		readonly status?: number,
+	) {
 		super(code);
 	}
 }
@@ -49,7 +52,7 @@ export function createHttpUiCapabilityApi(options: {
 		try {
 			body = JSON.parse(text);
 		} catch {
-			throw new UiCapabilityError("invalid-response");
+			throw new UiCapabilityError("invalid-response", response.status);
 		}
 		if (!response.ok) {
 			const code =
@@ -58,15 +61,16 @@ export function createHttpUiCapabilityApi(options: {
 					: undefined;
 			throw new UiCapabilityError(
 				typeof code === "string" ? code : "request-failed",
+				response.status,
 			);
 		}
-		return body;
+		return { body, status: response.status };
 	};
 	return {
 		async list() {
 			const controller = new AbortController();
 			const body = actionListSchema.parse(
-				await request("/capabilities", controller.signal),
+				(await request("/capabilities", controller.signal)).body,
 			);
 			return body.actions as readonly UiActionDescriptor[];
 		},
@@ -75,7 +79,7 @@ export function createHttpUiCapabilityApi(options: {
 			const signal = invokeOptions?.signal
 				? AbortSignal.any([invokeOptions.signal, controller.signal])
 				: controller.signal;
-			const body = await request(
+			const { body, status } = await request(
 				`/capabilities/${encodeURIComponent(name)}`,
 				signal,
 				{
@@ -92,7 +96,7 @@ export function createHttpUiCapabilityApi(options: {
 				body.result === null ||
 				Array.isArray(body.result)
 			)
-				throw new UiCapabilityError("invalid-response");
+				throw new UiCapabilityError("invalid-response", status);
 			return body.result as Record<string, unknown>;
 		},
 	};

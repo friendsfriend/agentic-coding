@@ -1,6 +1,7 @@
 import * as z from "zod/v4";
 import { ownedWorkloadLimit } from "../../../src/domain/owned-workload.ts";
 import type { UiCapabilityApi } from "../../../src/ui/capability-api.ts";
+import { UiCapabilityError } from "../../../src/ui/http-capability-api.ts";
 import type { createEnvironmentEvents } from "../client.ts";
 import type { PushHealth } from "../push-health.ts";
 
@@ -66,12 +67,39 @@ export type SidebarInventory = {
 	truncated: boolean;
 };
 
+export const inventoryGuidance = {
+	update: "Update the Environment controller to check apps.",
+	unauthorized: "Use an authorized workspace to check apps.",
+	unavailable:
+		"Can’t check apps. Check the Environment controller connection and refresh.",
+} as const;
+
+export type InventoryIssue = keyof typeof inventoryGuidance;
+
+function observationIssue(error: unknown): InventoryIssue {
+	if (error instanceof UiCapabilityError) {
+		if (error.status === 409 && error.code === "repository-unauthorized")
+			return "unauthorized";
+		if (
+			(error.status === 400 && error.code === "invalid-input") ||
+			(error.status === 404 && error.code === "Capability not found") ||
+			(error.code === "invalid-response" &&
+				error.status !== undefined &&
+				error.status >= 200 &&
+				error.status < 300)
+		)
+			return "update";
+	}
+	return "unavailable";
+}
+
 export function watchWorkloads(input: {
 	workspace: string;
 	api: UiCapabilityApi;
 	events?: ReturnType<typeof createEnvironmentEvents>;
 	show: (state: {
 		inventory?: SidebarInventory;
+		issue?: InventoryIssue;
 		stale: boolean;
 		reading: boolean;
 	}) => void;
@@ -82,8 +110,10 @@ export function watchWorkloads(input: {
 	let dirty = false;
 	let reading = false;
 	let inventory: SidebarInventory | undefined;
+	let issue: InventoryIssue | undefined;
 	const show = () => {
-		if (!signal.aborted) input.show({ inventory, stale: !connected, reading });
+		if (!signal.aborted)
+			input.show({ inventory, issue, stale: !connected, reading });
 	};
 	async function refresh() {
 		if (signal.aborted) return;
@@ -95,42 +125,50 @@ export function watchWorkloads(input: {
 			while (dirty && !signal.aborted) {
 				dirty = false;
 				let next: SidebarInventory | undefined;
+				let failure: InventoryIssue | undefined;
 				try {
-					const observation = inventorySchema.parse(
+					const parsed = inventorySchema.safeParse(
 						await input.api.invoke(
 							"env_status",
 							{ workspace: input.workspace },
 							{ signal },
 						),
 					);
-					next = {
-						rows: observation.workloads.flatMap((row) =>
-							row.state !== "running"
-								? []
-								: [
-										{
-											name: row.app,
-											status:
-												row.source !== "docker-health" &&
-												row.source !== "podman-health"
-													? "Running"
-													: row.engineHealth === "ready"
-														? "Engine healthy"
-														: row.engineHealth === "waiting"
-															? "Engine not ready"
-															: "Running",
-										},
-									],
-						),
-						unknown: observation.workloads.some(
-							(row) => row.state === "unknown",
-						),
-						truncated: observation.truncated,
-					};
-				} catch {
-					/* Missing or malformed observation is unavailable. */
+					if (!parsed.success) failure = "update";
+					else {
+						const observation = parsed.data;
+						next = {
+							rows: observation.workloads.flatMap((row) =>
+								row.state !== "running"
+									? []
+									: [
+											{
+												name: row.app,
+												status:
+													row.source !== "docker-health" &&
+													row.source !== "podman-health"
+														? "Running"
+														: row.engineHealth === "ready"
+															? "Engine healthy"
+															: row.engineHealth === "waiting"
+																? "Engine not ready"
+																: "Running",
+											},
+										],
+							),
+							unknown: observation.workloads.some(
+								(row) => row.state === "unknown",
+							),
+							truncated: observation.truncated,
+						};
+					}
+				} catch (error) {
+					failure = observationIssue(error);
 				}
-				if (!dirty) inventory = next;
+				if (!dirty && !signal.aborted) {
+					inventory = next;
+					issue = failure;
+				}
 			}
 		} finally {
 			reading = false;
@@ -141,6 +179,7 @@ export function watchWorkloads(input: {
 		connected = false;
 		show();
 	};
+	void refresh();
 	void input.events
 		?.subscribe(
 			signal,

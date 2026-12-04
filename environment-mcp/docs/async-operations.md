@@ -353,18 +353,33 @@ directly for this ordering boundary. No private host modules are imported.
 
 ### Parent-owned planned-stop verification (not performed locally)
 
-After independent local verification, use a disposable authorized checkout or
-worktree with one explicitly owned run target and a disposable, idle host
-session. Confirm both push streams connect, start the target once with a unique
-request ID, and retain its operation ID and startup notice. Confirm sidebar
-attribution in that workspace and not in another worktree. Stop the exact
-instance normally through `env_stop` (including repository/worktree when
-needed), then confirm ownership is released, the workload row disappears, and
-any retained exit is marked requested. Inspect the originating session inbox
-and execution history: no unexpected-exit notice or model wake-up should result
-from normal stop. Repeat with a fresh request ID and isolated fixture, recording
-operation IDs and outcomes. Never compensate with a broad cleanup or restart.
-Local fake-backed tests do not establish this live behavior.
+After independent local verification, the parent must separately confirm
+authorization for the exact configured repository, disposable worktree, app,
+run target, two isolated idle host sessions, and both start and stop actions.
+Use workspace discovery to confirm the repository association and worktree
+authorization; browsing or a visible row does not grant execution authority.
+If the exact scope or ownership cannot be confirmed, record the blocker and
+do not proceed.
+
+1. Confirm push connectivity. In the first session, start the explicitly owned
+   run target with the configured repository and explicit worktree and a unique
+   request ID. Record the operation receipt, owned instance identity and startup
+   notice. Confirm the sidebar attributes the row to that workspace and not the
+   other session's worktree.
+2. Normally stop that exact owned instance via `env_stop` with app, repository
+   and worktree. Verify ownership is released, the row disappears, and any
+   retained exit is classified as requested. Inspect both session inboxes and
+   execution history: no unexpected-exit notice or model wake-up should come
+   from the normal stop.
+3. Use the second isolated session to make a fresh start in the authorized target
+   worktree with a new request ID, not an adoption or replacement. Record the
+   new receipt and verify the row and startup notice for the new run. Stop its
+   exact owned instance normally and repeat the same ownership, sidebar and
+   inbox checks, including no stop-triggered model wake-up in either session.
+
+Record the outcomes and any blocked steps. Do not restart the controller,
+adopt existing resources, or use broad cleanup. Local fake-backed tests do
+not establish this live behavior.
 
 ## OpenCode host automation contract
 
