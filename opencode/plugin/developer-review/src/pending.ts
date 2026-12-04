@@ -168,11 +168,19 @@ export function pendingReviews(changed: (sessionID: string) => void) {
 			changed(sessionID);
 			return {};
 		},
-		finish(sessionID: string, reviewID: string) {
+		finish(sessionID: string, reviewID: string, draft?: string) {
 			const entry = current(sessionID, reviewID);
 			if (!entry?.review)
 				return { error: "Review is no longer pending in this session." };
-			const findings = entry.review.comments;
+			const text = draft?.trim() ? draft : undefined;
+			if (
+				text &&
+				(!validText(text, 1000) || entry.review.comments.length >= 50)
+			)
+				return { error: "General feedback exceeds the review limits." };
+			const findings = text
+				? [...entry.review.comments, { text }]
+				: entry.review.comments;
 			entry.settle(
 				findings.length
 					? {

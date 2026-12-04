@@ -5,6 +5,21 @@ export interface ChangedLineAnchor {
 	line: number;
 }
 
+export function unifiedHunkStarts(patch: string): number[] {
+	try {
+		// In unified mode the native diff renders one logical line for each of
+		// these rows (not headers or the no-newline marker). Wrapping is visual only.
+		let index = 0;
+		return (parsePatch(patch)[0]?.hunks ?? []).map((hunk) => {
+			const start = index;
+			for (const row of hunk.lines) if (/^[ +-]/.test(row)) index++;
+			return start;
+		});
+	} catch {
+		return [];
+	}
+}
+
 export function changedLines(patch: string): ChangedLineAnchor[] {
 	try {
 		const [file] = parsePatch(patch);

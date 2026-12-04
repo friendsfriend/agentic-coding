@@ -11,6 +11,7 @@ export { NativeDiff, type NativeDiffProps } from "./native-diff";
 export { OutputViewer, type OutputViewerProps } from "./output-viewer";
 export { PanelShell, type PanelShellProps, type PanelTab } from "./panel-shell";
 export type { ChangedLineAnchor } from "./patch-lines";
+export { primaryClick } from "./primary-click";
 export { SelectableList, type SelectableListProps } from "./selectable-list";
 export {
 	type DetailPair,

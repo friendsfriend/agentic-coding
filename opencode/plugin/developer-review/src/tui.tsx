@@ -1,148 +1,254 @@
 import { Plugin } from "@opencode/plugin/tui";
 import type { Context } from "@opencode/plugin/tui/context";
-import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core";
+import { useTerminalDimensions } from "@opentui/solid";
 import {
 	createEffect,
 	createMemo,
 	createSignal,
-	For,
 	onCleanup,
 	Show,
 } from "solid-js";
-import { type Anchor, diffRows, type Review, rpc } from "./protocol";
+import {
+	ActionFooter,
+	CommentInput,
+	GitTree,
+	NativeDiff,
+	primaryClick,
+} from "../../../tui-components/src/index";
+import {
+	type Anchor,
+	diffRows,
+	type Review,
+	rpc,
+	splitPatchBlocks,
+} from "./protocol";
 
-type DiffPosition = { selected: number; top: number };
+const panes = ["tree", "target", "diff", "feedback", "finish"] as const;
+type Pane = (typeof panes)[number];
 
-function FileDiff(props: {
+function ReviewDialog(props: {
 	context: Context;
 	review: Review;
-	file: Review["files"][number];
-	comment: (anchor: Anchor, position: DiffPosition) => void;
-	position?: DiffPosition;
-	active: () => boolean;
+	current: () => boolean;
+	draft: () => string;
+	edit: (text: string) => void;
+	selected: () => string | undefined;
+	select: (path: string) => void;
+	initialPane: Pane;
+	comment: (anchor: Anchor) => void;
+	finish: () => void;
 }) {
-	const rows = diffRows(props.file.path, props.file.patch);
-	const targets = rows.flatMap((row, i) => (row.anchor ? [i] : []));
-	const [selected, select] = createSignal(props.position?.selected ?? 0);
-	const rendered = new Map<number, BoxRenderable>();
-	let scroll: ScrollBoxRenderable | undefined;
-	let paging = false;
-	const page = (delta: number) => {
-		if (!scroll) return;
-		paging = true;
-		scroll.scrollBy(delta, "viewport");
-		scroll.afterLayout(() => {
-			paging = false;
+	const { context } = props;
+	const dimensions = useTerminalDimensions();
+	const compact = () => dimensions().height < 26;
+	const [pane, setPane] = createSignal<Pane>(props.initialPane);
+	const files = props.review.files.map(({ path, patch }) => {
+		let additions = 0;
+		let deletions = 0;
+		const targets: { anchor: Anchor; text: string }[] = [];
+		const blocks = splitPatchBlocks(patch).map((block) => {
+			const rows = diffRows(path, block);
+			const firstHunk = rows.findIndex((row) => row.header);
+			const byHunk = new Map<number, string[]>();
+			for (const { anchor, hunk, text } of rows) {
+				if (!anchor) continue;
+				if (anchor.oldLine === undefined) additions++;
+				if (anchor.newLine === undefined) deletions++;
+				targets.push({ anchor, text });
+				for (const cue of props.review.annotations) {
+					if (
+						cue.anchor.path === path &&
+						anchor.oldLine === cue.anchor.oldLine &&
+						anchor.newLine === cue.anchor.newLine
+					)
+						byHunk.set(hunk, [...(byHunk.get(hunk) ?? []), cue.text]);
+				}
+			}
+			return {
+				patch: firstHunk < 0 ? "" : block,
+				metadata:
+					firstHunk < 0
+						? block.trimEnd()
+						: rows
+								.slice(0, firstHunk)
+								.filter(({ text }) =>
+									/^(?:old mode|new mode|new file mode|deleted file mode) /.test(
+										text,
+									),
+								)
+								.map(({ text }) => text)
+								.join("\n"),
+				hunks: [...byHunk].map(([index, notes]) => ({
+					index,
+					text: notes.join(" · "),
+				})),
+			};
 		});
+		return {
+			path,
+			patch,
+			blocks,
+			targets,
+			additions,
+			deletions,
+		};
+	});
+	const file = createMemo(
+		() => files.find((value) => value.path === props.selected()) ?? files[0],
+	);
+	const colors = {
+		get text() {
+			return context.theme.text.base;
+		},
+		get accent() {
+			return context.theme.text.feedback.warning.base;
+		},
+		get added() {
+			return context.theme.diff.text.added;
+		},
+		get removed() {
+			return context.theme.diff.text.removed;
+		},
 	};
-	const selectRow = (delta: number) => {
-		if (!targets.length) return;
-		const next = Math.max(0, Math.min(targets.length - 1, selected() + delta));
-		select(next);
-		scroll?.scrollChildIntoView(`review-line-${targets[next]}`);
-	};
-	const comment = (index: number) => {
-		const anchor = rows[index]?.anchor;
-		if (anchor && scroll)
-			props.comment(anchor, {
-				selected: targets.indexOf(index),
-				top: scroll.scrollTop,
-			});
-	};
-	const cues = new Map<number, string[]>();
-	for (const cue of props.review.annotations) {
-		const row = rows.find(
-			({ anchor }) =>
-				anchor?.path === cue.anchor.path &&
-				anchor.oldLine === cue.anchor.oldLine &&
-				anchor.newLine === cue.anchor.newLine,
+	const step = (direction: number) => {
+		const available = panes.filter(
+			(value) =>
+				value === "feedback" ||
+				value === "finish" ||
+				(value === "diff" && file()) ||
+				(value === "tree" ? files.length : file()?.targets.length),
 		);
-		if (row) cues.set(row.hunk, [...(cues.get(row.hunk) ?? []), cue.text]);
-	}
-	props.context.keymap.layer(() => ({
+		setPane(
+			available[
+				(available.indexOf(pane()) + direction + available.length) %
+					available.length
+			],
+		);
+	};
+	context.keymap.layer(() => ({
 		mode: "global",
 		priority: 100,
-		enabled: props.active,
+		enabled: props.current,
 		commands: [
-			{ bind: "up", run: () => selectRow(-1) },
-			{ bind: "down", run: () => selectRow(1) },
-			{ bind: "pageup", run: () => page(-1) },
-			{ bind: "pagedown", run: () => page(1) },
-			{
-				bind: "return",
-				run: () => {
-					if (paging) return;
-					const index = targets[selected()];
-					const row = rendered.get(index);
-					const viewport = scroll?.viewport;
-					if (
-						row &&
-						viewport &&
-						row.height > 0 &&
-						viewport.height > 0 &&
-						row.y < viewport.y + viewport.height &&
-						row.y + row.height > viewport.y
-					)
-						comment(index);
-				},
-			},
+			{ bind: "tab", run: () => step(1) },
+			{ bind: "shift+tab", run: () => step(-1) },
 		],
 	}));
+	context.keymap.layer(() => ({
+		mode: "global",
+		priority: 100,
+		enabled: () => props.current() && pane() === "finish",
+		commands: [{ bind: "return", run: props.finish }],
+	}));
 	return (
-		<box flexDirection="column" padding={1}>
-			<text>{props.file.path}</text>
-			<text>
-				↑/↓ select line · Enter comments on visible selection · PgUp/PgDn scroll
-				· Esc close
-			</text>
-			<scrollbox
-				ref={(value) => {
-					scroll = value;
-					const position = props.position;
-					if (position) value.afterLayout(() => value.scrollTo(position.top));
-				}}
-				height={Math.max(3, Math.min(24, props.context.renderer.height - 10))}
+		<box
+			flexDirection="column"
+			paddingX={1}
+			paddingY={compact() ? 0 : 1}
+			gap={1}
+		>
+			<box flexDirection="column">
+				<text fg={colors.accent}>
+					Implementation summary · {props.review.scope}
+				</text>
+				<scrollbox height={2} focusable={false}>
+					<text wrapMode="word">{props.review.summary}</text>
+				</scrollbox>
+			</box>
+			<box
+				flexDirection="column"
+				height={Math.max(
+					9,
+					Math.min(24, dimensions().height - (compact() ? 10 : 14)),
+				)}
 			>
-				<For each={rows}>
-					{(row, i) => (
-						// biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI renderables use the dialog keymap alongside mouse input.
-						<box
-							id={`review-line-${i()}`}
-							ref={(value) => {
-								if (row.anchor) rendered.set(i(), value);
-							}}
-							flexDirection="column"
-							onMouseUp={(event) => {
-								if (event.button === 0 && row.anchor && props.active())
-									comment(i());
-							}}
-						>
-							<text
-								wrapMode="char"
-								fg={
-									row.header && cues.has(row.hunk)
-										? props.context.theme.text.feedback.warning.base
-										: props.context.theme.text.base
-								}
-							>{`${row.anchor && targets[selected()] === i() ? ">" : " "} ${row.text}`}</text>
-							<Show when={row.header && cues.get(row.hunk)}>
-								{(notes) => (
-									<For each={notes()}>
-										{(note) => (
-											<text
-												fg={props.context.theme.text.feedback.warning.base}
-												wrapMode="char"
-											>
-												Agent cue: {note}
-											</text>
-										)}
-									</For>
-								)}
-							</Show>
-						</box>
-					)}
-				</For>
-			</scrollbox>
+				<text fg={colors.accent} flexShrink={0}>
+					Changes · Tab moves focus ({pane()})
+					{pane() === "diff" ? " · ↑/↓ or PgUp/PgDn scroll" : ""}
+				</text>
+				<Show when={files.length} fallback={<text>No checkout changes</text>}>
+					<GitTree
+						files={files}
+						colors={colors}
+						keyboard={{
+							focused: props.current() && pane() === "tree",
+							height: 3,
+						}}
+						onFileSelect={(entry) => {
+							props.select(entry.path);
+							setPane("tree");
+						}}
+					/>
+					<Show when={file()} keyed>
+						{(active) => (
+							<>
+								<text wrapMode="none">{active.path}</text>
+								<NativeDiff
+									patch={active.patch}
+									blocks={active.blocks.map(({ patch, metadata, hunks }) => ({
+										patch,
+										metadata,
+										cues: hunks.length
+											? { color: colors.accent, hunks }
+											: undefined,
+									}))}
+									colors={colors}
+									keyboard={{
+										get focused() {
+											return props.current() && pane() === "diff";
+										},
+									}}
+									targets={{
+										labels: active.targets.map(
+											({ anchor, text }) =>
+												`Old ${anchor.oldLine ?? "–"} / new ${anchor.newLine ?? "–"}  ${text}`,
+										),
+										get focused() {
+											return props.current() && pane() === "target";
+										},
+										onTarget: (index) => {
+											const target = active.targets[index];
+											if (props.current() && pane() === "target" && target)
+												props.comment(target.anchor);
+										},
+									}}
+								/>
+							</>
+						)}
+					</Show>
+				</Show>
+			</box>
+			<box flexDirection="column">
+				<text fg={colors.accent}>
+					General feedback · {props.review.comments.length} saved comments
+				</text>
+				<CommentInput
+					draft={props.draft()}
+					onEdit={(text) => {
+						if (props.current()) {
+							setPane("feedback");
+							props.edit(text);
+						}
+					}}
+					onSubmit={() => setPane("finish")}
+					focused={props.current() && pane() === "feedback"}
+					colors={colors}
+					placeholder="Optional feedback, submitted with Finish"
+				/>
+				<box {...primaryClick(props.finish)}>
+					<ActionFooter
+						actions={[
+							{
+								id: "finish",
+								label: "Finish",
+								variant: "primary",
+								...(pane() === "finish" ? { shortcut: "Enter" } : {}),
+							},
+						]}
+						colors={colors}
+					/>
+				</box>
+			</box>
 		</box>
 	);
 }
@@ -153,6 +259,18 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 	const [review, setReview] = createSignal<Review | null>(null);
 	const [busy, setBusy] = createSignal(false);
 	const [error, setError] = createSignal<string>();
+	// An empty refresh can mean a temporary location lookup failure, not that
+	// the review ended. Keep drafts keyed by identity until explicitly cleared.
+	const [drafts, setDrafts] = createSignal(new Map<string, string>());
+	const storeDraft = (id: string, text: string) =>
+		setDrafts((previous) => {
+			const next = new Map(previous);
+			if (text) next.set(id, text);
+			else next.delete(id);
+			return next;
+		});
+	const [selected, setSelected] = createSignal<string>();
+	let selectionOwner: string | undefined;
 	let request: AbortController | undefined;
 	let mounted = true;
 	const location = () =>
@@ -168,6 +286,10 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 				{ location: location(), signal: controller.signal },
 			);
 			if (!controller.signal.aborted) {
+				if (selectionOwner !== next?.id) {
+					selectionOwner = next?.id;
+					setSelected(undefined);
+				}
 				setReview(next);
 				setError(undefined);
 			}
@@ -180,7 +302,6 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 		const sessionID = props.sessionID;
 		const mountedDirectory = directory();
 		setReview(null);
-		// Use the host's existing event feed so the listener is installed before the initial read.
 		const unlisten = context.data.listen(({ details: event }) => {
 			if (
 				event.type === "server.connected" ||
@@ -201,101 +322,95 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 		mounted = false;
 	});
 	const dialog = context.ui.dialog;
-	const perform = async (
-		target: Review,
-		action: (
-			identity: { sessionID: string; reviewID: string },
-			loc: ReturnType<typeof location>,
-		) => Promise<{ error?: string }>,
-	) => {
-		if (!mounted || review()?.id !== target.id || busy()) return;
-		setBusy(true);
-		try {
-			const response = await action(
-				{ sessionID: props.sessionID, reviewID: target.id },
-				location(),
-			);
-			if (response.error) throw new Error(response.error);
-		} catch (error) {
-			context.ui.toast.show({
-				title: "Developer review",
-				message:
-					error instanceof Error ? error.message : "Review action failed.",
-				variant: "error",
-			});
-		} finally {
-			if (mounted) {
-				await read();
-				setBusy(false);
+	const isCurrent = (target: Review) => mounted && review()?.id === target.id;
+	const open = (target = review(), initialPane: Pane = "tree") => {
+		if (!target || !isCurrent(target) || busy()) return;
+		if (!target.files.length && initialPane === "tree")
+			initialPane = "feedback";
+		const sessionID = props.sessionID;
+		const loc = location();
+		const current = () =>
+			isCurrent(target) &&
+			props.sessionID === sessionID &&
+			directory() === loc?.directory;
+		const run = async (
+			pane: Pane,
+			action: () => Promise<{ error?: string } | undefined>,
+		) => {
+			if (!current() || busy()) return;
+			setBusy(true);
+			dialog.clear();
+			let settled = false;
+			try {
+				const response = await action();
+				if (response?.error) throw new Error(response.error);
+				settled = pane === "finish" && response !== undefined;
+				if (settled) storeDraft(target.id, "");
+			} catch (error) {
+				context.ui.toast.show({
+					title: "Developer review",
+					message:
+						error instanceof Error ? error.message : "Review action failed.",
+					variant: "error",
+				});
+			} finally {
+				if (current()) await read();
+				if (mounted) setBusy(false);
+				if (!settled && current()) open(review(), pane);
 			}
-		}
-	};
-	const comment = async (target: Review, anchor?: Anchor) => {
-		const text = await dialog.prompt({
-			title: anchor
-				? `Comment: ${anchor.path} (old ${anchor.oldLine ?? "–"}, new ${anchor.newLine ?? "–"})`
-				: "Overall review comment",
-			description: "Add actionable feedback. Maximum 1,000 characters.",
-		});
-		if (text?.trim())
-			await perform(target, (identity, location) =>
-				client.comment(
-					{ ...identity, comment: { text, ...(anchor ? { anchor } : {}) } },
-					{ location },
-				),
-			);
-	};
-	const open = (
-		target: Review,
-		file: Review["files"][number],
-		position?: DiffPosition,
-	) => {
-		if (!mounted || review()?.id !== target.id || busy()) return;
+		};
+		const identity = { sessionID, reviewID: target.id };
+		const draft = () => drafts().get(target.id) ?? "";
 		dialog.show(() => (
-			<FileDiff
-				context={context}
-				review={target}
-				file={file}
-				position={position}
-				active={() => mounted && review()?.id === target.id && !busy()}
-				comment={(anchor, position) => {
-					dialog.clear();
-					void comment(target, anchor).then(() => open(target, file, position));
-				}}
-			/>
+			<Show
+				when={current()}
+				fallback={<text>This review is no longer pending.</text>}
+			>
+				<ReviewDialog
+					context={context}
+					review={target}
+					current={() => current() && !busy()}
+					draft={draft}
+					edit={(text) => storeDraft(target.id, text)}
+					selected={selected}
+					select={setSelected}
+					initialPane={initialPane}
+					comment={(anchor) =>
+						void run("target", async () => {
+							const text = await dialog.prompt({
+								title: `Comment: ${anchor.path} (old ${anchor.oldLine ?? "–"}, new ${anchor.newLine ?? "–"})`,
+								description:
+									"Add actionable feedback. Maximum 1,000 characters.",
+							});
+							if (text?.trim() && current())
+								return client.comment(
+									{ ...identity, comment: { text, anchor } },
+									{ location: loc },
+								);
+						})
+					}
+					finish={() => {
+						const confirmedDraft = draft();
+						void run("finish", async () => {
+							const confirmed = await dialog.confirm({
+								title: "Finish developer review?",
+								message:
+									"Finish submits the current general feedback and saved line comments. With no developer feedback, the review is accepted.",
+								label: { confirm: "Finish", cancel: "Keep reviewing" },
+							});
+							if (confirmed && current())
+								return confirmedDraft.trim()
+									? client.finishWithDraft(
+											{ ...identity, draft: confirmedDraft },
+											{ location: loc },
+										)
+									: client.finish(identity, { location: loc });
+						});
+					}}
+				/>
+			</Show>
 		));
 		dialog.set({ size: "large" });
-	};
-	const finish = async (target: Review) => {
-		if (
-			!(await dialog.confirm({
-				title: "Finish developer review?",
-				message:
-					"Finish submits any saved comments. With no developer comments this review is accepted.",
-				label: { confirm: "Finish", cancel: "Keep reviewing" },
-			}))
-		)
-			return;
-		await perform(target, (identity, location) =>
-			client.finish(identity, { location }),
-		);
-	};
-	const choose = async () => {
-		const target = review();
-		if (!target || busy()) return;
-		const choice = await dialog.select({
-			title: "Developer review",
-			options: [
-				...target.files.map((file, i) => ({ title: file.path, value: i })),
-				{ title: "Add overall comment", value: -1 },
-				{ title: "Finish review", value: -2 },
-			],
-		});
-		if (!mounted || review()?.id !== target.id) return;
-		if (choice === -1) await comment(target);
-		else if (choice === -2) await finish(target);
-		else if (choice !== undefined && target.files[choice])
-			open(target, target.files[choice]);
 	};
 	context.keymap.layer(() => ({
 		commands: [
@@ -304,7 +419,7 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 				title: "Open developer review",
 				palette: true,
 				enabled: () => review() !== null && !busy(),
-				run: choose,
+				run: () => open(),
 			},
 			{
 				id: "developer-review.refresh",
@@ -324,59 +439,18 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 		],
 	}));
 	return (
-		<>
-			<Show when={error() && review()}>
-				<text fg={context.theme.text.feedback.warning.base}>{error()}</text>
-			</Show>
-			<Show when={review()}>
-				{(target) => (
-					<box flexDirection="column" paddingLeft={1}>
-						<text wrapMode="word">
-							Developer review · {target().scope} · {target().files.length}{" "}
-							files · {target().comments.length} saved comments
-						</text>
-						<text wrapMode="word">Agent summary: {target().summary}</text>
-						<scrollbox height={Math.max(1, Math.min(4, target().files.length))}>
-							<For each={target().files}>
-								{(file) => (
-									// biome-ignore lint/a11y/noStaticElementInteractions: The palette opens the same file via keyboard.
-									<text
-										wrapMode="none"
-										onMouseUp={(event) => {
-											if (event.button === 0) open(target(), file);
-										}}
-									>
-										{file.path}
-									</text>
-								)}
-							</For>
-							<Show when={!target().files.length}>
-								<text>No checkout changes</text>
-							</Show>
-						</scrollbox>
-						<box flexDirection="row" gap={2}>
-							{/* biome-ignore lint/a11y/noStaticElementInteractions: The palette provides the keyboard equivalent. */}
-							<text
-								onMouseUp={(event) => {
-									if (event.button === 0 && !busy()) void comment(target());
-								}}
-							>
-								[Overall comment]
-							</text>
-							{/* biome-ignore lint/a11y/noStaticElementInteractions: The palette provides the keyboard equivalent. */}
-							<text
-								onMouseUp={(event) => {
-									if (event.button === 0 && !busy()) void finish(target());
-								}}
-							>
-								[Finish]
-							</text>
-						</box>
-						<text>Keyboard: command palette → Open developer review</text>
-					</box>
-				)}
-			</Show>
-		</>
+		<Show when={review()}>
+			{(target) => (
+				<text
+					selectable={false}
+					fg={context.theme.text.feedback.warning.base}
+					{...primaryClick(() => open())}
+				>
+					[Open developer review] · {target().files.length} files
+					{error() ? " · refresh unavailable" : ""}
+				</text>
+			)}
+		</Show>
 	);
 }
 

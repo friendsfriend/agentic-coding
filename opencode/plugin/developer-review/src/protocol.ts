@@ -41,9 +41,18 @@ export const rpc = Rpc.define({
 			output: reply,
 		},
 		finish: { input: portable(S.Struct(identity)), output: reply },
+		// A distinct method prevents an older server from dropping the draft and accepting.
+		finishWithDraft: {
+			input: portable(S.Struct({ ...identity, draft: S.String })),
+			output: reply,
+		},
 	},
 	events: { changed: { schema: portable(S.Struct({ sessionID })) } },
 });
+
+export function splitPatchBlocks(patch: string) {
+	return patch ? patch.split(/(?<=\n)(?=diff --git )/) : [];
+}
 
 export function diffRows(path: string, patch: string) {
 	let oldLine = 0;

@@ -33,11 +33,22 @@ import { CommentInput, GitTree, NativeDiff, PanelShell } from "@opencode-local/t
   Deletions use the old side; additions use the new side. Anchors are one-based
   patch line numbers, independent of wrapping and display mode. Selecting a
   line never submits a comment.
+  Use `targets` instead to supply caller-owned frozen target labels and receive
+  a selected index. In unified view, `cues` marks zero-based hunk indexes and
+  can display annotations beside their hunk starts. Annotations can be scrolled
+  horizontally. Split view ignores cues and retains its existing rendering.
+  For a capture with multiple blocks, provide `blocks` with a separate patch and
+  cue indexes for each block, optional metadata, and caller-owned `targets`.
+  Opt into `keyboard` with caller-controlled `focused` to scroll with Up/Down
+  or Page Up/Page Down without letting diff clicks move keyboard focus.
 - **GitTree:** supply unique slash-separated repository-relative paths and
   per-file additions/deletions. Directories start expanded; primary-click a
   directory row to toggle it or a file row to request that file. Directory
   totals include hidden descendants. The optional marker is displayed as text,
   not interpreted as an action.
+  Supply `keyboard` with `focused` and a viewport `height` to show selection
+  and opt into navigation: Up/Down moves, Left/Right collapses/expands or moves
+  between a directory and its children, and Enter activates the selected row.
 - **CommentInput:** a single-line draft. Edits emit `onEdit`; Enter sends the
   displayed draft to `onSubmit` without clearing it. Supply single-line values
   to both inputs (CR and LF are not displayed). Use `focused` to opt into host

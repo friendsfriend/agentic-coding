@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { splitPatchBlocks } from "./protocol";
 
 const maxBytes = 512 * 1024;
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -216,7 +217,7 @@ export async function capture(
 			],
 			isolated,
 		);
-		const blocks = patch ? patch.split(/(?<=\n)(?=diff --git )/) : [];
+		const blocks = splitPatchBlocks(patch);
 		if (patch.split("\n").length > 8_000)
 			throw new Error("Review exceeds 8,000 diff lines.");
 		// biome-ignore lint/suspicious/noControlCharactersInRegex: Reject unsafe terminal output.

@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import {
 	ActionFooter,
+	GitTree,
 	KeyValueDetails,
+	NativeDiff,
 	OutputViewer,
 	SelectableList,
 	ShortcutHint,
@@ -12,6 +14,100 @@ import { testRender } from "@opentui/solid";
 import { createSignal } from "solid-js";
 
 const colors = { text: "white", accent: "yellow", selectionBackground: "blue" };
+
+test("tree owns navigation only when focused and preserves collapsed totals", async () => {
+	const [focused, setFocused] = createSignal(false);
+	const selected: string[] = [];
+	await using ui = await testRender(
+		() => (
+			<GitTree
+				files={[
+					{ path: "dir/one.ts", additions: 2, deletions: 1 },
+					{ path: "dir/two.ts", additions: 3, deletions: 0 },
+				]}
+				colors={{ ...colors, added: "green", removed: "red" }}
+				keyboard={{ focused: focused(), height: 4 }}
+				onFileSelect={(file) => selected.push(file.path)}
+			/>
+		),
+		{ width: 40, height: 6 },
+	);
+	await ui.flush();
+	ui.mockInput.pressArrow("down");
+	ui.mockInput.pressEnter();
+	expect(selected).toEqual([]);
+	setFocused(true);
+	ui.mockInput.pressArrow("left");
+	await ui.waitForFrame(
+		(frame) => frame.includes("> ▸ dir +5 −1") && !frame.includes("one.ts"),
+	);
+	ui.mockInput.pressArrow("right");
+	await ui.waitForFrame((frame) => frame.includes("one.ts"));
+	ui.mockInput.pressArrow("down");
+	await ui.waitForFrame((frame) => frame.includes("> one.ts"));
+	ui.mockInput.pressEnter();
+	await ui.mockMouse.click(6, 2, MouseButtons.RIGHT);
+	await ui.mockMouse.pressDown(6, 1);
+	await ui.mockMouse.release(6, 2);
+	expect(selected).toEqual(["dir/one.ts"]);
+	await ui.mockMouse.click(6, 2);
+	expect(selected).toEqual(["dir/one.ts", "dir/two.ts"]);
+});
+
+test("unified cue follows its native hunk across wrapping and resize", async () => {
+	const [patch, setPatch] = createSignal(
+		`--- a/a\n+++ b/a\n@@ -1 +1 @@\n-${"a".repeat(55)}\n+b\n@@ -10 +10 @@\n-SECOND\n+TARGET\n@@ -20 +20 @@\n-THIRD\n+LAST\n`,
+	);
+	const [cues, setCues] = createSignal<
+		{ color: string; hunks: { index: number; text?: string }[] } | undefined
+	>({ color: "magenta", hunks: [{ index: 1, text: "Inspect" }] });
+	await using ui = await testRender(
+		() => (
+			<NativeDiff
+				patch={patch()}
+				colors={{ ...colors, added: "green", removed: "red" }}
+				cues={cues()}
+			/>
+		),
+		{ width: 46, height: 20 },
+	);
+	const check = async () => {
+		await ui.flush();
+		const rows = ui.captureCharFrame().split("\n");
+		const target = rows.findIndex((row) => row.includes("SECOND"));
+		expect(rows[target]).toContain("Agent cue:");
+		expect(rows.some((row) => row.includes("THIRD"))).toBe(true);
+		expect(
+			ui
+				.captureSpans()
+				.lines.flatMap((row, i) =>
+					row.spans.some(
+						(span) => span.bg.toString() === "rgba(1.00, 0.00, 1.00, 1.00)",
+					)
+						? [i]
+						: [],
+				),
+		).toEqual([target]);
+		return target;
+	};
+	const wrapped = await check();
+	ui.resize(100, 20);
+	expect(await check()).toBeLessThan(wrapped);
+	setPatch(patch().replace("SECOND", "NEW FILE"));
+	setCues(undefined);
+	await ui.flush();
+	expect(ui.captureCharFrame()).toContain("NEW FILE");
+	expect(ui.captureCharFrame()).not.toContain("Agent cue:");
+	expect(
+		ui
+			.captureSpans()
+			.lines.some((row) =>
+				row.spans.some(
+					(span) => span.bg.toString() === "rgba(1.00, 0.00, 1.00, 1.00)",
+				),
+			),
+	).toBe(false);
+});
 
 test("list keeps accepted selection visible, activates independently, and respects host focus", async () => {
 	const [rows, setRows] = createSignal([

@@ -6,7 +6,8 @@ It is not enabled by the repository installer.
 
 ## Install or remove
 
-Run `bun install --frozen-lockfile` in this directory. Add its absolute directory
+Run `bun install --frozen-lockfile` in this directory and in
+`../../tui-components` in the same checkout. Add this plugin's absolute directory
 path to the existing `plugins` array in both the server's `opencode.json(c)`
 (choose a project or global configuration) and the TUI's global `cli.json`.
 Configure the server where the reviewed session actually runs, and the CLI
@@ -36,20 +37,29 @@ content at the same path, and non-ignored untracked files are included. The
 scope does not attribute changes to the agent. Later edits do not change the
 pending diff. Use a new review for those edits.
 
-Click a file in the composer block, or choose **Open developer review** from the
-command palette and press Enter on a file. Scroll the full captured patch; use
-Up/Down and Enter or click a diff line to add inline feedback. **Overall
-comment** adds feedback without a line anchor. **Finish** asks for confirmation,
-then returns `accepted` only if no developer comments were saved; otherwise it
-returns `failed` with the findings and asks the agent to address them. Cancelling
-the tool is not acceptance. If a pending block does not appear, use **Refresh
-developer review** from the palette.
+Click **Open developer review** above the prompt, or choose it in the command
+palette. The dialog contains the implementation summary, changes and general
+feedback. In the tree, use Up/Down to move, Left/Right to collapse/expand, and
+Enter to open a file (or click the row). The changes view shows every captured
+unified diff block and displays the captured metadata for mode-only changes.
+Tab and Shift+Tab move between the tree, line selector, diff, general feedback
+and Finish. In the diff use Up/Down or Page Up/Page Down to scroll. In the line
+selector use Up/Down and Enter to comment on a frozen
+addition, deletion or context line. Diff mouse gestures do not select comment
+targets. In general feedback, Enter moves focus to Finish without submitting.
+
+**Finish** asks for confirmation and sends the current general draft with the
+saved line comments. It returns `accepted` only when there is no developer
+feedback; otherwise it returns `failed` with findings. A rejected draft leaves
+the review open with the draft intact. Cancelling the tool is not acceptance.
+If the pending entry does not appear, use **Refresh developer review**.
 
 Optional agent `annotations` are `{ "anchor": { "path": "src/file.ts",
 "newLine": 12 }, "text": "Check this assumption" }` objects. For additions use
 `newLine`, for deletions use `oldLine`, and for context use both captured line
-numbers. These cues highlight the containing hunk only and are not developer
-comments.
+numbers. The unified diff highlights the containing hunk only. Its annotation
+is shown beside that hunk; scroll the annotation horizontally for long text.
+Agent cues are not developer comments.
 
 The workflow trusts authorized OpenCode clients. Finish is not an agent tool,
 but its RPC is not human authentication or a security boundary. A verdict never
@@ -70,6 +80,6 @@ concurrent capture changes fail the review. Pending state is in memory and
 bounded to one review per session and eight per plugin instance. It is not
 restored after server reload or shutdown.
 
-Local checks: `bun run lint`, `bun run type-check`, and `bun run test`. The Git
-fixtures and pinned SDK checks do not prove live host routing, slot mounting,
-dialog/keymap behavior, or event delivery. No live OpenCode check was performed.
+Local checks: `bun run lint`, `bun run type-check`, `bun run compile:source`,
+and `bun run test`. The Git fixtures and local renderer checks do not prove live
+host routing, slot mounting, dialog/keymap behavior, or event delivery.

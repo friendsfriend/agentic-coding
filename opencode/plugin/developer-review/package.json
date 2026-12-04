@@ -11,7 +11,8 @@
 	"scripts": {
 		"lint": "biome check .",
 		"type-check": "tsc --noEmit",
-		"test": "bun test"
+		"test": "bun test",
+		"compile:source": "bun scripts/compile.ts"
 	},
 	"peerDependencies": {
 		"effect": "^4.0.0"

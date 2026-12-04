@@ -1,2 +1,5 @@
 [install]
 registry = "https://registry.npmjs.org/"
+
+[test]
+preload = ["@opentui/solid/preload", "@opentui/solid/runtime-plugin-support"]

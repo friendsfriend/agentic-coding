@@ -1,4 +1,14 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core";
+import { useKeyboard } from "@opentui/solid";
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	For,
+	onCleanup,
+	Show,
+} from "solid-js";
+import { primaryClick } from "./primary-click";
 import type { TuiColors } from "./theme";
 
 export interface GitTreeFile {
@@ -12,6 +22,7 @@ export interface GitTreeProps {
 	files: readonly GitTreeFile[];
 	onFileSelect: (file: GitTreeFile) => void;
 	colors: Pick<TuiColors, "text" | "added" | "removed">;
+	keyboard?: { focused: boolean; height: number };
 }
 
 interface Directory {
@@ -59,24 +70,118 @@ function buildTree(files: readonly GitTreeFile[]): Directory {
 export function GitTree(props: GitTreeProps) {
 	const root = createMemo(() => buildTree(props.files));
 	const [collapsed, setCollapsed] = createSignal(new Set<string>());
+	const [cursor, setCursor] = createSignal<string>();
+	type Entry = {
+		id: string;
+		depth: number;
+		label: string;
+		parent: string;
+		file?: GitTreeFile;
+		counts: GitTreeFile;
+	};
+	const entries = createMemo(() => {
+		const result: Entry[] = [];
+		const visit = (node: Directory, depth: number) => {
+			for (const child of node.directories.values()) {
+				const closed = collapsed().has(child.path);
+				result.push({
+					id: child.path,
+					parent: node.path,
+					depth,
+					label: `${closed ? "▸" : "▾"} ${child.name}`,
+					counts: child,
+				});
+				if (!closed) visit(child, depth + 1);
+			}
+			for (const { name, file } of node.files)
+				result.push({
+					id: file.path,
+					parent: node.path,
+					depth,
+					label: name,
+					counts: file,
+					file,
+				});
+		};
+		visit(root(), 0);
+		return result;
+	});
+	const selected = createMemo(
+		() => entries().find((row) => row.id === cursor()) ?? entries()[0],
+	);
+	const toggle = (id: string) =>
+		setCollapsed((previous) => {
+			const next = new Set(previous);
+			if (!next.delete(id)) next.add(id);
+			return next;
+		});
+	const activate = (row: Entry) => {
+		setCursor(row.id);
+		if (row.file) props.onFileSelect(row.file);
+		else toggle(row.id);
+	};
+	useKeyboard((key) => {
+		const row = selected();
+		if (!props.keyboard?.focused || key.defaultPrevented || !row) return;
+		const rows = entries();
+		const index = rows.indexOf(row);
+		switch (key.name) {
+			case "up":
+			case "down":
+				setCursor(rows[index + (key.name === "up" ? -1 : 1)]?.id ?? row.id);
+				break;
+			case "left":
+				if (!row.file && !collapsed().has(row.id)) {
+					setCursor(row.id);
+					toggle(row.id);
+				} else if (row.parent) setCursor(row.parent);
+				break;
+			case "right":
+				if (!row.file && collapsed().has(row.id)) {
+					setCursor(row.id);
+					toggle(row.id);
+				} else if (!row.file && rows[index + 1]?.parent === row.id)
+					setCursor(rows[index + 1].id);
+				break;
+			case "return":
+				activate(row);
+				break;
+			default:
+				return;
+		}
+		key.preventDefault();
+	});
+	let viewport: ScrollBoxRenderable | undefined;
+	const nodes = new Map<string, BoxRenderable>();
+	createEffect(() => {
+		const row = selected();
+		const node = row && nodes.get(row.id);
+		if (node)
+			viewport?.afterLayout(() => {
+				if (!node.isDestroyed) viewport?.scrollChildIntoView(node);
+			});
+	});
 
 	function Row(row: {
 		depth: number;
 		label: string;
 		counts: Pick<GitTreeFile, "additions" | "deletions" | "marker">;
 		activate: () => void;
+		id: string;
 	}) {
 		return (
-			// biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI box has no DOM role property.
 			<box
 				paddingLeft={row.depth * 2}
 				flexDirection="row"
 				gap={1}
-				onMouseUp={(event) => {
-					if (event.button === 0 && !event.isDragging) row.activate();
+				ref={(node) => {
+					nodes.set(row.id, node);
+					onCleanup(() => nodes.delete(row.id));
 				}}
+				{...primaryClick(row.activate)}
 			>
 				<text selectable={false} fg={props.colors.text}>
+					{props.keyboard ? (selected()?.id === row.id ? "> " : "  ") : ""}
 					{row.label}
 				</text>
 				<text selectable={false} fg={props.colors.added}>
@@ -94,47 +199,29 @@ export function GitTree(props: GitTreeProps) {
 		);
 	}
 
-	function Branch(branch: { node: Directory; depth: number }) {
-		return (
-			<>
-				<For each={[...branch.node.directories.values()]}>
-					{(child) => (
-						<>
-							<Row
-								depth={branch.depth}
-								counts={child}
-								label={`${collapsed().has(child.path) ? "▸" : "▾"} ${child.name}`}
-								activate={() =>
-									setCollapsed((previous) => {
-										const next = new Set(previous);
-										if (!next.delete(child.path)) next.add(child.path);
-										return next;
-									})
-								}
-							/>
-							<Show when={!collapsed().has(child.path)}>
-								<Branch node={child} depth={branch.depth + 1} />
-							</Show>
-						</>
-					)}
-				</For>
-				<For each={branch.node.files}>
-					{({ name, file }) => (
-						<Row
-							depth={branch.depth}
-							label={name}
-							counts={file}
-							activate={() => props.onFileSelect(file)}
-						/>
-					)}
-				</For>
-			</>
-		);
-	}
+	const rows = () => (
+		<For each={entries()}>
+			{(row) => <Row {...row} activate={() => activate(row)} />}
+		</For>
+	);
 
 	return (
-		<box flexDirection="column">
-			<Branch node={root()} depth={0} />
-		</box>
+		<Show
+			when={props.keyboard}
+			fallback={<box flexDirection="column">{rows()}</box>}
+		>
+			{(keyboard) => (
+				<scrollbox
+					ref={(value) => {
+						viewport = value;
+					}}
+					focusable={false}
+					height={keyboard().height}
+					flexShrink={0}
+				>
+					{rows()}
+				</scrollbox>
+			)}
+		</Show>
 	);
 }

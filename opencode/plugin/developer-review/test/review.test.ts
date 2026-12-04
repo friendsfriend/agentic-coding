@@ -97,11 +97,13 @@ test("captures feature branch-off and dirty direct checkout without changing the
 });
 
 test("waits for Finish, isolates reviews, and only counts developer comments", async () => {
-	const { cwd, put, close } = await fixture();
+	const { cwd, git, put, close } = await fixture();
 	let changed = Promise.withResolvers<string>();
 	const state = pendingReviews((id) => changed.resolve(id));
 	try {
-		await put("tracked.txt", "updated\n");
+		await put("tracked.txt", "base\ncontext\n");
+		git("commit", "-qam", "add context");
+		await put("tracked.txt", "updated\ncontext\n");
 		const input = {
 			mode: "direct" as const,
 			summary: "Update text",
@@ -133,21 +135,22 @@ test("waits for Finish, isolates reviews, and only counts developer comments", a
 			(row) => row.text === "-base",
 		);
 		expect(line?.anchor).toEqual({ path: "tracked.txt", oldLine: 1 });
-		const inline = { anchor: line?.anchor, text: "Preserve the base text." };
-		const overall = { text: "Explain why the text is changing." };
+		const overall = { text: " Explain why the text is changing. " };
 		expect(
 			state.comment("owner", next.id, {
 				anchor: { path: "tracked.txt", newLine: 999 },
 				text: "Invalid",
 			}).error,
 		).toBeDefined();
-		expect(state.comment("owner", next.id, inline)).toEqual({});
-		expect(state.comment("owner", next.id, overall)).toEqual({});
-		state.finish("owner", next.id);
+		expect(
+			state.finish("owner", next.id, "x".repeat(1001)).error,
+		).toBeDefined();
+		expect(state.get("owner")?.comments).toEqual([]);
+		expect(state.finish("owner", next.id, overall.text)).toEqual({});
 		expect(await second).toEqual({
 			status: "failed",
 			instruction: expect.stringContaining("Address the developer findings"),
-			findings: [inline, overall],
+			findings: [overall],
 		});
 
 		changed = Promise.withResolvers<string>();
@@ -155,6 +158,21 @@ test("waits for Finish, isolates reviews, and only counts developer comments", a
 		expect(await Promise.race([third, changed.promise])).toBe("owner");
 		const cancelled = state.get("owner");
 		if (!cancelled) throw new Error("No cancellable review");
+		const context = diffRows(
+			cancelled.files[0].path,
+			cancelled.files[0].patch,
+		).find((row) => row.text === " context");
+		expect(context?.anchor).toEqual({
+			path: "tracked.txt",
+			oldLine: 2,
+			newLine: 2,
+		});
+		expect(
+			state.comment("owner", cancelled.id, {
+				anchor: context?.anchor,
+				text: "Keep the context.",
+			}),
+		).toEqual({});
 		controller.abort();
 		expect(await third).toMatchObject({ status: "failed" });
 		expect(state.finish("owner", cancelled.id).error).toBeDefined();

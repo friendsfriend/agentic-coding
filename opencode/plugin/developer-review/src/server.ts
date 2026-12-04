@@ -33,6 +33,10 @@ export default Plugin.define({
 				(await local(sessionID)) && !signal.aborted
 					? state.finish(sessionID, reviewID)
 					: moved,
+			finishWithDraft: async ({ sessionID, reviewID, draft }, { signal }) =>
+				(await local(sessionID)) && !signal.aborted
+					? state.finish(sessionID, reviewID, draft)
+					: moved,
 		});
 		try {
 			const tool = await context.tool.transform((editor) => {

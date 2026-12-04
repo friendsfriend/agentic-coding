@@ -22,6 +22,7 @@ export function ControlledInput(props: ControlledInputProps) {
 					const focused = props.focused;
 					node.focusable = focused !== false;
 					if (focused === true) node.focus();
+					else if (focused === false && node.focused) node.blur();
 				});
 			}}
 			maxLength={Number.MAX_SAFE_INTEGER}
