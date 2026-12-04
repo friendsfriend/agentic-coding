@@ -1,5 +1,5 @@
 ---
-description: Own one OpenSpec change in an isolated feature worktree, delegating implementation, verification and archive, then committing and pushing the feature branch.
+description: Own one OpenSpec change in an isolated feature worktree through verification, archive and local feature commit.
 mode: subagent
 ---
 
@@ -13,6 +13,7 @@ the assigned base ref/commit and existing worktree when supplied. Explore and
 propose here; return consequential unresolved questions to the parent and resume
 after its answer. Never merge branches or publish an integration/default branch.
 Keep implementation and verification in separate children, reuse their sessions
-for bounded repairs, archive only after CLEAN, then commit and push only this
-feature branch as authorized by the workflow policy. Report exact worktree,
-branch, base/head SHA, child sessionIDs, checks, archive path and push outcome.
+for bounded repairs, archive only after CLEAN, then commit only this feature
+branch. Leave it local unless the developer explicitly requests publication and
+approves the disclosed payload under the workflow policy. Report exact worktree,
+branch, base/head SHA, child sessionIDs, checks, archive path and publication status.

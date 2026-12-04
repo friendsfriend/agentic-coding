@@ -53,18 +53,35 @@ Add the orchestrator defaults and nested-verification limit to
 - Use the **orchestrator** primary agent (configured as `default_agent`). Model
   preferences are user-owned; no shipped agent pins a model.
 - Small direct edits can be handled directly in the current checkout (with
-  risk-based `verify-workflow` verification and no automatic commit/push).
+  risk-based `verify-workflow` verification). After checks, choose whether to
+  leave edits uncommitted (the default), commit only task-owned hunks locally,
+  or commit and pursue publication. Existing user edits and staging are preserved;
+  the agent refuses to commit if it cannot isolate the owned payload safely.
+  Local commits bind the approved tree and exact parent to a guarded update of
+  the intended branch.
 - Substantial features in OpenSpec repositories are delegated to
   `openspec-workflow` subagents (up to two independent workflows in parallel by
   default). Each workflow owns one isolated worktree and `feature/<change-id>`
-  branch from exploration through archive, feature-branch commit and push.
+  branch from exploration through verification, archive and local feature commit.
+  The feature branch stays local unless you explicitly request publication and
+  approve the exact outgoing payload.
 - If a repository does not use OpenSpec, `orchestrator` asks once per session
   whether to initialize it; if declined, it handles work directly without
   writing a persistent preference.
 - `orchestrator` coordinates multiple changes with a local ledger under the
-  repository's Git common dir and serially merges verified, archived feature
-  commits into the confirmed integration branch locally, asking before pushing
-  the integration branch.
+  repository's Git common dir. It offers opt-in, serial local squash integration
+  of exact verified, archived feature commits into the branch checked out at
+  launch (no target on detached HEAD). It requires a clean target, verifies the
+  exact combined tree in an isolated checkout before committing and does not
+  open a PR/MR. It stops on conflicts or an interrupted squash with unknown
+  index provenance. Target publication is a separate decision.
+- Before any push, the responsible agent shows the branch, remote destination and
+  exact outgoing commits against a verified remote baseline, explicitly flags
+  pre-existing outgoing history, and asks for consent to that payload. If the
+  payload changes or the destination is unclear, it stops and asks again after
+  resolving the uncertainty. The update must enforce the approved old tip (or
+  absence) and independently be proven fast-forward or a branch creation;
+  a lease never authorizes rewriting history.
 - Existing `/opsx-*` commands, `/openspec` and the legacy `openspec` agent
   (now `mode: subagent`) remain available.
 
@@ -73,7 +90,7 @@ Add the orchestrator defaults and nested-verification limit to
 | Agent | Mode | Role |
 | --- | --- | --- |
 | `orchestrator` | primary | Default entry point; direct edits, OpenSpec delegation, multi-change coordination and local integration |
-| `openspec-workflow` | subagent | Owns one OpenSpec change in a worktree from explore through archive, feature commit and push |
+| `openspec-workflow` | subagent | Owns one OpenSpec change in a worktree from exploration through archive and local feature commit |
 | `openspec` | subagent | Legacy single-change OpenSpec orchestrator |
 | `openspec-apply` | subagent | Implement the change tasks |
 | `verify-workflow` | subagent | Independent review and accepted findings |
@@ -261,7 +278,6 @@ committed or pushed.
 - No permission blocks were added. OpenCode defaults still ask for
   external-directory access and `.env` reads; changing that is a separate
   permission edit.
-- `openspec-workflow` commits and pushes its dedicated `feature/<change-id>`
-  branch after CLEAN verification and archive; `orchestrator` merges locally
-  into the confirmed integration branch and asks before pushing the integration
-  branch or deploying.
+- Native Git delivery is agent policy, not executable enforcement and not a
+  change to the dashboard delivery engine. Deployment requires separate explicit
+  authorization.

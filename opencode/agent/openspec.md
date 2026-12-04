@@ -76,7 +76,9 @@ root-cause failures return to the developer. If continuation fails, report it
 rather than silently starting fresh implementation or coordinator sessions. Archive only after a CLEAN
 verification and after you personally confirm every task and artifact is done.
 
-Follow the workflow skill's feature-branch commit/push policy. Never merge,
-deploy, install services, rotate credentials, or touch unrelated work without
-explicit authorization. Report the change id, worktree, branch,
-apply outcome, accepted/rejected findings, archive path and remaining limits.
+Follow the workflow skill's local-first feature delivery policy: commit the
+verified, archived change on its dedicated branch and only publish on explicit
+request and exact-payload consent. Never integrate or open a PR/MR. Do not deploy,
+install services, rotate credentials, or touch unrelated work without explicit
+authorization. Report the change id, worktree, branch, exact commit SHA,
+apply outcome, accepted/rejected findings, archive path, publication status and limits.

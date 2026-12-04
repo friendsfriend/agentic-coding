@@ -206,24 +206,68 @@ start_agent({
 })
 ```
 
-## Commit and push
+## Local-first feature delivery
 
-The configured policy authorizes committing and pushing this change's dedicated
-feature branch after CLEAN verification and successful archive, unless the user
-or parent restricts it. This does not authorize direct-work commits or publishing
-an integration branch. Implementation, review and archive children do not publish;
-this workflow coordinator owns the feature commit and push.
+Commit this change on its dedicated feature branch after CLEAN verification and
+successful archive, unless the developer or parent restricts Git mutation. Leave
+the commit local by default. This does not authorize direct-work commits,
+integration, or publishing an integration branch. Implementation, review and
+archive children do not publish; this coordinator owns feature delivery. Do not
+integrate or open a PR/MR.
 
 Inspect the post-archive diff against the verified inventory. Run OpenSpec
 validation after sync/archive; if source or meaning changed, resume independent
-verification before committing. Stage only exact feature-owned files/hunks, inspect
-the staged diff for unrelated work/secrets, and commit on the verified
-`feature/<change-id>` branch. Require a clean feature worktree afterward. Confirm
-the existing intended remote and that the destination is this unprotected feature
-branch, not the default/integration branch; ask if remote or protection is unclear.
-Push with an explicit feature-branch destination and record the exact pushed SHA.
-Never force-push, merge, alter remotes, use credentials from files, or push a
-protected/default/integration branch. A failed commit or push is a reported partial
+verification before committing. Require exclusive control of the checkout and
+index; stage only exact feature-owned files/hunks and inspect the entire staged
+diff for unrelated work/secrets. Bind approval to the staged tree OID, exact
+parent and fully qualified `refs/heads/feature/<change-id>` ref. Refuse if user
+edits or staging cannot be safely preserved, the checkout or index differs from
+the approved state, or a foreign Git operation is active.
+
+Construct the commit from that exact tree and sole parent (for example with
+`git commit-tree`), verify the resulting object, and update only the intended
+branch with an atomic expected-old-parent ref update, never dereferencing a
+symbolic branch ref to update another destination. Where checkout identity
+could change, require the ref transaction to verify symbolic HEAD as well, or
+stop. Honor required hooks, signing and repository policy or stop if this cannot
+be done safely. Do not use a mutable-index commit or an unconditional ref update
+as a fallback, and do not overwrite the real index or worktree after failure.
+Require a clean feature worktree afterward; report the exact branch and local
+SHA even when publication was not requested.
+
+Only consider pushing when the developer explicitly requests feature publication.
+Confirm the branch and exact source SHA, existing intended remote, actual push
+destination and exact ref. The destination must be this unprotected feature
+branch, not the default/integration branch; stop if the destination or protection
+is unclear. Verify the current remote destination tip or explicit absence, not
+just a possibly stale tracking ref. Pin the exact source commit OID and baseline
+commit OID (or verified absence). Use the same complete, unmodified real Git
+commit graph for the initial outgoing list, final list revalidation and
+independent ancestry proof. Disable replacement objects and exclude grafts for
+every traversal; stop if the graph is uncertain or incomplete (for example,
+relevant history is shallow or objects are missing). List every commit reachable
+from the pinned source but not from the pinned baseline; for verified absence
+list the source's entire reachable history. Disclose the branch, remote/destination ref,
+baseline, exact outgoing SHAs and subjects, and explicitly flag pre-existing or
+unrelated outgoing commits. Obtain explicit developer consent for that exact
+payload, through the parent when delegated. Revalidate source, destination,
+baseline and range immediately before pushing, recomputing and comparing the
+full list from the same approved OIDs or absence under those same graph
+constraints. Stop on ambiguity, stale evidence or change, refresh the disclosure
+and obtain fresh consent. Use the approved SHA
+and explicit destination ref; ensure push configuration cannot add tags, refs or
+destinations outside the approved payload. Independently prove the approved
+baseline OID is an ancestor of the approved source OID in that same graph (or
+that this is a ref creation from verified absence).
+Require compare-and-swap on the remote update itself against the exact approved
+tip or absence, for example `--force-with-lease=<destination-ref>:<approved-old-oid>`
+(empty expected value for absence). Use that lease only with the independent
+fast-forward proof and exact approved source OID, never to permit a history
+rewrite. If either guard is unavailable, stop; a rejected lease requires new
+evidence and consent. Record the exact pushed SHA.
+Never use unqualified force, fall back to an unguarded push, merge, alter remotes,
+use credentials from files, or push a protected/default/integration branch.
+A failed commit or approved push is a reported partial
 failure, not completion; preserve the worktree and local commit. The parent alone
 owns local integration and asks before publishing the integration branch.
 
