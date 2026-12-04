@@ -47,8 +47,9 @@ then resume the same coordinator for independent re-review. At most two repair
 rounds; escalate unresolved decisions or exhausted rounds. Never self-certify
 CLEAN or substitute passing tests for independent review when required.
 
-After checks, offer three choices: leave changes uncommitted (default, no Git
-mutation), commit locally, or commit and push. A commit option authorizes only
+After checks, use the native delivery selector below to offer three choices:
+leave changes uncommitted (default, no Git mutation), commit locally, or
+commit and push. A commit option authorizes only
 task-owned hunks. Recheck the checkout and index against the inventory, refuse
 if pre-existing staging is present or ownership cannot be separated safely,
 and stage only owned hunks, including in shared files. Review the entire staged
@@ -121,7 +122,8 @@ repository and launch checkout/branch or detached state, integration decision,
 each change's intent/id, dependencies,
 base SHA, worktree/branch, workflow sessionID, phase/blockers, verification/check
 evidence, archived path, exact feature SHA, original target SHA, resulting squash
-commit SHA, and separate integration and publication statuses. Update it at
+commit SHA, and separate integration, publication and review request statuses
+(including the request URL when confirmed). Update it at
 phase boundaries and include its path in handoffs. Never store secrets. Treat
 entries as hints: on resume reconcile actual Git/worktree/artifact state before
 acting. If no stable session id or writable ledger is available, report that
@@ -129,11 +131,11 @@ limit and keep an explicit conversation ledger; never invent completion state.
 
 ## Integrate, serially
 
-After a workflow reports a local commit, offer an optional local squash into the
-branch captured at launch. Require explicit opt-in; detached launch, unavailable
-target or repository policy prohibiting integration blocks the operation. Do
-not create a PR/MR. Locate and confirm the target worktree, repository and branch;
-require a clean index and worktree (including untracked files) and no pending Git
+Only the selected local squash strategy enters this path. Require explicit
+opt-in; detached launch, unavailable target or repository policy prohibiting
+integration blocks the operation. Locate and confirm the target worktree,
+repository and branch; require a clean index and worktree (including untracked
+files) and no pending Git
 operation. Never stash, overwrite or discard unrelated work to make it clean.
 
 Integrate one independently CLEAN, archived feature at a time. Inspect the final
@@ -171,6 +173,93 @@ integration approval never authorizes target publication.
 Do not remove worktrees/branches automatically; follow the workflow retirement
 safety contract if cleanup is requested. Report local integration and remote
 publication separately, and keep partial failures visible.
+
+## Native delivery selector
+
+For a CLEAN, archived feature, confirm the exact verified local commit before
+offering **Leave as is** (recommended, no mutation), **Squash locally** (only
+into the eligible launch branch), and **Open PR** or **Open MR** (only with a
+supported, unambiguous review destination). Direct work uses the three direct
+work choices above, not the feature choices. Offer one decision at a time.
+
+Use the built-in `question` tool with one entry in `questions`, `header: "Git delivery"`,
+`multiple: false`, the question text in `question`, and `options` consisting of
+`{ label, description }` pairs that explain the effects and consent boundaries.
+Put the no-mutation option first and mark it recommended, not pre-approved.
+Do not add a custom free-form option; the host supplies it. If the tool cannot
+be presented, list the same applicable choices in text and wait. Cancellation,
+silence or any response that does not unambiguously choose one offered strategy
+means no action; never treat it as approval or silently switch strategies.
+
+## Open a remote review request
+
+The parent alone owns request creation. Before offering this choice, identify
+one existing remote and an explicit, distinct source and base branch in the
+same provider project. Resolve effective Git fetch and push URLs (including
+rewrites); refuse multiple or mismatched destinations and prove the authorized
+tool is bound to the same provider host and project. For GitLab, confirm the
+configured MCP host and corroborate it with `get_project` (canonical web URL,
+full path and numeric ID); a matching project path alone is not proof. Use the
+confirmed numeric project ID for request operations. Never expose URL credentials.
+Do not guess a base from a default or substitute a fork or another transport
+when the supported tooling, destination or state cannot be established.
+
+Before asking for explicit request authorization, disclose the source branch
+and exact verified head SHA, remote and its destination, provider host/project,
+base branch, whether a push is needed, and the result of the existing-request
+lookup below and how it will be handled. Check live branch refs
+on that destination, not tracking refs. The base must exist; a missing or
+behind source requires separately authorized publication. A conflicting source
+or unknown ref state is not permission to overwrite it.
+
+Use read-only provider lookups to reconcile open requests involving the source
+branch. On GitHub, use a host-pinned `gh api --hostname <host> --paginate` GET
+of `repos/<owner>/<repo>/pulls?state=open` and inspect repository identities,
+branches, head SHA, state and URL. On GitLab, use `list_merge_requests` for the
+bound project with `state: "opened"`, follow `pageInfo.endCursor` via `after`
+until complete, and use `get_merge_request` when compact results do not prove
+source/target project IDs, branches, head SHA, state and URL. In both cases,
+reuse one exact open match by reporting its URL without editing it; stop on
+conflicts, multiple matches or incomplete evidence. No match is actionable
+only after a complete lookup.
+
+Selecting review does not authorize either a push or request creation. Obtain
+explicit request authorization for the disclosed plan before arranging any
+prerequisite publication. If the source needs publication, resume the same
+feature workflow with the approved exact SHA, named remote, fully qualified
+destination ref, credential-free effective push destination (after URL
+rewrites), and canonical provider/project identity (provider, host and full
+project path, with the confirmed numeric project ID for GitLab). Carry these
+values from the approved disclosure, not from a fresh resolution that might
+silently replace them. Only that workflow may push, under the separate exact
+outgoing consent, graph and lease rules below. If it reports a mismatch or
+cannot verify the binding, stop and require fresh review disclosure and
+authorization before any new push handoff. If it cannot safely resume or
+publication fails or is uncertain, stop; the parent must not push or create a
+request in its place. If no push is needed, do not request one.
+
+After explicit request authorization and any separately approved push,
+revalidate the local feature SHA, remote
+binding, remote source SHA (must equal verified head), base branch/tip and
+request state immediately before reuse or creation. Except for the expected
+source advancement from the confirmed approved push, stop on drift or uncertainty;
+refresh disclosure and obtain fresh authorization before proceeding with changed
+evidence. With no existing match, create at most one request:
+
+- GitHub: `gh pr create --repo <host>/<owner>/<repo> --base <base> --head <source> --title <title> --body <body>`. Use the explicit same-project branch as `--head` to skip implicit push/fork; no interactive fallback.
+- GitLab: `save_merge_request` with the bound `project_id`, `source_branch`,
+  `target_branch`, `title` and optionally `description`. Omit
+  `merge_request_iid` and `target_project_id` for same-project creation. Do not
+  put quick actions in the description or pass update or merge controls.
+
+Never edit, reopen, merge, set auto-merge, fork, change permissions or attempt
+fallback writes. The create tools accept branch names, not an atomic SHA guard.
+Confirm the resulting URL and request identity/head by read-only verification;
+report observed drift, never repair it with another write. If a push or create
+fails or gives an uncertain result, do not retry automatically; reconcile only
+with read-only checks. Record and report separately the retained local result,
+what was confirmed pushed (or already remote), and the request URL/status if
+known, including partial or uncertain outcomes.
 
 ## Informed publication consent
 

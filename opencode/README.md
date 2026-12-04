@@ -69,12 +69,22 @@ Add the orchestrator defaults and nested-verification limit to
   whether to initialize it; if declined, it handles work directly without
   writing a persistent preference.
 - `orchestrator` coordinates multiple changes with a local ledger under the
-  repository's Git common dir. It offers opt-in, serial local squash integration
-  of exact verified, archived feature commits into the branch checked out at
-  launch (no target on detached HEAD). It requires a clean target, verifies the
-  exact combined tree in an isolated checkout before committing and does not
-  open a PR/MR. It stops on conflicts or an interrupted squash with unknown
-  index provenance. Target publication is a separate decision.
+  repository's Git common dir. Its native single-select question (or explicit
+  text fallback) lets you leave direct work uncommitted, commit locally, or
+  commit and start a separate push approval. For an exact verified, archived
+  feature commit, choose to leave it as is, squash locally when eligible, or
+  open a PR/MR when the same-project destination and provider tooling are clear.
+  Cancellation or an unclear answer does nothing.
+- Local squash runs serially into the branch checked out at launch (no target
+  on detached HEAD). It requires a clean target, verifies the exact combined
+  tree in an isolated checkout before committing, and stops on conflicts or
+  interrupted staging with unknown provenance. Target publication is separate.
+- For review delivery, the parent discloses the exact source SHA, branch,
+  remote, destination project and base before asking permission. An exact open
+  request is reused without edits; conflicts or uncertain state stop delivery.
+  If a feature push is needed, only its workflow can push after separate
+  approval. Review delivery never merges remotely and reports local, push and
+  request outcomes separately.
 - Before any push, the responsible agent shows the branch, remote destination and
   exact outgoing commits against a verified remote baseline, explicitly flags
   pre-existing outgoing history, and asks for consent to that payload. If the

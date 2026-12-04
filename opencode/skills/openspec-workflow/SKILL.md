@@ -213,7 +213,21 @@ successful archive, unless the developer or parent restricts Git mutation. Leave
 the commit local by default. This does not authorize direct-work commits,
 integration, or publishing an integration branch. Implementation, review and
 archive children do not publish; this coordinator owns feature delivery. Do not
-integrate or open a PR/MR.
+integrate or open a PR/MR. Return the exact verified local commit, branch,
+worktree and session identity to the parent for its delivery selector. If the
+parent resumes this session for review delivery, reconcile the original worktree
+and require its approved exact SHA, named remote, fully qualified destination
+ref, credential-free effective push destination, and canonical provider/project
+identity. Independently resolve the actual effective push destination (including
+URL rewrites) and prove its provider/project identity. Match all approved values
+before disclosing the outgoing payload or requesting push consent, and again
+immediately before pushing. If any value differs or cannot be verified, stop
+without pushing and return to the parent for fresh review disclosure and
+authorization; separate push consent cannot override that mismatch. Review
+selection or request authorization is not push consent: obtain the developer's
+separate exact outgoing approval under the safeguards below. If the session or
+evidence cannot safely be resumed, stop. Return the confirmed remote result or
+failure/uncertainty to the parent; only the parent handles request creation.
 
 Inspect the post-archive diff against the verified inventory. Run OpenSpec
 validation after sync/archive; if source or meaning changed, resume independent
