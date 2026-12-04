@@ -57,6 +57,10 @@ authorizes a merge or publication.
 
 ## Limits and checks
 
+For a quick TUI smoke test, make a small text edit and ask the agent to invoke
+`developer_review` in direct mode. Open the diff from the block above the
+prompt, then choose **Finish** to return a verdict to the agent.
+
 The plugin refuses unsupported captures (for example binaries, submodules,
 unmerged or sparse index entries, configured external clean/process filters,
 non-UTF-8 data, and terminal control characters). It does not truncate a review:
