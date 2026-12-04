@@ -106,6 +106,40 @@ test("aligned tree keeps the priority marker and stat columns at narrow widths",
 	expect(selected).toEqual(["dir/priority-with-a-very-long-name.ts"]);
 });
 
+test("tree drops feedback badges before obscuring distinguishing filename suffixes", async () => {
+	await using ui = await testRender(
+		() => (
+			<GitTree
+				files={["component-settings-a.ts", "component-settings-b.ts"].map(
+					(name) => ({
+						path: `dir/${name}`,
+						additions: 1,
+						deletions: 1,
+						indicator: "M",
+					}),
+				)}
+				colors={{ ...colors, added: "green", removed: "red" }}
+				presentation={{
+					markerColor: "yellow",
+					markerBackground: "magenta",
+					selectionBackground: "blue",
+					fileDecoration: () => "✎1",
+				}}
+				onFileSelect={() => {}}
+			/>
+		),
+		{ width: 40, height: 6 },
+	);
+	await ui.waitForFrame((frame) => frame.includes("✎1"));
+	ui.resize(33, 6);
+	const narrow = await ui.waitForFrame(
+		(frame) =>
+			frame.includes("component-settings-b.ts") && !frame.includes("✎1"),
+	);
+	expect(narrow).toMatch(/component-settings-a\.ts\s+\+1 −1 M/);
+	expect(narrow).toMatch(/component-settings-b\.ts\s+\+1 −1 M/);
+});
+
 test("unified cue follows its native hunk across wrapping and resize", async () => {
 	const [patch, setPatch] = createSignal(
 		`--- a/a\n+++ b/a\n@@ -1 +1 @@\n-${"a".repeat(55)}\n+b\n@@ -10 +10 @@\n-SECOND\n+TARGET\n@@ -20 +20 @@\n-THIRD\n+LAST\n`,

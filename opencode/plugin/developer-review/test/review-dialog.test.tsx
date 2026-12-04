@@ -39,6 +39,7 @@ test("inline review keeps the composer visible and opens only the activated froz
 				anchor: { path: "src/type.txt", newLine: 1 },
 				text: "Check symlink",
 			},
+			{ anchor: { path: "src/file.txt", newLine: 1 }, text: "Check greeting" },
 		],
 		comments: [],
 	};
@@ -117,7 +118,13 @@ test("inline review keeps the composer visible and opens only the activated froz
 				},
 				commentRange: async ({ comment }: { comment: RangeNote }) => {
 					rangeComments.push(comment);
-					return rangeComments.length === 1 ? rangeRejection.promise : {};
+					if (rangeComments.length === 1) return rangeRejection.promise;
+					if (pendingReview)
+						pendingReview = {
+							...pendingReview,
+							comments: [...pendingReview.comments, comment],
+						};
+					return {};
 				},
 				finishWithDraft: async ({ draft }: { draft: string }) => {
 					submissions.push(draft);
@@ -260,8 +267,10 @@ test("inline review keeps the composer visible and opens only the activated froz
 		(frame) =>
 			frame.includes("Session prompt") &&
 			frame.includes("Optional feedback") &&
-			frame.includes("◆"),
+			frame.includes("◆") &&
+			!frame.includes("█"),
 	);
+
 	expect(regular).toContain(review.summary);
 	const summaryRow = regular
 		.split("\n")
@@ -277,10 +286,11 @@ test("inline review keeps the composer visible and opens only the activated froz
 	expect(regular.split("\n")[summaryRow + 7].trim()).toStartWith("Changes");
 	expect(regular).not.toContain("Tab / Shift+Tab");
 	expect(regular).not.toContain("Activate action");
-	expect(regular).not.toContain("saved comments");
+	expect(regular).toContain("● Agent notes · ✎ Developer comments");
+	expect(regular).toMatch(/M Modified vs\.\s+frozen baseline/);
 	expect(regular).not.toContain("Finish (navigation)");
 	expect(regular).toContain("◆");
-	expect(regular).toMatch(/type\.txt ◆\s+\+1 −16 T/);
+	expect(regular).toMatch(/type\.txt ◆\s+●1\s+\+1 −16 T/);
 	expect(regular).toMatch(/mode\.txt\s+\+0\s+−0 M/);
 	expect(regular.indexOf("Summary")).toBeLessThan(regular.indexOf("Changes"));
 	expect(regular.indexOf("Optional feedback")).toBeLessThan(
@@ -289,6 +299,9 @@ test("inline review keeps the composer visible and opens only the activated froz
 	const finishRow = regular
 		.split("\n")
 		.findIndex((line) => line.includes("Finish"));
+	expect(styleAt("Finish")?.bg.toString()).toBe(
+		styleAt("Summary")?.bg.toString(),
+	);
 	expect(regular.split("\n")[finishRow]).toMatch(/^ Finish +Minimize $/);
 	const actionGap = [50, finishRow] as const;
 	await ui.mockMouse.moveTo(...actionGap);
@@ -589,6 +602,11 @@ test("inline review keeps the composer visible and opens only the activated froz
 	);
 	ui.mockInput.pressEscape();
 	await ui.waitFor(() => renderDialog() === undefined);
+	ui.resize(92, 36);
+	const savedTree = await ui.waitForFrame((frame) =>
+		/file\.txt ◆\s+●1 ✎3\s+\+1\s+−1 M/.test(frame),
+	);
+	expect(savedTree).toMatch(/type\.txt ◆\s+●1\s+\+1 −16 T/);
 	const later = () => <text>Later dialog</text>;
 	setDialog(() => later);
 	staleReply.resolve({});
@@ -752,6 +770,7 @@ test("inline review keeps the composer visible and opens only the activated froz
 	pendingReview = {
 		...review,
 		id: "next",
+		annotations: [{ anchor: { path: "r00", newLine: 1 }, text: "Check file" }],
 		summary:
 			"SummaryLine01 SummaryLine02 SummaryLine03 SummaryLine04 SummaryLine05 SummaryLine06",
 		files: Array.from({ length: 22 }, (_, i) => ({
@@ -762,7 +781,7 @@ test("inline review keeps the composer visible and opens only the activated froz
 	await run("developer-review.refresh");
 	await ui.waitForFrame((frame) => frame.includes("Submit review"));
 	await ui.mockMouse.click(...locate("Submit review"));
-	ui.resize(22, 44);
+	ui.resize(22, 52);
 	const overflow = await ui.waitForFrame(
 		(frame) =>
 			frame.includes("SummaryLine05") &&
@@ -771,6 +790,8 @@ test("inline review keeps the composer visible and opens only the activated froz
 	);
 	expect(overflow).not.toContain("SummaryLine06");
 	expect(overflow).not.toContain("r20");
+	expect(overflow).toMatch(/r00[^\n]* M/);
+	expect(overflow).not.toContain("●1");
 	expect(submissions).toEqual(["! Draft feedback", "! Draft feedback revised"]);
 	expect(overflow).not.toContain("Draft feedback");
 	run("developer-review.open");
@@ -791,13 +812,13 @@ test("inline review keeps the composer visible and opens only the activated froz
 	ui.mockInput.pressArrow("up");
 	ui.mockInput.pressArrow("up");
 	await ui.waitForFrame((frame) => frame.includes("DraftWord01"));
-	ui.resize(100, 44);
+	ui.resize(100, 52);
 	await ui.waitForFrame((frame) =>
 		/┃ DraftWord01 DraftWord02 DraftWord03 DraftWord04 *\n[^\n]*┃ *\n/.test(
 			frame,
 		),
 	);
-	ui.resize(22, 44);
+	ui.resize(22, 52);
 	run("shift+tab");
 	run("down");
 	await ui.waitForFrame((frame) => frame.includes("SummaryLine06"));

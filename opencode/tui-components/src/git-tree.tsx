@@ -26,6 +26,7 @@ export interface GitTreeProps {
 	keyboard?: { focused: boolean; height: number };
 	onVisibleCountChange?: (count: number) => void;
 	presentation?: {
+		fileDecoration?: (path: string) => string | undefined;
 		markerColor: TuiColors["text"];
 		markerBackground: TuiColors["text"];
 		selectionBackground: TuiColors["text"];
@@ -197,6 +198,7 @@ export function GitTree(props: GitTreeProps) {
 		>;
 		activate: () => void;
 		id: string;
+		file?: GitTreeFile;
 	}) {
 		const active = () => props.keyboard?.focused && selected()?.id === row.id;
 		const prefix = () =>
@@ -212,8 +214,6 @@ export function GitTree(props: GitTreeProps) {
 			row.counts.marker ? 1 + Bun.stringWidth(row.counts.marker) : 0;
 		// Reserve room for a readable label before spending cells on metadata.
 		const labelReserve = 8;
-		const showMarker = () =>
-			width() >= cursorWidth() + labelReserve + markerWidth();
 		const statsWidth = () => {
 			const { added, removed, indicator } = statWidths();
 			return added + removed + indicator + (indicator ? 3 : 2);
@@ -221,11 +221,41 @@ export function GitTree(props: GitTreeProps) {
 		const showStats = () =>
 			width() >=
 			cursorWidth() + labelReserve + statWidths().marker + statsWidth();
+		const decoration = () =>
+			row.file ? props.presentation?.fileDecoration?.(row.id) : undefined;
+		const decorationWidth = () => {
+			const label = decoration();
+			return label ? 1 + Bun.stringWidth(label) : 0;
+		};
+		const trailingWidth = () =>
+			!showStats() && props.presentation?.fileDecoration && row.counts.indicator
+				? 1 + Bun.stringWidth(row.counts.indicator)
+				: 0;
+		const showTrailing = () =>
+			trailingWidth() > 0 &&
+			width() >= cursorWidth() + labelReserve + trailingWidth();
+		const showMarker = () =>
+			width() >=
+			cursorWidth() +
+				labelReserve +
+				markerWidth() +
+				(showTrailing() ? trailingWidth() : 0);
+		const showDecoration = () =>
+			decorationWidth() > 0 &&
+			width() >=
+				cursorWidth() +
+					row.depth * 2 +
+					Math.max(labelReserve, Bun.stringWidth(row.label)) +
+					markerWidth() +
+					(showStats() ? statsWidth() : trailingWidth()) +
+					decorationWidth();
 		const labelRoom = () =>
 			width() -
 			cursorWidth() -
 			(showMarker() ? markerWidth() : 0) -
-			(showStats() ? statsWidth() : 0);
+			(showStats() ? statsWidth() : 0) -
+			(showTrailing() ? trailingWidth() : 0) -
+			(showDecoration() ? decorationWidth() : 0);
 		return (
 			// biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI tree row uses terminal pointer and keyboard navigation.
 			// biome-ignore lint/a11y/useKeyWithMouseEvents: The tree's keyboard cursor has a separate selection cue.
@@ -332,6 +362,26 @@ export function GitTree(props: GitTreeProps) {
 									</text>
 								</Show>
 							</box>
+							<Show when={showDecoration()}>
+								<text
+									selectable={false}
+									fg={style().labelColor ?? props.colors.text}
+									flexShrink={0}
+									wrapMode="none"
+								>
+									{decoration()}
+								</text>
+							</Show>
+							<Show when={showTrailing()}>
+								<text
+									selectable={false}
+									fg={props.colors.text}
+									flexShrink={0}
+									wrapMode="none"
+								>
+									{row.counts.indicator}
+								</text>
+							</Show>
 							<Show when={showStats()}>
 								<text
 									selectable={false}
