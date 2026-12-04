@@ -224,7 +224,10 @@ test("inline review keeps the composer visible and opens only the activated froz
 		.findIndex((line) => line.includes("Summary"));
 	expect(regular.split("\n")[summaryRow + 1].trim()).toBe(review.summary);
 	expect(regular.split("\n")[summaryRow + 2].trim()).toBe("");
-	expect(regular.split("\n")[summaryRow + 4].trim()).toStartWith("Changes");
+	expect(regular.split("\n")[summaryRow + 4].trim()).toBe("");
+	expect(regular.split("\n")[summaryRow + 5].trim()).toStartWith("Changes");
+	expect(regular).not.toContain("Tab / Shift+Tab");
+	expect(regular).not.toContain("Activate action");
 	expect(regular).not.toContain("saved comments");
 	expect(regular).toContain("[Finish] [Minimize]");
 	expect(regular).not.toContain("Finish (navigation)");
@@ -238,9 +241,8 @@ test("inline review keeps the composer visible and opens only the activated froz
 	const finishRow = regular
 		.split("\n")
 		.findIndex((line) => line.includes("[Finish]"));
-	expect(finishRow).toBeGreaterThan(
-		regular.split("\n").findIndex((line) => line.includes("mode.txt")),
-	);
+	expect(regular.split("\n")[finishRow - 2]).toContain("mode.txt");
+	expect(regular.split("\n")[finishRow - 1].trim()).toBe("");
 	expect(regular.indexOf("Finish")).toBeLessThan(
 		regular.indexOf("Session prompt"),
 	);
@@ -263,7 +265,8 @@ test("inline review keeps the composer visible and opens only the activated froz
 			.lines[directoryRow].spans.map((span) => span.bg.toString());
 	const selectedBackground = "rgba(0.25, 0.25, 0.25, 1.00)";
 	expect(treeBackgrounds()).toContain(selectedBackground);
-	prompt.focus();
+	for (let i = 0; i < 3; i++) run("tab");
+	expect(ui.renderer.currentFocusedRenderable === prompt).toBe(true);
 	await ui.waitForFrame((frame) => !frame.includes("> ▾ src"));
 	expect(treeBackgrounds()).not.toContain(selectedBackground);
 	ui.mockInput.pressKey("f");
@@ -298,37 +301,25 @@ test("inline review keeps the composer visible and opens only the activated froz
 	);
 	ui.mockInput.pressBackspace();
 	await ui.waitForFrame((frame) => frame.includes("Session prompt"));
-	ui.resize(92, 8);
+	ui.resize(19, 8);
 	run("developer-review.open");
-	await ui.waitForFrame(
-		(frame) => frame.includes("▾ src") && !frame.includes("Activate action"),
-	);
-	run("tab");
-	await ui.waitForFrame(
-		(frame) =>
-			frame.includes("[Finish] [Minimize]") && frame.includes("Session prompt"),
-	);
-	run("tab");
-	run("tab");
-	await ui.waitForFrame(
-		(frame) =>
-			frame.includes("Activate action") && frame.includes("Session prompt"),
-	);
-	ui.mockInput.pressKey("f");
-	expect(confirmations).toBe(0);
-	ui.resize(22, 19);
-	await ui.waitForFrame(
-		(frame) =>
-			frame.includes("Activate action") && frame.includes("Session prompt"),
-	);
-	for (let i = 0; i < 3; i++) run("shift+tab");
 	await ui.waitForFrame((frame) => frame.includes("> ▾ src"));
-	for (let i = 0; i < 3; i++) run("tab");
-	ui.resize(92, 36);
+	run("tab");
 	await ui.waitForFrame(
-		(frame) => frame.includes("Draft") && frame.includes("Activate action"),
+		(frame) => frame.includes("[Finish]") && frame.includes("Session prompt"),
 	);
-	await ui.waitFor(() => ui.renderer.currentFocusedRenderable === prompt);
+	run("tab");
+	const constrained = await ui.waitForFrame(
+		(frame) => frame.includes("[Minimize]") && frame.includes("Session prompt"),
+	);
+	expect(constrained).not.toContain("[Finish]");
+	run("shift+tab");
+	await ui.waitForFrame((frame) => frame.includes("[Finish]"));
+	run("tab");
+	run("tab");
+	expect(ui.renderer.currentFocusedRenderable === prompt).toBe(true);
+	ui.resize(92, 36);
+	await ui.waitForFrame((frame) => frame.includes("Draft"));
 	await ui.mockInput.typeText("x");
 	await ui.waitForFrame((frame) =>
 		frame.split("\n").some((line) => line.trim() === "x"),

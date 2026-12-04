@@ -18,7 +18,7 @@ The tool SHALL capture the session's checkout as an immutable review snapshot, i
 - **THEN** the review shows the resulting checkout changes against captured HEAD and identifies them as uncommitted checkout changes.
 
 ### Requirement: Pending above-prompt review
-While a review is pending, the session SHALL mount its main review directly in `session.composer.top` above the prompt, without a separate launcher or main review modal. It SHALL show borderless padded Summary and collapsible changes panels and a bottom `/git`-style footer showing supported shortcuts plus a visible action row with Finish and Minimize. The first panel title SHALL be exactly Summary. One blank row SHALL separate the summary text and the direct overall draft input, with no feedback label or saved-comments count.
+While a review is pending, the session SHALL mount its main review directly in `session.composer.top` above the prompt, without a separate launcher or main review modal. It SHALL show borderless padded Summary and collapsible changes panels and a visible action row with Finish and Minimize, without a shortcut help bar or an associated focus stop. The first panel title SHALL be exactly Summary. One blank row SHALL separate the summary text and the direct overall draft input, with no feedback label or saved-comments count. Exactly one blank row SHALL separate the overall draft input from the Changes section, and exactly one blank row SHALL separate the changes tree from the action row.
 
 The summary SHALL fit its wrapped contents up to five visible text rows, with a scrollbar on overflow. The editor SHALL fit its wrapped contents up to three visible rows and allow continued editing and access to overflow. The tree SHALL fit expanded visible content up to twenty entries, with a scrollbar on overflow. Under space constraints the review SHALL preserve prompt reachability and access to review controls and content.
 
@@ -26,7 +26,7 @@ The tree SHALL right-align colored file and rolled-up directory stats and traili
 
 #### Scenario: Pending inline review
 - **WHEN** a review becomes pending in its owning session
-- **THEN** Summary, one overall editor, the changes tree, action row and shortcut help appear above the prompt and no dialog opens.
+- **THEN** Summary, one overall editor, the changes tree, and action row appear above the prompt and no dialog opens.
 
 #### Scenario: Draft focus
 - **WHEN** the developer clicks the draft or enters it via keyboard navigation
@@ -43,10 +43,6 @@ The tree SHALL right-align colored file and rolled-up directory stats and traili
 #### Scenario: Constrained terminal
 - **WHEN** terminal space is constrained or wrapped content exceeds the relevant cap
 - **THEN** the review remains inline, overflow stays accessible and focus can return to the prompt.
-
-#### Scenario: Resize while reading shortcut help
-- **WHEN** a terminal resize changes wrapping while the keyboard-focused shortcut footer is being read
-- **THEN** focus remains on the footer if the newly measured review still overflows, and returns to the prompt if the review fits.
 
 ### Requirement: Inline review actions
 The action row SHALL activate Finish on primary mouse release over Finish, excluding selection releases and captured drag releases (including synthetic releases on capture loss and hit-tested releases following a drop). Minimize and Restore SHALL activate on primary mouse press. No action SHALL retain mouse press state or require `f`. Each action SHALL also activate on Enter while that action owns focus. Keyboard activation SHALL NOT consume Enter in the composer or draft. Finish SHALL use the native explicit confirmation and draft-safe completion in the current review scope.

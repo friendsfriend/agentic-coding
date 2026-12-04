@@ -188,7 +188,6 @@ const controls = [
 	"tree",
 	"finish",
 	"minimize",
-	"help",
 	"restore",
 ] as const;
 type Control = (typeof controls)[number];
@@ -229,14 +228,12 @@ function InlineReview(props: {
 	let viewport: ScrollBoxRenderable;
 	let summary: ScrollBoxRenderable;
 	let summaryText: TextRenderable;
-	let helpText: TextRenderable;
 	let editor: TextareaRenderable;
 	let treeField: Renderable;
 	let previous: Renderable | null = null;
 	const [summaryRows, setSummaryRows] = createSignal(1);
 	const [editorRows, setEditorRows] = createSignal(1);
 	const [treeRows, setTreeRows] = createSignal(1);
-	const [helpRows, setHelpRows] = createSignal(1);
 	const budget = () => Math.max(1, dimensions().height - 7);
 	const summaryHeight = () => Math.min(5, budget(), summaryRows());
 	const editorHeight = () => Math.min(3, budget(), editorRows());
@@ -244,11 +241,7 @@ function InlineReview(props: {
 		props.files().length ? Math.max(1, Math.min(20, budget(), treeRows())) : 1;
 	const stackActions = () => dimensions().width < 23;
 	const contentHeight = () =>
-		(stackActions() ? 5 : 4) +
-		summaryHeight() +
-		editorHeight() +
-		treeHeight() +
-		helpRows();
+		(stackActions() ? 7 : 6) + summaryHeight() + editorHeight() + treeHeight();
 	const reviewHeight = () => Math.min(budget(), contentHeight());
 	const heading = (name: Control) =>
 		control() === name && ownsFocus() ? colors.accent : colors.text;
@@ -263,11 +256,9 @@ function InlineReview(props: {
 				? editor
 				: next === "tree"
 					? treeField
-					: next === "help"
-						? helpText
-						: next === "summary"
-							? summary
-							: nodes.get(next);
+					: next === "summary"
+						? summary
+						: nodes.get(next);
 		if (target)
 			viewport.afterLayout(() => {
 				if (target.isDestroyed || control() !== next || !ownsFocus()) return;
@@ -297,7 +288,6 @@ function InlineReview(props: {
 		nodes.get(next)?.focus();
 		reveal(next);
 	};
-	const helpNeeded = () => contentHeight() > reviewHeight();
 	let measurementPending = false;
 	const measureLayout = () => {
 		if (measurementPending) return;
@@ -310,22 +300,14 @@ function InlineReview(props: {
 				1,
 				editor.editorView.getTotalVirtualLineCount(),
 			);
-			const helpLines = Math.max(1, helpText.virtualLineCount);
-			if (
-				summaryLines !== summaryRows() ||
-				editorLines !== editorRows() ||
-				helpLines !== helpRows()
-			) {
+			if (summaryLines !== summaryRows() || editorLines !== editorRows()) {
 				batch(() => {
 					setSummaryRows(summaryLines);
 					setEditorRows(editorLines);
-					setHelpRows(helpLines);
 				});
 				// New heights can change scrollbar gutters and thus wrap widths.
 				measureLayout();
-				return;
 			}
-			if (control() === "help" && ownsFocus() && !helpNeeded()) leave();
 		});
 	};
 	createEffect(() => {
@@ -352,7 +334,6 @@ function InlineReview(props: {
 		treeHeight();
 		summaryHeight();
 		if (!ownsFocus()) return;
-		if (control() === "help") measureLayout();
 		reveal(control() ?? "tree");
 	});
 	onCleanup(() => {
@@ -368,13 +349,7 @@ function InlineReview(props: {
 	);
 	const step = (direction: number) => {
 		const next = controls[controls.indexOf(control() ?? "tree") + direction];
-		if (
-			!minimized() &&
-			next &&
-			next !== "restore" &&
-			(next !== "help" || helpNeeded())
-		)
-			focus(next);
+		if (!minimized() && next && next !== "restore") focus(next);
 		else leave();
 	};
 	props.context.keymap.layer(() => ({
@@ -406,22 +381,15 @@ function InlineReview(props: {
 			{
 				bind: "up",
 				run: () => {
-					if (!ownsFocus()) return false;
-					if (control() === "summary") summary.scrollBy(-1);
-					else if (control() === "help") {
-						if (helpText.y < viewport.y) viewport.scrollBy(-1);
-					} else return false;
+					if (!ownsFocus() || control() !== "summary") return false;
+					summary.scrollBy(-1);
 				},
 			},
 			{
 				bind: "down",
 				run: () => {
-					if (!ownsFocus()) return false;
-					if (control() === "summary") summary.scrollBy(1);
-					else if (control() === "help") {
-						if (helpText.y + helpText.height > viewport.y + viewport.height)
-							viewport.scrollBy(1);
-					} else return false;
+					if (!ownsFocus() || control() !== "summary") return false;
+					summary.scrollBy(1);
 				},
 			},
 		],
@@ -602,6 +570,7 @@ function InlineReview(props: {
 					}}
 				/>
 			</box>
+			<box height={1} flexShrink={0} />
 			<box {...section("tree")}>
 				<text
 					fg={heading("tree")}
@@ -668,6 +637,7 @@ function InlineReview(props: {
 					</box>
 				</Show>
 			</box>
+			<box height={1} flexShrink={0} />
 			<box
 				flexDirection={stackActions() ? "column" : "row"}
 				alignItems="flex-start"
@@ -677,35 +647,6 @@ function InlineReview(props: {
 			>
 				{action("finish", "[Finish]", props.finish)}
 				{action("minimize", "[Minimize]", () => toggle(true))}
-			</box>
-			<box
-				ref={(node) => {
-					nodes.set("help", node);
-					// Help is a keyboard-only stop, not a clickable control.
-					node.onMouseDown = (event) => event.preventDefault();
-				}}
-				focusable
-				flexShrink={0}
-			>
-				<text
-					ref={(node) => {
-						helpText = node;
-					}}
-					paddingX={1}
-					flexShrink={0}
-					wrapMode="word"
-					height={helpRows()}
-					fg={
-						control() === "help" && ownsFocus()
-							? colors.accent
-							: props.context.theme.text.muted
-					}
-					onSizeChange={measureLayout}
-				>
-					<span style={{ fg: colors.text }}>Tab / Shift+Tab</span> Move ·{" "}
-					<span style={{ fg: colors.text }}>Esc</span> Return to prompt ·{" "}
-					<span style={{ fg: colors.text }}>Enter</span> Activate action
-				</text>
 			</box>
 		</scrollbox>
 	);
