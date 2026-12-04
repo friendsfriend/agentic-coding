@@ -37,13 +37,15 @@ content at the same path, and non-ignored untracked files are included. The
 scope does not attribute changes to the agent. Later edits do not change the
 pending diff. Use a new review for those edits.
 
-Click **Open developer review** above the prompt, or choose it in the command
-palette. The dialog contains the implementation summary, changes and general
-feedback. In the tree, use Up/Down to move, Left/Right to collapse/expand, and
-Enter to open a file (or click the row). The changes view shows every captured
+The implementation summary, changes tree and general feedback appear directly
+above the prompt. Scroll the review or choose **Focus developer review** from
+the command palette. Tab and Shift+Tab move between review controls; Escape
+returns focus to the previous control. In the tree, use Up/Down to move,
+Left/Right to collapse/expand, and Enter to open a file (or click the row).
+A ◆ marks a file with priority hunks. The file dialog shows every captured
 unified diff block and displays the captured metadata for mode-only changes.
-Tab and Shift+Tab move between the tree, line selector, diff, general feedback
-and Finish. In the diff use Up/Down or Page Up/Page Down to scroll. In the line
+In the dialog, Tab switches between the diff and line selector. Use Up/Down
+or Page Up/Page Down to scroll the diff. In the line
 selector use Up/Down and Enter to comment on a frozen
 addition, deletion or context line. Diff mouse gestures do not select comment
 targets. In general feedback, Enter moves focus to Finish without submitting.

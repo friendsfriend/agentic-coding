@@ -1,6 +1,12 @@
 import { Plugin } from "@opencode/plugin/tui";
 import type { Context } from "@opencode/plugin/tui/context";
-import { useTerminalDimensions } from "@opentui/solid";
+import type {
+	BoxRenderable,
+	MouseEvent,
+	Renderable,
+	ScrollBoxRenderable,
+} from "@opentui/core";
+import { useRenderer, useTerminalDimensions } from "@opentui/solid";
 import {
 	createEffect,
 	createMemo,
@@ -23,26 +29,8 @@ import {
 	splitPatchBlocks,
 } from "./protocol";
 
-const panes = ["tree", "target", "diff", "feedback", "finish"] as const;
-type Pane = (typeof panes)[number];
-
-function ReviewDialog(props: {
-	context: Context;
-	review: Review;
-	current: () => boolean;
-	draft: () => string;
-	edit: (text: string) => void;
-	selected: () => string | undefined;
-	select: (path: string) => void;
-	initialPane: Pane;
-	comment: (anchor: Anchor) => void;
-	finish: () => void;
-}) {
-	const { context } = props;
-	const dimensions = useTerminalDimensions();
-	const compact = () => dimensions().height < 26;
-	const [pane, setPane] = createSignal<Pane>(props.initialPane);
-	const files = props.review.files.map(({ path, patch }) => {
+function reviewFiles(review: Review) {
+	return review.files.map(({ path, patch }) => {
 		let additions = 0;
 		let deletions = 0;
 		const targets: { anchor: Anchor; text: string }[] = [];
@@ -55,7 +43,7 @@ function ReviewDialog(props: {
 				if (anchor.oldLine === undefined) additions++;
 				if (anchor.newLine === undefined) deletions++;
 				targets.push({ anchor, text });
-				for (const cue of props.review.annotations) {
+				for (const cue of review.annotations) {
 					if (
 						cue.anchor.path === path &&
 						anchor.oldLine === cue.anchor.oldLine &&
@@ -91,12 +79,15 @@ function ReviewDialog(props: {
 			targets,
 			additions,
 			deletions,
+			marker: blocks.some((block) => block.hunks.length) ? "◆" : undefined,
 		};
 	});
-	const file = createMemo(
-		() => files.find((value) => value.path === props.selected()) ?? files[0],
-	);
-	const colors = {
+}
+
+type ReviewFile = ReturnType<typeof reviewFiles>[number];
+
+function reviewColors(context: Context) {
+	return {
 		get text() {
 			return context.theme.text.base;
 		},
@@ -110,146 +101,368 @@ function ReviewDialog(props: {
 			return context.theme.diff.text.removed;
 		},
 	};
-	const step = (direction: number) => {
-		const available = panes.filter(
-			(value) =>
-				value === "feedback" ||
-				value === "finish" ||
-				(value === "diff" && file()) ||
-				(value === "tree" ? files.length : file()?.targets.length),
-		);
-		setPane(
-			available[
-				(available.indexOf(pane()) + direction + available.length) %
-					available.length
-			],
-		);
-	};
-	context.keymap.layer(() => ({
+}
+
+function FileDiff(props: {
+	context: Context;
+	file: ReviewFile;
+	current: () => boolean;
+	comment: (anchor: Anchor) => void;
+}) {
+	const colors = reviewColors(props.context);
+	const [targeting, setTargeting] = createSignal(false);
+	const dimensions = useTerminalDimensions();
+	props.context.keymap.layer(() => ({
 		mode: "global",
 		priority: 100,
 		enabled: props.current,
 		commands: [
-			{ bind: "tab", run: () => step(1) },
-			{ bind: "shift+tab", run: () => step(-1) },
+			{
+				bind: "tab",
+				run: () => {
+					if (props.file.targets.length) setTargeting(!targeting());
+				},
+			},
 		],
-	}));
-	context.keymap.layer(() => ({
-		mode: "global",
-		priority: 100,
-		enabled: () => props.current() && pane() === "finish",
-		commands: [{ bind: "return", run: props.finish }],
 	}));
 	return (
 		<box
 			flexDirection="column"
-			paddingX={1}
-			paddingY={compact() ? 0 : 1}
-			gap={1}
+			height={Math.max(4, Math.min(30, dimensions().height - 6))}
 		>
-			<box flexDirection="column">
-				<text fg={colors.accent}>
-					Implementation summary · {props.review.scope}
+			<text fg={colors.accent} wrapMode="none" truncate>
+				{props.file.path}
+			</text>
+			<text wrapMode="none" truncate>
+				{targeting()
+					? "Choose line · Enter comments"
+					: "Frozen diff · ↑/↓ or PgUp/PgDn scroll"}
+				{props.file.targets.length ? " · Tab switches focus" : ""}
+			</text>
+			<NativeDiff
+				patch={props.file.patch}
+				blocks={props.file.blocks.map(({ patch, metadata, hunks }) => ({
+					patch,
+					metadata,
+					cues: hunks.length ? { color: colors.accent, hunks } : undefined,
+				}))}
+				colors={colors}
+				keyboard={{
+					get focused() {
+						return props.current() && !targeting();
+					},
+				}}
+				targets={{
+					labels: props.file.targets.map(
+						({ anchor, text }) =>
+							`Old ${anchor.oldLine ?? "–"} / new ${anchor.newLine ?? "–"}  ${text}`,
+					),
+					get focused() {
+						return props.current() && targeting();
+					},
+					onTarget: (index) => {
+						const target = props.file.targets[index];
+						if (props.current() && targeting() && target)
+							props.comment(target.anchor);
+					},
+				}}
+			/>
+		</box>
+	);
+}
+
+const controls = ["summary", "tree", "feedback", "finish"] as const;
+type Control = (typeof controls)[number];
+
+// Let safe activation, rather than a press on a focusable ancestor, transfer
+// focus. Otherwise a drag can take focus before the click is disarmed.
+function reviewClick(activate: () => void) {
+	const click = primaryClick(activate);
+	return {
+		...click,
+		onMouseDown: (event: MouseEvent) => {
+			click.onMouseDown(event);
+			event.preventDefault();
+		},
+	};
+}
+
+function InlineReview(props: {
+	context: Context;
+	review: () => Review | null;
+	files: () => ReviewFile[];
+	enabled: () => boolean;
+	register: (focus: (restore?: Control) => void) => void;
+	draft: () => string;
+	edit: (text: string) => void;
+	open: (path: string) => void;
+	finish: () => void;
+}) {
+	const colors = reviewColors(props.context);
+	const dimensions = useTerminalDimensions();
+	const renderer = useRenderer();
+	const [control, setControl] = createSignal<Control>();
+	const nodes = new Map<Control, BoxRenderable>();
+	let viewport: ScrollBoxRenderable;
+	let summary: ScrollBoxRenderable;
+	let feedbackField: BoxRenderable;
+	let treeField: BoxRenderable | undefined;
+	let previous: Renderable | null = null;
+	const compact = () => dimensions().height < 30;
+	const reviewHeight = () =>
+		Math.max(
+			1,
+			Math.min(
+				24,
+				dimensions().height - 7,
+				Math.floor(dimensions().height * 0.65),
+			),
+		);
+	const treeHeight = () => Math.min(reviewHeight(), compact() ? 3 : 7);
+	const ownsFocus = () => {
+		const node = nodes.get(control() ?? "tree");
+		for (
+			let active = renderer.currentFocusedRenderable;
+			active;
+			active = active.parent
+		) {
+			if (active === node) return true;
+		}
+		return false;
+	};
+	const focus = (next: Control, remember = true) => {
+		if (!props.enabled()) return;
+		if (remember && !ownsFocus()) previous = renderer.currentFocusedRenderable;
+		setControl(next);
+		const node = nodes.get(next);
+		if (next === "feedback") feedbackField.getChildren()[0]?.focus();
+		else node?.focus();
+		const target =
+			next === "feedback"
+				? feedbackField
+				: next === "tree"
+					? (treeField ?? node)
+					: next === "summary"
+						? summary
+						: node;
+		// Keep the full inner tree viewport visible so its own scrolling can
+		// reveal any selected row. For feedback, reveal the control itself.
+		if (target)
+			viewport.afterLayout(() => {
+				if (target.isDestroyed || control() !== next) return;
+				const top = target.y - viewport.y;
+				const bottom = top + target.height;
+				if (top < 0) viewport.scrollBy(top);
+				else if (bottom > reviewHeight())
+					viewport.scrollBy(bottom - reviewHeight());
+			});
+	};
+	const leave = () => {
+		if (ownsFocus()) renderer.currentFocusedRenderable?.blur();
+		setControl(undefined);
+		if (previous && !previous.isDestroyed) previous.focus();
+	};
+	onCleanup(() => {
+		if (ownsFocus()) leave();
+	});
+	props.register((restore) =>
+		focus(
+			restore ?? (props.files().length ? "tree" : "feedback"),
+			restore === undefined,
+		),
+	);
+	const step = (direction: number) => {
+		const next = controls[controls.indexOf(control() ?? "tree") + direction];
+		if (next) focus(next);
+		else leave();
+	};
+	props.context.keymap.layer(() => ({
+		mode: "global",
+		priority: 100,
+		enabled: props.enabled,
+		commands: [
+			{
+				bind: "tab",
+				run: () => {
+					if (!ownsFocus()) return false;
+					step(1);
+				},
+			},
+			{
+				bind: "shift+tab",
+				run: () => {
+					if (!ownsFocus()) return false;
+					step(-1);
+				},
+			},
+			{
+				bind: "escape",
+				run: () => {
+					if (!ownsFocus()) return false;
+					leave();
+				},
+			},
+			{
+				bind: "return",
+				run: () => {
+					if (!ownsFocus() || control() !== "finish") return false;
+					props.finish();
+				},
+			},
+			{
+				bind: "up",
+				run: () => {
+					if (!ownsFocus() || control() !== "summary") return false;
+					summary.scrollBy(-1);
+				},
+			},
+			{
+				bind: "down",
+				run: () => {
+					if (!ownsFocus() || control() !== "summary") return false;
+					summary.scrollBy(1);
+				},
+			},
+		],
+	}));
+	const section = (name: Control) => ({
+		ref: (node: BoxRenderable) => {
+			nodes.set(name, node);
+		},
+		focusable: name !== "feedback",
+		flexDirection: "column" as const,
+		flexShrink: 0,
+		border: true,
+		borderColor: colors.accent,
+		backgroundColor: props.context.theme.background.raised.base,
+		paddingX: 1,
+		onMouseDown: (event: MouseEvent) => event.preventDefault(),
+	});
+	return (
+		<scrollbox
+			ref={(node) => {
+				viewport = node;
+			}}
+			flexShrink={0}
+			height={reviewHeight()}
+			focusable={false}
+			contentOptions={{ gap: compact() ? 0 : 1 }}
+		>
+			<box
+				{...section("summary")}
+				height={compact() ? 4 : 5}
+				{...reviewClick(() => focus("summary"))}
+			>
+				<text fg={colors.accent} wrapMode="none" truncate>
+					<b>Implementation summary</b> · {props.review()?.scope}
 				</text>
-				<scrollbox height={2} focusable={false}>
-					<text wrapMode="word">{props.review.summary}</text>
+				<scrollbox
+					ref={(node) => {
+						summary = node;
+					}}
+					height={compact() ? 1 : 2}
+					focusable={false}
+				>
+					<text fg={colors.text} wrapMode="word">
+						{props.review()?.summary}
+					</text>
 				</scrollbox>
 			</box>
 			<box
-				flexDirection="column"
-				height={Math.max(
-					9,
-					Math.min(24, dimensions().height - (compact() ? 10 : 14)),
-				)}
+				{...section("tree")}
+				height={3 + (props.files().length ? treeHeight() : 1)}
 			>
-				<text fg={colors.accent} flexShrink={0}>
-					Changes · Tab moves focus ({pane()})
-					{pane() === "diff" ? " · ↑/↓ or PgUp/PgDn scroll" : ""}
+				<text fg={colors.accent} {...reviewClick(() => focus("tree"))}>
+					<b>Changes</b> · {props.files().length} files
 				</text>
-				<Show when={files.length} fallback={<text>No checkout changes</text>}>
-					<GitTree
-						files={files}
-						colors={colors}
-						keyboard={{
-							focused: props.current() && pane() === "tree",
-							height: 3,
+				<Show
+					when={props.files().length}
+					fallback={<text>No checkout changes</text>}
+				>
+					<box
+						ref={(value) => {
+							treeField = value;
+							onCleanup(() => {
+								treeField = undefined;
+							});
 						}}
-						onFileSelect={(entry) => {
-							props.select(entry.path);
-							setPane("tree");
-						}}
-					/>
-					<Show when={file()} keyed>
-						{(active) => (
-							<>
-								<text wrapMode="none">{active.path}</text>
-								<NativeDiff
-									patch={active.patch}
-									blocks={active.blocks.map(({ patch, metadata, hunks }) => ({
-										patch,
-										metadata,
-										cues: hunks.length
-											? { color: colors.accent, hunks }
-											: undefined,
-									}))}
-									colors={colors}
-									keyboard={{
-										get focused() {
-											return props.current() && pane() === "diff";
-										},
-									}}
-									targets={{
-										labels: active.targets.map(
-											({ anchor, text }) =>
-												`Old ${anchor.oldLine ?? "–"} / new ${anchor.newLine ?? "–"}  ${text}`,
-										),
-										get focused() {
-											return props.current() && pane() === "target";
-										},
-										onTarget: (index) => {
-											const target = active.targets[index];
-											if (props.current() && pane() === "target" && target)
-												props.comment(target.anchor);
-										},
-									}}
-								/>
-							</>
-						)}
-					</Show>
+						flexShrink={0}
+						height={treeHeight()}
+					>
+						<GitTree
+							files={props.files()}
+							colors={colors}
+							keyboard={{
+								get focused() {
+									return props.enabled() && control() === "tree" && ownsFocus();
+								},
+								get height() {
+									return treeHeight();
+								},
+							}}
+							onFileSelect={({ path }) => {
+								if (props.enabled()) {
+									focus("tree");
+									props.open(path);
+								}
+							}}
+						/>
+					</box>
 				</Show>
 			</box>
-			<box flexDirection="column">
-				<text fg={colors.accent}>
-					General feedback · {props.review.comments.length} saved comments
+			<box {...section("feedback")} height={5}>
+				<text
+					fg={colors.accent}
+					wrapMode="none"
+					truncate
+					{...reviewClick(() => focus("feedback"))}
+				>
+					<b>General feedback</b> · {props.review()?.comments.length} saved
+					comments
 				</text>
-				<CommentInput
-					draft={props.draft()}
-					onEdit={(text) => {
-						if (props.current()) {
-							setPane("feedback");
-							props.edit(text);
-						}
+				<box
+					ref={(node) => {
+						feedbackField = node;
 					}}
-					onSubmit={() => setPane("finish")}
-					focused={props.current() && pane() === "feedback"}
-					colors={colors}
-					placeholder="Optional feedback, submitted with Finish"
-				/>
-				<box {...primaryClick(props.finish)}>
+					{...reviewClick(() => focus("feedback"))}
+				>
+					<CommentInput
+						draft={props.draft()}
+						colors={colors}
+						focused={control() === "feedback" && props.enabled()}
+						onEdit={(value) => {
+							if (props.enabled() && ownsFocus()) props.edit(value);
+						}}
+						onSubmit={() => focus("finish")}
+						placeholder="Optional feedback, submitted with Finish"
+					/>
+				</box>
+				<box
+					ref={(node) => {
+						nodes.set("finish", node);
+					}}
+					focusable
+					{...reviewClick(() => {
+						if (props.enabled()) {
+							focus("finish");
+							props.finish();
+						}
+					})}
+				>
 					<ActionFooter
 						actions={[
 							{
 								id: "finish",
 								label: "Finish",
 								variant: "primary",
-								...(pane() === "finish" ? { shortcut: "Enter" } : {}),
+								...(control() === "finish" ? { shortcut: "Enter" } : {}),
 							},
 						]}
 						colors={colors}
 					/>
 				</box>
 			</box>
-		</box>
+		</scrollbox>
 	);
 }
 
@@ -257,7 +470,9 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 	const { context } = props;
 	const client = context.client.rpc(rpc);
 	const [review, setReview] = createSignal<Review | null>(null);
-	const [busy, setBusy] = createSignal(false);
+	const [actionOwner, setActionOwner] = createSignal<Review["id"]>();
+	const busy = () =>
+		actionOwner() !== undefined && actionOwner() === review()?.id;
 	const [error, setError] = createSignal<string>();
 	// An empty refresh can mean a temporary location lookup failure, not that
 	// the review ended. Keep drafts keyed by identity until explicitly cleared.
@@ -269,10 +484,14 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 			else next.delete(id);
 			return next;
 		});
-	const [selected, setSelected] = createSignal<string>();
-	let selectionOwner: string | undefined;
+	const [diff, setDiff] = createSignal<{ path: string }>();
+	const files = createMemo(() => {
+		const target = review();
+		return target ? reviewFiles(target) : [];
+	});
 	let request: AbortController | undefined;
 	let mounted = true;
+	let scopeEpoch = 0;
 	const location = () =>
 		context.data.session.get(props.sessionID)?.location ?? context.location;
 	const directory = createMemo(() => location()?.directory);
@@ -286,10 +505,6 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 				{ location: location(), signal: controller.signal },
 			);
 			if (!controller.signal.aborted) {
-				if (selectionOwner !== next?.id) {
-					selectionOwner = next?.id;
-					setSelected(undefined);
-				}
 				setReview(next);
 				setError(undefined);
 			}
@@ -301,6 +516,7 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 	createEffect(() => {
 		const sessionID = props.sessionID;
 		const mountedDirectory = directory();
+		scopeEpoch++;
 		setReview(null);
 		const unlisten = context.data.listen(({ details: event }) => {
 			if (
@@ -322,104 +538,125 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 		mounted = false;
 	});
 	const dialog = context.ui.dialog;
+	let focusReview: ((restore?: Control) => void) | undefined;
 	const isCurrent = (target: Review) => mounted && review()?.id === target.id;
-	const open = (target = review(), initialPane: Pane = "tree") => {
+	const act = (kind: "finish" | "comment", anchor?: Anchor) => {
+		const target = review();
 		if (!target || !isCurrent(target) || busy()) return;
-		if (!target.files.length && initialPane === "tree")
-			initialPane = "feedback";
 		const sessionID = props.sessionID;
 		const loc = location();
+		const epoch = scopeEpoch;
 		const current = () =>
 			isCurrent(target) &&
+			scopeEpoch === epoch &&
 			props.sessionID === sessionID &&
 			directory() === loc?.directory;
 		const run = async (
-			pane: Pane,
 			action: () => Promise<{ error?: string } | undefined>,
 		) => {
 			if (!current() || busy()) return;
-			setBusy(true);
-			dialog.clear();
-			let settled = false;
+			setActionOwner(target.id);
 			try {
 				const response = await action();
 				if (response?.error) throw new Error(response.error);
-				settled = pane === "finish" && response !== undefined;
-				if (settled) storeDraft(target.id, "");
+				if (kind === "finish" && response !== undefined)
+					storeDraft(target.id, "");
 			} catch (error) {
-				context.ui.toast.show({
-					title: "Developer review",
-					message:
-						error instanceof Error ? error.message : "Review action failed.",
-					variant: "error",
-				});
+				if (current())
+					context.ui.toast.show({
+						title: "Developer review",
+						message:
+							error instanceof Error ? error.message : "Review action failed.",
+						variant: "error",
+					});
 			} finally {
+				// Settling an RPC may refresh the inline state, but it no longer
+				// owns focus or the dialog once the user has left the action.
 				if (current()) await read();
-				if (mounted) setBusy(false);
-				if (!settled && current()) open(review(), pane);
+				if (mounted && actionOwner() === target.id) setActionOwner(undefined);
 			}
 		};
 		const identity = { sessionID, reviewID: target.id };
-		const draft = () => drafts().get(target.id) ?? "";
-		dialog.show(() => (
-			<Show
-				when={current()}
-				fallback={<text>This review is no longer pending.</text>}
-			>
-				<ReviewDialog
-					context={context}
-					review={target}
-					current={() => current() && !busy()}
-					draft={draft}
-					edit={(text) => storeDraft(target.id, text)}
-					selected={selected}
-					select={setSelected}
-					initialPane={initialPane}
-					comment={(anchor) =>
-						void run("target", async () => {
-							const text = await dialog.prompt({
-								title: `Comment: ${anchor.path} (old ${anchor.oldLine ?? "–"}, new ${anchor.newLine ?? "–"})`,
-								description:
-									"Add actionable feedback. Maximum 1,000 characters.",
-							});
-							if (text?.trim() && current())
-								return client.comment(
-									{ ...identity, comment: { text, anchor } },
-									{ location: loc },
-								);
-						})
-					}
-					finish={() => {
-						const confirmedDraft = draft();
-						void run("finish", async () => {
-							const confirmed = await dialog.confirm({
-								title: "Finish developer review?",
-								message:
-									"Finish submits the current general feedback and saved line comments. With no developer feedback, the review is accepted.",
-								label: { confirm: "Finish", cancel: "Keep reviewing" },
-							});
-							if (confirmed && current())
-								return confirmedDraft.trim()
-									? client.finishWithDraft(
-											{ ...identity, draft: confirmedDraft },
-											{ location: loc },
-										)
-									: client.finish(identity, { location: loc });
-						});
-					}}
-				/>
-			</Show>
-		));
+		if (anchor) {
+			void run(async () => {
+				dialog.clear();
+				const text = await dialog.prompt({
+					title: `Comment: ${anchor.path} (old ${anchor.oldLine ?? "–"}, new ${anchor.newLine ?? "–"})`,
+					description: "Add actionable feedback. Maximum 1,000 characters.",
+				});
+				if (text?.trim() && current())
+					return client.comment(
+						{ ...identity, comment: { text, anchor } },
+						{ location: loc },
+					);
+			});
+		} else {
+			const confirmedDraft = drafts().get(target.id) ?? "";
+			void run(async () => {
+				const confirmed = await dialog.confirm({
+					title: "Finish developer review?",
+					message:
+						"Finish submits the current general feedback and saved line comments. With no developer feedback, the review is accepted.",
+					label: { confirm: "Finish", cancel: "Keep reviewing" },
+				});
+				if (confirmed && current())
+					return confirmedDraft.trim()
+						? client.finishWithDraft(
+								{ ...identity, draft: confirmedDraft },
+								{ location: loc },
+							)
+						: client.finish(identity, { location: loc });
+			});
+		}
+	};
+	const openDiff = (path: string) => {
+		const target = review();
+		const file = files().find((entry) => entry.path === path);
+		if (!target || !file || busy() || diff()) return;
+		const token = { path };
+		setDiff(token);
+		const sessionID = props.sessionID;
+		const dir = directory();
+		const epoch = scopeEpoch;
+		const current = () =>
+			isCurrent(target) &&
+			scopeEpoch === epoch &&
+			sessionID === props.sessionID &&
+			dir === directory() &&
+			diff() === token;
+		dialog.show(
+			() => (
+				<Show
+					when={current()}
+					fallback={<text>This review is no longer pending.</text>}
+				>
+					<FileDiff
+						context={context}
+						file={file}
+						current={current}
+						comment={(anchor) => {
+							if (current()) act("comment", anchor);
+						}}
+					/>
+				</Show>
+			),
+			() => {
+				if (diff() !== token) return;
+				const restore = current();
+				setDiff(undefined);
+				if (restore && !busy()) focusReview?.("tree");
+			},
+		);
 		dialog.set({ size: "large" });
 	};
 	context.keymap.layer(() => ({
 		commands: [
 			{
 				id: "developer-review.open",
-				title: "Open developer review",
+				title: "Focus developer review",
 				palette: true,
 				enabled: () => review() !== null && !busy(),
-				run: () => open(),
+				run: () => focusReview?.(),
 			},
 			{
 				id: "developer-review.refresh",
@@ -439,16 +676,21 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 		],
 	}));
 	return (
-		<Show when={review()}>
+		<Show when={review()?.id} keyed>
 			{(target) => (
-				<text
-					selectable={false}
-					fg={context.theme.text.feedback.warning.base}
-					{...primaryClick(() => open())}
-				>
-					[Open developer review] · {target().files.length} files
-					{error() ? " · refresh unavailable" : ""}
-				</text>
+				<InlineReview
+					context={context}
+					review={() => review()}
+					files={files}
+					enabled={() => !busy() && !diff()}
+					register={(focus) => {
+						focusReview = focus;
+					}}
+					draft={() => drafts().get(target) ?? ""}
+					edit={(value) => storeDraft(target, value)}
+					open={openDiff}
+					finish={() => act("finish")}
+				/>
 			)}
 		</Show>
 	);

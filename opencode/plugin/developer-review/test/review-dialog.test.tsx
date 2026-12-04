@@ -4,12 +4,13 @@ import type {
 	KeymapLayer,
 	SlotMap,
 } from "@opencode/plugin/tui/context";
+import { MouseButtons } from "@opentui/core/testing";
 import { testRender } from "@opentui/solid";
-import { createSignal, type JSX, onCleanup } from "solid-js";
+import { createSignal, type JSX, onCleanup, Show } from "solid-js";
 import type { Anchor, Review } from "../src/protocol";
 import plugin from "../src/tui";
 
-test("review dialog inspects frozen patches and keeps the confirmed draft through refresh", async () => {
+test("inline review keeps the composer visible and opens only the activated frozen file", async () => {
 	const review: Review = {
 		id: "review",
 		scope: "Frozen checkout",
@@ -23,7 +24,7 @@ test("review dialog inspects frozen patches and keeps the confirmed draft throug
 			},
 			{
 				path: "src/type.txt",
-				patch: `diff --git a/src/type.txt b/src/type.txt\ndeleted file mode 100644\n--- a/src/type.txt\n+++ /dev/null\n@@ -1,8 +0,0 @@\n${Array.from({ length: 8 }, (_, i) => `-FIRST BLOCK ${i + 1}\n`).join("")}diff --git a/src/type.txt b/src/type.txt\nnew file mode 120000\n--- /dev/null\n+++ b/src/type.txt\n@@ -0,0 +1 @@\n+SECOND BLOCK\n`,
+				patch: `diff --git a/src/type.txt b/src/type.txt\ndeleted file mode 100644\n--- a/src/type.txt\n+++ /dev/null\n@@ -1,16 +0,0 @@\n${Array.from({ length: 16 }, (_, i) => `-FIRST BLOCK ${i + 1}\n`).join("")}diff --git a/src/type.txt b/src/type.txt\nnew file mode 120000\n--- /dev/null\n+++ b/src/type.txt\n@@ -0,0 +1 @@\n+SECOND BLOCK\n`,
 			},
 			{
 				path: "src/mode.txt",
@@ -34,39 +35,52 @@ test("review dialog inspects frozen patches and keeps the confirmed draft throug
 		annotations: [
 			{
 				anchor: { path: "src/type.txt", newLine: 1 },
-				text: "Check the symlink",
+				text: "Check symlink",
 			},
 		],
 		comments: [],
 	};
 	const [renderDialog, setDialog] = createSignal<() => JSX.Element>();
+	let closeDialog: (() => void) | undefined;
+	const dismiss = () => {
+		setDialog(undefined);
+		closeDialog?.();
+		closeDialog = undefined;
+	};
 	let renderSlot!: (slot: SlotMap["session.composer.top"]) => JSX.Element;
 	const layers = new Set<() => KeymapLayer>();
 	const lineComments: Anchor[] = [];
 	const submissions: string[] = [];
 	let pendingReview: Review | null = review;
 	let confirmation = Promise.withResolvers<boolean>();
+	const commentReply = Promise.withResolvers<object>();
+	const finishReply = Promise.withResolvers<{ error: string }>();
+	let reads = 0;
 	const context = {
 		location: { directory: "/fixture" },
 		data: { session: { get: () => undefined }, listen: () => () => {} },
 		theme: {
+			background: { raised: { base: "black" } },
 			diff: { text: { added: "green", removed: "red" } },
 			text: { base: "white", feedback: { warning: { base: "yellow" } } },
 		},
 		client: {
 			rpc: () => ({
-				pending: async () => pendingReview,
+				pending: async () => {
+					reads++;
+					return pendingReview;
+				},
 				finish: async () => {
 					submissions.push("");
 					return {};
 				},
 				comment: async ({ comment }: { comment: { anchor: Anchor } }) => {
 					lineComments.push(comment.anchor);
-					return {};
+					return commentReply.promise;
 				},
 				finishWithDraft: async ({ draft }: { draft: string }) => {
 					submissions.push(draft);
-					return { error: "Fixture rejection" };
+					return finishReply.promise;
 				},
 			}),
 		},
@@ -82,8 +96,11 @@ test("review dialog inspects frozen patches and keeps the confirmed draft throug
 			},
 			toast: { show: () => {} },
 			dialog: {
-				show: (render: () => JSX.Element) => setDialog(() => render),
-				clear: () => setDialog(undefined),
+				show: (render: () => JSX.Element, onClose?: () => void) => {
+					closeDialog = onClose;
+					setDialog(() => render);
+				},
+				clear: dismiss,
 				set: () => {},
 				prompt: async () => "Keep the context",
 				confirm: () => confirmation.promise,
@@ -103,7 +120,8 @@ test("review dialog inspects frozen patches and keeps the confirmed draft throug
 				(command) => command.bind === bind || command.id === bind,
 			);
 			if (command) {
-				return command.run?.();
+				const result = command.run?.();
+				if (result !== false) return result;
 			}
 		}
 		throw new Error(`Not available: ${bind}`);
@@ -112,32 +130,95 @@ test("review dialog inspects frozen patches and keeps the confirmed draft throug
 		() => (
 			<box flexDirection="column">
 				{renderSlot({ sessionID: "owner" } as SlotMap["session.composer.top"])}
-				{renderDialog()?.()}
+				<input focused placeholder="Session prompt" />
+				<Show when={renderDialog()}>
+					{(render) => (
+						<box
+							position="absolute"
+							top={0}
+							left={0}
+							right={0}
+							backgroundColor="black"
+						>
+							{render()()}
+						</box>
+					)}
+				</Show>
 			</box>
 		),
-		{ width: 100, height: 22 },
+		{ width: 100, height: 36 },
 	);
-	await ui.waitForFrame((frame) => frame.includes("[Open developer review]"));
-	expect(ui.captureCharFrame()).not.toContain(review.summary);
+	const regular = await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Session prompt") && frame.includes("General feedback"),
+	);
+	expect(regular).toContain(review.summary);
+	expect(regular).toContain("◆");
+	expect(regular.indexOf("Implementation summary")).toBeLessThan(
+		regular.indexOf("Changes"),
+	);
+	expect(regular.indexOf("Changes")).toBeLessThan(
+		regular.indexOf("General feedback"),
+	);
+	expect(regular.indexOf("Finish")).toBeLessThan(
+		regular.indexOf("Session prompt"),
+	);
+	expect(regular).not.toContain("FIRST BLOCK");
+	expect(regular.split("┌")).toHaveLength(4);
+	ui.resize(92, 8);
+	await ui.waitForFrame((frame) => frame.includes("Session prompt"));
+	ui.mockInput.pressEnter();
+	expect(renderDialog()).toBeUndefined();
 	run("developer-review.open");
+	run("shift+tab");
 	await ui.waitForFrame(
 		(frame) =>
-			frame.includes(review.summary) &&
-			frame.includes("old mode 100644") &&
-			frame.includes("new mode 100755") &&
-			frame.includes("1 + hi"),
+			frame.includes(review.summary) && frame.includes("Session prompt"),
 	);
-	ui.mockInput.pressArrow("down");
-	ui.mockInput.pressArrow("down");
+	run("tab");
+	run("tab");
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Optional feedback") &&
+			frame.includes("Session prompt") &&
+			!frame.includes("saved comments"),
+	);
+	await ui.mockInput.typeText("Draft");
+	await ui.waitForFrame(
+		(frame) => frame.includes("Draft") && frame.includes("Session prompt"),
+	);
 	ui.mockInput.pressEnter();
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Finish") &&
+			frame.includes("Session prompt") &&
+			!frame.includes("Draft"),
+	);
+	expect(submissions).toEqual([]);
+	ui.resize(92, 12);
+	await ui.flush();
+	run("shift+tab");
+	run("shift+tab");
+	ui.mockInput.pressArrow("left");
+	await ui.waitForFrame(
+		(frame) => frame.includes("▸ src") && !frame.includes("file.txt"),
+	);
+	ui.mockInput.pressArrow("right");
+	ui.mockInput.pressArrow("down");
+	ui.mockInput.pressArrow("down");
+	await ui.waitForFrame(
+		(frame) =>
+			frame.split("\n").some((line) => line.includes("> type.txt")) &&
+			frame.includes("Session prompt"),
+	);
+	ui.mockInput.pressEnter();
+	ui.resize(92, 22);
 	await ui.waitForFrame(
 		(frame) =>
 			frame.includes("deleted file mode 100644") &&
 			frame.includes("1 - FIRST BLOCK 1") &&
 			!frame.includes("SECOND BLOCK"),
 	);
-	run("tab");
-	run("tab");
 	for (let i = 0; i < 3; i++) {
 		ui.mockInput.pressKey("\x1b[6~");
 		await ui.flush();
@@ -149,20 +230,20 @@ test("review dialog inspects frozen patches and keeps the confirmed draft throug
 				.split("\n")
 				.some(
 					(row) =>
-						row.includes("SECOND BLOCK") && row.includes("Check the symlink"),
+						row.includes("SECOND BLOCK") && row.includes("Check symlink"),
 				),
 	);
-	run("shift+tab");
-	run("shift+tab");
-	ui.mockInput.pressArrow("down");
-	ui.mockInput.pressEnter();
+	dismiss();
+	await ui.flush();
+	const fileRow = (await ui.waitForFrame((frame) => frame.includes("file.txt")))
+		.split("\n")
+		.findIndex((line) => line.includes("file.txt"));
+	await ui.mockMouse.click(8, fileRow, MouseButtons.RIGHT);
+	expect(renderDialog()).toBeUndefined();
+	await ui.mockMouse.click(8, fileRow);
 	await ui.waitForFrame(
-		(frame) =>
-			frame.includes("old mode 100644") && frame.includes("new mode 100755"),
+		(frame) => frame.includes("1 + hi") && !frame.includes("FIRST BLOCK"),
 	);
-	ui.mockInput.pressArrow("up");
-	ui.mockInput.pressArrow("up");
-	ui.mockInput.pressEnter();
 	run("tab");
 	ui.mockInput.pressArrow("down");
 	ui.mockInput.pressArrow("down");
@@ -171,34 +252,35 @@ test("review dialog inspects frozen patches and keeps the confirmed draft throug
 	expect(lineComments).toEqual([
 		{ path: "src/file.txt", oldLine: 2, newLine: 2 },
 	]);
-	await ui.waitForFrame((frame) => frame.includes("(target)"));
+	setDialog(() => () => <text>Later dialog</text>);
+	const readsBeforeComment = reads;
+	commentReply.resolve({});
+	await ui.waitFor(() => reads > readsBeforeComment);
+	await ui.flush();
+	expect(ui.captureCharFrame()).toContain("Later dialog");
+	expect(ui.captureCharFrame()).not.toContain("Frozen diff");
+	dismiss();
+	await ui.flush();
+	run("developer-review.open");
 	run("tab");
-	run("tab");
-	await ui.mockInput.typeText("Draft");
-	const diffRow = (
-		await ui.waitForFrame((frame) => frame.includes("(feedback)"))
-	)
-		.split("\n")
-		.findIndex((row) => row.includes("+ hi") && !row.includes("Old"));
-	expect(diffRow).toBeGreaterThanOrEqual(0);
-	await ui.mockMouse.click(9, diffRow);
+	await ui.waitForFrame((frame) => frame.includes("Draft"));
 	await ui.mockInput.typeText(" feedback");
 	await ui.waitForFrame((frame) => frame.includes("Draft feedback"));
 	pendingReview = null;
 	await run("developer-review.refresh");
-	await ui.waitForFrame((frame) => !frame.includes("[Open developer review]"));
+	await ui.waitForFrame((frame) => !frame.includes("Implementation summary"));
 	pendingReview = review;
 	await run("developer-review.refresh");
+	await ui.waitForFrame((frame) => frame.includes("Implementation summary"));
 	run("developer-review.open");
+	run("tab");
 	await ui.waitForFrame((frame) => frame.includes("Draft feedback"));
-	run("shift+tab");
-	run("shift+tab");
 	ui.mockInput.pressEnter();
 	expect(submissions).toEqual([]);
 	run("return");
 	confirmation.resolve(false);
 	await ui.waitForFrame(
-		(frame) => frame.includes("Draft feedback") && frame.includes("(finish)"),
+		(frame) => frame.includes("Draft feedback") && frame.includes("Finish"),
 	);
 	expect(submissions).toEqual([]);
 	confirmation = Promise.withResolvers<boolean>();
@@ -206,7 +288,31 @@ test("review dialog inspects frozen patches and keeps the confirmed draft throug
 	confirmation.resolve(true);
 	await ui.waitFor(() => submissions.length > 0);
 	expect(submissions).toEqual(["Draft feedback"]);
+	const promptRow = ui
+		.captureCharFrame()
+		.split("\n")
+		.findIndex((line) => line.includes("Session prompt"));
+	expect(promptRow).toBeGreaterThanOrEqual(0);
+	await ui.mockMouse.click(5, promptRow);
+	const readsBeforeFinish = reads;
+	finishReply.resolve({ error: "Fixture rejection" });
+	await ui.waitFor(() => reads > readsBeforeFinish);
+	await ui.flush();
+	await ui.mockInput.typeText("Prompt still editable");
 	await ui.waitForFrame(
-		(frame) => frame.includes("Draft feedback") && frame.includes("(finish)"),
+		(frame) =>
+			frame.includes("Prompt still editable") &&
+			frame.includes("Draft feedback"),
 	);
+	run("developer-review.open");
+	run("tab");
+	run("tab");
+	confirmation = Promise.withResolvers<boolean>();
+	run("return");
+	pendingReview = { ...review, id: "next", summary: "Next invocation" };
+	await run("developer-review.refresh");
+	confirmation.resolve(true);
+	await ui.waitForFrame((frame) => frame.includes("Next invocation"));
+	expect(submissions).toEqual(["Draft feedback"]);
+	expect(ui.captureCharFrame()).not.toContain("Draft feedback");
 });
