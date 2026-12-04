@@ -8,7 +8,7 @@ import type { InputRenderable } from "@opentui/core";
 import { MouseButtons } from "@opentui/core/testing";
 import { testRender } from "@opentui/solid";
 import { createSignal, type JSX, onCleanup, Show } from "solid-js";
-import type { Anchor, Note, Review } from "../src/protocol";
+import type { Anchor, Note, RangeNote, Review } from "../src/protocol";
 import plugin from "../src/tui";
 import { modalKeymap } from "./host-keymap";
 
@@ -53,6 +53,8 @@ test("inline review keeps the composer visible and opens only the activated froz
 	const modal = modalKeymap(() => !!renderDialog(), dismiss);
 	const layers = new Set<() => KeymapLayer>();
 	const lineComments: (Note & { anchor: Anchor })[] = [];
+	const rangeComments: RangeNote[] = [];
+	const rangeRejection = Promise.withResolvers<{ error: string }>();
 	const submissions: string[] = [];
 	let pendingReview: Review | null = review;
 	const [finishDialog, setFinishDialog] =
@@ -108,6 +110,10 @@ test("inline review keeps the composer visible and opens only the activated froz
 							comments: [...pendingReview.comments, comment],
 						};
 					return reply;
+				},
+				commentRange: async ({ comment }: { comment: RangeNote }) => {
+					rangeComments.push(comment);
+					return rangeComments.length === 1 ? rangeRejection.promise : {};
 				},
 				finishWithDraft: async ({ draft }: { draft: string }) => {
 					submissions.push(draft);
@@ -258,11 +264,13 @@ test("inline review keeps the composer visible and opens only the activated froz
 		.findIndex((line) => line.includes("Summary"));
 	expect(regular.split("\n")[summaryRow + 1].trim()).toBe(review.summary);
 	expect(regular.split("\n")[summaryRow + 2].trim()).toBe("");
-	expect(regular.split("\n")[summaryRow + 3].trim()).toBe(
-		"┃ Optional feedback",
-	);
-	expect(regular.split("\n")[summaryRow + 4].trim()).toBe("");
-	expect(regular.split("\n")[summaryRow + 5].trim()).toStartWith("Changes");
+	expect(
+		regular
+			.split("\n")
+			.slice(summaryRow + 3, summaryRow + 9)
+			.map((line) => line.trim()),
+	).toEqual(["┃", "┃ Optional feedback", "┃", "┃", "┃", ""]);
+	expect(regular.split("\n")[summaryRow + 9].trim()).toStartWith("Changes");
 	expect(regular).not.toContain("Tab / Shift+Tab");
 	expect(regular).not.toContain("Activate action");
 	expect(regular).not.toContain("saved comments");
@@ -502,6 +510,32 @@ test("inline review keeps the composer visible and opens only the activated froz
 	);
 	expect(renderDialog()).toBe(originalDiff);
 	expect(ui.renderer.currentFocusedRenderable).toBe(diffFocus);
+	await ui.mockMouse.drag(...locate("hello"), ...locate("1 + hi"), 0, {
+		delayMs: 0,
+	});
+	await ui.waitForFrame((frame) => frame.includes("↑/↓ then c recovers draft"));
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame(
+		(frame) => frame.includes("→") && frame.includes("Enter saves"),
+	);
+	await ui.mockInput.typeText("Range submitted before leaving");
+	ui.mockInput.pressEnter();
+	await ui.waitFor(() => rangeComments.length === 1);
+	expect(rangeComments[0]).toEqual({
+		range: {
+			start: { path: "src/file.txt", oldLine: 1 },
+			end: { path: "src/file.txt", newLine: 1 },
+		},
+		text: "Range submitted before leaving",
+	});
+	ui.mockInput.pressEscape();
+	await ui.waitForFrame((frame) =>
+		frame.includes("Write pending · Esc closes diff"),
+	);
+	rangeRejection.resolve({ error: "Range rejected" });
+	await ui.waitForFrame((frame) =>
+		frame.includes("2 failed drafts · c recovers draft"),
+	);
 	ui.mockInput.pressKey("c");
 	await ui.waitForFrame(
 		(frame) =>
@@ -515,6 +549,19 @@ test("inline review keeps the composer visible and opens only the activated froz
 	await ui.waitForFrame((frame) =>
 		frame.includes("Developer: Submitted before leaving"),
 	);
+	await ui.waitForFrame((frame) =>
+		frame.includes("c recovers draft · Range rejected"),
+	);
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Range submitted before leaving") &&
+			frame.includes("Enter saves"),
+	);
+	ui.mockInput.pressEnter();
+	await ui.waitFor(() => rangeComments.length === 2);
+	expect(rangeComments[1]).toEqual(rangeComments[0]);
+	await ui.waitForFrame((frame) => frame.includes("c comment"));
 	expect(renderDialog()).toBe(originalDiff);
 	ui.resize(92, 22);
 	ui.mockInput.pressKey("c");
@@ -598,9 +645,12 @@ test("inline review keeps the composer visible and opens only the activated froz
 	pendingReview = review;
 	await run("developer-review.refresh");
 	await ui.waitForFrame((frame) => frame.includes("Summary"));
+	ui.resize(92, 36);
 	run("developer-review.open");
 	run("shift+tab");
-	await ui.waitForFrame((frame) => frame.includes("Draft feedback"));
+	await ui.waitForFrame(
+		(frame) => frame.includes("Draft feedback") && frame.includes("Finish"),
+	);
 	const finish = locate("Finish");
 	await ui.mockMouse.click(...finish, MouseButtons.RIGHT);
 	expect(confirmations).toBe(0);

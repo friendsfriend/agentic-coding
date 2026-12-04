@@ -10,6 +10,7 @@
         "@opencode/plugin": "2.4.3",
         "@opencode/theme": "2.4.3",
         "@opentui/core": "0.9.9",
+        "@opentui/keymap": "0.9.9",
         "@opentui/solid": "0.9.9",
         "@types/bun": "^1.3.0",
         "effect": "4.1.0",
@@ -257,6 +258,8 @@
     "@opentui/core-win32-arm64": ["@opentui/core-win32-arm64@0.9.9", "", { "os": "win32", "cpu": "arm64" }, "sha512-EiLfLFuNV4z1iXzx0fCDKGuweME4qkQOZgtLQmKak7IXicng02w3hbgkeWZrtPvuuZWB3WkqnNa0j6OD7UbpJQ=="],
 
     "@opentui/core-win32-x64": ["@opentui/core-win32-x64@0.9.9", "", { "os": "win32", "cpu": "x64" }, "sha512-WhLVmvPr5V+K0LN7ss0Ss0LxgYHyM0SKAaOtWP9oJSt4LnyFnRd3Hy6OQh67dANlCmr/sSkRN8OqQ0thmWuFyA=="],
+
+    "@opentui/keymap": ["@opentui/keymap@0.9.9", "", { "dependencies": { "@opentui/core": "0.9.9" }, "peerDependencies": { "@opentui/react": "0.9.9", "@opentui/solid": "0.9.9", "react": ">=19.2.0", "solid-js": "^1.9.12" }, "optionalPeers": ["@opentui/react", "@opentui/solid", "react", "solid-js"] }, "sha512-XCxlKiuNBf9Dd6DjuUN54bElHikZ2EMi5fKP7ucJ9pc/n5Kgzcq/tu+qOx1K33LGvTLYpoSMWkMlW3WLgUqKtw=="],
 
     "@opentui/solid": ["@opentui/solid@0.9.9", "", { "dependencies": { "@babel/core": "7.29.7", "@babel/preset-typescript": "7.27.1", "@opentui/core": "0.9.9", "babel-preset-solid": "1.9.16", "entities": "7.0.1", "s-js": "^0.4.9" }, "peerDependencies": { "solid-js": "^1.9.12" } }, "sha512-8bDc7vZThFMK4QX2LtHz+sHiZAdwwIn6c/0Pm4iFKoUSkCtuHg6YcXK5c7ZZdReXXMPbfh5Km9MI8iL0LW2ddg=="],
 

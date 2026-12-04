@@ -64,14 +64,25 @@ export function FileDiff(props: {
 		target: Target;
 		initialText?: string;
 	}>();
-	const [recovery, setRecovery] = createSignal<{
-		target: Target;
-		text: string;
-		error: string;
-	}>();
-	const [range, setRange] = createSignal<Range>();
+	const [recovery, setRecovery] = createSignal<
+		{
+			target: Target;
+			text: string;
+			error: string;
+		}[]
+	>([]);
+	// Notes can regroup native segments, but the frozen patch's row indices stay stable.
+	const [range, setRange] = createSignal<{ start: number; end: number }>();
 	const [warning, setWarning] = createSignal("");
 	const [saving, setSaving] = createSignal(false);
+	const recoveryHint = () => {
+		const drafts = recovery();
+		if (!drafts.length || editing() || saving()) return "";
+		const count = drafts.length > 1 ? `${drafts.length} failed drafts · ` : "";
+		return range() || warning()
+			? `↑/↓ then c recovers draft${drafts.length > 1 ? ` · ${drafts.length} queued` : ""}`
+			: `${count}c recovers draft · ${drafts[0].error}`;
+	};
 	let editor: TextareaRenderable | undefined;
 	let dragStart: number | undefined;
 	let invalidRange = false;
@@ -157,15 +168,16 @@ export function FileDiff(props: {
 		dragStart = undefined;
 		if (!props.current() || editing() || start === undefined) return;
 		const end = hit(x, y) ?? undefined;
-		const first = model().targets[Math.min(start, end ?? start)];
-		const last = model().targets[Math.max(start, end ?? start)];
+		const targets = model().targets;
+		const first = targets[start];
+		const last = end === undefined ? undefined : targets[end];
 		if (end === undefined || !first || !last || first.hunk !== last.hunk) {
 			invalidRange = true;
 			setWarning("Select code rows within one diff hunk.");
 			return;
 		}
 		select(Math.max(start, end));
-		if (start !== end) setRange({ start: first.anchor, end: last.anchor });
+		setRange({ start: Math.min(start, end), end: Math.max(start, end) });
 	};
 	const selectedText = (
 		selection: NonNullable<ReturnType<typeof renderer.getSelection>>,
@@ -227,7 +239,11 @@ export function FileDiff(props: {
 			const message =
 				error instanceof Error ? error.message : "Unable to save feedback.";
 			if (editing() === target) setWarning(message);
-			else setRecovery({ target: target.target, text, error: message });
+			else
+				setRecovery((drafts) => [
+					...drafts,
+					{ target: target.target, text, error: message },
+				]);
 		} finally {
 			if (props.current()) setSaving(false);
 		}
@@ -239,33 +255,39 @@ export function FileDiff(props: {
 		commands: [
 			{
 				bind: "return",
-				run: (_input, event) => {
-					if (!event || !props.current() || !(root?.focused || editor?.focused))
-						return false;
-					if (editor?.focused && editing()) void save();
+				enabled: () => !!editing(),
+				run: () => {
+					if (!props.current() || !editor?.focused) return false;
+					void save();
 				},
 			},
 			{
 				bind: "c",
 				enabled: () => !editing() && !saving(),
-				run: (_input, event) => {
-					if (!event || !props.current() || !root.focused) return false;
-					const rejected = recovery();
-					if (rejected) {
-						setRecovery(undefined);
+				// OpenCode invokes inline bindings without an event argument.
+				run: () => {
+					if (!props.current() || !root?.focused) return false;
+					if (invalidRange) return;
+					const rejected = recovery()[0];
+					const selectedRange = range();
+					if (rejected && !selectedRange) {
+						setRecovery((drafts) => drafts.slice(1));
 						setWarning("");
 						edit({ target: rejected.target, initialText: rejected.text });
 						return;
 					}
-					if (invalidRange) return;
-					const selectedRange = range();
-					const anchor = model().targets[selected()]?.anchor;
-					if (!anchor) return;
+					const targets = model().targets;
+					const start = targets[selectedRange?.start ?? selected()]?.anchor;
+					const end = selectedRange && targets[selectedRange.end]?.anchor;
+					if (!start || (selectedRange && !end)) return;
 					setWarning("");
 					revealSaved = false;
 					follow = true;
 					edit({
-						target: selectedRange ? { range: selectedRange } : { anchor },
+						target:
+							selectedRange && end && selectedRange.start !== selectedRange.end
+								? { range: { start, end } }
+								: { anchor: start },
 					});
 					reveal();
 				},
@@ -273,8 +295,8 @@ export function FileDiff(props: {
 			{
 				bind: "escape",
 				enabled: () => !!editing(),
-				run: (_input, event) => {
-					if (!event || !props.current()) return false;
+				run: () => {
+					if (!props.current() || !editor?.focused) return false;
 					// Leaving the editor does not cancel an already submitted write.
 					edit(undefined);
 					resetSelection();
@@ -398,8 +420,22 @@ export function FileDiff(props: {
 							const line = selected() - first;
 							return line >= 0 && line < part.rows.length ? line : -1;
 						});
-						createEffect((last: number | undefined) => {
+						createEffect((last: Set<number> | undefined) => {
 							const active = activeLine();
+							const bounds = range();
+							const inRange = (line: number) =>
+								bounds &&
+								first + line >= bounds.start &&
+								first + line <= bounds.end;
+							const painted = new Set([active, priority]);
+							if (bounds) {
+								for (
+									let line = Math.max(0, bounds.start - first);
+									line <= Math.min(part.rows.length - 1, bounds.end - first);
+									line++
+								)
+									painted.add(line);
+							}
 							const paint = (line: number) => {
 								const node = entry.body;
 								if (!node || line < 0 || line >= part.rows.length) return;
@@ -413,7 +449,7 @@ export function FileDiff(props: {
 										: node.contextBg;
 								node.setLineColor(line, {
 									gutter:
-										line === priority
+										line === priority || inRange(line)
 											? theme.background.raised.max
 											: added
 												? node.addedLineNumberBg
@@ -421,13 +457,15 @@ export function FileDiff(props: {
 													? node.removedLineNumberBg
 													: node.lineNumberBg,
 									content:
-										line === active ? theme.background.raised.high : base,
+										line === active || inRange(line)
+											? theme.background.raised.high
+											: base,
 								});
 							};
-							if (last !== undefined && last !== active) paint(last);
-							paint(active);
-							if (priority !== active) paint(priority);
-							return active;
+							for (const line of last ?? [])
+								if (!painted.has(line)) paint(line);
+							for (const line of painted) paint(line);
+							return painted;
 						});
 						return (
 							<box flexDirection="column" flexShrink={0}>
@@ -535,19 +573,28 @@ export function FileDiff(props: {
 				)}
 			</Show>
 			<box height={spacing()} flexShrink={0} />
+			<Show when={warning() && recoveryHint()}>
+				<text
+					wrapMode="none"
+					truncate
+					flexShrink={0}
+					fg={theme.text.feedback.warning.base}
+				>
+					{warning()}
+				</text>
+			</Show>
 			<text
 				wrapMode="none"
 				truncate
 				flexShrink={0}
 				fg={
-					(recovery()
-						? `c recovers draft · ${recovery()?.error}`
-						: warning()) || recovery()
+					warning() || recoveryHint()
 						? theme.text.feedback.warning.base
 						: theme.text.base
 				}
 			>
-				{(recovery() ? `c recovers draft · ${recovery()?.error}` : warning()) ||
+				{recoveryHint() ||
+					warning() ||
 					(saving()
 						? editing()
 							? "Saving… · Esc leaves editor"

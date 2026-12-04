@@ -75,6 +75,7 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 	);
 	const [comments, setComments] = createSignal(review.comments);
 	const submitted: (Note | RangeNote)[] = [];
+	const detachedFailure = Promise.withResolvers<never>();
 	await using ui = await testRender(
 		() => (
 			<FileDiff
@@ -85,7 +86,8 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 				current={() => true}
 				comment={async (note) => {
 					submitted.push(note);
-					if (submitted.length === 1) throw new Error("Write rejected; retry.");
+					if (submitted.length === 1) await detachedFailure.promise;
+					if (submitted.length === 2) throw new Error("Write rejected; retry.");
 					setComments([...comments(), note]);
 				}}
 			/>
@@ -124,6 +126,16 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 	);
 	ui.mockInput.pressEnter();
 	expect(ui.captureCharFrame()).not.toContain("Enter saves");
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
+	expect(ui.captureCharFrame()).toContain("Comment · old 10");
+	await ui.mockInput.typeText("Detached draft");
+	ui.mockInput.pressEnter();
+	await ui.waitFor(() => submitted.length === 1);
+	ui.mockInput.pressEscape();
+	await ui.waitForFrame((frame) => frame.includes("Write pending"));
+	detachedFailure.reject(new Error("Detached write rejected"));
+	await ui.waitForFrame((frame) => frame.includes("c recovers draft"));
 	ui.resize(16, 36);
 	const narrowHeader = await ui.waitForFrame(
 		(frame) => frame.includes("+3 -2") && !frame.includes(path),
@@ -150,11 +162,26 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 		0,
 		{ delayMs: 0 },
 	);
-	await ui.waitForFrame((frame) => frame.includes("within one diff hunk"));
+	const refusalWithRecovery = (frame: string) =>
+		frame.includes("within one diff hunk") &&
+		frame.includes("↑/↓ then c recovers draft");
+	await ui.waitForFrame(refusalWithRecovery);
+	ui.resize(40, 10);
+	await ui.waitForFrame(refusalWithRecovery);
 	ui.mockInput.pressKey("c");
 	await ui.flush();
 	expect(ui.captureCharFrame()).not.toContain("Enter saves");
-	const frame = ui.captureCharFrame();
+	ui.mockInput.pressArrow("up");
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Detached draft") && frame.includes("Enter saves"),
+	);
+	ui.mockInput.pressEscape();
+	ui.resize(40, 36);
+	const frame = await ui.waitForFrame((frame) =>
+		frame.includes("multiple visual lines"),
+	);
 	await ui.mockMouse.drag(
 		...locate(frame, "multiple visual lines"),
 		...locate(frame, "old source"),
@@ -164,6 +191,19 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 	expect(ui.renderer.getSelection()?.getSelectedText()).toContain(
 		"fresh source",
 	);
+	ui.renderer.clearSelection();
+	await ui.flush();
+	const selectedFrame = ui.captureCharFrame();
+	const spans = ui.captureSpans();
+	for (const label of ["old source", "fresh source", "multiple visual lines"]) {
+		const [column, row] = locate(selectedFrame, label);
+		let right = 0;
+		const span = spans.lines[row].spans.find((cell) => {
+			right += cell.width;
+			return column < right;
+		});
+		expect(span?.bg.toString()).toBe("rgba(0.16, 0.27, 0.43, 1.00)");
+	}
 	ui.mockInput.pressKey("c");
 	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
 	await ui.mockInput.typeText(`  ${"feedback ".repeat(240)}`);
@@ -179,7 +219,7 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 		(frame) =>
 			frame.includes("Developer: old") && !frame.includes("Enter saves"),
 	);
-	expect(submitted).toEqual(
+	expect(submitted.slice(1)).toEqual(
 		Array(2).fill({
 			range: { start: { path, oldLine: 11 }, end: { path, newLine: 22 } },
 			text,

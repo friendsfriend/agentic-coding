@@ -1,0 +1,21 @@
+## Context
+
+The file diff registers a priority-2 modal layer with an additional root-focus guard; navigation has a separate OpenTUI keyboard hook. The fixture attaches a synthetic keymap. Mouse range and renderer copy selection are independent state. General feedback already uses EditorChrome and budgets its textarea height in the dialog layout.
+
+## Goals / Non-Goals
+
+Identify the actual host path, make both editor entry states observable, and preserve copy, ownership and draft behavior. No live validation or configuration change is authorized.
+
+## Decisions
+
+Trace the matching host version's public layer registration, binding normalization, competing modal layers and renderer focus ownership. Prefer exercising real host modules in an isolated fixture; use no private runtime API, unsupported fallback or parallel key interception as a substitute for understood dispatch. If local evidence cannot prove real dispatch, record exact remaining uncertainty, targeted observables and an authorization-gated preview procedure. Map actual rendered code row geometry to patch coordinates and style the resulting normalized range independently of native text selection. Budget the chrome padding separately from editable rows and preserve separators, with editor and controls reachable under constrained height.
+
+## Risks / Trade-offs
+
+Copy and drag share gestures; preserve native copy and escalate any unavoidable tradeoff before proceeding. Renderer fixtures cannot establish terminal or host integration beyond the actual modules and focus transitions tested.
+
+## Local dispatch evidence and preview gate
+
+- Matching source: OpenCode `v2.4.3` (`4e517ca4987fd57daffef1b47dd16c31c165b114`), OpenTUI `0.9.9`. `packages/tui/src/plugin/api.tsx` validates and registers the layer under its Solid owner; `ui/dialog.tsx` claims `modal` while the dialog stack is populated and installs lower-priority Escape/Ctrl+C bindings. `context/keymap.tsx` compiles inline binds as `command.run()` without arguments, while named binds forward the keymap context event. The base file diff rejected the missing event for all three inline commands, independently of drag and even if the root had focus. Keep these bindings inline instead of adding configurable command IDs; retain the review-current and renderable-focus checks. The host's pre-bind selection interceptor (`app.tsx`, `util/selection.ts`) can clear native selection on bare `c` without consuming it; review selection is separate.
+- A disposable fixture used the matching, unmodified `context/keymap.tsx`, `context/interactivity.tsx`, `ui/dialog.tsx` and `util/selection.ts`, the actual OpenTUI renderer and keymap, explicit config/theme and an in-memory clipboard. It registered through `Keymap.createLayer` (the forwarding target of the public plugin adapter), used the actual host dialog, and injected terminal key/mouse input via `testRender`. It reproduced inert bare `c` on the exact base and exercised patched bare `c`, editor Escape, drag, host manual copy, literal `c`, and Enter save without leaving modal mode. The uncentered dialog initially clipped the footer in that fixture; the public `centered` option removes the host's default quarter-height top inset. The committed renderer fixture uses the real OpenTUI dispatch with a small inline-command adapter and verifies range styling after native selection is cleared.
+- This does not exercise plugin loading in the Homebrew binary, the user's terminal encoding/bindings/other plugins, or the real OS clipboard. If preview is separately authorized, use an isolated local OpenCode profile and synthetic pending review, with no production config changes or model calls. Compare base and patched modal with keyboard-only `c`, reversed drag across a wrapped line, cross-hunk refusal, native copy in the chosen terminal mode, literal `c`, Enter save/reveal and short-height layout. If results diverge, collect binary/plugin revision, active host mode and reachable `c`/Enter/Escape bindings, renderer focus type before/after each gesture, key name/modifier and consumed status at host ingress, and whether the inline handler ran or refused (ownership/focus/range). Log no raw feedback, patch text or clipboard content; use a temporary diagnostic build only with explicit permission.

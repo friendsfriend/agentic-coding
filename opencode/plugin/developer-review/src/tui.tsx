@@ -12,7 +12,6 @@ import type {
 import { CliRenderEvents, MouseButton } from "@opentui/core";
 import { useRenderer, useTerminalDimensions } from "@opentui/solid";
 import {
-	batch,
 	createEffect,
 	createMemo,
 	createSignal,
@@ -104,11 +103,11 @@ function InlineReview(props: {
 	let treeField: Renderable;
 	let previous: Renderable | null = null;
 	const [summaryRows, setSummaryRows] = createSignal(1);
-	const [editorRows, setEditorRows] = createSignal(1);
 	const [treeRows, setTreeRows] = createSignal(1);
 	const budget = () => Math.max(1, dimensions().height - 7);
 	const summaryHeight = () => Math.min(5, budget(), summaryRows());
-	const editorHeight = () => Math.min(3, budget(), editorRows());
+	const editorHeight = () => Math.min(3, budget());
+	const editorPadding = () => budget() >= 5;
 	const treeHeight = () =>
 		props.files().length ? Math.max(1, Math.min(20, budget(), treeRows())) : 1;
 	// Two labels (6 + 8 cells), a gap, and the two panel edge cells.
@@ -119,6 +118,7 @@ function InlineReview(props: {
 		(stackActions() ? 2 : 1) +
 		summaryHeight() +
 		editorHeight() +
+		(editorPadding() ? 2 : 0) +
 		treeHeight();
 	const reviewHeight = () => Math.min(budget(), contentHeight());
 	const heading = (name: Control) =>
@@ -180,15 +180,8 @@ function InlineReview(props: {
 			measurementPending = false;
 			if (viewport.isDestroyed || minimized()) return;
 			const summaryLines = Math.max(1, summaryText.virtualLineCount);
-			const editorLines = Math.max(
-				1,
-				editor.editorView.getTotalVirtualLineCount(),
-			);
-			if (summaryLines !== summaryRows() || editorLines !== editorRows()) {
-				batch(() => {
-					setSummaryRows(summaryLines);
-					setEditorRows(editorLines);
-				});
+			if (summaryLines !== summaryRows()) {
+				setSummaryRows(summaryLines);
 				// New heights can change scrollbar gutters and thus wrap widths.
 				measureLayout();
 			}
@@ -454,6 +447,7 @@ function InlineReview(props: {
 							: props.context.theme.text.muted
 					}
 					surface={props.context.theme.background.raised.high}
+					padded={editorPadding()}
 				>
 					<textarea
 						ref={(node) => {
@@ -803,7 +797,8 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 				if (restore && !busy()) focusReview?.("tree");
 			},
 		);
-		dialog.set({ size: "large" });
+		// The host's default quarter-screen top inset can clip our footer.
+		dialog.set({ size: "large", centered: true });
 	};
 	context.keymap.layer(() => ({
 		commands: [

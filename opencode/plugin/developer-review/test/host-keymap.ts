@@ -1,43 +1,53 @@
 import type { KeymapLayer } from "@opencode/plugin/tui/context";
-import type { CliRenderer, KeyEvent } from "@opentui/core";
+import type { CliRenderer } from "@opentui/core";
+import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui";
 import { onCleanup } from "solid-js";
 
-// Model the installed host's modal mode, layer priority, and pre-editor dispatch.
-// This is not a substitute for testing the installed host itself.
+// Real OpenTUI dispatch, with the OpenCode 2.4.3 inline-command adapter
+// semantics. Only the modal layer and the host's default close are needed here.
 export function modalKeymap(active: () => boolean, close = () => {}) {
 	const layers = new Set<() => KeymapLayer>();
+	const removes = new Map<() => KeymapLayer, () => void>();
+	let keymap: ReturnType<typeof createDefaultOpenTuiKeymap> | undefined;
+	const register = (factory: () => KeymapLayer) => {
+		const layer = factory();
+		if (layer.mode !== "modal" || !keymap) return;
+		const commands = layer.commands ?? [];
+		removes.set(
+			factory,
+			keymap.registerLayer({
+				priority: layer.priority,
+				enabled: () => active() && enabled(layer.enabled),
+				bindings: commands.flatMap((command) =>
+					!command.id && typeof command.bind === "string"
+						? [
+								{
+									key: command.bind,
+									cmd: () => (enabled(command.enabled) ? command.run() : false),
+								},
+							]
+						: [],
+				),
+			}),
+		);
+	};
 	return {
-		layer(layer: () => KeymapLayer) {
-			layers.add(layer);
-			onCleanup(() => layers.delete(layer));
+		layer(factory: () => KeymapLayer) {
+			layers.add(factory);
+			register(factory);
+			onCleanup(() => {
+				layers.delete(factory);
+				removes.get(factory)?.();
+				removes.delete(factory);
+			});
 		},
 		attach(renderer: CliRenderer) {
-			renderer.keyInput.prependListener("keypress", (event: KeyEvent) => {
-				if (!active() || event.ctrl || event.meta || event.super || event.shift)
-					return;
-				const configs = [...layers]
-					.map((layer) => layer())
-					.filter((layer) => layer.mode === "modal" && enabled(layer.enabled))
-					.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
-				const consume = () => {
-					event.preventDefault();
-					event.stopPropagation();
-				};
-				for (const config of configs) {
-					const command = config.commands?.find(
-						(command) =>
-							command.bind === event.name && enabled(command.enabled),
-					);
-					if (command && command.run(undefined, event) !== false) {
-						consume();
-						return;
-					}
-				}
-				if (event.name === "escape") {
-					close();
-					consume();
-				}
+			keymap = createDefaultOpenTuiKeymap(renderer);
+			keymap.registerLayer({
+				enabled: active,
+				bindings: [{ key: "escape", cmd: () => close() }],
 			});
+			for (const factory of layers) register(factory);
 		},
 	};
 }
