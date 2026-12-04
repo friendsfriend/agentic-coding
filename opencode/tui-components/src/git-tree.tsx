@@ -29,6 +29,8 @@ export interface GitTreeProps {
 		markerColor: TuiColors["text"];
 		markerBackground: TuiColors["text"];
 		selectionBackground: TuiColors["text"];
+		labelColor?: TuiColors["text"];
+		hoverColor?: TuiColors["text"];
 	};
 }
 
@@ -200,6 +202,11 @@ export function GitTree(props: GitTreeProps) {
 		const prefix = () =>
 			props.keyboard ? (selected()?.id === row.id ? "> " : "  ") : "";
 		const [width, setWidth] = createSignal(0);
+		const [hovered, setHovered] = createSignal(false);
+		const click = primaryClick(row.activate);
+		createEffect(() => {
+			if (props.presentation?.hoverColor === undefined) setHovered(false);
+		});
 		const cursorWidth = () => (props.keyboard ? Math.min(width(), 2) : 0);
 		const markerWidth = () =>
 			row.counts.marker ? 1 + Bun.stringWidth(row.counts.marker) : 0;
@@ -220,6 +227,8 @@ export function GitTree(props: GitTreeProps) {
 			(showMarker() ? markerWidth() : 0) -
 			(showStats() ? statsWidth() : 0);
 		return (
+			// biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI tree row uses terminal pointer and keyboard navigation.
+			// biome-ignore lint/a11y/useKeyWithMouseEvents: The tree's keyboard cursor has a separate selection cue.
 			<box
 				paddingLeft={props.presentation ? 0 : row.depth * 2}
 				flexDirection="row"
@@ -238,7 +247,16 @@ export function GitTree(props: GitTreeProps) {
 				onSizeChange={function (this: BoxRenderable) {
 					if (props.presentation) setWidth(this.width);
 				}}
-				{...primaryClick(row.activate)}
+				{...click}
+				onMouseOver={
+					props.presentation?.hoverColor === undefined
+						? undefined
+						: () => setHovered(true)
+				}
+				onMouseOut={() => {
+					click.onMouseOut();
+					setHovered(false);
+				}}
 			>
 				<Show
 					when={props.presentation}
@@ -291,7 +309,11 @@ export function GitTree(props: GitTreeProps) {
 								</Show>
 								<text
 									selectable={false}
-									fg={props.colors.text}
+									fg={
+										(hovered() ? style().hoverColor : undefined) ??
+										style().labelColor ??
+										props.colors.text
+									}
 									wrapMode="none"
 									truncate={labelRoom() >= labelReserve}
 									minWidth={0}

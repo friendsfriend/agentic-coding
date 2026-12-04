@@ -25,6 +25,7 @@ import {
 	NativeDiff,
 	primaryClick,
 } from "../../../tui-components/src/index";
+import { EditorChrome } from "./editor-chrome";
 import {
 	type Anchor,
 	diffRows,
@@ -223,12 +224,17 @@ function InlineReview(props: {
 		renderer.currentFocusedRenderable,
 	);
 	const [minimized, setMinimized] = createSignal(false);
+	const [hoveredAction, setHoveredAction] = createSignal<Control>();
+	createEffect(() => {
+		if (!props.enabled()) setHoveredAction(undefined);
+	});
 	const [control, setControl] = createSignal<Control>();
 	const nodes = new Map<Control, Renderable>();
 	let viewport: ScrollBoxRenderable;
 	let summary: ScrollBoxRenderable;
 	let summaryText: TextRenderable;
 	let editor: TextareaRenderable;
+	let editorChrome: BoxRenderable;
 	let treeField: Renderable;
 	let previous: Renderable | null = null;
 	const [summaryRows, setSummaryRows] = createSignal(1);
@@ -262,9 +268,15 @@ function InlineReview(props: {
 		if (target)
 			viewport.afterLayout(() => {
 				if (target.isDestroyed || control() !== next || !ownsFocus()) return;
-				const top = target.y - viewport.y;
-				const bottom = top + target.height;
-				if (top < 0 || target.height >= viewport.height) viewport.scrollBy(top);
+				// With room for the whole frame, reveal it; otherwise favor input.
+				const visible =
+					next === "feedback" && editorChrome.height <= viewport.height
+						? editorChrome
+						: target;
+				const top = visible.y - viewport.y;
+				const bottom = top + visible.height;
+				if (top < 0 || visible.height >= viewport.height)
+					viewport.scrollBy(top);
 				else if (bottom > viewport.height)
 					viewport.scrollBy(bottom - viewport.height);
 			});
@@ -411,6 +423,7 @@ function InlineReview(props: {
 	});
 	const toggle = (value: boolean) => {
 		if (ownsFocus()) leave();
+		setHoveredAction(undefined);
 		setMinimized(value);
 	};
 	let endingFinishDrag: symbol | undefined;
@@ -420,6 +433,7 @@ function InlineReview(props: {
 		activate: () => void,
 	) => (
 		// biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI box is a focusable terminal control.
+		// biome-ignore lint/a11y/useKeyWithMouseEvents: Renderer focus already supplies a distinct keyboard cue.
 		<box
 			ref={(node) => {
 				nodes.set(name, node);
@@ -456,6 +470,13 @@ function InlineReview(props: {
 			}}
 			focusable
 			flexShrink={0}
+			onMouseOver={() => {
+				if (props.enabled() && minimized() === (name === "restore"))
+					setHoveredAction(name);
+			}}
+			onMouseOut={() => {
+				if (hoveredAction() === name) setHoveredAction(undefined);
+			}}
 			onMouseDown={(event) => {
 				const pressed =
 					!event.defaultPrevented && event.button === MouseButton.LEFT;
@@ -492,7 +513,16 @@ function InlineReview(props: {
 			}
 		>
 			{/* A normal press on Finish should not start text selection. */}
-			<text fg={heading(name)} selectable={name !== "finish"}>
+			<text
+				fg={
+					control() === name && ownsFocus()
+						? colors.accent
+						: props.enabled() && hoveredAction() === name
+							? colors.text
+							: props.context.theme.text.muted
+				}
+				selectable={name !== "finish"}
+			>
 				{label}
 			</text>
 		</box>
@@ -539,38 +569,47 @@ function InlineReview(props: {
 						{props.review()?.summary}
 					</text>
 				</scrollbox>
-				<box height={1} flexShrink={0} />
-				<textarea
+				<EditorChrome
 					ref={(node) => {
-						editor = node;
-						nodes.set("feedback", node);
+						editorChrome = node;
 					}}
-					initialValue={untrack(props.draft)}
-					placeholder="Optional feedback"
-					wrapMode="word"
-					height={editorHeight()}
-					flexShrink={0}
-					textColor={colors.text}
-					focusedTextColor={colors.text}
-					backgroundColor={props.context.theme.background.raised.high}
-					focusedBackgroundColor={props.context.theme.background.raised.max}
-					onSizeChange={measureLayout}
-					onMouseDown={(event) => {
-						// Focus explicitly on primary press instead of relying on renderer autofocus.
-						if (
-							event.button === 0 &&
-							!event.isDragging &&
-							!event.defaultPrevented
-						)
-							focus("feedback");
-					}}
-					onContentChange={() => {
-						if (props.enabled() && editor === renderer.currentFocusedRenderable)
-							props.edit(editor.plainText);
-					}}
-				/>
+					accent={colors.accent}
+					surface={props.context.theme.background.raised.high}
+				>
+					<textarea
+						ref={(node) => {
+							editor = node;
+							nodes.set("feedback", node);
+						}}
+						initialValue={untrack(props.draft)}
+						placeholder="Optional feedback"
+						wrapMode="word"
+						height={editorHeight()}
+						flexShrink={0}
+						textColor={colors.text}
+						focusedTextColor={colors.text}
+						backgroundColor={props.context.theme.background.raised.high}
+						focusedBackgroundColor={props.context.theme.background.raised.max}
+						onSizeChange={measureLayout}
+						onMouseDown={(event) => {
+							// Focus explicitly on primary press instead of relying on renderer autofocus.
+							if (
+								event.button === 0 &&
+								!event.isDragging &&
+								!event.defaultPrevented
+							)
+								focus("feedback");
+						}}
+						onContentChange={() => {
+							if (
+								props.enabled() &&
+								editor === renderer.currentFocusedRenderable
+							)
+								props.edit(editor.plainText);
+						}}
+					/>
+				</EditorChrome>
 			</box>
-			<box height={1} flexShrink={0} />
 			<box {...section("tree")}>
 				<text
 					fg={heading("tree")}
@@ -606,6 +645,14 @@ function InlineReview(props: {
 							onVisibleCountChange={setTreeRows}
 							colors={colors}
 							presentation={{
+								get labelColor() {
+									return props.context.theme.text.muted;
+								},
+								get hoverColor() {
+									return props.enabled() && !minimized()
+										? colors.text
+										: undefined;
+								},
 								get markerColor() {
 									return colors.accent;
 								},

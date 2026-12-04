@@ -211,3 +211,41 @@ test("tree hides descendants without changing rollups, and reports file selectio
 	await ui.mockMouse.click(6, 2);
 	expect(selected).toEqual(["src/nested/one.ts"]);
 });
+
+test("leaving a pressed tree row cancels activation with or without hover", async () => {
+	for (const presentation of [
+		undefined,
+		{
+			labelColor: "gray",
+			hoverColor: "white",
+			markerColor: "yellow",
+			markerBackground: "black",
+			selectionBackground: "black",
+		},
+	]) {
+		const selected: string[] = [];
+		await using ui = await testRender(
+			() => (
+				<GitTree
+					files={[
+						{ path: "one.ts", additions: 1, deletions: 0 },
+						{ path: "two.ts", additions: 0, deletions: 1 },
+					]}
+					onFileSelect={(file) => selected.push(file.path)}
+					colors={colors}
+					presentation={presentation}
+				/>
+			),
+			{ width: 60, height: 12 },
+		);
+		await ui.renderOnce();
+		await ui.mockMouse.moveTo(1, 0);
+		await ui.mockMouse.pressDown(1, 0);
+		// Isolate pointer leave from the separately handled drag packet.
+		await ui.mockMouse.emitMouseEvent("move", 1, 1);
+		await ui.mockMouse.release(1, 0);
+		expect(selected).toEqual([]);
+		await ui.mockMouse.click(1, 0);
+		expect(selected).toEqual(["one.ts"]);
+	}
+});
