@@ -16,7 +16,6 @@ export function EditorChrome(props: {
 			borderStyle="heavy"
 			backgroundColor={props.surface}
 			paddingX={1}
-			paddingY={1}
 			flexShrink={0}
 		>
 			{props.children}

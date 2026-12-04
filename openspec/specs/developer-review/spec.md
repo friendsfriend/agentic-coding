@@ -18,7 +18,7 @@ The tool SHALL capture the session's checkout as an immutable review snapshot, i
 - **THEN** the review shows the resulting checkout changes against captured HEAD and identifies them as uncommitted checkout changes.
 
 ### Requirement: Pending above-prompt review
-While a review is pending, the session SHALL mount its main review directly in `session.composer.top` above the prompt, without a separate launcher or main review modal. It SHALL show borderless padded Summary and collapsible changes panels and a visible action row with Finish and Minimize, without a shortcut help bar or an associated focus stop. The first panel title SHALL be exactly Summary. One blank row SHALL separate the summary text and the direct overall draft input, with no feedback label or saved-comments count. Exactly one blank row SHALL separate the overall draft input from the Changes section, and exactly one blank row SHALL separate the changes tree from the action row.
+While a review is pending, the session SHALL mount its main review directly in `session.composer.top` above the prompt, without a separate launcher or main review modal. It SHALL show borderless padded Summary and collapsible changes panels and a visible action row with Finish and Minimize, without a shortcut help bar or an associated focus stop. The first panel title SHALL be exactly Summary. One blank row SHALL separate the summary text and the direct overall draft input, with no feedback label or saved-comments count. Exactly one blank row SHALL separate the overall draft input from the Changes section, and exactly one blank row SHALL separate the changes tree from the action row. Exactly one blank row SHALL follow the expanded action row.
 
 The summary SHALL fit its wrapped contents up to five visible text rows, with a scrollbar on overflow. The editor SHALL fit its wrapped contents up to three visible rows and allow continued editing and access to overflow. The tree SHALL fit expanded visible content up to twenty entries, with a scrollbar on overflow. Under space constraints the review SHALL preserve prompt reachability and access to review controls and content.
 
@@ -45,7 +45,7 @@ The tree SHALL right-align colored file and rolled-up directory stats and traili
 - **THEN** the review remains inline, overflow stays accessible and focus can return to the prompt.
 
 ### Requirement: Inline review actions
-The action row SHALL activate Finish on primary mouse release over Finish, excluding selection releases and captured drag releases (including synthetic releases on capture loss and hit-tested releases following a drop). Minimize and Restore SHALL activate on primary mouse press. No action SHALL retain mouse press state or require `f`. Each action SHALL also activate on Enter while that action owns focus. Keyboard activation SHALL NOT consume Enter in the composer or draft. Finish SHALL use the native explicit confirmation and draft-safe completion in the current review scope.
+The expanded action row SHALL display plain Finish at the left edge and plain Minimize at the right edge when both fit on one row. The minimized row SHALL display plain Review at the right edge. The action row SHALL activate Finish on primary mouse release over Finish, excluding selection releases and captured drag releases (including synthetic releases on capture loss and hit-tested releases following a drop). Minimize and Review SHALL activate on primary mouse press. No action SHALL retain mouse press state or require `f`. Each action SHALL also activate on Enter while that action owns focus. Keyboard activation SHALL NOT consume Enter in the composer or draft. Finish SHALL use the native explicit confirmation and draft-safe completion in the current review scope.
 
 #### Scenario: Activate Finish
 - **WHEN** the developer makes a qualifying primary release over visible Finish or presses Enter on focused Finish
@@ -56,8 +56,8 @@ The action row SHALL activate Finish on primary mouse release over Finish, exclu
 - **THEN** neither the captured release nor a hit-tested release following a drop opens the confirmation, and a subsequent qualifying click still opens it, even in the same input batch.
 
 #### Scenario: Minimize and restore
-- **WHEN** the developer activates Minimize and later Restore
-- **THEN** the expanded review is replaced by a compact Restore row while pending, no verdict is sent, and Restore shows the same draft and file selection without taking input from the prompt.
+- **WHEN** the developer activates Minimize and later Review
+- **THEN** the expanded review is replaced by a compact right-aligned Review row while pending, no verdict is sent, and Review shows the same draft and file selection without taking input from the prompt.
 
 ### Requirement: Explicit developer verdict
 The tool SHALL return accepted only when the developer explicitly finishes without developer comments. With developer comments, it SHALL return failed with actionable overall and anchored findings and instruct the agent to address them. Cancellation, stale actions and review errors SHALL NOT yield accepted. Reviews SHALL be isolated by session and invocation.
@@ -84,9 +84,9 @@ The inline review SHALL expose exactly one editable overall draft in Summary, wi
 - **THEN** the draft remains editable and a subsequent successful Finish includes only the final version once.
 
 ### Requirement: Native-like inline review presentation
-While enabled, Finish, Minimize, and Restore SHALL use the native footer's muted-to-base pointer hover feedback, with a distinct keyboard focus cue. Review tree rows SHALL use the clickable inline tool's muted-to-base label feedback without suppressing the priority cue, selection, or right-aligned statistics. Pointer hover alone SHALL NOT activate a control, move focus, or change selection.
+While enabled, Finish, Minimize, and Review SHALL use the native footer's muted-to-base pointer hover feedback, with a distinct keyboard focus cue. Review tree rows SHALL use the clickable inline tool's muted-to-base label feedback without suppressing the priority cue, selection, or right-aligned statistics. Pointer hover alone SHALL NOT activate a control, move focus, or change selection.
 
-The general draft SHALL have a prompt-like left accent and exactly one blank layout row above and below its editable content, reusing the existing spacing rather than adding to it. The chrome SHALL NOT become a separate focus stop, add draft text, or count against the existing editable-row cap.
+The general draft SHALL have a prompt-like left accent as its only focus styling change, with no background change on focus. The chrome SHALL NOT become a separate focus stop, add draft text, or count against the existing editable-row cap.
 
 #### Scenario: Hovering a review control
 - **WHEN** the developer moves the pointer over and then off an enabled action or tree row
@@ -94,4 +94,4 @@ The general draft SHALL have a prompt-like left accent and exactly one blank lay
 
 #### Scenario: Editing the general draft
 - **WHEN** the developer sees and focuses the general draft in the expanded review
-- **THEN** a left accent frames the editable area and its two blank spacing rows; only the textarea takes input and its content still fits up to three editable rows with continued access to overflow.
+- **THEN** a left accent indicates focus without a background change; only the textarea takes input and its content still fits up to three editable rows with continued access to overflow.

@@ -245,9 +245,15 @@ function InlineReview(props: {
 	const editorHeight = () => Math.min(3, budget(), editorRows());
 	const treeHeight = () =>
 		props.files().length ? Math.max(1, Math.min(20, budget(), treeRows())) : 1;
-	const stackActions = () => dimensions().width < 23;
+	// Two labels (6 + 8 cells), a gap, and the two panel edge cells.
+	const stackActions = () => dimensions().width < 17;
 	const contentHeight = () =>
-		(stackActions() ? 7 : 6) + summaryHeight() + editorHeight() + treeHeight();
+		2 + // Summary and Changes headings
+		4 + // Blank rows before/after the editor and before/after the actions
+		(stackActions() ? 2 : 1) +
+		summaryHeight() +
+		editorHeight() +
+		treeHeight();
 	const reviewHeight = () => Math.min(budget(), contentHeight());
 	const heading = (name: Control) =>
 		control() === name && ownsFocus() ? colors.accent : colors.text;
@@ -440,6 +446,7 @@ function InlineReview(props: {
 				if (name === "finish") {
 					const suppressPairedUp = () => {
 						const marker = Symbol();
+
 						endingFinishDrag = marker;
 						queueMicrotask(() => {
 							if (endingFinishDrag === marker) endingFinishDrag = undefined;
@@ -493,6 +500,7 @@ function InlineReview(props: {
 								return;
 							}
 							const node = nodes.get(name);
+
 							// Drag capture can send an up here even when the pointer is elsewhere.
 							if (
 								!node?.visible ||
@@ -569,11 +577,16 @@ function InlineReview(props: {
 						{props.review()?.summary}
 					</text>
 				</scrollbox>
+				<box height={1} flexShrink={0} />
 				<EditorChrome
 					ref={(node) => {
 						editorChrome = node;
 					}}
-					accent={colors.accent}
+					accent={
+						control() === "feedback" && ownsFocus()
+							? colors.accent
+							: props.context.theme.text.muted
+					}
 					surface={props.context.theme.background.raised.high}
 				>
 					<textarea
@@ -589,7 +602,7 @@ function InlineReview(props: {
 						textColor={colors.text}
 						focusedTextColor={colors.text}
 						backgroundColor={props.context.theme.background.raised.high}
-						focusedBackgroundColor={props.context.theme.background.raised.max}
+						focusedBackgroundColor={props.context.theme.background.raised.high}
 						onSizeChange={measureLayout}
 						onMouseDown={(event) => {
 							// Focus explicitly on primary press instead of relying on renderer autofocus.
@@ -609,6 +622,7 @@ function InlineReview(props: {
 						}}
 					/>
 				</EditorChrome>
+				<box height={1} flexShrink={0} />
 			</box>
 			<box {...section("tree")}>
 				<text
@@ -688,21 +702,28 @@ function InlineReview(props: {
 			<box
 				flexDirection={stackActions() ? "column" : "row"}
 				alignItems="flex-start"
+				justifyContent="space-between"
 				flexShrink={0}
 				paddingX={1}
 				columnGap={1}
 			>
-				{action("finish", "[Finish]", props.finish)}
-				{action("minimize", "[Minimize]", () => toggle(true))}
+				{action("finish", "Finish", props.finish)}
+				{action("minimize", "Minimize", () => toggle(true))}
 			</box>
+			<box height={1} flexShrink={0} />
 		</scrollbox>
 	);
 	return (
 		<>
 			{expanded}
 			<Show when={minimized()}>
-				<box flexDirection="row" flexShrink={0} paddingX={1}>
-					{action("restore", "[Restore]", () => toggle(false))}
+				<box
+					flexDirection="row"
+					justifyContent="flex-end"
+					flexShrink={0}
+					paddingX={1}
+				>
+					{action("restore", "Review", () => toggle(false))}
 				</box>
 			</Show>
 		</>
