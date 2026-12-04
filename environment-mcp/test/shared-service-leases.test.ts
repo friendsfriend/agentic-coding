@@ -93,6 +93,8 @@ test("controller-wide shared service leases block cleanup until the last depende
 	});
 	const postgresId = "a".repeat(64),
 		apiId = "b".repeat(64);
+	const starting = Promise.withResolvers<void>();
+	const registration = Promise.withResolvers<void>();
 	const containers = {
 		async inspect() {
 			return {
@@ -138,7 +140,12 @@ test("controller-wide shared service leases block cleanup until the last depende
 			if (allowEmpty) return [];
 			return executable.services.includes("postgres") ? [postgresId] : [apiId];
 		},
-		async containersReady() {
+		async containersReady({ containers }) {
+			observed.push(...containers);
+			if (containers.includes(postgresId)) {
+				starting.resolve();
+				await registration.promise;
+			}
 			return { readiness: "ready" as const, source: "docker-running" as const };
 		},
 		async stopContainers({ containers: ids }) {
@@ -157,6 +164,7 @@ test("controller-wide shared service leases block cleanup until the last depende
 			throw new Error("unexpected build");
 		},
 	};
+	const observed: string[] = [];
 	const journal = openOperationJournal(state, [repository]);
 	const infraScope = journal.createScope("infra-client", repository, "infra");
 	const apiScope = journal.createScope("api-client", repository, "api");
@@ -181,9 +189,19 @@ test("controller-wide shared service leases block cleanup until the last depende
 		return session.wait(operation.id, 5, signal);
 	};
 	try {
-		expect(
-			(await run(infra, "start-pg", "infra", "start-postgres")).receipt,
-		).toMatchObject({ status: "completed", kind: "compose" });
+		const pending = run(infra, "start-pg", "infra", "start-postgres");
+		await starting.promise;
+		try {
+			expect(infra.sharedService("postgres")).toBeUndefined();
+			expect((await infra.workloads(repository, signal)).workloads).toEqual([]);
+			expect(observed).toEqual([postgresId]);
+		} finally {
+			registration.resolve();
+		}
+		expect((await pending).receipt).toMatchObject({
+			status: "completed",
+			kind: "compose",
+		});
 		expect(infra.sharedService("postgres")).toMatchObject({
 			state: "ready",
 			containers: [postgresId],
@@ -196,6 +214,12 @@ test("controller-wide shared service leases block cleanup until the last depende
 		expect(infra.sharedService("postgres")?.leases).toMatchObject([
 			{ scope: apiScope.id, app: "api", target: "app" },
 		]);
+		observed.length = 0;
+		expect((await infra.workloads(repository, signal)).workloads).toEqual([]);
+		expect((await api.workloads(repository, signal)).workloads).toMatchObject([
+			{ app: "api", state: "running", source: "docker-running" },
+		]);
+		expect(observed).toEqual([apiId]);
 		await expect(infra.stop("infra", signal)).rejects.toThrow(
 			"cleanup-unavailable",
 		);

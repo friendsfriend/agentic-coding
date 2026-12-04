@@ -1,6 +1,13 @@
 import type { ServerManifest } from "../configuration/server-manifest.ts";
 import { OperationRefusal, type ScopeRecord } from "../domain/operation.ts";
-import type { ExecutionSession } from "./execution-service.ts";
+import {
+	type OwnedWorkloads,
+	ownedWorkloadLimit,
+} from "../domain/owned-workload.ts";
+import {
+	type ExecutionSession,
+	resolveWorktreeContext,
+} from "./execution-service.ts";
 import type { OperationJournal } from "./operation-journal.ts";
 
 export type RepositoryBinding = {
@@ -291,6 +298,46 @@ export function createMultiRepositoryExecutionSession(
 				owned: statuses.flatMap(({ owned }) => owned),
 				authority:
 					"Observation only; owned resources are partitioned by repository scope and borrowed dependencies are absent. Pass repository to select one scope.",
+			};
+		},
+		async workloads(
+			workspace: string,
+			signal: AbortSignal,
+		): Promise<OwnedWorkloads> {
+			const staged: Awaited<ReturnType<ExecutionSession["stageWorkloads"]>>[] =
+				[];
+			let remaining = ownedWorkloadLimit;
+			let authorized = false;
+			workspaces: for (const runtime of runtimes) {
+				signal.throwIfAborted();
+				let directory: string;
+				try {
+					directory = resolveWorktreeContext(
+						runtime.repository,
+						workspace,
+					).directory;
+				} catch {
+					continue;
+				}
+				authorized = true;
+				for (const binding of runtime.all()) {
+					const page = await binding.execution.stageWorkloads(
+						workspace,
+						signal,
+						remaining,
+						directory,
+					);
+					staged.push(page);
+					remaining -= page.count;
+					if (page.truncated) break workspaces;
+				}
+			}
+			if (!authorized) throw new OperationRefusal("repository-unauthorized");
+			signal.throwIfAborted();
+			// No async work follows final attribution, even across scopes.
+			return {
+				workloads: staged.flatMap((page) => page.snapshot().workloads),
+				truncated: staged.some((page) => page.truncated),
 			};
 		},
 		async execute(id: string, signal: AbortSignal) {

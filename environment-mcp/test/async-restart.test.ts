@@ -155,10 +155,18 @@ test("restart preserves owner task/event retrieval without restoring execution a
 			seededPlan,
 			"executable",
 		);
-	seeded.bind("a", seededScope.id).issue(seededOperation.id, {
+	const seededBinding = seeded.bind("a", seededScope.id);
+	const issued = seededBinding.issue(seededOperation.id, {
 		digest: seededOperation.digest,
 		revision: seededOperation.revision,
 	});
+	if (!issued.permit) throw new Error("Expected fixture permit");
+	seededBinding.claimOwned(
+		issued.permit,
+		"api",
+		[{ kind: "process", runtimeId: "pid:2147483647" }],
+		repository,
+	);
 	seeded.close();
 
 	let server: Awaited<ReturnType<typeof startSharedServer>> | undefined;
@@ -195,6 +203,22 @@ test("restart preserves owner task/event retrieval without restoring execution a
 		});
 		const owner = createHttpUiCapabilityApi({ url: server.url, token: tokenA });
 		const other = createHttpUiCapabilityApi({ url: server.url, token: tokenB });
+		expect(await owner.invoke("env_status", { workspace: repository })).toEqual(
+			{
+				workloads: [
+					{
+						app: "api",
+						operationId: seededOperation.id,
+						kind: "process",
+						state: "unknown",
+					},
+				],
+				truncated: false,
+			},
+		);
+		expect(await other.invoke("env_status", { workspace: repository })).toEqual(
+			{ workloads: [], truncated: false },
+		);
 		const completed = await owner.invoke("env_operation", {
 			operationId: completedId,
 		});

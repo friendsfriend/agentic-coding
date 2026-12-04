@@ -173,6 +173,19 @@ test("direct shell run keeps process ownership, logs and stop in the scope", asy
 		expect(agent.status().owned).toMatchObject([
 			{ app: "web", kind: "process", runtimeId: "pid:4242" },
 		]);
+		expect(await agent.workloads(linked, signal)).toEqual({
+			workloads: [
+				{
+					app: "web",
+					operationId: operation.id,
+					kind: "process",
+					state: "running",
+					source: "process",
+				},
+			],
+			truncated: false,
+		});
+		expect((await agent.workloads(repository, signal)).workloads).toEqual([]);
 		expect(await agent.logs("web", 50, signal)).toMatchObject({
 			historical: false,
 			output: expect.stringContaining("ready"),
@@ -249,6 +262,13 @@ test("direct shell run keeps process ownership, logs and stop in the scope", asy
 		crash.resolve({ exitCode: 7 });
 		await publication.promise;
 		unsubscribe();
+		expect((await agent.workloads(linked, signal)).workloads).toMatchObject([
+			{
+				operationId: restarted.operation.id,
+				state: "exited",
+				source: "retained-exit",
+			},
+		]);
 		const observed = agent.read(restarted.operation.id);
 		expect(observed).toMatchObject({
 			state: "completed",

@@ -108,6 +108,10 @@ test("direct container run records identity, readiness, logs and owned stop", as
 		],
 	});
 	const containerId = "d".repeat(64);
+	const secondId = "e".repeat(64);
+	const secondInspect = Promise.withResolvers<void>();
+	const finishInspect = Promise.withResolvers<void>();
+	let readiness: "ready" | "waiting" | "unknown" = "ready";
 	const calls: string[] = [];
 	const statsCalls: string[] = [];
 	let telemetryEnv: Record<string, string> | undefined;
@@ -129,8 +133,12 @@ test("direct container run records identity, readiness, logs and owned stop", as
 				truncated: false,
 			};
 		},
-		async containersReady() {
-			return { readiness: "ready" as const, source: "docker-running" as const };
+		async containersReady({ containers }) {
+			if (containers.includes(secondId)) {
+				secondInspect.resolve();
+				await finishInspect.promise;
+			}
+			return { readiness, source: "docker-running" as const };
 		},
 		async stopContainers({ containers }) {
 			calls.push("stop");
@@ -200,6 +208,39 @@ test("direct container run records identity, readiness, logs and owned stop", as
 		expect(agent.status().owned).toMatchObject([
 			{ app: "web", kind: "container", runtimeId: containerId },
 		]);
+		readiness = "waiting";
+		expect((await agent.workloads(repository, signal)).workloads).toMatchObject(
+			[{ state: "exited", source: "docker-running" }],
+		);
+		readiness = "unknown";
+		expect((await agent.workloads(repository, signal)).workloads).toMatchObject(
+			[{ state: "unknown" }],
+		);
+		readiness = "ready";
+		const bound = journal.bind("client", scope.id);
+		const second = bound.admit(
+			"second-container",
+			"second",
+			bound.read(operation.id).plan,
+			"executable",
+		);
+		const { permit } = bound.issue(second.id, {
+			digest: second.digest,
+			revision: second.revision,
+		});
+		if (!permit) throw new Error("Expected fixture permit");
+		const [secondOwned] = bound.claimOwned(
+			permit,
+			"web",
+			[{ kind: "container", runtimeId: secondId }],
+			repository,
+		);
+		bound.complete(
+			permit,
+			JSON.stringify({ status: "completed", kind: "container" }),
+		);
+		const inFlight = agent.workloads(repository, signal);
+		await secondInspect.promise;
 		const publication = Promise.withResolvers<void>();
 		const unsubscribe = journal.subscribeOperationEvents((event) => {
 			if (event.type === "environment.runtime.exited") publication.resolve();
@@ -207,6 +248,18 @@ test("direct container run records identity, readiness, logs and owned stop", as
 		exit.resolve({ exitCode: 137 });
 		await publication.promise;
 		unsubscribe();
+		finishInspect.resolve();
+		expect((await inFlight).workloads).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					operationId: operation.id,
+					state: "exited",
+					source: "retained-exit",
+				}),
+				expect.objectContaining({ operationId: second.id, state: "running" }),
+			]),
+		);
+		bound.confirmReleased([secondOwned.id]);
 		expect(agent.read(operation.id)).toMatchObject({
 			runtimeExits: [
 				{
@@ -256,6 +309,7 @@ test("direct container run records identity, readiness, logs and owned stop", as
 			unavailable: 0,
 		});
 	} finally {
+		finishInspect.resolve();
 		journal.close();
 		fs.rmSync(root, { recursive: true, force: true });
 	}

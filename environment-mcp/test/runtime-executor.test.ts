@@ -6,7 +6,21 @@ import path from "node:path";
 import {
 	createRuntimeExecutor,
 	helmDeployments,
+	parseContainerInspection,
 } from "../src/adapters/process/runtime-executor.ts";
+
+test("container inspection requires a complete running and health row", () => {
+	expect(parseContainerInspection("false\tnone\n", 1)).toEqual([
+		{ running: false, health: "none" },
+	]);
+	expect(parseContainerInspection("true\thealthy\n", 1)).toEqual([
+		{ running: true, health: "healthy" },
+	]);
+	for (const malformed of ["false\n", "true\tunsupported\n", "false\tnone\t\n"])
+		expect(() => parseContainerInspection(malformed, 1)).toThrow(
+			"inspect-unavailable",
+		);
+});
 
 test("application endpoint readiness requires an HTTP success response", async () => {
 	const server = Bun.serve({

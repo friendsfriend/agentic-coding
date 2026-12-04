@@ -40,8 +40,17 @@ import {
 	truncateReceiptOutput as truncate,
 	verifyComposeArtifacts,
 } from "../domain/launch-rules.ts";
-import { OperationRefusal, operationView } from "../domain/operation.ts";
+import {
+	OperationRefusal,
+	operationSubject,
+	operationView,
+} from "../domain/operation.ts";
 import type { OwnedResource } from "../domain/owned-resource.ts";
+import {
+	type OwnedWorkload,
+	type OwnedWorkloads,
+	ownedWorkloadLimit,
+} from "../domain/owned-workload.ts";
 import type { SharedService } from "../domain/shared-service.ts";
 import { createTelemetryReceiver } from "../telemetry/receiver.ts";
 import { createDependencyBindingService } from "./dependency-binding-service.ts";
@@ -297,7 +306,7 @@ export function createExecutionService(
 		telemetryDirectory?: string;
 		configDir?: string;
 		containerStats?: ContainerStatsPort;
-		onEvent?: (event: EnvironmentEventInput) => void;
+		onEvent?: (event: EnvironmentEventInput, scope?: string) => void;
 	} = {},
 ) {
 	let configurationRevision = 0;
@@ -2230,11 +2239,19 @@ export function createExecutionService(
 									});
 								}
 							}
-							session.recordRuntimeExit(item.id, {
+							const event = session.recordRuntimeExit(item.id, {
 								...observation,
 								source,
 								requested: runtimeStops.has(item.id),
 							});
+							if (event)
+								options.onEvent?.(
+									{
+										type: "status",
+										repository: event.repository,
+									},
+									event.scope,
+								);
 						})
 						.catch(() => {
 							// Observer/transport failure is unknown, not an application exit.
@@ -2672,6 +2689,188 @@ export function createExecutionService(
 						})),
 						authority:
 							"Observation only; borrowed dependencies are absent from this list and are never stopped here.",
+					};
+				},
+				async workloads(
+					workspace: string,
+					signal: AbortSignal,
+				): Promise<OwnedWorkloads> {
+					return (await this.stageWorkloads(workspace, signal)).snapshot();
+				},
+				async stageWorkloads(
+					workspace: string,
+					signal: AbortSignal,
+					limit = ownedWorkloadLimit,
+					resolvedDirectory?: string,
+				): Promise<{
+					count: number;
+					truncated: boolean;
+					snapshot(): OwnedWorkloads;
+				}> {
+					signal.throwIfAborted();
+					const repository = session.scope().workspace.directory;
+					// The multi-repository adapter resolves each authorized repository
+					// once and reuses that exact directory across its retained scopes.
+					const directory =
+						resolvedDirectory ??
+						resolveWorktreeContext(repository, workspace).directory;
+					const owned = session
+						.owned()
+						.filter(
+							(item): item is OwnedResource & { kind: OwnedWorkload["kind"] } =>
+								item.workspace === directory &&
+								(item.kind === "process" ||
+									item.kind === "container" ||
+									item.kind === "helm-release"),
+						);
+					const shared = new Set(
+						session
+							.sharedServiceOwners(owned.map((item) => item.operation))
+							.map((item) => item.operation),
+					);
+					const candidates = owned
+						.filter((item) => {
+							if (shared.has(item.operation)) return false;
+							// Use the same frozen app/target as registration, including
+							// while startup has claimed containers but not registered them.
+							try {
+								const subject = operationSubject(session.read(item.operation));
+								return (
+									subject &&
+									!manifest.services.some(
+										({ binding }) =>
+											binding?.start?.app === subject.app &&
+											binding.start.target === subject.target,
+									)
+								);
+							} catch {
+								return false;
+							}
+						})
+						.sort((a, b) => b.createdAt - a.createdAt);
+					const selected = candidates.slice(0, limit);
+					const truncated = candidates.length > limit;
+					if (!selected.length)
+						return {
+							count: 0,
+							truncated,
+							snapshot: () => ({ workloads: [], truncated }),
+						};
+					const workloads = await Promise.all(
+						selected.map(async (item): Promise<OwnedWorkload> => {
+							const row: OwnedWorkload = {
+								app: item.app,
+								operationId: item.operation,
+								kind: item.kind,
+								state: "unknown",
+							};
+							signal.throwIfAborted();
+							try {
+								const operation = session.read(item.operation);
+								if (
+									operation.runtimeExits?.some(
+										(exit) => exit.resourceId === item.id,
+									)
+								)
+									return { ...row, state: "exited", source: "retained-exit" };
+								if (operation.host !== journal.host) return row;
+								if (item.kind === "process") {
+									const handle = processHandles.get(item.operation)?.handle;
+									return handle && item.runtimeId === `pid:${handle.pid}`
+										? {
+												...row,
+												state: handle.exited() ? "exited" : "running",
+												source: "process",
+											}
+										: row;
+								}
+								if (
+									item.kind !== "container" ||
+									!/^[0-9a-f]{64}$/.test(item.runtimeId)
+								)
+									return row;
+								const provider = providerOf(item);
+								const { readiness, source } = await executor.containersReady({
+									containers: [item.runtimeId],
+									provider,
+									socket: socketOf(item),
+									signal,
+								});
+								if (
+									source === `${provider}-health` &&
+									(readiness === "ready" || readiness === "waiting")
+								)
+									return {
+										...row,
+										state: "running",
+										source,
+										engineHealth: readiness,
+									};
+								if (source === `${provider}-running` && readiness === "ready")
+									return { ...row, state: "running", source };
+								if (source === `${provider}-running` && readiness === "waiting")
+									return { ...row, state: "exited", source };
+							} catch {
+								/* Unavailable evidence is not an exit or running observation. */
+							}
+							return row;
+						}),
+					);
+					return {
+						count: selected.length,
+						truncated,
+						snapshot() {
+							signal.throwIfAborted();
+							const stillOwned = new Set(
+								session.owned().map((item) => item.id),
+							);
+							const nowShared = new Set(
+								session
+									.sharedServiceOwners(selected.map((item) => item.operation))
+									.map((item) => item.operation),
+							);
+							return {
+								workloads: workloads.flatMap((row, i) => {
+									const item = selected[i];
+									if (
+										!item ||
+										!stillOwned.has(item.id) ||
+										nowShared.has(row.operationId)
+									)
+										return [];
+									try {
+										if (
+											session
+												.read(item.operation)
+												.runtimeExits?.some(
+													(exit) => exit.resourceId === item.id,
+												)
+										) {
+											return [
+												{
+													app: row.app,
+													operationId: row.operationId,
+													kind: row.kind,
+													state: "exited",
+													source: "retained-exit",
+												},
+											];
+										}
+									} catch {
+										return [
+											{
+												app: row.app,
+												operationId: row.operationId,
+												kind: row.kind,
+												state: "unknown",
+											},
+										];
+									}
+									return [row];
+								}),
+								truncated,
+							};
+						},
 					};
 				},
 				async execute(id: string, signal: AbortSignal) {

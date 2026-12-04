@@ -145,7 +145,7 @@ export async function startSharedServer(
 				telemetryDirectory: options.directory,
 				configDir: options.configDir,
 				containerStats: createDockerStatsAdapter(),
-				onEvent: (event) => events.publish(event),
+				onEvent: (event, scope) => events.publish(event, scope),
 			},
 		);
 		const refreshConfiguration = createConfigurationRefresh({

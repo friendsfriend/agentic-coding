@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { loopbackBaseUrl } from "../../src/ui/http-capability-api.ts";
+import type { StreamHealth } from "./push-health.ts";
 
 type Storage = {
 	get(key: string): Promise<unknown>;
@@ -15,6 +16,7 @@ export function createMcpEventWatch(input: {
 	name: string;
 	storage: Storage;
 	onEvent(event: Record<string, unknown>): Promise<void>;
+	onHealth?(health: StreamHealth): void;
 }) {
 	const url = `${loopbackBaseUrl(input.url)}/mcp`;
 	const key = `mcp-event-cursor/${createHash("sha256")
@@ -22,6 +24,22 @@ export function createMcpEventWatch(input: {
 		.digest("hex")}`;
 	const stop = new AbortController();
 	let active = false;
+	let health: StreamHealth = {
+		lifecycle: "reconnecting",
+		replay: "no-gap-observed",
+	};
+	function report(update: Partial<StreamHealth>) {
+		const next = { ...health, ...update };
+		if (next.lifecycle === health.lifecycle && next.replay === health.replay)
+			return;
+		health = next;
+		if (stop.signal.aborted) return;
+		try {
+			input.onHealth?.(next);
+		} catch {
+			/* Observability cannot affect delivery. */
+		}
+	}
 	let boundary = Promise.withResolvers<void>();
 	void boundary.promise.catch(() => {});
 	let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -29,6 +47,24 @@ export function createMcpEventWatch(input: {
 		const persisted = await input.storage.get(key);
 		let cursor: string | null =
 			typeof persisted === "string" ? persisted : null;
+		let consumerFailed = false;
+		let retryEvent = false;
+		async function consume(
+			event?: Record<string, unknown>,
+			nextCursor?: unknown,
+		) {
+			try {
+				if (event) await input.onEvent(event);
+				if (!stop.signal.aborted && typeof nextCursor === "string") {
+					await input.storage.set(key, nextCursor);
+					cursor = nextCursor;
+				}
+			} catch (error) {
+				consumerFailed = true;
+				if (event && !event.truncated) retryEvent = true;
+				throw error;
+			}
+		}
 		let backoff = 250;
 		while (!stop.signal.aborted) {
 			const request = new AbortController();
@@ -77,9 +113,10 @@ export function createMcpEventWatch(input: {
 				let buffer = "";
 				while (!stop.signal.aborted) {
 					const next = await reader.read();
+					if (stop.signal.aborted) break;
 					if (next.done) throw new Error("MCP event stream closed");
 					buffer += decoder.decode(next.value, { stream: true });
-					for (;;) {
+					while (!stop.signal.aborted) {
 						const at = buffer.search(/\r?\n\r?\n/);
 						if (at < 0) break;
 						const raw = buffer.slice(0, at);
@@ -101,36 +138,46 @@ export function createMcpEventWatch(input: {
 						const params = frame.params ?? {};
 						if (frame.method === "notifications/events/active") {
 							clearTimeout(timer);
-							if (params.truncated === true)
-								await input.onEvent({ name: input.name, truncated: true });
-							if (typeof params.cursor === "string") {
-								cursor = params.cursor;
-								await input.storage.set(key, cursor);
-							}
+							const gap = params.truncated === true || health.replay === "gap";
+							if (gap) report({ replay: "gap" });
+							await consume(
+								gap ? { name: input.name, truncated: true } : undefined,
+								params.cursor,
+							);
+							if (stop.signal.aborted) break;
 							active = true;
+							if (gap) retryEvent = false;
+							consumerFailed = retryEvent;
+							report({
+								lifecycle: retryEvent ? "failed" : "connected",
+								...(gap ? { replay: "reconciled" } : {}),
+							});
 							backoff = 250;
-							boundary.resolve();
+							if (!retryEvent) boundary.resolve();
 						} else if (frame.method === "notifications/events/event") {
 							if (!active || params.name !== input.name)
 								throw new Error("Unexpected MCP event");
-							await input.onEvent(params);
-							if (typeof params.cursor === "string") {
-								cursor = params.cursor;
-								await input.storage.set(key, cursor);
+							await consume(params, params.cursor);
+							if (retryEvent) {
+								retryEvent = consumerFailed = false;
+								report({ lifecycle: "connected" });
+								boundary.resolve();
 							}
 						} else if (
 							frame.method === "notifications/events/heartbeat" &&
 							active &&
+							!retryEvent &&
 							typeof params.cursor === "string"
 						) {
-							cursor = params.cursor;
-							await input.storage.set(key, cursor);
+							await consume(undefined, params.cursor);
 						}
 					}
 					if (buffer.length > 65_536)
 						throw new Error("MCP event frame too large");
 				}
 			} catch {
+				active = false;
+				report({ lifecycle: consumerFailed ? "failed" : "reconnecting" });
 				boundary.reject(
 					new Error(
 						"Environment MCP push watch unavailable; execution refused",
@@ -160,14 +207,17 @@ export function createMcpEventWatch(input: {
 			backoff = Math.min(backoff * 2, 10_000);
 		}
 	})();
-	void running.catch(() =>
-		boundary.reject(new Error("Environment MCP event watch failed")),
-	);
+	void running.catch(() => {
+		report({ lifecycle: "failed" });
+		boundary.reject(new Error("Environment MCP event watch failed"));
+	});
 	return {
+		connected: () =>
+			!stop.signal.aborted && active && health.lifecycle === "connected",
 		ready: () =>
 			stop.signal.aborted
 				? Promise.reject(new Error("Event watch closed"))
-				: active
+				: active && health.lifecycle === "connected"
 					? Promise.resolve()
 					: boundary.promise,
 		async close() {

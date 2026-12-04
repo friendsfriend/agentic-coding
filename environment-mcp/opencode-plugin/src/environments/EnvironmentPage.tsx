@@ -30,6 +30,7 @@ import {
 	TAB_LABELS,
 	TAB_ORDER,
 } from "./model.ts";
+import { PushHealthSection } from "./PushHealthSection.tsx";
 import {
 	requestSessionGit,
 	setGitHandoff,
@@ -3130,6 +3131,7 @@ export function EnvironmentPage(props: {
 					onSelect={store.selectTab}
 				/>
 			</Show>
+			<PushHealthSection context={props.context} />
 			<Show when={store.view() === "git"}>
 				<GitHeader
 					theme={theme}

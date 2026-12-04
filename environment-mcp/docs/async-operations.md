@@ -248,6 +248,75 @@ completion is still authoritative through `env_operation`/`tasks/get`; the
 server does not replay from `cursor: null`, because the extension defines that
 as "start from now".
 
+## OpenCode Environment push and workloads
+
+The OpenCode adapter queues a bounded summary in the originating session, not
+the receipt. `task completed` means the operation settled; `Tool result:
+failed` can still mean a test or command failed. Treat exit and startup
+readiness fields as observations with their stated source. Fetch the complete
+result or retained runtime exit with `env_operation` and the notice's
+`operationId`; use `env_logs` for available runtime logs. A notice confers no
+cleanup or restart authority.
+
+The **Environment push** section shows separate direct MCP completion and
+runtime-exit streams. `Connected` means the stream accepted its active boundary;
+`Reconnecting` means that boundary is absent; `Failed` means tracking or
+consumption failed. A consumer failure can recover on successful replay. The
+cursor moves only after consumption and persistence. A replay gap stays visible
+through reconciliation. `Gap reconciled` means retained receipts were checked,
+not that every missing runtime exit could be recovered. `Unavailable` means
+the host/UI could not obtain the read-only snapshot. None of these states
+describes application health or the independent **Events** automation list.
+
+The native session sidebar's **Environment workloads** section reads
+`env_status` with `{ workspace: <session directory> }`. The existing capability
+canonicalizes the Git worktree and selects only scopes already authorized for
+the caller in that repository family. The projection is limited to eight
+exact owned resources, including workloads admitted by another host session in
+the same workspace and authorization boundary. Shared and borrowed resources
+are excluded. A live process handle or an exact recorded container inspection
+can establish running; engine health is not endpoint/application health. An
+exit observation supersedes startup evidence. Unsupported or unavailable
+verification, including a saved process record after controller restart,
+remains unknown. No saved PID is probed or adopted. Exited rows are omitted;
+unknown and truncated inventories are labeled. Status invalidations refresh the
+snapshot without polling; **Refresh Environment workloads** in the command
+palette (or the sidebar's **Refresh workloads** control) performs one read.
+On inventory stream loss, the last observation is labeled stale independently
+from both application state and the direct MCP push indicator.
+
+### OpenCode 2.4.3 public contract provenance
+
+Implementation checked the extracted npm `@opencode/plugin`, `@opencode/client`
+and `@opencode/core` 2.4.3 distributions. The server uses the public
+`Plugin.Context.rpc.register` promise contract (`dist/promise/rpc.d.ts`), its
+registration's `events.emit` and `dispose`, and a portable
+`@opencode/schema/rpc` definition. The core RPC implementation registers by
+location and emits `rpc.<id>.<event>` with that location. The public TUI
+`Plugin.Context` (`dist/tui/context.d.ts`) supplies `client` and the reactive
+`sidebar.content` slot input `{ sessionID }`. Session directory comes from
+`data.session.get` or `client.session.get`, with public `session.moved`
+invalidation. The public promise client's typed RPC helper reads the snapshot;
+the public shared event stream exposes `server.connected` before the snapshot
+read and then delivers location-scoped change notifications. The typed RPC
+event helper filters out `server.connected`, so the UI uses the shared stream
+directly for this ordering boundary. No private host modules are imported.
+
+### Parent-owned planned-stop verification (not performed locally)
+
+After independent local verification, use a disposable authorized checkout or
+worktree with one explicitly owned run target and a disposable, idle host
+session. Confirm both push streams connect, start the target once with a unique
+request ID, and retain its operation ID and startup notice. Confirm sidebar
+attribution in that workspace and not in another worktree. Stop the exact
+instance normally through `env_stop` (including repository/worktree when
+needed), then confirm ownership is released, the workload row disappears, and
+any retained exit is marked requested. Inspect the originating session inbox
+and execution history: no unexpected-exit notice or model wake-up should result
+from normal stop. Repeat with a fresh request ID and isolated fixture, recording
+operation IDs and outcomes. Never compensate with a broad cleanup or restart.
+Local fake-backed tests do not establish this live behavior.
+
 ## OpenCode host automation contract
 
 The following host operations were verified from the OpenCode harness tool

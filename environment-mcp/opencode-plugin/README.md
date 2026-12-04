@@ -33,8 +33,9 @@ saving their replacement routing. No automation tool or polling is needed.
 
 The adapter retrieves the authoritative receipt through the existing private
 loopback capability connection, verifies its operation/scope identity, and queues
-a synthetic notice in the originating session with `resume: true`. Receipt text
-is marked as untrusted tool data. One immediate read after admission closes the
+a synthetic notice in the originating session with `resume: true`. The notice
+reports only bounded outcome fields; retrieve the receipt with `env_operation`.
+One immediate read after admission closes the
 fast-completion race; later results are event-driven, never polled. Pending routing
 and delivered operation IDs are persisted in native plugin storage. On reload,
 one reconciliation covers completions during adapter downtime. A disconnected
@@ -79,6 +80,14 @@ receipts, logs and telemetry — rather than the agent's MCP tool list.
 It uses the same authenticated loopback capability API as the standalone UI. It
 does not construct an MCP server, listener, journal, runtime adapter or approval
 gate, and it has no plugin-local action table.
+
+The **Environment push** section reports the direct subscription and replay
+state, separately from application health and generic **Events** automations.
+**Environment workloads** in the native session sidebar reports verified
+running controller-owned workloads in the open session's worktree, excludes
+shared/borrowed services, and labels unavailable or stale observations.
+See [async operations](../docs/async-operations.md#opencode-environment-push-and-workloads)
+for the status semantics, public contracts, and planned-stop verification.
 
 ## Install
 

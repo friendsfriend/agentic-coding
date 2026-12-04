@@ -2443,12 +2443,23 @@ export function createCapabilities(deps: {
 			capability(
 				"env_status",
 				"Show scope status",
-				"Read the client scope state, owned resource identities and current revision. When one client is authorized for several repositories, pass repository to select one. Borrowed dependencies never appear here.",
-				z.strictObject({
-					repository: z.string().min(1).max(4096).optional(),
-				}),
+				"Read the client scope state, owned resource identities and current revision. When one client is authorized for several repositories, pass repository to select one. Alternatively pass workspace (a session directory within an authorized Git worktree) to observe bounded owned workloads there; running is not application health, and unknown does not mean exited. Borrowed and shared workloads are excluded from workspace observations.",
+				z
+					.strictObject({
+						repository: z.string().min(1).max(4096).optional(),
+						workspace: z.string().min(1).max(4096).optional(),
+					})
+					.refine(
+						(value) => !(value.repository && value.workspace),
+						"Select repository or workspace, not both",
+					),
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-				async ({ repository }) => execution.status(repository),
+				async ({ repository, workspace }, { signal }) => {
+					if (!workspace) return execution.status(repository);
+					const family = await deps.gitActions.family(workspace, signal);
+					if (family.note) throw new OperationRefusal("worktree-unsupported");
+					return execution.workloads(family.root, signal);
+				},
 			),
 			capability(
 				"env_container_stats",

@@ -1,12 +1,18 @@
 import { expect, test } from "bun:test";
 import { createMcpEventWatch } from "../src/mcp-events.ts";
+import type { StreamHealth } from "../src/push-health.ts";
 
 test("adapter push subscriptions establish an active boundary, deliver live events and resume saved cursors", async () => {
 	const saved = new Map<string, string>();
-	let committed = Promise.withResolvers<void>();
+	const committed = Promise.withResolvers<void>();
 	let send: ((value: unknown) => void) | undefined;
+	let disconnect: (() => void) | undefined;
 	const cursors: unknown[] = [];
 	const delivered: unknown[] = [];
+	const health: StreamHealth[] = [];
+	const gapFailed = Promise.withResolvers<void>();
+	const reconciled = Promise.withResolvers<void>();
+	let gapAttempts = 0;
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
@@ -21,6 +27,7 @@ test("adapter push subscriptions establish an active boundary, deliver live even
 			cursors.push(rpc.params.cursor);
 			const stream = new ReadableStream<Uint8Array>({
 				start(controller) {
+					disconnect = () => controller.close();
 					send = (value) =>
 						controller.enqueue(
 							new TextEncoder().encode(
@@ -29,7 +36,10 @@ test("adapter push subscriptions establish an active boundary, deliver live even
 						);
 					send({
 						method: "notifications/events/active",
-						params: { cursor: rpc.params.cursor ?? "0", truncated: false },
+						params: {
+							cursor: cursors.length === 1 ? "0" : "5",
+							truncated: cursors.length > 1,
+						},
 					});
 				},
 			});
@@ -53,10 +63,17 @@ test("adapter push subscriptions establish an active boundary, deliver live even
 				},
 			},
 			async onEvent(event) {
+				if (event.truncated && ++gapAttempts === 1)
+					throw new Error("private fixture error");
 				delivered.push(event);
 			},
+			onHealth(state) {
+				health.push(state);
+				if (state.lifecycle === "failed") gapFailed.resolve();
+				if (state.replay === "reconciled") reconciled.resolve();
+			},
 		});
-	let source = connect();
+	const source = connect();
 	try {
 		await source.ready();
 		if (!send) throw new Error("Expected active stream");
@@ -73,12 +90,19 @@ test("adapter push subscriptions establish an active boundary, deliver live even
 		expect(delivered).toMatchObject([
 			{ eventId: "runtime-one", data: { operationId: "owned" } },
 		]);
-		await source.close();
-		committed = Promise.withResolvers<void>();
-		source = connect();
-		await source.ready();
-		expect(cursors).toEqual([null, "1"]);
-		expect(delivered).toHaveLength(1);
+		disconnect?.();
+		await gapFailed.promise;
+		expect([...saved.values()]).toEqual(["1"]);
+		await reconciled.promise;
+		expect(cursors).toEqual([null, "1", "1"]);
+		expect([...saved.values()]).toEqual(["5"]);
+		expect(health).toEqual([
+			{ lifecycle: "connected", replay: "no-gap-observed" },
+			{ lifecycle: "reconnecting", replay: "no-gap-observed" },
+			{ lifecycle: "reconnecting", replay: "gap" },
+			{ lifecycle: "failed", replay: "gap" },
+			{ lifecycle: "connected", replay: "reconciled" },
+		]);
 	} finally {
 		await source.close();
 		await server.stop(true);

@@ -1,9 +1,11 @@
+import type { Plugin } from "@opencode/plugin";
 import { createEnvironmentApi, resolveConnection } from "./src/client.ts";
 import {
 	type CompletionHost,
 	createCompletionWatches,
 } from "./src/completion-watch.ts";
 import { createMcpEventWatch } from "./src/mcp-events.ts";
+import { type PushHealth, pushHealthRpc } from "./src/push-health.ts";
 
 type Result = {
 	output?: unknown;
@@ -16,6 +18,7 @@ type Tool = {
 	execute(input: unknown, context: { sessionID: string }): Promise<Result>;
 };
 type Context = {
+	rpc?: Plugin.Context["rpc"];
 	options: Readonly<Record<string, unknown>>;
 	storage: CompletionHost["storage"] & { get(key: string): Promise<unknown> };
 	experimental: {
@@ -125,24 +128,75 @@ export default {
 		);
 		// Load routing before resuming push streams. Reconcile retained receipts
 		// once; never reconstruct runtime/process control authority.
-		let failure: unknown;
+		const health: PushHealth = {
+			completion: { lifecycle: "reconnecting", replay: "no-gap-observed" },
+			runtimeExit: { lifecycle: "reconnecting", replay: "no-gap-observed" },
+		};
+		const rpc = await context.rpc
+			?.register(pushHealthRpc, {
+				snapshot: async () => ({ ...health }),
+			})
+			.catch(() => undefined);
+		let disposed = false;
+		let dirty = false;
+		let publishing = false;
+		function changed() {
+			if (!rpc || disposed) return;
+			dirty = true;
+			if (publishing) return;
+			publishing = true;
+			void Promise.resolve().then(async () => {
+				try {
+					while (dirty && !disposed) {
+						dirty = false;
+						try {
+							await rpc.events.emit("changed", {});
+						} catch {
+							/* Presentation is best effort. */
+						}
+					}
+				} finally {
+					publishing = false;
+				}
+			});
+		}
+		let failure = false;
+		function fail() {
+			if (failure) return;
+			failure = true;
+			health.completion = { ...health.completion, lifecycle: "failed" };
+			health.runtimeExit = { ...health.runtimeExit, lifecycle: "failed" };
+			changed();
+		}
 		try {
 			await manager.recover();
-		} catch (error) {
-			failure = error;
+		} catch {
+			fail();
 		}
-		const connection = resolveConnection(context.options);
-		const sources = [
-			"environment.operation.settled",
-			"environment.runtime.exited",
-		].map((name) =>
-			createMcpEventWatch({
-				...connection,
-				name,
-				storage: context.storage,
-				onEvent: (event) => manager.event(event),
-			}),
-		);
+		const sources: ReturnType<typeof createMcpEventWatch>[] = [];
+		try {
+			const connection = resolveConnection(context.options);
+			for (const [stream, name] of [
+				["completion", "environment.operation.settled"],
+				["runtimeExit", "environment.runtime.exited"],
+			] as const)
+				sources.push(
+					createMcpEventWatch({
+						...connection,
+						name,
+						storage: context.storage,
+						onEvent: (event) => manager.event(event),
+						onHealth: (state) => {
+							health[stream] = failure
+								? { ...state, lifecycle: "failed" }
+								: state;
+							changed();
+						},
+					}),
+				);
+		} catch {
+			fail();
+		}
 		const abort = new AbortController();
 		const events = (async () => {
 			for await (const event of context.event.subscribe({
@@ -155,8 +209,8 @@ export default {
 			if (!abort.signal.aborted)
 				throw new Error("Session lifecycle listener closed");
 		})();
-		void events.catch((error) => {
-			if (!abort.signal.aborted) failure = error;
+		void events.catch(() => {
+			if (!abort.signal.aborted) fail();
 		});
 		let registration: { dispose(): Promise<void> };
 		try {
@@ -170,20 +224,28 @@ export default {
 					editor.update(tool.id, (current) => {
 						const execute = current.execute;
 						current.execute = async (input, call) => {
-							if (failure)
-								throw new Error(
-									"Environment completion tracking failed; reload the host integration before execution.",
-								);
+							const requireTracking = () => {
+								if (failure || disposed)
+									throw new Error(
+										"Environment completion tracking failed; reload the host integration before execution.",
+									);
+							};
+							requireTracking();
 							await Promise.all(sources.map((source) => source.ready()));
 							await manager.before(call.sessionID);
+							requireTracking();
+							if (!sources.every((source) => source.connected()))
+								throw new Error(
+									"Environment MCP push watch unavailable; execution refused",
+								);
 							const result = await execute(input, call);
 							try {
 								await manager.admitted(
 									call.sessionID,
 									completionToolOutput(result),
 								);
-							} catch (error) {
-								failure = error;
+							} catch {
+								fail();
 								const warning =
 									"Completion tracking failed after admission. Keep this operation handle and inspect it; do not re-dispatch. Reload the host integration.";
 								return {
@@ -203,16 +265,23 @@ export default {
 				}
 			});
 		} catch (error) {
+			disposed = true;
 			abort.abort();
 			await Promise.all(sources.map((source) => source.close()));
 			await events.catch(() => {});
+			await rpc?.dispose().catch(() => {});
 			throw error;
 		}
 		return async () => {
-			await registration.dispose();
+			disposed = true;
 			abort.abort();
-			await Promise.all(sources.map((source) => source.close()));
-			await events.catch(() => {});
+			try {
+				await registration.dispose();
+			} finally {
+				await Promise.all(sources.map((source) => source.close()));
+				await events.catch(() => {});
+				await rpc?.dispose().catch(() => {});
+			}
 		};
 	},
 };
