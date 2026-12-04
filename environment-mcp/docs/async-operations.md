@@ -155,7 +155,7 @@ are suppressed. Intent remains attached to a retained resource after an uncertai
 stop. Graceful controller shutdown cancels observers without manufacturing crash
 events. Exit observation never releases ownership or grants cleanup authority.
 
-The OpenCode adapter establishes a second host-owned watch before execution,
+The OpenCode adapter establishes two authenticated standard MCP push streams before execution,
 retains routing for successful process/container/Compose/launch operations after
 their initial completion, and retrieves `env_operation` on runtime events. It
 uses the authoritative exit record, not the incoming event's requested flag, to
@@ -164,7 +164,10 @@ originating session advising state/log inspection, never automatic restart.
 Reload recovery performs one receipt reconciliation; no agent polling loop is
 introduced. Retained runtime routing is bounded to 128 operations per session;
 reaching the limit refuses further execution rather than silently dropping an
-active watch. Session deletion removes both subscriptions.
+active watch. Session deletion removes routing; unloading the location adapter
+closes both subscriptions while retaining their durable cursors. The adapter
+does not rely on the native automation event bus: OpenCode 2.4.3 automations
+consume their own `mcp.follow` stream without publishing plugin-bus events.
 
 This adds optional operation fields and a new durable event variant. Existing
 journals load in the new version without restoring runtime authority. Older
@@ -175,6 +178,30 @@ Functional checks cover a process crash after startup, planned-stop suppression,
 container-exit publication, durable runtime observations after journal reopen,
 event-name/client-scope filtering, host session routing and duplicate/reload
 handling. Fake-backed container checks do not prove live engine compatibility.
+
+#### Direct-push live verification (2026-12-04)
+
+The deployed controller advertises both event types. After replacing the broken
+automation-to-plugin-bus handoff with direct MCP push, operation
+`43aab550-c5ef-4123-a927-e5bb3c5c0a44` was dispatched from the original session
+without further adapter edits. Its completion notice resumed that session with
+the authoritative receipt: **958 tests across 70 files passed in 64.95 s**, exit
+code 0, no timeout. No wait tool, polling or reload recovery was used for this
+fresh completion. This was an offline test command, not application health proof.
+
+The earlier original-session operation `258f33b2-32cd-412a-9728-cd7cc76d7dfa`
+passed in 61.33 s; the disposable-session operation
+`826484cd-3446-4a29-956c-c29fd4a55ad8` passed in 41.95 s and its own session
+reported its completion notice. Those notices were recovered during the adapter
+repair, so they are not a fresh two-session live-delivery proof for the final
+transport. The disposable session was deleted and a subsequent automation list
+confirmed that no legacy adapter-created no-op automations remained.
+
+Fresh two-session delivery, host-restart recovery and real container crash
+notification remain live-verification gaps. The package checks passed lint, both
+type-checks and 211 tests across 82 files (0 failures, 18.06 s). This remains above
+the 12–15 s suite target; concurrent application tests and unrelated checkout
+changes limit timing comparisons, and no new performance baseline is claimed.
 
 ## Pinned contract evidence
 

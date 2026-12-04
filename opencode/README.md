@@ -27,32 +27,55 @@ To link only the OpenCode assets, run `./scripts/stow.sh` from the repository
 root. This does not install dependencies, configure the bridge or load the TUI
 plugins.
 
-Add the nested-verification limit to `~/.config/opencode/opencode.json`:
+Add the orchestrator defaults and nested-verification limit to
+`~/.config/opencode/opencode.json` (also tracked as a reference snippet in
+`opencode/orchestrator.config.json`):
 
 ```json
 {
+  "default_agent": "orchestrator",
+  "agents": {
+    "build": { "disabled": true },
+    "plan": { "disabled": true }
+  },
   "experimental": {
-    "subagent_depth": 2
+    "subagent_depth": 3
   }
 }
 ```
 
+`subagent_depth: 3` is required because `orchestrator` delegates to
+`openspec-workflow`, which delegates to `verify-workflow`, which spawns
+`generalist-verifier` and any risk-selected specialists.
+
 ## Entry points
 
-- Select the **openspec** primary agent in the agent picker.
-- Or run `/openspec <idea>`.
-- The orchestrator loads `openspec-workflow`, explores and proposes in the
-  conversation, then spawns child agents for apply, verification and archive.
-
-Existing `/opsx-*` commands and older agent definitions are left untouched;
-`/openspec` is the new entry point.
+- Use the **orchestrator** primary agent (configured as `default_agent`). It has
+  no pinned model and uses the session's selected model.
+- Small direct edits can be handled directly in the current checkout (with
+  risk-based `verify-workflow` verification and no automatic commit/push).
+- Substantial features in OpenSpec repositories are delegated to
+  `openspec-workflow` subagents (up to two independent workflows in parallel by
+  default). Each workflow owns one isolated worktree and `feature/<change-id>`
+  branch from exploration through archive, feature-branch commit and push.
+- If a repository does not use OpenSpec, `orchestrator` asks once per session
+  whether to initialize it; if declined, it handles work directly without
+  writing a persistent preference.
+- `orchestrator` coordinates multiple changes with a local ledger under the
+  repository's Git common dir and serially merges verified, archived feature
+  commits into the confirmed integration branch locally, asking before pushing
+  the integration branch.
+- Existing `/opsx-*` commands, `/openspec` and the legacy `openspec` agent
+  (now `mode: subagent`) remain available.
 
 ## Agents
 
 | Agent | Mode | Model | Role |
 | --- | --- | --- | --- |
-| `openspec` | primary | `opencode-go/deepseek-v4.1-flash` | Orchestrator; explore/propose, worktree, delegate |
-| `openspec-apply` | subagent | `opencode-go/deepseek-v4.1-flash` | Implement the change tasks |
+| `orchestrator` | primary | session model (unset) | Default entry point; direct edits, OpenSpec delegation, multi-change coordination and local integration |
+| `openspec-workflow` | subagent | session model (unset) | Owns one OpenSpec change in a worktree from explore through archive, feature commit and push |
+| `openspec` | subagent | `github-copilot/gpt-6.2-sol#low` | Legacy single-change OpenSpec orchestrator |
+| `openspec-apply` | subagent | `github-copilot/gpt-6.2-sol#low` | Implement the change tasks |
 | `verify-workflow` | subagent | `github-copilot/gpt-6.2-sol#low` | Independent review and accepted findings |
 | `generalist-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Mandatory holistic correctness, requirements, integration and tests |
 | `security-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional attack paths and trust boundaries |
@@ -61,15 +84,13 @@ Existing `/opsx-*` commands and older agent definitions are left untouched;
 | `performance-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional cost amplification and resource bounds |
 | `accessibility-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Optional static interaction/keyboard/focus/accessibility review |
 | `openspec-verifier`, `code-quality-verifier`, `migration-verifier`, `concurrency-verifier` | subagent | `github-copilot/gpt-6.2-sol#low` | Legacy standalone reviewers; not the automatic roster |
-| `openspec-fixer` | subagent | `opencode-go/deepseek-v4.1-flash` | Legacy standalone fixer; not used by the native workflow |
-| `openspec-archive` | subagent | `opencode-go/deepseek-v4.1-flash` | Sync specs and archive |
+| `openspec-fixer` | subagent | `github-copilot/gpt-6.2-sol#low` | Legacy standalone fixer; not used by the native workflow |
+| `openspec-archive` | subagent | `github-copilot/gpt-6.2-sol#low` | Sync specs and archive |
 
-Models are hardcoded in the agent frontmatter. Reviewers use
-`github-copilot/gpt-6.2-sol#low`; the orchestrator, apply, fixer and archive
-agents use `opencode-go/deepseek-v4.1-flash`. The eon Claude models are
-available but their current key has exhausted its budget; switch the `model:`
-line when that budget is restored. There are no custom permission blocks; the
-agents inherit OpenCode's default permissions.
+`orchestrator` and `openspec-workflow` intentionally omit `model:` so they
+inherit the active session model. The other OpenSpec/verifier subagents pin
+`github-copilot/gpt-6.2-sol#low` in frontmatter. There are no custom permission
+blocks; the agents inherit OpenCode's default permissions.
 
 ## Worktree and session bridge
 
@@ -208,4 +229,7 @@ committed or pushed.
 - No permission blocks were added. OpenCode defaults still ask for
   external-directory access and `.env` reads; changing that is a separate
   permission edit.
-- The orchestrator does not push or deploy unless the developer explicitly asks.
+- `openspec-workflow` commits and pushes its dedicated `feature/<change-id>`
+  branch after CLEAN verification and archive; `orchestrator` merges locally
+  into the confirmed integration branch and asks before pushing the integration
+  branch or deploying.

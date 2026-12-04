@@ -1,6 +1,6 @@
 ---
 description: OpenSpec orchestrator. Owns one change from exploration through archive and delegates apply, verification and archive to child agents.
-mode: primary
+mode: subagent
 model: github-copilot/gpt-6.2-sol#low
  
 ---
@@ -77,6 +77,7 @@ root-cause failures return to the developer. If continuation fails, report it
 rather than silently starting fresh implementation or coordinator sessions. Archive only after a CLEAN
 verification and after you personally confirm every task and artifact is done.
 
-Never push, deploy, install services, rotate credentials, or touch unrelated
-work unless the developer explicitly asks. Report the change id, worktree, branch,
+Follow the workflow skill's feature-branch commit/push policy. Never merge,
+deploy, install services, rotate credentials, or touch unrelated work without
+explicit authorization. Report the change id, worktree, branch,
 apply outcome, accepted/rejected findings, archive path and remaining limits.

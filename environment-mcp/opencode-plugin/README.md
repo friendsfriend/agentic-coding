@@ -6,7 +6,7 @@ The adapter also creates an `environment.runtime.exited` watch before dispatch.
 Successful runtime operation handles remain routed to their originating session
 after the initial completion. Runtime events fetch authoritative
 `env_operation.runtimeExits`; only unexpected exits queue notices. Planned stops
-stay quiet and no application is restarted automatically. Both watches are
+stay quiet and no application is restarted automatically. Session routing is
 removed on session deletion. Per-resource deduplication survives reload. Runtime
 routing is bounded to 128 operations per session; a full routing table refuses
 further dispatch instead of forgetting an active runtime.
@@ -16,13 +16,20 @@ The package root (`server.ts`) is a native server plugin. It wraps the existing
 adding tools or changing their input schemas or permissions. The `/tui` export
 remains the optional app-centric TUI described below.
 
-Before a session's first dispatch, the adapter creates one host event automation
-through the invoking call's nested `automation.create` tool, preserving its
-local-session authority and the host's normal permission checks. It subscribes
-to `environment.operation.settled`. Its code action is deliberately `return
-null;`: OpenCode owns the subscription, replay cursor and reconnection; the
-adapter consumes `experimental.mcp.event` and routes only operation IDs returned
-to the originating session. Other sessions' events never start model turns.
+Before dispatch, the adapter requires active standard MCP push subscriptions for
+both event types. There are two subscriptions per loaded location adapter, not
+per operation or session. It authenticates to the same loopback controller as the
+capability proxy, persists each cursor in native plugin storage only after event
+handling, and reconnects with that cursor. `truncated: true` triggers one
+authoritative-state reconciliation. Other sessions' events never start model
+turns: routing is established only from returned operation handles.
+
+Earlier versions used no-op native automations and listened on the plugin event
+bus. Live investigation found that OpenCode 2.4.3's automation `mcp.follow` stream
+does not publish `experimental.mcp.event`; only its explicit subscription path
+does. No-op automations therefore cannot bridge events to the adapter. This
+version migrates and deletes those legacy adapter-created automations after
+saving their replacement routing. No automation tool or polling is needed.
 
 The adapter retrieves the authoritative receipt through the existing private
 loopback capability connection, verifies its operation/scope identity, and queues
@@ -30,11 +37,12 @@ a synthetic notice in the originating session with `resume: true`. Receipt text
 is marked as untrusted tool data. One immediate read after admission closes the
 fast-completion race; later results are event-driven, never polled. Pending routing
 and delivered operation IDs are persisted in native plugin storage. On reload,
-one reconciliation covers completions during adapter downtime. Paused watches
-are not silently resumed; setup/listener failures refuse subsequent dispatch.
+one reconciliation covers completions during adapter downtime. A disconnected
+push stream must become active again before another dispatch; subscription and
+tracking failures never silently fall back to polling.
 
-Session deletion removes its automation and routing record. Plugin unload stops
-its listener but retains watches and routing for reload; it never cancels admitted
+Session deletion removes its routing record. Plugin unload closes both push
+streams but retains cursors and routing for reload; it never cancels admitted
 environment work. A receipt-read failure produces an explicit tracking-error
 notice rather than a fabricated result. An admission followed by tracking failure
 keeps the original handle and warns against re-dispatch.
@@ -42,8 +50,7 @@ keeps the original handle and warns against re-dispatch.
 Connection options are the same `url` and `tokenFile` used by the TUI; `server`
 selects the MCP namespace and defaults to `environment-mcp`. These must refer to
 the same authorized controller/client. Token values are neither returned nor
-stored in routing records. Hosts with automations disabled cannot execute through
-the wrapped tools. The host must support synthetic-message identity deduplication
+stored in routing records. The host must support synthetic-message identity deduplication
 for the crash window between notice admission and storing its delivered marker.
 
 Functional checks use fake host boundaries and cover two-session isolation,

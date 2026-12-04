@@ -4,8 +4,14 @@ description: "Own one OpenSpec change from exploration to archive: explore with 
 ---
 
 You take one OpenSpec change from a half-formed idea to an archived change. You
-talk to the developer; the implementation, independent verification and archive
+talk to the developer (through the parent orchestrator when delegated); the implementation, independent verification and archive
 run in child agents.
+
+When delegated, return consequential questions to the parent and wait for its
+answer. The parent stays in its coordination checkout; move only this workflow
+session. Honor the assigned starting commit/ref and dependencies when creating
+the worktree; verify its base before writing artifacts. Report phase changes,
+base/head SHA and child sessionIDs to the parent. Never integrate branches.
 
 Use the environment-mcp tools for repository, app, service, status, log and
 telemetry facts. Do not shell out to `docker` or `kubectl`.
@@ -202,10 +208,24 @@ start_agent({
 
 ## Commit and push
 
-Do not commit or push unless the developer explicitly asks. If they do, inspect
-the diff, stage only the change's exact files, commit the feature branch, and
-push only that branch to the existing intended remote. Never force-push, merge,
-alter remotes, use credentials from files, or push a protected/default branch.
+The configured policy authorizes committing and pushing this change's dedicated
+feature branch after CLEAN verification and successful archive, unless the user
+or parent restricts it. This does not authorize direct-work commits or publishing
+an integration branch. Implementation, review and archive children do not publish;
+this workflow coordinator owns the feature commit and push.
+
+Inspect the post-archive diff against the verified inventory. Run OpenSpec
+validation after sync/archive; if source or meaning changed, resume independent
+verification before committing. Stage only exact feature-owned files/hunks, inspect
+the staged diff for unrelated work/secrets, and commit on the verified
+`feature/<change-id>` branch. Require a clean feature worktree afterward. Confirm
+the existing intended remote and that the destination is this unprotected feature
+branch, not the default/integration branch; ask if remote or protection is unclear.
+Push with an explicit feature-branch destination and record the exact pushed SHA.
+Never force-push, merge, alter remotes, use credentials from files, or push a
+protected/default/integration branch. A failed commit or push is a reported partial
+failure, not completion; preserve the worktree and local commit. The parent alone
+owns local integration and asks before publishing the integration branch.
 
 ## Reporting
 

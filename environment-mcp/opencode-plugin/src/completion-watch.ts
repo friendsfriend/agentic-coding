@@ -89,7 +89,6 @@ function savedWatch(value: unknown): Watch {
 			? item.runtimes
 					.map((value) => returnedOperation({ operation: value }))
 					.filter((value) => value !== undefined)
-					.slice(-128)
 			: [],
 		pending: pending.filter((value) => value !== undefined),
 		delivered: item.delivered,
@@ -221,6 +220,7 @@ export function createCompletionWatches(
 				"Environment completion watch is not active; execution refused",
 			);
 		}
+		const previous = watch.automationID;
 		watch.automationID = replacement.id;
 		try {
 			await save(watch);
@@ -228,6 +228,8 @@ export function createCompletionWatches(
 			await host.deleteWatch(replacement.id);
 			throw error;
 		}
+		if (previous && previous !== replacement.id)
+			await host.deleteWatch(previous);
 	}
 
 	async function ensureRuntime(watch: Watch) {
@@ -246,6 +248,7 @@ export function createCompletionWatches(
 			await host.deleteWatch(created.id);
 			throw new Error("Runtime exit watch is not active; execution refused");
 		}
+		const previous = watch.runtimeAutomationID;
 		watch.runtimeAutomationID = created.id;
 		try {
 			await save(watch);
@@ -253,6 +256,7 @@ export function createCompletionWatches(
 			await host.deleteWatch(created.id);
 			throw error;
 		}
+		if (previous && previous !== created.id) await host.deleteWatch(previous);
 	}
 	return {
 		/** One reconciliation on load covers completions during adapter downtime.
@@ -265,8 +269,9 @@ export function createCompletionWatches(
 					for (const entry of page.entries) {
 						const watch = savedWatch(entry.value);
 						watches.set(watch.sessionID, watch);
-						// Existing automations retain their host-owned cursor. Missing
-						// watches are recreated only by a later authorized local tool call.
+						// Migrate legacy no-op automations to adapter-owned push routing.
+						await ensure(watch);
+						await ensureRuntime(watch);
 						for (const operation of [...watch.pending])
 							await settle(watch, operation);
 						for (const operation of watch.runtimes ?? [])
@@ -287,10 +292,7 @@ export function createCompletionWatches(
 					throw new Error("Environment completion session has ended");
 				const existing = watches.get(sessionID);
 				if (existing) {
-					if (
-						existing.pending.length >= 128 ||
-						(existing.runtimes?.length ?? 0) >= 128
-					)
+					if (existing.pending.length + (existing.runtimes?.length ?? 0) >= 128)
 						throw new Error("Too many pending environment completions");
 					await ensure(existing);
 					await ensureRuntime(existing);
