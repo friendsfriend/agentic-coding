@@ -20,7 +20,7 @@ import {
 	untrack,
 } from "solid-js";
 import { GitTree, primaryClick } from "../../../tui-components/src/index";
-import { EditorChrome } from "./editor-chrome";
+import { EditorChrome, editorViewport } from "./editor-chrome";
 import { FileDiff } from "./file-diff";
 import { type ReviewFile, reviewFiles } from "./frozen-diff";
 import {
@@ -106,7 +106,11 @@ function InlineReview(props: {
 	const [treeRows, setTreeRows] = createSignal(1);
 	const budget = () => Math.max(1, dimensions().height - 7);
 	const summaryHeight = () => Math.min(5, budget(), summaryRows());
-	const editorPadding = () => budget() >= 3;
+	const feedbackViewport = editorViewport(
+		() => Math.min(3, budget()),
+		(fn) => viewport.afterLayout(fn),
+	);
+	const editorPadding = () => budget() >= feedbackViewport.rows() + 2;
 	const treeHeight = () =>
 		props.files().length ? Math.max(1, Math.min(20, budget(), treeRows())) : 1;
 	// Two labels (6 + 8 cells), a gap, and the two panel edge cells.
@@ -116,7 +120,7 @@ function InlineReview(props: {
 		4 + // Blank rows before/after the editor and before/after the actions
 		(stackActions() ? 2 : 1) +
 		summaryHeight() +
-		1 +
+		feedbackViewport.rows() +
 		(editorPadding() ? 2 : 0) +
 		treeHeight();
 	const reviewHeight = () => Math.min(budget(), contentHeight());
@@ -195,6 +199,7 @@ function InlineReview(props: {
 	createEffect(() => {
 		const draft = props.draft();
 		if (editor.plainText !== draft) editor.setText(draft);
+		feedbackViewport.measure(editor);
 		measureLayout();
 	});
 	const leave = () => {
@@ -439,11 +444,7 @@ function InlineReview(props: {
 					ref={(node) => {
 						editorChrome = node;
 					}}
-					accent={
-						control() === "feedback" && ownsFocus()
-							? colors.accent
-							: props.context.theme.text.muted
-					}
+					accent={props.context.theme.text.feedback.info.base}
 					surface={props.context.theme.background.raised.high}
 					padded={editorPadding()}
 				>
@@ -455,13 +456,16 @@ function InlineReview(props: {
 						initialValue={untrack(props.draft)}
 						placeholder="Optional feedback"
 						wrapMode="word"
-						height={1}
+						height={feedbackViewport.rows()}
 						flexShrink={0}
 						textColor={colors.text}
 						focusedTextColor={colors.text}
 						backgroundColor={props.context.theme.background.raised.high}
 						focusedBackgroundColor={props.context.theme.background.raised.high}
-						onSizeChange={measureLayout}
+						onSizeChange={() => {
+							feedbackViewport.measure(editor);
+							measureLayout();
+						}}
 						onMouseDown={(event) => {
 							// Focus explicitly on primary press instead of relying on renderer autofocus.
 							if (
@@ -472,6 +476,7 @@ function InlineReview(props: {
 								focus("feedback");
 						}}
 						onContentChange={() => {
+							feedbackViewport.measure(editor);
 							if (
 								props.enabled() &&
 								editor === renderer.currentFocusedRenderable

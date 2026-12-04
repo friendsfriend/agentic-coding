@@ -61,6 +61,7 @@ type Part = Segment | { kind: "landmark"; text: string };
 export function prepareDiff(
 	file: Pick<ReviewFile, "path" | "patch">,
 	review: Pick<Review, "annotations" | "comments">,
+	editingEndpoint?: string,
 ) {
 	const notes = new Map<string, Note[]>();
 	const add = (anchor: Anchor, note: Note) => {
@@ -119,7 +120,13 @@ export function prepareDiff(
 				trailing.push(text);
 				emit();
 			} else if (anchor) {
-				if (rows.at(-1)?.notes.length) emit();
+				const previous = rows.at(-1);
+				if (
+					previous &&
+					(previous.notes.length ||
+						anchorKey(previous.anchor) === editingEndpoint)
+				)
+					emit();
 				digits = Math.max(
 					digits,
 					String(anchor.oldLine ?? 0).length,

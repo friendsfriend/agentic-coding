@@ -14,7 +14,11 @@ const context = {
 		text: {
 			base: "white",
 			muted: "gray",
-			feedback: { warning: { base: "yellow" } },
+			feedback: {
+				warning: { base: "yellow" },
+				info: { base: "cyan" },
+				success: { base: "green" },
+			},
 		},
 		diff: { text: { added: "green", removed: "red" } },
 	},
@@ -136,12 +140,35 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 		"┃",
 	]);
 	expect(rows[row - 2].trim()).not.toStartWith("┃");
-	expect(rows[row + 2].trim()).toBe("");
+	expect(rows[row + 2]).toContain("11 - old source");
 	expect(ui.renderer.getCursorState()).toMatchObject({
 		x: rows[row].indexOf("Comment · old 10") + 1,
 		y: row + 1,
 		visible: true,
 	});
+	ui.resize(100, 18);
+	await ui.waitForFrame((frame) => frame.includes("Comment · old 10"));
+	const wheelAway = async (label: string) => {
+		for (let i = 0; i < 8; i++) await ui.mockMouse.scroll(1, 5, "down");
+		await ui.waitForFrame(
+			(frame) => frame.includes("Enter saves") && !frame.includes(label),
+		);
+	};
+	await wheelAway("Comment · old 10");
+	await ui.mockInput.typeText("Resumed draft");
+	await ui.waitForFrame((frame) => frame.includes("Resumed draft"));
+	await wheelAway("Resumed draft");
+	ui.mockInput.pressArrow("left");
+	await ui.waitForFrame((frame) => frame.includes("Resumed draft"));
+	await wheelAway("Resumed draft");
+	ui.mockInput.pressEscape();
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("first context") && !frame.includes("Enter saves"),
+	);
+	ui.resize(100, 36);
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame((frame) => frame.includes("Comment · old 10"));
 	await ui.mockInput.typeText("Detached draft");
 	ui.mockInput.pressEnter();
 	await ui.waitFor(() => submitted.length === 1);
@@ -221,8 +248,12 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
 	const draft = `First line\n  ${"feedback ".repeat(240)}`;
 	await ui.mockInput.typeText("First line\n  feedback ");
-	const end = await ui.waitForFrame((frame) => frame.includes("feedback"));
-	expect(end).not.toContain("First line");
+	const end = await ui.waitForFrame(
+		(frame) => frame.includes("feedback") && frame.includes("First line"),
+	);
+	expect(end).toMatch(
+		/◆ Agent: Priority note[^\n]*\n[^\n]*┃ *\n[^\n]*┃ *\n[^\n]*┃ First line[^\n]*\n[^\n]*┃ +feedback/,
+	);
 	ui.mockInput.pressArrow("up");
 	await ui.waitForFrame((frame) => frame.includes("First line"));
 	ui.mockInput.pressArrow("down");

@@ -78,7 +78,11 @@ test("inline review keeps the composer visible and opens only the activated froz
 			text: {
 				base: "white",
 				muted: "gray",
-				feedback: { warning: { base: "yellow" } },
+				feedback: {
+					warning: { base: "yellow" },
+					info: { base: "cyan" },
+					success: { base: "green" },
+				},
 			},
 		},
 		client: {
@@ -363,17 +367,22 @@ test("inline review keeps the composer visible and opens only the activated froz
 		y: editorRow + 1,
 		visible: true,
 	});
-	expect(restingAccent).toBe(muted);
-	expect(foreground("┃")).toBe("rgba(1.00, 1.00, 0.00, 1.00)");
+	expect(restingAccent).toBe("rgba(0.00, 1.00, 1.00, 1.00)");
+	expect(foreground("┃")).toBe(restingAccent);
 	expect(styleAt("feedback")?.bg.toString()).toBe(editorBackground);
 	await ui.mockInput.typeText("Dra");
 	ui.mockInput.pressKey("f");
 	await ui.mockInput.typeText("t");
 	ui.mockInput.pressEnter();
 	await ui.mockInput.typeText("second line");
-	await ui.waitForFrame((frame) => frame.includes("second line"));
+	await ui.waitForFrame((frame) =>
+		/┃ Draft *\n[^\n]*┃ second line *\n[^\n]*┃ *\n/.test(frame),
+	);
 	for (let i = 0; i < "second line".length + 1; i++)
 		ui.mockInput.pressBackspace();
+	await ui.waitForFrame((frame) =>
+		/┃ Draft *\n[^\n]*┃ *\n[^\n]*\n[^\n]*Changes/.test(frame),
+	);
 	await ui.mockMouse.release(editorColumn, editorRow, MouseButtons.LEFT);
 	expect(confirmations).toBe(0);
 	ui.resize(19, 8);
@@ -771,15 +780,24 @@ test("inline review keeps the composer visible and opens only the activated froz
 	await ui.mockInput.typeText(
 		"DraftWord01 DraftWord02 DraftWord03 DraftWord04",
 	);
-	const wrappedDraft = await ui.waitForFrame((frame) =>
-		frame.includes("DraftWord04"),
+	const wrappedDraft = await ui.waitForFrame(
+		(frame) => frame.includes("DraftWord02") && frame.includes("DraftWord04"),
 	);
 	expect(wrappedDraft).not.toContain("DraftWord01");
-	expect(wrappedDraft).not.toContain("DraftWord02");
+	expect(wrappedDraft).toMatch(
+		/┃ DraftWord02 *\n[^\n]*┃ DraftWord03 *\n[^\n]*┃ DraftWord04 *\n[^\n]*┃ *\n/,
+	);
 	ui.mockInput.pressArrow("up");
 	ui.mockInput.pressArrow("up");
 	ui.mockInput.pressArrow("up");
 	await ui.waitForFrame((frame) => frame.includes("DraftWord01"));
+	ui.resize(100, 44);
+	await ui.waitForFrame((frame) =>
+		/┃ DraftWord01 DraftWord02 DraftWord03 DraftWord04 *\n[^\n]*┃ *\n/.test(
+			frame,
+		),
+	);
+	ui.resize(22, 44);
 	run("shift+tab");
 	run("down");
 	await ui.waitForFrame((frame) => frame.includes("SummaryLine06"));

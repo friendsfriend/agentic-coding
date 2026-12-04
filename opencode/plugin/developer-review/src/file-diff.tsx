@@ -19,7 +19,7 @@ import {
 	onCleanup,
 	Show,
 } from "solid-js";
-import { EditorChrome } from "./editor-chrome";
+import { EditorChrome, editorViewport } from "./editor-chrome";
 import {
 	describeAnchor,
 	prepareDiff,
@@ -39,6 +39,7 @@ type MountedSegment = {
 	body?: DiffRenderable;
 	notes?: BoxRenderable;
 	latestDeveloperNote?: BoxRenderable;
+	editor?: BoxRenderable;
 };
 
 export function FileDiff(props: {
@@ -49,12 +50,6 @@ export function FileDiff(props: {
 	current: () => boolean;
 	comment: (note: Note | RangeNote) => Promise<void>;
 }) {
-	const model = createMemo(() =>
-		prepareDiff(props.file, {
-			annotations: props.annotations,
-			comments: props.comments,
-		}),
-	);
 	const dimensions = useTerminalDimensions();
 	const renderer = useRenderer();
 	const theme = props.context.theme;
@@ -64,6 +59,39 @@ export function FileDiff(props: {
 		target: Target;
 		initialText?: string;
 	}>();
+	const endpointKey = createMemo(() => {
+		const target = editing()?.target;
+		return (
+			target && anchorKey("range" in target ? target.range.end : target.anchor)
+		);
+	});
+	const model = createMemo(() =>
+		prepareDiff(
+			props.file,
+			{
+				annotations: props.annotations,
+				comments: props.comments,
+			},
+			endpointKey(),
+		),
+	);
+	// Retain the mounted editor when a save adds a note to its already split segment.
+	const segmentKey = (segment: Segment) =>
+		`${segment.rows[0].index}:${segment.rows.at(-1)?.index}`;
+	const parts = createMemo(
+		() =>
+			new Map(
+				model().parts.map(
+					(part, index) =>
+						[
+							part.kind === "source"
+								? segmentKey(part)
+								: `landmark:${index}:${part.text}`,
+							part,
+						] as const,
+				),
+			),
+	);
 	const [recovery, setRecovery] = createSignal<
 		{
 			target: Target;
@@ -86,21 +114,26 @@ export function FileDiff(props: {
 	let editor: TextareaRenderable | undefined;
 	let dragStart: number | undefined;
 	let invalidRange = false;
-	const mounted = new Map<Segment, MountedSegment>();
+	const mounted = new Map<string, MountedSegment>();
 	let root: BoxRenderable;
 	let scroll: ScrollBoxRenderable;
 	let follow = true;
 	let revealSaved = false;
 	let queued = false;
 	const rowPosition = () => {
-		const target = model().targets[selected()];
+		const endpoint = endpointKey();
+		const target = endpoint
+			? model().targets.find(({ anchor }) => anchorKey(anchor) === endpoint)
+			: model().targets[selected()];
 		if (!target) return;
-		const entry = mounted.get(target.segment);
+		const entry = mounted.get(segmentKey(target.segment));
 		const note =
-			revealSaved && target.line === target.segment.rows.length - 1
+			entry?.editor ??
+			(revealSaved && target.line === target.segment.rows.length - 1
 				? entry?.latestDeveloperNote
-				: undefined;
-		if (note) return { top: note.y, bottom: note.y + note.height };
+				: undefined);
+		if (note && !note.isDestroyed)
+			return { top: note.y, bottom: note.y + note.height };
 		const node = entry?.body;
 		const offsets = node?.getHunkRowOffsets();
 		const offset = offsets?.[target.line];
@@ -130,6 +163,10 @@ export function FileDiff(props: {
 			if (delta) scroll.scrollTop += delta;
 		});
 	};
+	const resumeFollowing = () => {
+		follow = true;
+		reveal();
+	};
 	createEffect(() => {
 		dimensions();
 		model();
@@ -148,7 +185,9 @@ export function FileDiff(props: {
 			y >= view.y + view.height
 		)
 			return;
-		for (const [segment, { body }] of mounted) {
+		for (const [key, { body }] of mounted) {
+			const segment = parts().get(key);
+			if (segment?.kind !== "source") continue;
 			if (
 				!body ||
 				x < body.x ||
@@ -273,7 +312,9 @@ export function FileDiff(props: {
 					if (rejected && !selectedRange) {
 						setRecovery((drafts) => drafts.slice(1));
 						setWarning("");
+						follow = true;
 						edit({ target: rejected.target, initialText: rejected.text });
+						reveal();
 						return;
 					}
 					const targets = model().targets;
@@ -300,6 +341,7 @@ export function FileDiff(props: {
 					// Leaving the editor does not cancel an already submitted write.
 					edit(undefined);
 					resetSelection();
+					resumeFollowing();
 				},
 			},
 		],
@@ -340,9 +382,11 @@ export function FileDiff(props: {
 	});
 	const height = () => Math.max(4, Math.min(30, dimensions().height - 6));
 	const spacing = () => (height() >= 8 ? 1 : 0);
-	// Fit the header, footer, diff viewport and existing separators before padding.
-	const editorPadding = () =>
-		height() >= 6 + 4 * spacing() + (warning() && recoveryHint() ? 1 : 0);
+	const editorBudget = () =>
+		Math.max(
+			1,
+			height() - 2 - 4 * spacing() - (warning() && recoveryHint() ? 1 : 0),
+		);
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: Focusable terminal diff surface.
 		<box
@@ -402,9 +446,14 @@ export function FileDiff(props: {
 				flexBasis={0}
 				minHeight={0}
 				onSizeChange={reveal}
+				onMouseScroll={() => {
+					follow = false;
+				}}
 			>
-				<For each={model().parts}>
-					{(part) => {
+				<For each={[...parts().keys()]}>
+					{(key) => {
+						const part = parts().get(key);
+						if (!part) return;
 						if (part.kind === "landmark")
 							return (
 								<text wrapMode="char" flexShrink={0} fg={theme.text.muted}>
@@ -412,12 +461,15 @@ export function FileDiff(props: {
 								</text>
 							);
 						const entry: MountedSegment = {};
-						mounted.set(part, entry);
-						onCleanup(() => mounted.delete(part));
-						const notes = part.rows.at(-1)?.notes ?? [];
-						const priority = notes.some((note) => note.agent)
-							? part.rows.length - 1
-							: -1;
+						mounted.set(key, entry);
+						onCleanup(() => mounted.delete(key));
+						const notes = () => {
+							const current = parts().get(key);
+							return current?.kind === "source"
+								? (current.rows.at(-1)?.notes ?? [])
+								: [];
+						};
+
 						const first = part.rows[0].index;
 						const activeLine = createMemo(() => {
 							const line = selected() - first;
@@ -425,6 +477,9 @@ export function FileDiff(props: {
 						});
 						createEffect((last: Set<number> | undefined) => {
 							const active = activeLine();
+							const priority = notes().some((note) => note.agent)
+								? part.rows.length - 1
+								: -1;
 							const bounds = range();
 							const inRange = (line: number) =>
 								bounds &&
@@ -489,10 +544,13 @@ export function FileDiff(props: {
 									removedSignColor={theme.diff.text.removed}
 									onSizeChange={reveal}
 								/>
-								<Show when={notes.length || part.trailing.length}>
+								<Show when={notes().length || part.trailing.length}>
 									<box
 										ref={(node) => {
 											entry.notes = node;
+											onCleanup(() => {
+												if (entry.notes === node) entry.notes = undefined;
+											});
 										}}
 										flexDirection="column"
 										flexShrink={0}
@@ -509,13 +567,17 @@ export function FileDiff(props: {
 												</text>
 											)}
 										</For>
-										<For each={notes}>
+										<For each={notes()}>
 											{(note) => (
 												<EditorChrome
-													accent={theme.text.feedback.warning.base}
+													accent={
+														note.agent
+															? theme.text.feedback.warning.base
+															: theme.text.feedback.success.base
+													}
 													surface={theme.background.raised.high}
 													ref={(node) => {
-														if (!note.agent && note === notes.at(-1))
+														if (!note.agent && note === notes().at(-1))
 															entry.latestDeveloperNote = node;
 													}}
 													padded
@@ -540,42 +602,76 @@ export function FileDiff(props: {
 										</For>
 									</box>
 								</Show>
+								<Show
+									when={
+										anchorKey(part.rows[part.rows.length - 1].anchor) ===
+											endpointKey() && editing()
+									}
+									keyed
+								>
+									{({ target, initialText }) => {
+										const field = editorViewport(
+											() => Math.min(3, editorBudget()),
+											(fn) => scroll.afterLayout(fn),
+										);
+										return (
+											<EditorChrome
+												accent={theme.text.feedback.info.base}
+												ref={(node) => {
+													entry.editor = node;
+													reveal();
+													onCleanup(() => {
+														if (entry.editor === node) entry.editor = undefined;
+													});
+												}}
+												surface={theme.background.raised.high}
+												padded={editorBudget() >= field.rows() + 2}
+											>
+												<textarea
+													ref={(node) => {
+														editor = node;
+														node.focus();
+														field.measure(node);
+														onCleanup(() => {
+															if (editor === node) editor = undefined;
+														});
+													}}
+													initialValue={initialText}
+													placeholder={
+														"range" in target
+															? `${describeAnchor(target.range.start)} → ${describeAnchor(target.range.end)}`
+															: `Comment · ${describeAnchor(target.anchor)}`
+													}
+													height={field.rows()}
+													flexShrink={0}
+													onSizeChange={() => {
+														if (editor) field.measure(editor);
+														reveal();
+													}}
+													onContentChange={() => {
+														if (!editor?.focused) return;
+														field.measure(editor);
+														resumeFollowing();
+													}}
+													onCursorChange={() => {
+														if (editor?.focused) resumeFollowing();
+													}}
+													wrapMode="word"
+													textColor={theme.text.base}
+													focusedTextColor={theme.text.base}
+													backgroundColor={theme.background.raised.high}
+													focusedBackgroundColor={theme.background.raised.high}
+												/>
+											</EditorChrome>
+										);
+									}}
+								</Show>
 							</box>
 						);
 					}}
 				</For>
 			</scrollbox>
-			<Show when={editing()} keyed>
-				{({ target, initialText }) => (
-					<EditorChrome
-						accent={theme.text.feedback.warning.base}
-						surface={theme.background.raised.high}
-						padded={editorPadding()}
-					>
-						<textarea
-							ref={(node) => {
-								editor = node;
-								node.focus();
-								onCleanup(() => {
-									if (editor === node) editor = undefined;
-								});
-							}}
-							initialValue={initialText}
-							placeholder={
-								"range" in target
-									? `${describeAnchor(target.range.start)} → ${describeAnchor(target.range.end)}`
-									: `Comment · ${describeAnchor(target.anchor)}`
-							}
-							height={1}
-							wrapMode="word"
-							textColor={theme.text.base}
-							focusedTextColor={theme.text.base}
-							backgroundColor={theme.background.raised.high}
-							focusedBackgroundColor={theme.background.raised.high}
-						/>
-					</EditorChrome>
-				)}
-			</Show>
+
 			<box height={spacing()} flexShrink={0} />
 			<Show when={warning() && recoveryHint()}>
 				<text
