@@ -136,6 +136,7 @@ test("waits for Finish, isolates reviews, and only counts developer comments", a
 		);
 		expect(line?.anchor).toEqual({ path: "tracked.txt", oldLine: 1 });
 		const overall = { text: " Explain why the text is changing. " };
+		expect(state.comment("owner", next.id, overall).error).toBeDefined();
 		expect(
 			state.comment("owner", next.id, {
 				anchor: { path: "tracked.txt", newLine: 999 },
@@ -146,11 +147,16 @@ test("waits for Finish, isolates reviews, and only counts developer comments", a
 			state.finish("owner", next.id, "x".repeat(1001)).error,
 		).toBeDefined();
 		expect(state.get("owner")?.comments).toEqual([]);
+		const anchored = {
+			anchor: line?.anchor,
+			text: "Keep the original wording.",
+		};
+		expect(state.comment("owner", next.id, anchored)).toEqual({});
 		expect(state.finish("owner", next.id, overall.text)).toEqual({});
 		expect(await second).toEqual({
 			status: "failed",
 			instruction: expect.stringContaining("Address the developer findings"),
-			findings: [overall],
+			findings: [anchored, overall],
 		});
 
 		changed = Promise.withResolvers<string>();

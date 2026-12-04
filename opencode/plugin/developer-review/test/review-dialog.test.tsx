@@ -60,7 +60,9 @@ test("inline review keeps the composer visible and opens only the activated froz
 		location: { directory: "/fixture" },
 		data: { session: { get: () => undefined }, listen: () => () => {} },
 		theme: {
-			background: { raised: { base: "black" } },
+			background: {
+				raised: { base: "black", high: "#202020", max: "#404040" },
+			},
 			diff: { text: { added: "green", removed: "red" } },
 			text: { base: "white", feedback: { warning: { base: "yellow" } } },
 		},
@@ -80,7 +82,9 @@ test("inline review keeps the composer visible and opens only the activated froz
 				},
 				finishWithDraft: async ({ draft }: { draft: string }) => {
 					submissions.push(draft);
-					return finishReply.promise;
+					if (submissions.length === 1) return finishReply.promise;
+					pendingReview = null;
+					return {};
 				},
 			}),
 		},
@@ -150,43 +154,91 @@ test("inline review keeps the composer visible and opens only the activated froz
 	);
 	const regular = await ui.waitForFrame(
 		(frame) =>
-			frame.includes("Session prompt") && frame.includes("General feedback"),
+			frame.includes("Session prompt") &&
+			frame.includes("General feedback") &&
+			frame.includes("◆"),
 	);
 	expect(regular).toContain(review.summary);
 	expect(regular).toContain("◆");
+	expect(regular).toMatch(/type\.txt ◆\s+\+1 −16 T/);
+	expect(regular).toMatch(/mode\.txt\s+\+0\s+−0 M/);
 	expect(regular.indexOf("Implementation summary")).toBeLessThan(
 		regular.indexOf("Changes"),
 	);
-	expect(regular.indexOf("Changes")).toBeLessThan(
-		regular.indexOf("General feedback"),
+	expect(regular.indexOf("General feedback")).toBeLessThan(
+		regular.indexOf("Changes"),
+	);
+	const finishRow = regular
+		.split("\n")
+		.findIndex((line) => line.includes("[Finish]"));
+	expect(finishRow).toBeGreaterThan(
+		regular.split("\n").findIndex((line) => line.includes("mode.txt")),
 	);
 	expect(regular.indexOf("Finish")).toBeLessThan(
 		regular.indexOf("Session prompt"),
 	);
 	expect(regular).not.toContain("FIRST BLOCK");
-	expect(regular.split("┌")).toHaveLength(4);
+	expect(regular).not.toContain("┌");
+	run("developer-review.open");
+	ui.mockInput.pressArrow("left");
+	const folded = await ui.waitForFrame((frame) => frame.includes("▸ src"));
+	expect(folded.split("\n")[finishRow]).toContain("[Finish]");
+	ui.mockInput.pressArrow("right");
+	const focusedTree = await ui.waitForFrame(
+		(frame) => frame.includes("> ▾ src") && frame.includes("mode.txt"),
+	);
+	const directoryRow = focusedTree
+		.split("\n")
+		.findIndex((line) => line.includes("▾ src"));
+	const treeBackgrounds = () =>
+		ui
+			.captureSpans()
+			.lines[directoryRow].spans.map((span) => span.bg.toString());
+	const selectedBackground = "rgba(0.25, 0.25, 0.25, 1.00)";
+	expect(treeBackgrounds()).toContain(selectedBackground);
+	const composerRow = focusedTree
+		.split("\n")
+		.findIndex((line) => line.includes("Session prompt"));
+	await ui.mockMouse.click(5, composerRow);
+	await ui.waitForFrame((frame) => !frame.includes("> ▾ src"));
+	expect(treeBackgrounds()).not.toContain(selectedBackground);
 	ui.resize(92, 8);
 	await ui.waitForFrame((frame) => frame.includes("Session prompt"));
 	ui.mockInput.pressEnter();
 	expect(renderDialog()).toBeUndefined();
 	run("developer-review.open");
 	run("shift+tab");
+	run("shift+tab");
 	await ui.waitForFrame(
 		(frame) =>
 			frame.includes(review.summary) && frame.includes("Session prompt"),
 	);
 	run("tab");
-	run("tab");
 	await ui.waitForFrame(
 		(frame) =>
-			frame.includes("Optional feedback") &&
-			frame.includes("Session prompt") &&
-			!frame.includes("saved comments"),
+			frame.includes("Optional feedback") && frame.includes("Session prompt"),
 	);
 	await ui.mockInput.typeText("Draft");
 	await ui.waitForFrame(
-		(frame) => frame.includes("Draft") && frame.includes("Session prompt"),
+		(frame) =>
+			frame.includes("General feedback: Draft") &&
+			frame.includes("Session prompt"),
 	);
+	ui.resize(19, 8);
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Draft: Draft") && frame.includes("Session prompt"),
+	);
+	run("escape");
+	await ui.mockInput.typeText("x");
+	await ui.waitForFrame((frame) =>
+		frame.split("\n").some((line) => line.trim() === "x"),
+	);
+	ui.mockInput.pressBackspace();
+	await ui.waitForFrame((frame) => frame.includes("Session prompt"));
+	run("developer-review.open");
+	run("shift+tab");
+	await ui.waitForFrame((frame) => frame.includes("Draft: Draft"));
 	ui.mockInput.pressEnter();
 	await ui.waitForFrame(
 		(frame) =>
@@ -197,7 +249,6 @@ test("inline review keeps the composer visible and opens only the activated froz
 	expect(submissions).toEqual([]);
 	ui.resize(92, 12);
 	await ui.flush();
-	run("shift+tab");
 	run("shift+tab");
 	ui.mockInput.pressArrow("left");
 	await ui.waitForFrame(
@@ -262,7 +313,7 @@ test("inline review keeps the composer visible and opens only the activated froz
 	dismiss();
 	await ui.flush();
 	run("developer-review.open");
-	run("tab");
+	run("shift+tab");
 	await ui.waitForFrame((frame) => frame.includes("Draft"));
 	await ui.mockInput.typeText(" feedback");
 	await ui.waitForFrame((frame) => frame.includes("Draft feedback"));
@@ -273,7 +324,7 @@ test("inline review keeps the composer visible and opens only the activated froz
 	await run("developer-review.refresh");
 	await ui.waitForFrame((frame) => frame.includes("Implementation summary"));
 	run("developer-review.open");
-	run("tab");
+	run("shift+tab");
 	await ui.waitForFrame((frame) => frame.includes("Draft feedback"));
 	ui.mockInput.pressEnter();
 	expect(submissions).toEqual([]);
@@ -305,7 +356,21 @@ test("inline review keeps the composer visible and opens only the activated froz
 			frame.includes("Draft feedback"),
 	);
 	run("developer-review.open");
-	run("tab");
+	run("shift+tab");
+	await ui.waitForFrame((frame) => frame.includes("Draft feedback"));
+	await ui.mockInput.typeText(" revised");
+	await ui.waitForFrame((frame) => frame.includes("Draft feedback revised"));
+	ui.mockInput.pressEnter();
+	confirmation = Promise.withResolvers<boolean>();
+	run("return");
+	confirmation.resolve(true);
+	await ui.waitForFrame((frame) => !frame.includes("Implementation summary"));
+	expect(submissions).toEqual(["Draft feedback", "Draft feedback revised"]);
+	pendingReview = review;
+	await run("developer-review.refresh");
+	await ui.waitForFrame((frame) => frame.includes("Implementation summary"));
+	expect(ui.captureCharFrame()).not.toContain("Draft feedback");
+	run("developer-review.open");
 	run("tab");
 	confirmation = Promise.withResolvers<boolean>();
 	run("return");
@@ -313,6 +378,6 @@ test("inline review keeps the composer visible and opens only the activated froz
 	await run("developer-review.refresh");
 	confirmation.resolve(true);
 	await ui.waitForFrame((frame) => frame.includes("Next invocation"));
-	expect(submissions).toEqual(["Draft feedback"]);
+	expect(submissions).toEqual(["Draft feedback", "Draft feedback revised"]);
 	expect(ui.captureCharFrame()).not.toContain("Draft feedback");
 });

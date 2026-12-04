@@ -152,7 +152,7 @@ export function pendingReviews(changed: (sessionID: string) => void) {
 			if (
 				!validText(text, 1000) ||
 				entry.review.comments.length >= 50 ||
-				(note.anchor && !anchor)
+				!anchor
 			)
 				return {
 					error:
@@ -160,10 +160,7 @@ export function pendingReviews(changed: (sessionID: string) => void) {
 				};
 			entry.review = {
 				...entry.review,
-				comments: [
-					...entry.review.comments,
-					{ text, ...(anchor ? { anchor } : {}) },
-				],
+				comments: [...entry.review.comments, { text, anchor }],
 			};
 			changed(sessionID);
 			return {};

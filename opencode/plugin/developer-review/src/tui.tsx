@@ -6,6 +6,7 @@ import type {
 	Renderable,
 	ScrollBoxRenderable,
 } from "@opentui/core";
+import { CliRenderEvents } from "@opentui/core";
 import { useRenderer, useTerminalDimensions } from "@opentui/solid";
 import {
 	createEffect,
@@ -33,10 +34,16 @@ function reviewFiles(review: Review) {
 	return review.files.map(({ path, patch }) => {
 		let additions = 0;
 		let deletions = 0;
+		let created = false;
+		let deleted = false;
 		const targets: { anchor: Anchor; text: string }[] = [];
 		const blocks = splitPatchBlocks(patch).map((block) => {
 			const rows = diffRows(path, block);
 			const firstHunk = rows.findIndex((row) => row.header);
+			for (const { text } of firstHunk < 0 ? rows : rows.slice(0, firstHunk)) {
+				if (text.startsWith("new file mode ")) created = true;
+				if (text.startsWith("deleted file mode ")) deleted = true;
+			}
 			const byHunk = new Map<number, string[]>();
 			for (const { anchor, hunk, text } of rows) {
 				if (!anchor) continue;
@@ -80,6 +87,7 @@ function reviewFiles(review: Review) {
 			additions,
 			deletions,
 			marker: blocks.some((block) => block.hunks.length) ? "◆" : undefined,
+			indicator: created ? (deleted ? "T" : "A") : deleted ? "D" : "M",
 		};
 	});
 }
@@ -171,7 +179,7 @@ function FileDiff(props: {
 	);
 }
 
-const controls = ["summary", "tree", "feedback", "finish"] as const;
+const controls = ["summary", "feedback", "tree", "finish"] as const;
 type Control = (typeof controls)[number];
 
 // Let safe activation, rather than a press on a focusable ancestor, transfer
@@ -201,11 +209,18 @@ function InlineReview(props: {
 	const colors = reviewColors(props.context);
 	const dimensions = useTerminalDimensions();
 	const renderer = useRenderer();
+	const [focusedNode, setFocusedNode] = createSignal(
+		renderer.currentFocusedRenderable,
+	);
+	const readFocus = (node: Renderable | null) => setFocusedNode(node);
+	renderer.on(CliRenderEvents.FOCUSED_RENDERABLE, readFocus);
+	onCleanup(() => renderer.off(CliRenderEvents.FOCUSED_RENDERABLE, readFocus));
 	const [control, setControl] = createSignal<Control>();
 	const nodes = new Map<Control, BoxRenderable>();
 	let viewport: ScrollBoxRenderable;
 	let summary: ScrollBoxRenderable;
 	let feedbackField: BoxRenderable;
+	let feedbackInput: BoxRenderable;
 	let treeField: BoxRenderable | undefined;
 	let previous: Renderable | null = null;
 	const compact = () => dimensions().height < 30;
@@ -218,14 +233,21 @@ function InlineReview(props: {
 				Math.floor(dimensions().height * 0.65),
 			),
 		);
-	const treeHeight = () => Math.min(reviewHeight(), compact() ? 3 : 7);
+	const treeHeight = () =>
+		Math.max(1, Math.min(reviewHeight() - 1, compact() ? 3 : 7));
+	const compactFeedbackLabel = () => {
+		// Leave room for panel padding, the scrollbar, and the input's cursor.
+		const innerWidth = dimensions().width - 3;
+		if (innerWidth >= 25) return "General feedback:";
+		if (innerWidth >= 17) return "Feedback:";
+		if (innerWidth >= 10) return "Draft:";
+		return innerWidth >= 4 ? "F:" : undefined;
+	};
+	const heading = (name: Control) =>
+		control() === name && ownsFocus() ? colors.accent : colors.text;
 	const ownsFocus = () => {
 		const node = nodes.get(control() ?? "tree");
-		for (
-			let active = renderer.currentFocusedRenderable;
-			active;
-			active = active.parent
-		) {
+		for (let active = focusedNode(); active; active = active.parent) {
 			if (active === node) return true;
 		}
 		return false;
@@ -235,7 +257,7 @@ function InlineReview(props: {
 		if (remember && !ownsFocus()) previous = renderer.currentFocusedRenderable;
 		setControl(next);
 		const node = nodes.get(next);
-		if (next === "feedback") feedbackField.getChildren()[0]?.focus();
+		if (next === "feedback") feedbackInput.getChildren()[0]?.focus();
 		else node?.focus();
 		const target =
 			next === "feedback"
@@ -253,6 +275,7 @@ function InlineReview(props: {
 				const top = target.y - viewport.y;
 				const bottom = top + target.height;
 				if (top < 0) viewport.scrollBy(top);
+				else if (target.height > reviewHeight()) viewport.scrollBy(top);
 				else if (bottom > reviewHeight())
 					viewport.scrollBy(bottom - reviewHeight());
 			});
@@ -329,11 +352,9 @@ function InlineReview(props: {
 		ref: (node: BoxRenderable) => {
 			nodes.set(name, node);
 		},
-		focusable: name !== "feedback",
+		focusable: true,
 		flexDirection: "column" as const,
 		flexShrink: 0,
-		border: true,
-		borderColor: colors.accent,
 		backgroundColor: props.context.theme.background.raised.base,
 		paddingX: 1,
 		onMouseDown: (event: MouseEvent) => event.preventDefault(),
@@ -348,12 +369,13 @@ function InlineReview(props: {
 			focusable={false}
 			contentOptions={{ gap: compact() ? 0 : 1 }}
 		>
-			<box
-				{...section("summary")}
-				height={compact() ? 4 : 5}
-				{...reviewClick(() => focus("summary"))}
-			>
-				<text fg={colors.accent} wrapMode="none" truncate>
+			<box {...section("summary")} height={compact() ? 4 : 5}>
+				<text
+					fg={heading("summary")}
+					wrapMode="none"
+					truncate
+					{...reviewClick(() => focus("summary"))}
+				>
 					<b>Implementation summary</b> · {props.review()?.scope}
 				</text>
 				<scrollbox
@@ -362,17 +384,66 @@ function InlineReview(props: {
 					}}
 					height={compact() ? 1 : 2}
 					focusable={false}
+					{...reviewClick(() => focus("summary"))}
 				>
 					<text fg={colors.text} wrapMode="word">
 						{props.review()?.summary}
 					</text>
 				</scrollbox>
+				<Show when={reviewHeight() > 1}>
+					<text
+						fg={heading("feedback")}
+						wrapMode="none"
+						truncate
+						{...reviewClick(() => focus("feedback"))}
+					>
+						<b>General feedback</b> · {props.review()?.comments.length} saved
+						comments
+					</text>
+				</Show>
+				<box
+					ref={(node) => {
+						feedbackField = node;
+						nodes.set("feedback", node);
+					}}
+					flexDirection="row"
+					{...reviewClick(() => focus("feedback"))}
+				>
+					<Show when={reviewHeight() === 1 && compactFeedbackLabel()}>
+						{(label) => (
+							<text fg={heading("feedback")} flexShrink={0} wrapMode="none">
+								<b>{label()}</b>{" "}
+							</text>
+						)}
+					</Show>
+					<box
+						ref={(node) => {
+							feedbackInput = node;
+						}}
+						flexGrow={1}
+						flexBasis={0}
+						minWidth={0}
+					>
+						<CommentInput
+							draft={props.draft()}
+							colors={colors}
+							focused={control() === "feedback" && props.enabled()}
+							onEdit={(value) => {
+								if (props.enabled() && ownsFocus()) props.edit(value);
+							}}
+							onSubmit={() => focus("finish")}
+							placeholder="Optional feedback, submitted with Finish"
+						/>
+					</box>
+				</box>
 			</box>
-			<box
-				{...section("tree")}
-				height={3 + (props.files().length ? treeHeight() : 1)}
-			>
-				<text fg={colors.accent} {...reviewClick(() => focus("tree"))}>
+			<box {...section("tree")} height={1 + treeHeight()}>
+				<text
+					fg={heading("tree")}
+					wrapMode="none"
+					truncate
+					{...reviewClick(() => focus("tree"))}
+				>
 					<b>Changes</b> · {props.files().length} files
 				</text>
 				<Show
@@ -392,6 +463,20 @@ function InlineReview(props: {
 						<GitTree
 							files={props.files()}
 							colors={colors}
+							presentation={{
+								get markerColor() {
+									return colors.accent;
+								},
+								get markerBackground() {
+									return props.context.theme.background.raised.high;
+								},
+								get selectionBackground() {
+									return (
+										props.context.theme.background.selection ??
+										props.context.theme.background.raised.max
+									);
+								},
+							}}
 							keyboard={{
 								get focused() {
 									return props.enabled() && control() === "tree" && ownsFocus();
@@ -410,57 +495,33 @@ function InlineReview(props: {
 					</box>
 				</Show>
 			</box>
-			<box {...section("feedback")} height={5}>
-				<text
-					fg={colors.accent}
-					wrapMode="none"
-					truncate
-					{...reviewClick(() => focus("feedback"))}
-				>
-					<b>General feedback</b> · {props.review()?.comments.length} saved
-					comments
-				</text>
-				<box
-					ref={(node) => {
-						feedbackField = node;
-					}}
-					{...reviewClick(() => focus("feedback"))}
-				>
-					<CommentInput
-						draft={props.draft()}
-						colors={colors}
-						focused={control() === "feedback" && props.enabled()}
-						onEdit={(value) => {
-							if (props.enabled() && ownsFocus()) props.edit(value);
-						}}
-						onSubmit={() => focus("finish")}
-						placeholder="Optional feedback, submitted with Finish"
-					/>
-				</box>
-				<box
-					ref={(node) => {
-						nodes.set("finish", node);
-					}}
-					focusable
-					{...reviewClick(() => {
-						if (props.enabled()) {
-							focus("finish");
-							props.finish();
-						}
-					})}
-				>
-					<ActionFooter
-						actions={[
-							{
-								id: "finish",
-								label: "Finish",
-								variant: "primary",
-								...(control() === "finish" ? { shortcut: "Enter" } : {}),
-							},
-						]}
-						colors={colors}
-					/>
-				</box>
+			<box
+				flexShrink={0}
+				paddingX={1}
+				ref={(node) => {
+					nodes.set("finish", node);
+				}}
+				focusable
+				{...reviewClick(() => {
+					if (props.enabled()) {
+						focus("finish");
+						props.finish();
+					}
+				})}
+			>
+				<ActionFooter
+					actions={[
+						{
+							id: "finish",
+							label: "Finish",
+							variant: "primary",
+							...(control() === "finish" && ownsFocus()
+								? { shortcut: "Enter" }
+								: {}),
+						},
+					]}
+					colors={colors}
+				/>
 			</box>
 		</scrollbox>
 	);

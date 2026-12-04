@@ -54,6 +54,58 @@ test("tree owns navigation only when focused and preserves collapsed totals", as
 	expect(selected).toEqual(["dir/one.ts", "dir/two.ts"]);
 });
 
+test("aligned tree keeps the priority marker and stat columns at narrow widths", async () => {
+	const [focused, setFocused] = createSignal(false);
+	const selected: string[] = [];
+	await using ui = await testRender(
+		() => (
+			<GitTree
+				files={[
+					{ path: "dir/ordinary.ts", additions: 2, deletions: 1 },
+					{
+						path: "dir/priority-with-a-very-long-name.ts",
+						additions: 30,
+						deletions: 12,
+						marker: "◆",
+						indicator: "M",
+					},
+				]}
+				colors={{ ...colors, added: "green", removed: "red" }}
+				presentation={{
+					markerColor: "yellow",
+					markerBackground: "magenta",
+					selectionBackground: "blue",
+				}}
+				keyboard={{ focused: focused(), height: 4 }}
+				onFileSelect={(file) => selected.push(file.path)}
+			/>
+		),
+		{ width: 30, height: 6 },
+	);
+	const frame = await ui.waitForFrame((value) => value.includes("◆"));
+	const [dir, ordinary, priority] = frame.split("\n");
+	expect(priority).toMatch(/prio.*\.ts ◆\s+\+30 −12 M/);
+	expect(priority).not.toContain("very-long-name.ts");
+	expect(dir.indexOf("−13") + 2).toBe(ordinary.indexOf("−1") + 1);
+	expect(dir.indexOf("+32")).toBe(priority.indexOf("+30"));
+	const backgrounds = (row: number) =>
+		ui.captureSpans().lines[row].spans.map((span) => span.bg.toString());
+	const tint = "rgba(1.00, 0.00, 1.00, 1.00)";
+	expect(backgrounds(2)).toContain(tint);
+	expect(backgrounds(1)).not.toContain(tint);
+	setFocused(true);
+	ui.mockInput.pressArrow("down");
+	ui.mockInput.pressArrow("down");
+	await ui.waitForFrame((value) => value.includes("> prio"));
+	expect(backgrounds(2)).toContain("rgba(0.00, 0.00, 1.00, 1.00)");
+	expect(backgrounds(2)).not.toContain(tint);
+	ui.resize(9, 6);
+	const narrow = await ui.waitForFrame((value) => value.includes("> priorit"));
+	expect(narrow).not.toContain("−12");
+	ui.mockInput.pressEnter();
+	expect(selected).toEqual(["dir/priority-with-a-very-long-name.ts"]);
+});
+
 test("unified cue follows its native hunk across wrapping and resize", async () => {
 	const [patch, setPatch] = createSignal(
 		`--- a/a\n+++ b/a\n@@ -1 +1 @@\n-${"a".repeat(55)}\n+b\n@@ -10 +10 @@\n-SECOND\n+TARGET\n@@ -20 +20 @@\n-THIRD\n+LAST\n`,

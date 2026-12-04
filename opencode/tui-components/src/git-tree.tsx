@@ -16,6 +16,7 @@ export interface GitTreeFile {
 	additions: number;
 	deletions: number;
 	marker?: string;
+	indicator?: string;
 }
 
 export interface GitTreeProps {
@@ -23,6 +24,11 @@ export interface GitTreeProps {
 	onFileSelect: (file: GitTreeFile) => void;
 	colors: Pick<TuiColors, "text" | "added" | "removed">;
 	keyboard?: { focused: boolean; height: number };
+	presentation?: {
+		markerColor: TuiColors["text"];
+		markerBackground: TuiColors["text"];
+		selectionBackground: TuiColors["text"];
+	};
 }
 
 interface Directory {
@@ -109,6 +115,22 @@ export function GitTree(props: GitTreeProps) {
 	const selected = createMemo(
 		() => entries().find((row) => row.id === cursor()) ?? entries()[0],
 	);
+	const statWidths = createMemo(() => {
+		let added = 2;
+		let removed = 2;
+		let indicator = 0;
+		let marker = 0;
+		for (const { counts } of entries()) {
+			added = Math.max(added, `+${counts.additions}`.length);
+			removed = Math.max(removed, `−${counts.deletions}`.length);
+		}
+		for (const file of props.files) {
+			indicator = Math.max(indicator, Bun.stringWidth(file.indicator ?? ""));
+			if (file.marker)
+				marker = Math.max(marker, 1 + Bun.stringWidth(file.marker));
+		}
+		return { added, removed, indicator, marker };
+	});
 	const toggle = (id: string) =>
 		setCollapsed((previous) => {
 			const next = new Set(previous);
@@ -165,35 +187,159 @@ export function GitTree(props: GitTreeProps) {
 	function Row(row: {
 		depth: number;
 		label: string;
-		counts: Pick<GitTreeFile, "additions" | "deletions" | "marker">;
+		counts: Pick<
+			GitTreeFile,
+			"additions" | "deletions" | "marker" | "indicator"
+		>;
 		activate: () => void;
 		id: string;
 	}) {
+		const active = () => props.keyboard?.focused && selected()?.id === row.id;
+		const prefix = () =>
+			props.keyboard ? (selected()?.id === row.id ? "> " : "  ") : "";
+		const [width, setWidth] = createSignal(0);
+		const cursorWidth = () => (props.keyboard ? Math.min(width(), 2) : 0);
+		const markerWidth = () =>
+			row.counts.marker ? 1 + Bun.stringWidth(row.counts.marker) : 0;
+		// Reserve room for a readable label before spending cells on metadata.
+		const labelReserve = 8;
+		const showMarker = () =>
+			width() >= cursorWidth() + labelReserve + markerWidth();
+		const statsWidth = () => {
+			const { added, removed, indicator } = statWidths();
+			return added + removed + indicator + (indicator ? 3 : 2);
+		};
+		const showStats = () =>
+			width() >=
+			cursorWidth() + labelReserve + statWidths().marker + statsWidth();
+		const labelRoom = () =>
+			width() -
+			cursorWidth() -
+			(showMarker() ? markerWidth() : 0) -
+			(showStats() ? statsWidth() : 0);
 		return (
 			<box
-				paddingLeft={row.depth * 2}
+				paddingLeft={props.presentation ? 0 : row.depth * 2}
 				flexDirection="row"
 				gap={1}
+				backgroundColor={
+					active()
+						? props.presentation?.selectionBackground
+						: row.counts.marker
+							? props.presentation?.markerBackground
+							: undefined
+				}
 				ref={(node) => {
 					nodes.set(row.id, node);
 					onCleanup(() => nodes.delete(row.id));
 				}}
+				onSizeChange={function (this: BoxRenderable) {
+					if (props.presentation) setWidth(this.width);
+				}}
 				{...primaryClick(row.activate)}
 			>
-				<text selectable={false} fg={props.colors.text}>
-					{props.keyboard ? (selected()?.id === row.id ? "> " : "  ") : ""}
-					{row.label}
-				</text>
-				<text selectable={false} fg={props.colors.added}>
-					+{row.counts.additions}
-				</text>
-				<text selectable={false} fg={props.colors.removed}>
-					−{row.counts.deletions}
-				</text>
-				<Show when={row.counts.marker}>
-					<text selectable={false} fg={props.colors.text}>
-						{row.counts.marker}
-					</text>
+				<Show
+					when={props.presentation}
+					fallback={
+						<>
+							<text selectable={false} fg={props.colors.text}>
+								{prefix()}
+								{row.label}
+							</text>
+							<text selectable={false} fg={props.colors.added}>
+								+{row.counts.additions}
+							</text>
+							<text selectable={false} fg={props.colors.removed}>
+								−{row.counts.deletions}
+							</text>
+							<Show when={row.counts.marker}>
+								<text selectable={false} fg={props.colors.text}>
+									{row.counts.marker}
+								</text>
+							</Show>
+						</>
+					}
+				>
+					{(style) => (
+						<>
+							<box
+								flexDirection="row"
+								flexGrow={1}
+								flexBasis={0}
+								minWidth={0}
+								overflow="hidden"
+							>
+								<box
+									width={Math.min(
+										row.depth * 2,
+										Math.max(0, labelRoom() - labelReserve),
+									)}
+									flexShrink={0}
+								/>
+								<Show when={cursorWidth()}>
+									<text
+										selectable={false}
+										fg={props.colors.text}
+										width={cursorWidth()}
+										flexShrink={0}
+										wrapMode="none"
+									>
+										{active() ? ">" : " "}
+									</text>
+								</Show>
+								<text
+									selectable={false}
+									fg={props.colors.text}
+									wrapMode="none"
+									truncate={labelRoom() >= labelReserve}
+									minWidth={0}
+								>
+									{row.label}
+								</text>
+								<Show when={row.counts.marker && showMarker()}>
+									<text
+										selectable={false}
+										fg={style().markerColor}
+										flexShrink={0}
+										wrapMode="none"
+									>
+										{" "}
+										{row.counts.marker}
+									</text>
+								</Show>
+							</box>
+							<Show when={showStats()}>
+								<text
+									selectable={false}
+									fg={props.colors.added}
+									flexShrink={0}
+									wrapMode="none"
+								>
+									{`+${row.counts.additions}`.padStart(statWidths().added)}
+								</text>
+								<text
+									selectable={false}
+									fg={props.colors.removed}
+									flexShrink={0}
+									wrapMode="none"
+								>
+									{`−${row.counts.deletions}`.padStart(statWidths().removed)}
+								</text>
+								<Show when={statWidths().indicator}>
+									<text
+										selectable={false}
+										fg={props.colors.text}
+										width={statWidths().indicator}
+										flexShrink={0}
+										wrapMode="none"
+										truncate
+									>
+										{row.counts.indicator ?? ""}
+									</text>
+								</Show>
+							</Show>
+						</>
+					)}
 				</Show>
 			</box>
 		);
