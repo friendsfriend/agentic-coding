@@ -417,12 +417,7 @@ test("inline review keeps the composer visible and opens only the activated froz
 	await ui.waitForFrame(
 		(frame) =>
 			frame.includes("new file mode 120000") &&
-			frame
-				.split("\n")
-				.some(
-					(row) =>
-						row.includes("SECOND BLOCK") && row.includes("Check symlink"),
-				),
+			/SECOND BLOCK[^\n]*\n[^\n]*Check symlink/.test(frame),
 	);
 	dismiss();
 	await ui.flush();
@@ -435,9 +430,11 @@ test("inline review keeps the composer visible and opens only the activated froz
 	await ui.waitForFrame(
 		(frame) => frame.includes("1 + hi") && !frame.includes("FIRST BLOCK"),
 	);
-	run("tab");
 	ui.mockInput.pressArrow("down");
 	ui.mockInput.pressArrow("down");
+	ui.mockInput.pressEnter();
+	await ui.waitForFrame((frame) => frame.includes("Add actionable feedback"));
+	await ui.mockInput.typeText("Keep the context");
 	ui.mockInput.pressEnter();
 	await ui.waitFor(() => lineComments.length > 0);
 	expect(lineComments).toEqual([

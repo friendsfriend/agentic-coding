@@ -20,83 +20,11 @@ import {
 	Show,
 	untrack,
 } from "solid-js";
-import {
-	GitTree,
-	NativeDiff,
-	primaryClick,
-} from "../../../tui-components/src/index";
+import { GitTree, primaryClick } from "../../../tui-components/src/index";
 import { EditorChrome } from "./editor-chrome";
-import {
-	type Anchor,
-	diffRows,
-	type Review,
-	rpc,
-	splitPatchBlocks,
-} from "./protocol";
-
-function reviewFiles(review: Review) {
-	return review.files.map(({ path, patch }) => {
-		let additions = 0;
-		let deletions = 0;
-		let created = false;
-		let deleted = false;
-		const targets: { anchor: Anchor; text: string }[] = [];
-		const blocks = splitPatchBlocks(patch).map((block) => {
-			const rows = diffRows(path, block);
-			const firstHunk = rows.findIndex((row) => row.header);
-			for (const { text } of firstHunk < 0 ? rows : rows.slice(0, firstHunk)) {
-				if (text.startsWith("new file mode ")) created = true;
-				if (text.startsWith("deleted file mode ")) deleted = true;
-			}
-			const byHunk = new Map<number, string[]>();
-			for (const { anchor, hunk, text } of rows) {
-				if (!anchor) continue;
-				if (anchor.oldLine === undefined) additions++;
-				if (anchor.newLine === undefined) deletions++;
-				targets.push({ anchor, text });
-				for (const cue of review.annotations) {
-					if (
-						cue.anchor.path === path &&
-						anchor.oldLine === cue.anchor.oldLine &&
-						anchor.newLine === cue.anchor.newLine
-					)
-						byHunk.set(hunk, [...(byHunk.get(hunk) ?? []), cue.text]);
-				}
-			}
-			return {
-				patch: firstHunk < 0 ? "" : block,
-				metadata:
-					firstHunk < 0
-						? block.trimEnd()
-						: rows
-								.slice(0, firstHunk)
-								.filter(({ text }) =>
-									/^(?:old mode|new mode|new file mode|deleted file mode) /.test(
-										text,
-									),
-								)
-								.map(({ text }) => text)
-								.join("\n"),
-				hunks: [...byHunk].map(([index, notes]) => ({
-					index,
-					text: notes.join(" · "),
-				})),
-			};
-		});
-		return {
-			path,
-			patch,
-			blocks,
-			targets,
-			additions,
-			deletions,
-			marker: blocks.some((block) => block.hunks.length) ? "◆" : undefined,
-			indicator: created ? (deleted ? "T" : "A") : deleted ? "D" : "M",
-		};
-	});
-}
-
-type ReviewFile = ReturnType<typeof reviewFiles>[number];
+import { FileDiff } from "./file-diff";
+import { type ReviewFile, reviewFiles } from "./frozen-diff";
+import { type Anchor, type Review, rpc } from "./protocol";
 
 function reviewColors(context: Context) {
 	return {
@@ -113,74 +41,6 @@ function reviewColors(context: Context) {
 			return context.theme.diff.text.removed;
 		},
 	};
-}
-
-function FileDiff(props: {
-	context: Context;
-	file: ReviewFile;
-	current: () => boolean;
-	comment: (anchor: Anchor) => void;
-}) {
-	const colors = reviewColors(props.context);
-	const [targeting, setTargeting] = createSignal(false);
-	const dimensions = useTerminalDimensions();
-	props.context.keymap.layer(() => ({
-		mode: "global",
-		priority: 100,
-		enabled: props.current,
-		commands: [
-			{
-				bind: "tab",
-				run: () => {
-					if (props.file.targets.length) setTargeting(!targeting());
-				},
-			},
-		],
-	}));
-	return (
-		<box
-			flexDirection="column"
-			height={Math.max(4, Math.min(30, dimensions().height - 6))}
-		>
-			<text fg={colors.accent} wrapMode="none" truncate>
-				{props.file.path}
-			</text>
-			<text wrapMode="none" truncate>
-				{targeting()
-					? "Choose line · Enter comments"
-					: "Frozen diff · ↑/↓ or PgUp/PgDn scroll"}
-				{props.file.targets.length ? " · Tab switches focus" : ""}
-			</text>
-			<NativeDiff
-				patch={props.file.patch}
-				blocks={props.file.blocks.map(({ patch, metadata, hunks }) => ({
-					patch,
-					metadata,
-					cues: hunks.length ? { color: colors.accent, hunks } : undefined,
-				}))}
-				colors={colors}
-				keyboard={{
-					get focused() {
-						return props.current() && !targeting();
-					},
-				}}
-				targets={{
-					labels: props.file.targets.map(
-						({ anchor, text }) =>
-							`Old ${anchor.oldLine ?? "–"} / new ${anchor.newLine ?? "–"}  ${text}`,
-					),
-					get focused() {
-						return props.current() && targeting();
-					},
-					onTarget: (index) => {
-						const target = props.file.targets[index];
-						if (props.current() && targeting() && target)
-							props.comment(target.anchor);
-					},
-				}}
-			/>
-		</box>
-	);
 }
 
 const controls = [
@@ -804,7 +664,10 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 	const dialog = context.ui.dialog;
 	let focusReview: ((restore?: Control) => void) | undefined;
 	const isCurrent = (target: Review) => mounted && review()?.id === target.id;
-	const act = (kind: "finish" | "comment", anchor?: Anchor) => {
+	const act = (
+		kind: "finish" | "comment",
+		feedback?: { anchor: Anchor; text: string },
+	) => {
 		const target = review();
 		if (!target || !isCurrent(target) || busy()) return;
 		const sessionID = props.sessionID;
@@ -841,16 +704,12 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 			}
 		};
 		const identity = { sessionID, reviewID: target.id };
-		if (anchor) {
+		if (feedback) {
 			void run(async () => {
 				dialog.clear();
-				const text = await dialog.prompt({
-					title: `Comment: ${anchor.path} (old ${anchor.oldLine ?? "–"}, new ${anchor.newLine ?? "–"})`,
-					description: "Add actionable feedback. Maximum 1,000 characters.",
-				});
-				if (text?.trim() && current())
+				if (feedback.text.trim() && current())
 					return client.comment(
-						{ ...identity, comment: { text, anchor } },
+						{ ...identity, comment: feedback },
 						{ location: loc },
 					);
 			});
@@ -875,7 +734,9 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 	};
 	const openDiff = (path: string) => {
 		const target = review();
-		const file = files().find((entry) => entry.path === path);
+		const frozenFiles = files();
+		const index = frozenFiles.findIndex((entry) => entry.path === path);
+		const file = frozenFiles[index];
 		if (!target || !file || busy() || diff()) return;
 		const token = { path };
 		setDiff(token);
@@ -897,9 +758,16 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 					<FileDiff
 						context={context}
 						file={file}
+						annotations={target.annotations}
+						comments={review()?.comments ?? target.comments}
+						ordinal={index + 1}
+						total={frozenFiles.length}
 						current={current}
-						comment={(anchor) => {
-							if (current()) act("comment", anchor);
+						dismiss={() => {
+							if (current()) dialog.clear();
+						}}
+						comment={(anchor, text) => {
+							if (current()) act("comment", { anchor, text });
 						}}
 					/>
 				</Show>
