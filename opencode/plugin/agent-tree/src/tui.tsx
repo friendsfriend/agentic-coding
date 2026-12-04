@@ -26,6 +26,7 @@ import {
 	changeActivity,
 	statusLabel,
 } from "./agent-activity";
+import { EventWatches } from "./event-watches";
 import {
 	agentTree,
 	type FilterMode,
@@ -505,11 +506,14 @@ export default Plugin.define({
 		return context.ui.slot({
 			prepend: "sidebar.content",
 			render: (props) => (
-				<AgentTree
-					sessionID={props.sessionID}
-					filter={filter()}
-					setFilter={setFilter}
-				/>
+				<>
+					<AgentTree
+						sessionID={props.sessionID}
+						filter={filter()}
+						setFilter={setFilter}
+					/>
+					<EventWatches sessionID={props.sessionID} />
+				</>
 			),
 		});
 	},

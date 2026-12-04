@@ -59,6 +59,36 @@ Agents · Active [All]
   mouse buttons do not open sessions. Interactive labels are not text-selectable;
   clicks on the agent name are handled directly as well as by the row.
 
+## Event watches
+
+The sidebar lists active and paused event watches created by the current root
+session or its descendants. **Registered** means the automation is marked
+active, not that its stream is healthy, its agent is blocked, or an operation
+is pending. Done watches and timers are omitted. The section shows agent/session
+identity, watch name, server and event name, not action bodies, trigger arguments
+or event payloads. Scroll within the section to see more entries.
+
+The section loads on mount and when the session family changes. It is a
+**snapshot**: click **Refresh** or choose **Refresh event watches** from the
+keyboard command palette. Loading, a missing API, and a failed read are shown
+separately from a successful empty result. Refresh is read-only and does not
+change environment completion routing.
+
+The public OpenCode **2.4.3** TUI context exposes
+`client.experimental.automation.list({ sessionID }, { signal })`. The published
+protocol's `Automation.ListQuery` documents `sessionID` as “Only automations
+created by this Session”; `Automation.Info.sessionID` identifies the creator,
+independently of a prompt's destination. The sidebar asks for each family
+member explicitly and verifies the returned owner before displaying a row.
+The published event manifest has no automation lifecycle notifications;
+`experimental.mcp.event` carries received MCP events, not registration updates.
+There is no polling, new MCP subscription, or private host-storage read.
+
+Static checks and fake-backed tests do not establish live compatibility. Manual
+validation with OpenCode 2.4.3 (not performed for this change) should cover
+palette and mouse refresh, scrolling and clipping in the native sidebar,
+navigation during a read, and the host's experimental list transport.
+
 ## Load locally
 
 The repository-root [`./scripts/install.sh`](../../../README.md#install)
