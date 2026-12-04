@@ -197,8 +197,57 @@ repair, so they are not a fresh two-session live-delivery proof for the final
 transport. The disposable session was deleted and a subsequent automation list
 confirmed that no legacy adapter-created no-op automations remained.
 
-Fresh two-session delivery, host-restart recovery and real container crash
-notification remain live-verification gaps. The package checks passed lint, both
+Fresh two-session delivery and host-restart recovery were subsequently checked:
+the original session's operation `8debbac5-a997-45e3-b013-6cbdf4400c7a` passed
+958 tests across 70 files in 52.84 s. A disposable session admitted operation
+`9879b57e-9b5b-4439-9b8b-904b565c0abd` before the explicitly authorized shared
+OpenCode host restart. After restart that session received its own completion:
+958 tests across 70 files in 69.29 s, exit 0, no timeout. It explicitly reported
+that no different operation notice reached it. The original session received
+its own notice, not the disposable operation's raw completion. The disposable
+session was deleted afterward. Neither operation was repeated during recovery.
+
+Real container crash notification was then verified using an explicitly
+authorized, isolated temporary controller and host adapter connection. The
+shared controller refused configuration writes with `configuration-busy` because
+an existing application container was owned there; neither that container nor
+the shared configuration was changed to force the test through.
+
+The disposable Compose fixture used the approved public `python:3.13-alpine`
+image, no credentials or host mounts, no dependency services, and a loopback-only
+HTTP endpoint. It borrowed Docker's ordinary bridge without creating a test
+network or volume. Startup operation `24084fa6-121b-4466-bc30-8edb1e1176de`
+reported `ready` from the declared `endpoint` probe. A separate configured shell
+target sent a POST to the fixture's self-exit endpoint through Environment MCP;
+its command completed with output `exiting-23`.
+
+The originating session then received `environment.runtime.exited` for the
+startup operation, with event ID
+`runtime-exit:94a37b61-2dd7-476d-a54e-a54ca9e8728c`, exit code **23**,
+`requested: false` and evidence source `container-wait`. An explicit subsequent
+`env_operation` read confirmed the same retained `runtimeExits` record while the
+successful startup receipt remained unchanged. `env_logs` confirmed the health
+GET and self-exit POST. This exercised live Docker/Compose container-exit
+detection, standard push delivery and host-adapter session wake-up; no Docker
+kill command, polling loop or automatic restart was involved.
+
+Cleanup used the isolated controller's `env_stop`, which returned `remaining: 0`;
+`env_status` then confirmed `owned: []`. The temporary host plugin/connection,
+controller process, token, state and configuration were removed. Final host
+inventories contained only the original Environment MCP connection/adapter.
+The downloaded public image remains in the engine cache; no image-wide deletion
+was attempted because it is not exclusive cleanup authority. Live Podman,
+multi-container exit sequences, controller-restart runtime monitoring and
+planned-stop suppression are not established by this single Docker crash check.
+
+A final shared-controller ownership read no longer listed the pre-existing
+frontend container that had blocked configuration writes earlier. This check
+issued cleanup only for the isolated fixture's exact container, not that frontend
+container; the reason for the shared ownership change was not investigated.
+Consequently this record does not claim that unrelated live state remained
+unchanged throughout the verification window.
+
+The package checks passed lint, both
 type-checks and 211 tests across 82 files (0 failures, 18.06 s). This remains above
 the 12–15 s suite target; concurrent application tests and unrelated checkout
 changes limit timing comparisons, and no new performance baseline is claimed.
