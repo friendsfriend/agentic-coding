@@ -47,6 +47,47 @@ Callers supply the colors they want for text, the active tab, additions and
 deletions. They also own Git data and operations, persistence, RPC, and any
 submission/error handling. No feature or host theme is imported.
 
+## Lists, details, output and actions
+
+```tsx
+import {
+  ActionFooter, KeyValueDetails, OutputViewer, SelectableList, StatusBadge,
+} from "@opencode-local/tui-components";
+
+<SelectableList rows={jobs()} selectedId={selectedJob()} focused={listFocused()}
+  height={6} colors={{ text, selectionBackground }}
+  renderRow={(job) => <text fg={text} selectable={false}>{job.label}</text>}
+  onSelect={setSelectedJob} onActivate={openJob} />
+<StatusBadge label={statusLabel()} color={statusColor()} />
+<KeyValueDetails details={details()} colors={{ label: muted, value: text }} />
+<OutputViewer content={output()} follow={followOutput()} height={8} colors={{ text }} />
+<ActionFooter actions={[
+  { id: "refresh", label: "Refresh", shortcut: "r", variant: "primary" },
+  { id: "close", label: "Close", shortcut: "Esc" },
+]} colors={{ text, accent }} />
+```
+
+- **SelectableList:** supply unique, stable string IDs and a viewport height in
+  terminal rows. The host decides when the list owns Up, Down and Enter via
+  `focused`; setting it does not move native focus. Up/Down report adjacent IDs
+  (no wrapping); without a valid selection they start at the last/first row,
+  respectively. Only the caller's `selectedId` sets selection. Enter activates
+  that row. Mouse gestures do not select or activate list rows; native text
+  selection and scrolling remain available.
+  `renderRow` receives the row and its selected state; `emptyLabel` overrides
+  the default empty message.
+- **StatusBadge / KeyValueDetails:** supply labels, values and colors directly.
+  Badges can also take a `backgroundColor`. There is no built-in status taxonomy.
+- **OutputViewer:** pass the complete content you want displayed and a viewport
+  height in terminal rows. With follow on, new content takes the view to the
+  end. With follow off, wheel and scrollbar navigation don't jump to new
+  output. Fetching, streaming, and trimming content are caller responsibilities.
+- **ActionFooter / ShortcutHint:** the footer displays actions without handling
+  mouse or keyboard activation. Primary actions use the accent color and brackets; secondary is the
+  default. `ShortcutHint` is also available on its own with `shortcut`, `color`,
+  and optional `label`. Hints are text only: hosts bind keys, dispatch actions,
+  and invoke any host dialogs.
+
 ## Compatibility and local checks
 
 Exact hosted peers: `@opentui/core` **0.9.9**, `@opentui/solid` **0.9.9**, and
