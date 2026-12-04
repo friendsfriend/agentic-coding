@@ -445,6 +445,7 @@ function InlineReview(props: {
 		if (ownsFocus()) leave();
 		setMinimized(value);
 	};
+	let endingFinishDrag: symbol | undefined;
 	const action = (
 		name: "finish" | "minimize" | "restore",
 		label: string,
@@ -454,6 +455,19 @@ function InlineReview(props: {
 		<box
 			ref={(node) => {
 				nodes.set(name, node);
+				if (name === "finish") {
+					const suppressPairedUp = () => {
+						const marker = Symbol();
+						endingFinishDrag = marker;
+						queueMicrotask(() => {
+							if (endingFinishDrag === marker) endingFinishDrag = undefined;
+						});
+					};
+					// A captured up follows drag-end, even on capture loss. A
+					// second, hit-tested up can follow drop on the release target.
+					node.onMouseDragEnd = suppressPairedUp;
+					node.onMouseDrop = suppressPairedUp;
+				}
 				node.onKeyDown = (key: KeyEvent) => {
 					if (
 						key.defaultPrevented ||
@@ -478,10 +492,41 @@ function InlineReview(props: {
 				const pressed =
 					!event.defaultPrevented && event.button === MouseButton.LEFT;
 				event.preventDefault();
-				if (pressed && props.enabled()) activate();
+				if (name !== "finish" && pressed && props.enabled()) activate();
 			}}
+			onMouseUp={
+				name === "finish"
+					? (event) => {
+							// Consume the pair before any guards so another event in the
+							// same input batch is not suppressed.
+							if (endingFinishDrag !== undefined) {
+								endingFinishDrag = undefined;
+								return;
+							}
+							const node = nodes.get(name);
+							// Drag capture can send an up here even when the pointer is elsewhere.
+							if (
+								!node?.visible ||
+								!props.enabled() ||
+								event.defaultPrevented ||
+								event.button !== MouseButton.LEFT ||
+								event.isDragging ||
+								event.x < node.x ||
+								event.x >= node.x + node.width ||
+								event.y < node.y ||
+								event.y >= node.y + node.height
+							)
+								return;
+							event.stopPropagation();
+							activate();
+						}
+					: undefined
+			}
 		>
-			<text fg={heading(name)}>{label}</text>
+			{/* A normal press on Finish should not start text selection. */}
+			<text fg={heading(name)} selectable={name !== "finish"}>
+				{label}
+			</text>
 		</box>
 	);
 

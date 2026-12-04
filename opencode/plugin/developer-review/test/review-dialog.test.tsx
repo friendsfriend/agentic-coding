@@ -53,7 +53,8 @@ test("inline review keeps the composer visible and opens only the activated froz
 	const lineComments: Anchor[] = [];
 	const submissions: string[] = [];
 	let pendingReview: Review | null = review;
-	let confirmation = Promise.withResolvers<boolean>();
+	const [finishDialog, setFinishDialog] =
+		createSignal<(confirmed?: boolean) => void>();
 	const commentReply = Promise.withResolvers<object>();
 	const finishReply = Promise.withResolvers<{ error: string }>();
 	let reads = 0;
@@ -116,7 +117,12 @@ test("inline review keeps the composer visible and opens only the activated froz
 				prompt: async () => "Keep the context",
 				confirm: () => {
 					confirmations++;
-					return confirmation.promise;
+					return new Promise<boolean | undefined>((resolve) => {
+						setFinishDialog(() => (confirmed?: boolean) => {
+							setFinishDialog(undefined);
+							resolve(confirmed);
+						});
+					});
 				},
 			},
 		},
@@ -163,6 +169,36 @@ test("inline review keeps the composer visible and opens only the activated froz
 							backgroundColor="black"
 						>
 							{render()()}
+						</box>
+					)}
+				</Show>
+				{/* OpenCode v2.4.3: backdrop closes on up, panel stops bubbling,
+				    DialogButtons choose on up, and the plugin API settles on close. */}
+				<Show when={finishDialog()}>
+					{(choose) => (
+						// biome-ignore lint/a11y/noStaticElementInteractions: Headless native backdrop fixture.
+						<box
+							position="absolute"
+							top={0}
+							bottom={0}
+							left={0}
+							right={0}
+							zIndex={1}
+							alignItems="center"
+							onMouseUp={() => choose()()}
+						>
+							{/* biome-ignore lint/a11y/noStaticElementInteractions: Headless native panel fixture. */}
+							<box
+								marginTop={2}
+								backgroundColor="black"
+								onMouseUp={(event) => event.stopPropagation()}
+							>
+								<text>Confirm review</text>
+								{/* biome-ignore lint/a11y/noStaticElementInteractions: Headless native button fixture. */}
+								<text onMouseUp={() => choose()(false)}>Keep reviewing</text>
+								{/* biome-ignore lint/a11y/noStaticElementInteractions: Headless native button fixture. */}
+								<text onMouseUp={() => choose()(true)}>Submit review</text>
+							</box>
 						</box>
 					)}
 				</Show>
@@ -401,8 +437,10 @@ test("inline review keeps the composer visible and opens only the activated froz
 		frame.includes(selected ?? "missing selection"),
 	);
 	prompt.focus();
-	await ui.mockMouse.click(...locate("[Minimize]"));
+	const minimize = locate("[Minimize]");
+	await ui.mockMouse.pressDown(...minimize, MouseButtons.LEFT);
 	await ui.waitForFrame((frame) => frame.includes("[Restore]"));
+	await ui.mockMouse.release(...minimize, MouseButtons.LEFT);
 	run("developer-review.open");
 	ui.mockInput.pressEnter();
 	await ui.waitForFrame((frame) => frame.includes("Draft feedback"));
@@ -421,25 +459,54 @@ test("inline review keeps the composer visible and opens only the activated froz
 	const finish = locate("[Finish]");
 	await ui.mockMouse.click(...finish, MouseButtons.RIGHT);
 	expect(confirmations).toBe(0);
+	const [x, y] = finish;
+	await ui.mockMouse.drag(x, y, x + 20, y);
+	await ui.flush();
+	expect(finishDialog()).toBeUndefined();
+	await ui.mockMouse.drag(x, y, x + 2, y);
+	await ui.flush();
+	expect(finishDialog()).toBeUndefined();
+	await ui.mockMouse.drag(2, locate("Draft feedback")[1], x, y);
+	await ui.flush();
+	expect(finishDialog()).toBeUndefined();
+	// A fresh press without a preceding release makes OpenTUI end the old
+	// capture and synthesize an up at the last drag cell, still inside Finish.
+	await ui.mockMouse.pressDown(x, y, MouseButtons.LEFT);
+	await ui.mockMouse.emitMouseEvent("drag", x + 1, y, MouseButtons.LEFT);
+	await ui.mockMouse.pressDown(x + 20, y, MouseButtons.LEFT);
+	await ui.flush();
+	expect(finishDialog()).toBeUndefined();
+	await ui.mockMouse.release(x + 20, y, MouseButtons.LEFT);
 	await ui.mockMouse.pressDown(...finish, MouseButtons.LEFT);
-	await ui.waitFor(() => confirmations === 1);
-	expect(submissions).toEqual([]);
-	await ui.mockMouse.release(...finish, MouseButtons.LEFT);
+	await ui.flush();
+	const openedOnPress = Boolean(finishDialog());
+	await ui.mockMouse.emitMouseEvent("drag", x + 1, y, MouseButtons.LEFT);
+	// One terminal input batch: a new click on Finish ends capture on down,
+	// then the genuine up must still open confirmation before any microtask.
+	const cell = `${x + 1};${y + 1}`;
+	ui.renderer.stdin.emit(
+		"data",
+		Buffer.from(`\x1b[<0;${cell}M\x1b[<0;${cell}m`),
+	);
+	await ui.waitForFrame((frame) => frame.includes("Confirm review"));
+	expect(openedOnPress).toBe(false);
 	expect(confirmations).toBe(1);
-	confirmation.resolve(false);
+	expect(submissions).toEqual([]);
 	const readsBeforeRetry = reads;
+	await ui.mockMouse.click(...locate("Keep reviewing"));
 	await ui.waitFor(() => reads > readsBeforeRetry);
 	await ui.waitForFrame(
 		(frame) => frame.includes("Draft feedback") && frame.includes("Finish"),
 	);
 	expect(submissions).toEqual([]);
+	ui.mockInput.pressKey("\x1b[H");
 	await ui.mockInput.typeText("! ");
 	await ui.waitForFrame((frame) => frame.includes("! Draft feedback"));
 	run("tab");
 	run("tab");
-	confirmation = Promise.withResolvers<boolean>();
 	ui.mockInput.pressEnter();
-	confirmation.resolve(true);
+	await ui.waitForFrame((frame) => frame.includes("Submit review"));
+	await ui.mockMouse.click(...locate("Submit review"));
 	await ui.waitFor(() => submissions.length > 0);
 	expect(submissions).toEqual(["! Draft feedback"]);
 	const promptRow = ui
@@ -464,11 +531,9 @@ test("inline review keeps the composer visible and opens only the activated froz
 	ui.mockInput.pressKey("\x1b[F");
 	await ui.mockInput.typeText(" revised");
 	await ui.waitForFrame((frame) => frame.includes("Draft feedback revised"));
-	run("tab");
-	run("tab");
-	confirmation = Promise.withResolvers<boolean>();
-	ui.mockInput.pressEnter();
-	confirmation.resolve(true);
+	await ui.mockMouse.click(...locate("[Finish]"));
+	await ui.waitForFrame((frame) => frame.includes("Submit review"));
+	await ui.mockMouse.click(...locate("Submit review"));
 	await ui.waitForFrame((frame) => !frame.includes("Summary"));
 	expect(submissions).toEqual(["! Draft feedback", "! Draft feedback revised"]);
 	pendingReview = review;
@@ -477,7 +542,6 @@ test("inline review keeps the composer visible and opens only the activated froz
 	expect(ui.captureCharFrame()).not.toContain("Draft feedback");
 	run("developer-review.open");
 	run("tab");
-	confirmation = Promise.withResolvers<boolean>();
 	ui.mockInput.pressEnter();
 	await ui.waitFor(() => confirmations === 4);
 	pendingReview = {
@@ -491,7 +555,8 @@ test("inline review keeps the composer visible and opens only the activated froz
 		})),
 	};
 	await run("developer-review.refresh");
-	confirmation.resolve(true);
+	await ui.waitForFrame((frame) => frame.includes("Submit review"));
+	await ui.mockMouse.click(...locate("Submit review"));
 	ui.resize(22, 44);
 	const overflow = await ui.waitForFrame(
 		(frame) =>

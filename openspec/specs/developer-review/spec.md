@@ -49,11 +49,15 @@ The tree SHALL right-align colored file and rolled-up directory stats and traili
 - **THEN** focus remains on the footer if the newly measured review still overflows, and returns to the prompt if the review fits.
 
 ### Requirement: Inline review actions
-The action row SHALL activate Finish, Minimize and Restore on primary mouse press or Enter while the corresponding action owns focus, without tracking mouse releases or requiring `f`. Keyboard activation SHALL NOT consume Enter in the composer or draft. Finish SHALL use the existing explicit confirmation and draft-safe completion in the current review scope.
+The action row SHALL activate Finish on primary mouse release over Finish, excluding selection releases and captured drag releases (including synthetic releases on capture loss and hit-tested releases following a drop). Minimize and Restore SHALL activate on primary mouse press. No action SHALL retain mouse press state or require `f`. Each action SHALL also activate on Enter while that action owns focus. Keyboard activation SHALL NOT consume Enter in the composer or draft. Finish SHALL use the native explicit confirmation and draft-safe completion in the current review scope.
 
 #### Scenario: Activate Finish
-- **WHEN** the developer presses the visible Finish button with the primary mouse button or presses Enter on focused Finish
-- **THEN** the existing confirmation opens without submitting; cancel preserves the draft and successful confirmation uses it once.
+- **WHEN** the developer makes a qualifying primary release over visible Finish or presses Enter on focused Finish
+- **THEN** the native confirmation opens and the opening gesture does not submit or dismiss it; a subsequent explicit cancel preserves the draft and successful confirmation uses it once.
+
+#### Scenario: Captured drag over Finish
+- **WHEN** a captured drag ends or loses capture with the release coordinates inside Finish
+- **THEN** neither the captured release nor a hit-tested release following a drop opens the confirmation, and a subsequent qualifying click still opens it, even in the same input batch.
 
 #### Scenario: Minimize and restore
 - **WHEN** the developer activates Minimize and later Restore
