@@ -16,7 +16,7 @@
 	},
 	"dependencies": {
 		"@modelcontextprotocol/server": "2.4.0",
-		"@opentui/core": "0.7.0",
+		"@opentui/core": "0.9.13",
 		"zod": "4.4.3"
 	},
 	"devDependencies": {
