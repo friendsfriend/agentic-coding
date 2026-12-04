@@ -44,18 +44,31 @@ function object(value: unknown): Record<string, unknown> | undefined {
 		: undefined;
 }
 
-const readinessSources = new Set([
-	"process",
-	"text",
-	"endpoint",
-	"docker-health",
-	"docker-running",
-	"podman-health",
-	"podman-running",
-	"helm-deployments",
-	"docker-network",
-	"podman-network",
+const readyEvidence = new Map([
+	["process", "Process running; app readiness unverified."],
+	["text", "Declared readiness text matched."],
+	["endpoint", "Declared readiness URL check passed."],
+	["docker-health", "Container health check passed."],
+	["docker-running", "Container running; app readiness unverified."],
+	["podman-health", "Container health check passed."],
+	["podman-running", "Container running; app readiness unverified."],
+	["helm-deployments", "Deployments available; endpoint health unverified."],
+	["docker-network", "Network setup complete; app readiness unverified."],
+	["podman-network", "Network setup complete; app readiness unverified."],
 ]);
+
+function startupNotice(readiness: unknown, source: unknown) {
+	const evidence = typeof source === "string" && readyEvidence.get(source);
+	const summary =
+		readiness === "ready"
+			? ` ${evidence || "App readiness unverified."}`
+			: readiness === "waiting" ||
+					readiness === "unknown" ||
+					readiness === "failed"
+				? ` Startup readiness: ${readiness}.`
+				: "";
+	return summary + (evidence ? ` Readiness source: ${source}.` : "");
+}
 
 function exitCode(value: unknown) {
 	return typeof value === "number" &&
@@ -100,15 +113,7 @@ function completionNotice(
 	return (
 		`Environment operation ${id}: task ${state}. Tool result: ${outcome}.` +
 		exitCode(code) +
-		(readiness === "ready" ||
-		readiness === "waiting" ||
-		readiness === "unknown" ||
-		readiness === "failed"
-			? ` Startup readiness: ${readiness}.`
-			: "") +
-		(typeof source === "string" && readinessSources.has(source)
-			? ` Readiness source: ${source}.`
-			: "") +
+		startupNotice(readiness, source) +
 		` Use env_operation with operationId ${id} for the retained result. This notice grants no cleanup authority.`
 	);
 }

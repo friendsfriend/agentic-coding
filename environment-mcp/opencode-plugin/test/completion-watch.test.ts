@@ -79,7 +79,12 @@ test("session-owned completion routing handles fast events, duplicates and reloa
 		id: a,
 		scope: "scope-a",
 		state: "completed",
-		result: JSON.stringify({ status: "completed", exitCode: 0 }),
+		result: JSON.stringify({
+			status: "completed",
+			kind: "container",
+			readiness: "ready",
+			readinessSource: "docker-running",
+		}),
 	});
 	f.receipts.set(b, { id: b, scope: "scope-b", state: "issued" });
 	const event = (id: string) => ({
@@ -96,8 +101,9 @@ test("session-owned completion routing handles fast events, duplicates and reloa
 	await f.manager.event(event(a));
 	expect(f.notices.map((notice) => notice.sessionID)).toEqual(["session-a"]);
 	expect(f.notices[0]?.text).toContain(
-		"task completed. Tool result: completed. Exit code: 0.",
+		"task completed. Tool result: completed. Container running; app readiness unverified. Readiness source: docker-running.",
 	);
+	expect(f.notices[0]?.text).not.toContain("Startup readiness: ready");
 
 	f.receipts.set(b, {
 		id: b,
@@ -107,6 +113,7 @@ test("session-owned completion routing handles fast events, duplicates and reloa
 			status: "failed",
 			exitCode: 2,
 			output: "injected".repeat(20_000),
+			readiness: "failed",
 			readinessSource: "injected",
 		}),
 	});
@@ -118,7 +125,7 @@ test("session-owned completion routing handles fast events, duplicates and reloa
 		"session-b",
 	]);
 	expect(f.notices[1]?.text).toContain(
-		"task completed. Tool result: failed. Exit code: 2.",
+		"task completed. Tool result: failed. Exit code: 2. Startup readiness: failed.",
 	);
 	expect(f.notices[1]?.text).toContain(`env_operation with operationId ${b}`);
 	expect(f.notices[1]?.text).not.toContain("injected");
@@ -126,6 +133,34 @@ test("session-owned completion routing handles fast events, duplicates and reloa
 	await restored.remove("session-b");
 	expect(f.active.get("session-b")).toHaveLength(0);
 	expect(f.stored.has("completion-watch/session-b")).toBe(false);
+});
+
+test("startup notices distinguish a passed declared URL check from waiting", async () => {
+	const f = fixture();
+	await f.manager.before("owner");
+	for (const [index, readiness] of ["ready", "waiting"].entries()) {
+		const id = `00000000-0000-4000-8000-00000000001${index}`;
+		const status = readiness === "ready" ? "completed" : "starting";
+		const run = {
+			status,
+			kind: "compose",
+			readiness,
+			readinessSource: "endpoint",
+		};
+		f.receipts.set(id, {
+			id,
+			state: "completed",
+			result: JSON.stringify(
+				readiness === "ready"
+					? run
+					: { ...run, status: "completed", kind: "launch", run },
+			),
+		});
+		await f.manager.admitted("owner", { taskId: id });
+	}
+	expect(f.notices[0]?.text).toContain("Declared readiness URL check passed.");
+	expect(f.notices[1]?.text).toContain("Startup readiness: waiting.");
+	expect(f.notices[1]?.text).not.toContain("check passed");
 });
 
 test("runtime exits wake only the originating session, suppress planned stops and deduplicate replay", async () => {
@@ -137,11 +172,19 @@ test("runtime exits wake only the originating session, suppress planned stops an
 		id,
 		scope: "scope",
 		state: "completed",
-		result: JSON.stringify({ status: "completed", kind: "process" }),
+		result: JSON.stringify({
+			status: "completed",
+			kind: "process",
+			readiness: "ready",
+			readinessSource: "process",
+		}),
 		runtimeExits: [] as Record<string, unknown>[],
 	};
 	f.receipts.set(id, receipt);
 	await f.manager.admitted("owner", { operation: { id, scope: "scope" } });
+	expect(f.notices[0]?.text).toContain(
+		"Process running; app readiness unverified.",
+	);
 	receipt.runtimeExits.push({
 		operationId: id,
 		resourceId: "00000000-0000-4000-8000-000000000005",
