@@ -27,7 +27,7 @@ export function errorMessage(error: unknown): string {
 	return "environment-request-failed";
 }
 
-function resolveConnection(options?: Readonly<Record<string, unknown>>) {
+export function resolveConnection(options?: Readonly<Record<string, unknown>>) {
 	const url =
 		optionText(options, "url") ??
 		process.env.ENVIRONMENT_MCP_URL ??
