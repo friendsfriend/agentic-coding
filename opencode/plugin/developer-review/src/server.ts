@@ -1,0 +1,75 @@
+import { Plugin } from "@opencode/plugin";
+import { pendingReviews } from "./pending";
+import { request, rpc } from "./protocol";
+
+export default Plugin.define({
+	id: "developer-review",
+	async setup(context) {
+		const lifecycle = new AbortController();
+		const state = pendingReviews((sessionID) => {
+			void registration.events.emit("changed", { sessionID }).catch(() => {
+				// Clients can refresh pending state even if the notification was lost.
+			});
+		});
+		async function local(sessionID: string) {
+			try {
+				const session = await context.session.get({ sessionID });
+				return session.location.directory === context.location.directory;
+			} catch {
+				return false;
+			}
+		}
+		const moved = {
+			error: "The session is not available in this review's worktree.",
+		};
+		const registration = await context.rpc.register(rpc, {
+			pending: async ({ sessionID }) =>
+				(await local(sessionID)) ? state.get(sessionID) : null,
+			comment: async ({ sessionID, reviewID, comment }, { signal }) =>
+				(await local(sessionID)) && !signal.aborted
+					? state.comment(sessionID, reviewID, comment)
+					: moved,
+			finish: async ({ sessionID, reviewID }, { signal }) =>
+				(await local(sessionID)) && !signal.aborted
+					? state.finish(sessionID, reviewID)
+					: moved,
+		});
+		try {
+			const tool = await context.tool.transform((editor) => {
+				editor.add({
+					name: "developer_review",
+					description:
+						"Wait for an explicit developer review of a frozen Git checkout. Use direct for uncommitted changes against HEAD; use feature with the full original branch-off commit SHA, not a moving ref. Optional annotations require exact captured old/new coordinates.",
+					input: request,
+					async execute(input, call) {
+						const signal = call.signal;
+						const verdict = await state.run(
+							call.sessionID,
+							context.location.directory,
+							input,
+							signal,
+							() => local(call.sessionID),
+						);
+						return { content: JSON.stringify(verdict) };
+					},
+				});
+			});
+			void (async () => {
+				for await (const event of context.event.subscribe({
+					types: ["session.moved", "session.deleted"],
+					signal: lifecycle.signal,
+				}))
+					state.cancel(event.data.sessionID);
+			})().catch(() => state.close());
+			return async () => {
+				lifecycle.abort();
+				state.close();
+				await Promise.all([tool.dispose(), registration.dispose()]);
+			};
+		} catch (error) {
+			state.close();
+			await registration.dispose();
+			throw error;
+		}
+	},
+});

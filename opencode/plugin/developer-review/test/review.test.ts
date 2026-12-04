@@ -1,0 +1,227 @@
+import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pendingReviews } from "../src/pending";
+import { diffRows } from "../src/protocol";
+import { capture } from "../src/snapshot";
+
+async function fixture() {
+	const cwd = await mkdtemp(join(tmpdir(), "review-fixture-"));
+	const git = (...args: string[]) =>
+		execFileSync(
+			"git",
+			[
+				"-c",
+				"core.hooksPath=/dev/null",
+				"-c",
+				"user.name=Review Fixture",
+				"-c",
+				"user.email=review@example.invalid",
+				"-c",
+				"commit.gpgsign=false",
+				...args,
+			],
+			{
+				cwd,
+				encoding: "utf8",
+				env: {
+					PATH: process.env.PATH,
+					GIT_CONFIG_NOSYSTEM: "1",
+					GIT_CONFIG_GLOBAL: "/dev/null",
+				},
+			},
+		).trim();
+	const put = (path: string, value: string) =>
+		writeFile(join(cwd, path), value);
+	git("init", "-q");
+	await put("tracked.txt", "base\n");
+	await put(".gitignore", "ignored.txt\n");
+	git("add", ".");
+	git("commit", "-qm", "base");
+	return {
+		cwd,
+		git,
+		put,
+		close: () => rm(cwd, { force: true, recursive: true }),
+	};
+}
+
+test("captures feature branch-off and dirty direct checkout without changing the index", async () => {
+	const { cwd, git, put, close } = await fixture();
+	try {
+		const original = git("rev-parse", "HEAD");
+		await put("committed.txt", "feature\n");
+		git("add", ".");
+		git("commit", "-qm", "feature");
+		const head = git("rev-parse", "HEAD");
+		await put("tracked.txt", "staged only\n");
+		await put("staged.txt", "staged addition\n");
+		git("add", ".");
+		await put("tracked.txt", "working copy\n");
+		await put("untracked.txt", "new\n");
+		await put("ignored.txt", "ignored\n");
+		const index = await readFile(join(cwd, ".git", "index"));
+		const signal = new AbortController().signal;
+		const direct = await capture(cwd, "direct", undefined, signal);
+		const feature = await capture(cwd, "feature", original, signal);
+		await put("tracked.txt", "later edits\n");
+		expect(direct.baseline).toBe(head);
+		expect(direct.files.map((file) => file.path)).toEqual([
+			"staged.txt",
+			"tracked.txt",
+			"untracked.txt",
+		]);
+		expect(feature.baseline).toBe(original);
+		expect(feature.files.map((file) => file.path)).toEqual([
+			"committed.txt",
+			"staged.txt",
+			"tracked.txt",
+			"untracked.txt",
+		]);
+		expect(
+			feature.files.find((file) => file.path === "tracked.txt")?.patch,
+		).toContain("-base\n+working copy\n");
+		expect(await readFile(join(cwd, ".git", "index"))).toEqual(index);
+		await expect(capture(cwd, "feature", "HEAD", signal)).rejects.toThrow(
+			"exact full original branch-off commit SHA",
+		);
+		await writeFile(join(cwd, "binary"), Uint8Array.of(0, 3));
+		await expect(capture(cwd, "direct", undefined, signal)).rejects.toThrow(
+			"unsupported diff",
+		);
+	} finally {
+		await close();
+	}
+});
+
+test("waits for Finish, isolates reviews, and only counts developer comments", async () => {
+	const { cwd, put, close } = await fixture();
+	let changed = Promise.withResolvers<string>();
+	const state = pendingReviews((id) => changed.resolve(id));
+	try {
+		await put("tracked.txt", "updated\n");
+		const input = {
+			mode: "direct" as const,
+			summary: "Update text",
+			annotations: [
+				{
+					anchor: { path: "tracked.txt", newLine: 1 },
+					text: "Priority context",
+				},
+			],
+		};
+		const controller = new AbortController();
+		const first = state.run("owner", cwd, input, controller.signal);
+		expect(await Promise.race([first, changed.promise])).toBe("owner");
+		const review = state.get("owner");
+		if (!review) throw new Error("No pending review");
+		expect(review.scope).toBe("Uncommitted checkout changes");
+		expect(state.get("other")).toBeNull();
+		expect(state.finish("other", review.id).error).toBeDefined();
+		expect(state.finish("owner", review.id)).toEqual({});
+		expect(await first).toEqual({ status: "accepted" });
+
+		changed = Promise.withResolvers<string>();
+		const second = state.run("owner", cwd, input, controller.signal);
+		expect(await Promise.race([second, changed.promise])).toBe("owner");
+		const next = state.get("owner");
+		if (!next) throw new Error("No replacement review");
+		expect(state.finish("owner", review.id).error).toBeDefined();
+		const line = diffRows(next.files[0].path, next.files[0].patch).find(
+			(row) => row.text === "-base",
+		);
+		expect(line?.anchor).toEqual({ path: "tracked.txt", oldLine: 1 });
+		const inline = { anchor: line?.anchor, text: "Preserve the base text." };
+		const overall = { text: "Explain why the text is changing." };
+		expect(
+			state.comment("owner", next.id, {
+				anchor: { path: "tracked.txt", newLine: 999 },
+				text: "Invalid",
+			}).error,
+		).toBeDefined();
+		expect(state.comment("owner", next.id, inline)).toEqual({});
+		expect(state.comment("owner", next.id, overall)).toEqual({});
+		state.finish("owner", next.id);
+		expect(await second).toEqual({
+			status: "failed",
+			instruction: expect.stringContaining("Address the developer findings"),
+			findings: [inline, overall],
+		});
+
+		changed = Promise.withResolvers<string>();
+		const third = state.run("owner", cwd, input, controller.signal);
+		expect(await Promise.race([third, changed.promise])).toBe("owner");
+		const cancelled = state.get("owner");
+		if (!cancelled) throw new Error("No cancellable review");
+		controller.abort();
+		expect(await third).toMatchObject({ status: "failed" });
+		expect(state.finish("owner", cancelled.id).error).toBeDefined();
+	} finally {
+		state.close();
+		await close();
+	}
+});
+
+test("shows staged executable mode and both sides of a symlink type change", async () => {
+	const { cwd, git, close } = await fixture();
+	try {
+		git("config", "core.fileMode", "false");
+		git("update-index", "--chmod=+x", ".gitignore");
+		await rm(join(cwd, "tracked.txt"));
+		await symlink(".gitignore", join(cwd, "tracked.txt"));
+		const snapshot = await capture(
+			cwd,
+			"direct",
+			undefined,
+			new AbortController().signal,
+		);
+		expect(snapshot.files.map((file) => file.path)).toEqual([
+			".gitignore",
+			"tracked.txt",
+		]);
+		expect(snapshot.files[0].patch).toContain(
+			"old mode 100644\nnew mode 100755",
+		);
+		const patch = snapshot.files[1].patch;
+		expect(patch).toContain("deleted file mode 100644");
+		expect(patch).toContain("new file mode 120000");
+		expect(
+			diffRows("tracked.txt", patch)
+				.filter((row) => row.anchor)
+				.map((row) => [row.text, row.anchor]),
+		).toEqual([
+			["-base", { path: "tracked.txt", oldLine: 1 }],
+			["+.gitignore", { path: "tracked.txt", newLine: 1 }],
+		]);
+	} finally {
+		await close();
+	}
+});
+
+test("session move/delete cancels before an in-flight location lookup resumes", async () => {
+	const lookup = Promise.withResolvers<boolean>();
+	const started = Promise.withResolvers<void>();
+	const changes: string[] = [];
+	const state = pendingReviews((id) => changes.push(id));
+	const verdict = state.run(
+		"owner",
+		"/unused",
+		{ mode: "direct", summary: "Review" },
+		new AbortController().signal,
+		() => {
+			started.resolve();
+			return lookup.promise;
+		},
+	);
+	await started.promise;
+	state.cancel("owner"); // The server forwards either session lifecycle event here.
+	lookup.resolve(true); // The stale lookup still reports the old location.
+	expect(await verdict).toEqual({
+		status: "failed",
+		instruction: "Review cancelled.",
+	});
+	expect(state.get("owner")).toBeNull();
+	expect(changes).toEqual([]);
+});

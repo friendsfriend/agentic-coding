@@ -1,0 +1,6 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.4.6/schema.json",
+	"files": { "includes": ["**", "!bun.lock"] },
+	"formatter": { "indentStyle": "tab" },
+	"linter": { "enabled": true, "rules": { "recommended": true } }
+}
