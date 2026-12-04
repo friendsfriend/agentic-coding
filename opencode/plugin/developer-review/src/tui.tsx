@@ -106,8 +106,7 @@ function InlineReview(props: {
 	const [treeRows, setTreeRows] = createSignal(1);
 	const budget = () => Math.max(1, dimensions().height - 7);
 	const summaryHeight = () => Math.min(5, budget(), summaryRows());
-	const editorHeight = () => Math.min(3, budget());
-	const editorPadding = () => budget() >= 5;
+	const editorPadding = () => budget() >= 3;
 	const treeHeight = () =>
 		props.files().length ? Math.max(1, Math.min(20, budget(), treeRows())) : 1;
 	// Two labels (6 + 8 cells), a gap, and the two panel edge cells.
@@ -117,7 +116,7 @@ function InlineReview(props: {
 		4 + // Blank rows before/after the editor and before/after the actions
 		(stackActions() ? 2 : 1) +
 		summaryHeight() +
-		editorHeight() +
+		1 +
 		(editorPadding() ? 2 : 0) +
 		treeHeight();
 	const reviewHeight = () => Math.min(budget(), contentHeight());
@@ -207,7 +206,6 @@ function InlineReview(props: {
 		dimensions();
 		reviewHeight();
 		contentHeight();
-		editorHeight();
 		treeHeight();
 		summaryHeight();
 		if (!ownsFocus()) return;
@@ -457,7 +455,7 @@ function InlineReview(props: {
 						initialValue={untrack(props.draft)}
 						placeholder="Optional feedback"
 						wrapMode="word"
-						height={editorHeight()}
+						height={1}
 						flexShrink={0}
 						textColor={colors.text}
 						focusedTextColor={colors.text}

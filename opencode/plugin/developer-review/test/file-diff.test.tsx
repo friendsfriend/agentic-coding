@@ -127,8 +127,21 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 	ui.mockInput.pressEnter();
 	expect(ui.captureCharFrame()).not.toContain("Enter saves");
 	ui.mockInput.pressKey("c");
-	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
-	expect(ui.captureCharFrame()).toContain("Comment · old 10");
+	const empty = await ui.waitForFrame((frame) => frame.includes("Enter saves"));
+	const rows = empty.split("\n");
+	const row = rows.findIndex((line) => line.includes("Comment · old 10"));
+	expect(rows.slice(row - 1, row + 2).map((line) => line.trim())).toEqual([
+		"┃",
+		"┃ Comment · old 10 / new 20",
+		"┃",
+	]);
+	expect(rows[row - 2].trim()).not.toStartWith("┃");
+	expect(rows[row + 2].trim()).toBe("");
+	expect(ui.renderer.getCursorState()).toMatchObject({
+		x: rows[row].indexOf("Comment · old 10") + 1,
+		y: row + 1,
+		visible: true,
+	});
 	await ui.mockInput.typeText("Detached draft");
 	ui.mockInput.pressEnter();
 	await ui.waitFor(() => submitted.length === 1);
@@ -206,14 +219,23 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 	}
 	ui.mockInput.pressKey("c");
 	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
-	await ui.mockInput.typeText(`  ${"feedback ".repeat(240)}`);
+	const draft = `First line\n  ${"feedback ".repeat(240)}`;
+	await ui.mockInput.typeText("First line\n  feedback ");
+	const end = await ui.waitForFrame((frame) => frame.includes("feedback"));
+	expect(end).not.toContain("First line");
+	ui.mockInput.pressArrow("up");
+	await ui.waitForFrame((frame) => frame.includes("First line"));
+	ui.mockInput.pressArrow("down");
+	await ui.mockInput.typeText("feedback ".repeat(239));
 	ui.resize(40, 14);
-	await ui.waitForFrame((frame) => frame.includes("feedback"));
-	ui.resize(40, 36);
 	ui.mockInput.pressKey("c");
-	const text = `  ${"feedback ".repeat(240)}c`;
+	await ui.waitForFrame(
+		(frame) => frame.includes("feedback c") && frame.includes("Enter saves"),
+	);
+	const text = `${draft}c`;
 	ui.mockInput.pressEnter();
 	await ui.waitForFrame((frame) => frame.includes("Write rejected; retry."));
+	ui.resize(40, 36);
 	ui.mockInput.pressEnter();
 	await ui.waitForFrame(
 		(frame) =>

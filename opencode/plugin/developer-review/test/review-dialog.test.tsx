@@ -267,10 +267,10 @@ test("inline review keeps the composer visible and opens only the activated froz
 	expect(
 		regular
 			.split("\n")
-			.slice(summaryRow + 3, summaryRow + 9)
+			.slice(summaryRow + 3, summaryRow + 7)
 			.map((line) => line.trim()),
-	).toEqual(["┃", "┃ Optional feedback", "┃", "┃", "┃", ""]);
-	expect(regular.split("\n")[summaryRow + 9].trim()).toStartWith("Changes");
+	).toEqual(["┃", "┃ Optional feedback", "┃", ""]);
+	expect(regular.split("\n")[summaryRow + 7].trim()).toStartWith("Changes");
 	expect(regular).not.toContain("Tab / Shift+Tab");
 	expect(regular).not.toContain("Activate action");
 	expect(regular).not.toContain("saved comments");
@@ -358,6 +358,11 @@ test("inline review keeps the composer visible and opens only the activated froz
 	const editorBackground = styleAt("feedback")?.bg.toString();
 	await ui.mockMouse.pressDown(editorColumn, editorRow, MouseButtons.LEFT);
 	await ui.flush();
+	expect(ui.renderer.getCursorState()).toMatchObject({
+		x: editorColumn + 1,
+		y: editorRow + 1,
+		visible: true,
+	});
 	expect(restingAccent).toBe(muted);
 	expect(foreground("┃")).toBe("rgba(1.00, 1.00, 0.00, 1.00)");
 	expect(styleAt("feedback")?.bg.toString()).toBe(editorBackground);
@@ -766,10 +771,11 @@ test("inline review keeps the composer visible and opens only the activated froz
 	await ui.mockInput.typeText(
 		"DraftWord01 DraftWord02 DraftWord03 DraftWord04",
 	);
-	const wrappedDraft = await ui.waitForFrame(
-		(frame) => frame.includes("DraftWord04") && frame.includes("DraftWord02"),
+	const wrappedDraft = await ui.waitForFrame((frame) =>
+		frame.includes("DraftWord04"),
 	);
 	expect(wrappedDraft).not.toContain("DraftWord01");
+	expect(wrappedDraft).not.toContain("DraftWord02");
 	ui.mockInput.pressArrow("up");
 	ui.mockInput.pressArrow("up");
 	ui.mockInput.pressArrow("up");

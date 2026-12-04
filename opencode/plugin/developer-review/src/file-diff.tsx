@@ -340,6 +340,9 @@ export function FileDiff(props: {
 	});
 	const height = () => Math.max(4, Math.min(30, dimensions().height - 6));
 	const spacing = () => (height() >= 8 ? 1 : 0);
+	// Fit the header, footer, diff viewport and existing separators before padding.
+	const editorPadding = () =>
+		height() >= 6 + 4 * spacing() + (warning() && recoveryHint() ? 1 : 0);
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: Focusable terminal diff surface.
 		<box
@@ -547,6 +550,7 @@ export function FileDiff(props: {
 					<EditorChrome
 						accent={theme.text.feedback.warning.base}
 						surface={theme.background.raised.high}
+						padded={editorPadding()}
 					>
 						<textarea
 							ref={(node) => {
@@ -562,7 +566,7 @@ export function FileDiff(props: {
 									? `${describeAnchor(target.range.start)} → ${describeAnchor(target.range.end)}`
 									: `Comment · ${describeAnchor(target.anchor)}`
 							}
-							height={Math.max(1, Math.min(3, height() - 9))}
+							height={1}
 							wrapMode="word"
 							textColor={theme.text.base}
 							focusedTextColor={theme.text.base}
