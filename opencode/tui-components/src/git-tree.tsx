@@ -24,6 +24,7 @@ export interface GitTreeProps {
 	onFileSelect: (file: GitTreeFile) => void;
 	colors: Pick<TuiColors, "text" | "added" | "removed">;
 	keyboard?: { focused: boolean; height: number };
+	onVisibleCountChange?: (count: number) => void;
 	presentation?: {
 		markerColor: TuiColors["text"];
 		markerBackground: TuiColors["text"];
@@ -112,6 +113,7 @@ export function GitTree(props: GitTreeProps) {
 		visit(root(), 0);
 		return result;
 	});
+	createEffect(() => props.onVisibleCountChange?.(entries().length));
 	const selected = createMemo(
 		() => entries().find((row) => row.id === cursor()) ?? entries()[0],
 	);

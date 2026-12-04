@@ -4,6 +4,7 @@ import type {
 	KeymapLayer,
 	SlotMap,
 } from "@opencode/plugin/tui/context";
+import type { InputRenderable } from "@opentui/core";
 import { MouseButtons } from "@opentui/core/testing";
 import { testRender } from "@opentui/solid";
 import { createSignal, type JSX, onCleanup, Show } from "solid-js";
@@ -56,6 +57,7 @@ test("inline review keeps the composer visible and opens only the activated froz
 	const commentReply = Promise.withResolvers<object>();
 	const finishReply = Promise.withResolvers<{ error: string }>();
 	let reads = 0;
+	let confirmations = 0;
 	const context = {
 		location: { directory: "/fixture" },
 		data: { session: { get: () => undefined }, listen: () => () => {} },
@@ -64,7 +66,11 @@ test("inline review keeps the composer visible and opens only the activated froz
 				raised: { base: "black", high: "#202020", max: "#404040" },
 			},
 			diff: { text: { added: "green", removed: "red" } },
-			text: { base: "white", feedback: { warning: { base: "yellow" } } },
+			text: {
+				base: "white",
+				muted: "gray",
+				feedback: { warning: { base: "yellow" } },
+			},
 		},
 		client: {
 			rpc: () => ({
@@ -107,7 +113,10 @@ test("inline review keeps the composer visible and opens only the activated froz
 				clear: dismiss,
 				set: () => {},
 				prompt: async () => "Keep the context",
-				confirm: () => confirmation.promise,
+				confirm: () => {
+					confirmations++;
+					return confirmation.promise;
+				},
 			},
 		},
 	} as unknown as Context;
@@ -130,11 +139,18 @@ test("inline review keeps the composer visible and opens only the activated froz
 		}
 		throw new Error(`Not available: ${bind}`);
 	};
+	let prompt!: InputRenderable;
 	await using ui = await testRender(
 		() => (
 			<box flexDirection="column">
 				{renderSlot({ sessionID: "owner" } as SlotMap["session.composer.top"])}
-				<input focused placeholder="Session prompt" />
+				<input
+					ref={(node) => {
+						prompt = node;
+					}}
+					focused
+					placeholder="Session prompt"
+				/>
 				<Show when={renderDialog()}>
 					{(render) => (
 						<box
@@ -150,27 +166,33 @@ test("inline review keeps the composer visible and opens only the activated froz
 				</Show>
 			</box>
 		),
-		{ width: 100, height: 36 },
+		{ width: 100, height: 36, autoFocus: false },
 	);
 	const regular = await ui.waitForFrame(
 		(frame) =>
 			frame.includes("Session prompt") &&
-			frame.includes("General feedback") &&
+			frame.includes("Optional feedback") &&
 			frame.includes("◆"),
 	);
 	expect(regular).toContain(review.summary);
+	const summaryRow = regular
+		.split("\n")
+		.findIndex((line) => line.includes("Summary"));
+	expect(regular.split("\n")[summaryRow + 1].trim()).toBe(review.summary);
+	expect(regular.split("\n")[summaryRow + 2].trim()).toBe("");
+	expect(regular.split("\n")[summaryRow + 4].trim()).toStartWith("Changes");
+	expect(regular).not.toContain("saved comments");
+	expect(regular).not.toContain("[Finish]");
 	expect(regular).toContain("◆");
 	expect(regular).toMatch(/type\.txt ◆\s+\+1 −16 T/);
 	expect(regular).toMatch(/mode\.txt\s+\+0\s+−0 M/);
-	expect(regular.indexOf("Implementation summary")).toBeLessThan(
-		regular.indexOf("Changes"),
-	);
-	expect(regular.indexOf("General feedback")).toBeLessThan(
+	expect(regular.indexOf("Summary")).toBeLessThan(regular.indexOf("Changes"));
+	expect(regular.indexOf("Optional feedback")).toBeLessThan(
 		regular.indexOf("Changes"),
 	);
 	const finishRow = regular
 		.split("\n")
-		.findIndex((line) => line.includes("[Finish]"));
+		.findIndex((line) => line.includes("Finish (navigation)"));
 	expect(finishRow).toBeGreaterThan(
 		regular.split("\n").findIndex((line) => line.includes("mode.txt")),
 	);
@@ -182,7 +204,7 @@ test("inline review keeps the composer visible and opens only the activated froz
 	run("developer-review.open");
 	ui.mockInput.pressArrow("left");
 	const folded = await ui.waitForFrame((frame) => frame.includes("▸ src"));
-	expect(folded.split("\n")[finishRow]).toContain("[Finish]");
+	expect(folded.split("\n")[finishRow - 3]).toContain("Finish (navigation)");
 	ui.mockInput.pressArrow("right");
 	const focusedTree = await ui.waitForFrame(
 		(frame) => frame.includes("> ▾ src") && frame.includes("mode.txt"),
@@ -196,38 +218,27 @@ test("inline review keeps the composer visible and opens only the activated froz
 			.lines[directoryRow].spans.map((span) => span.bg.toString());
 	const selectedBackground = "rgba(0.25, 0.25, 0.25, 1.00)";
 	expect(treeBackgrounds()).toContain(selectedBackground);
-	const composerRow = focusedTree
-		.split("\n")
-		.findIndex((line) => line.includes("Session prompt"));
-	await ui.mockMouse.click(5, composerRow);
+	prompt.focus();
 	await ui.waitForFrame((frame) => !frame.includes("> ▾ src"));
 	expect(treeBackgrounds()).not.toContain(selectedBackground);
-	ui.resize(92, 8);
-	await ui.waitForFrame((frame) => frame.includes("Session prompt"));
-	ui.mockInput.pressEnter();
-	expect(renderDialog()).toBeUndefined();
-	run("developer-review.open");
-	run("shift+tab");
-	run("shift+tab");
-	await ui.waitForFrame(
-		(frame) =>
-			frame.includes(review.summary) && frame.includes("Session prompt"),
+	ui.mockInput.pressKey("f");
+	await ui.waitForFrame((frame) =>
+		frame.split("\n").some((line) => line.trim() === "f"),
 	);
-	run("tab");
-	await ui.waitForFrame(
-		(frame) =>
-			frame.includes("Optional feedback") && frame.includes("Session prompt"),
-	);
-	await ui.mockInput.typeText("Draft");
-	await ui.waitForFrame(
-		(frame) =>
-			frame.includes("General feedback: Draft") &&
-			frame.includes("Session prompt"),
-	);
+	ui.mockInput.pressBackspace();
+	const editorRow = regular
+		.split("\n")
+		.findIndex((line) => line.includes("Optional feedback"));
+	await ui.mockMouse.pressDown(2, editorRow, MouseButtons.LEFT);
+	await ui.mockInput.typeText("Dra");
+	ui.mockInput.pressKey("f");
+	await ui.mockInput.typeText("t");
+	await ui.waitForFrame((frame) => frame.includes("Draft"));
+	await ui.mockMouse.release(2, editorRow, MouseButtons.LEFT);
+	expect(confirmations).toBe(0);
 	ui.resize(19, 8);
 	await ui.waitForFrame(
-		(frame) =>
-			frame.includes("Draft: Draft") && frame.includes("Session prompt"),
+		(frame) => frame.includes("Draft") && frame.includes("Session prompt"),
 	);
 	run("escape");
 	await ui.mockInput.typeText("x");
@@ -236,20 +247,46 @@ test("inline review keeps the composer visible and opens only the activated froz
 	);
 	ui.mockInput.pressBackspace();
 	await ui.waitForFrame((frame) => frame.includes("Session prompt"));
+	ui.resize(92, 8);
 	run("developer-review.open");
-	run("shift+tab");
-	await ui.waitForFrame((frame) => frame.includes("Draft: Draft"));
-	ui.mockInput.pressEnter();
 	await ui.waitForFrame(
 		(frame) =>
-			frame.includes("Finish") &&
-			frame.includes("Session prompt") &&
-			!frame.includes("Draft"),
+			frame.includes("▾ src") && !frame.includes("Finish (navigation)"),
 	);
-	expect(submissions).toEqual([]);
+	run("tab");
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Finish (navigation)") && frame.includes("Session prompt"),
+	);
+	ui.mockInput.pressKey("f");
+	expect(confirmations).toBe(0);
+	ui.resize(22, 19);
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Finish (navigation)") && frame.includes("Session prompt"),
+	);
+	run("shift+tab");
+	await ui.waitForFrame((frame) => frame.includes("> ▾ src"));
+	run("tab");
+	ui.resize(92, 36);
+	await ui.waitForFrame(
+		(frame) => frame.includes("Draft") && frame.includes("Finish (navigation)"),
+	);
+	await ui.waitFor(() => ui.renderer.currentFocusedRenderable === prompt);
+	await ui.mockInput.typeText("x");
+	await ui.waitForFrame((frame) =>
+		frame.split("\n").some((line) => line.trim() === "x"),
+	);
+	ui.mockInput.pressBackspace();
+	ui.resize(19, 8);
+	run("developer-review.open");
+	run("shift+tab");
+	await ui.waitForFrame(
+		(frame) => frame.includes("Draft") && frame.includes("Session prompt"),
+	);
 	ui.resize(92, 12);
 	await ui.flush();
-	run("shift+tab");
+	run("tab");
 	ui.mockInput.pressArrow("left");
 	await ui.waitForFrame(
 		(frame) => frame.includes("▸ src") && !frame.includes("file.txt"),
@@ -315,36 +352,44 @@ test("inline review keeps the composer visible and opens only the activated froz
 	run("developer-review.open");
 	run("shift+tab");
 	await ui.waitForFrame((frame) => frame.includes("Draft"));
+	ui.mockInput.pressKey("\x1b[F");
 	await ui.mockInput.typeText(" feedback");
 	await ui.waitForFrame((frame) => frame.includes("Draft feedback"));
 	pendingReview = null;
 	await run("developer-review.refresh");
-	await ui.waitForFrame((frame) => !frame.includes("Implementation summary"));
+	await ui.waitForFrame((frame) => !frame.includes("Summary"));
 	pendingReview = review;
 	await run("developer-review.refresh");
-	await ui.waitForFrame((frame) => frame.includes("Implementation summary"));
+	await ui.waitForFrame((frame) => frame.includes("Summary"));
 	run("developer-review.open");
 	run("shift+tab");
 	await ui.waitForFrame((frame) => frame.includes("Draft feedback"));
-	ui.mockInput.pressEnter();
+	run("tab");
+	ui.mockInput.pressKey("f");
+	await ui.waitFor(() => confirmations === 1);
 	expect(submissions).toEqual([]);
-	run("return");
 	confirmation.resolve(false);
+	const readsBeforeRetry = reads;
+	await ui.waitFor(() => reads > readsBeforeRetry);
 	await ui.waitForFrame(
 		(frame) => frame.includes("Draft feedback") && frame.includes("Finish"),
 	);
 	expect(submissions).toEqual([]);
+	run("shift+tab");
+	await ui.mockInput.typeText("! ");
+	await ui.waitForFrame((frame) => frame.includes("! Draft feedback"));
+	run("tab");
 	confirmation = Promise.withResolvers<boolean>();
-	run("return");
+	ui.mockInput.pressKey("f");
 	confirmation.resolve(true);
 	await ui.waitFor(() => submissions.length > 0);
-	expect(submissions).toEqual(["Draft feedback"]);
+	expect(submissions).toEqual(["! Draft feedback"]);
 	const promptRow = ui
 		.captureCharFrame()
 		.split("\n")
 		.findIndex((line) => line.includes("Session prompt"));
 	expect(promptRow).toBeGreaterThanOrEqual(0);
-	await ui.mockMouse.click(5, promptRow);
+	prompt.focus();
 	const readsBeforeFinish = reads;
 	finishReply.resolve({ error: "Fixture rejection" });
 	await ui.waitFor(() => reads > readsBeforeFinish);
@@ -358,26 +403,64 @@ test("inline review keeps the composer visible and opens only the activated froz
 	run("developer-review.open");
 	run("shift+tab");
 	await ui.waitForFrame((frame) => frame.includes("Draft feedback"));
+	ui.mockInput.pressKey("\x1b[F");
 	await ui.mockInput.typeText(" revised");
 	await ui.waitForFrame((frame) => frame.includes("Draft feedback revised"));
-	ui.mockInput.pressEnter();
-	confirmation = Promise.withResolvers<boolean>();
-	run("return");
-	confirmation.resolve(true);
-	await ui.waitForFrame((frame) => !frame.includes("Implementation summary"));
-	expect(submissions).toEqual(["Draft feedback", "Draft feedback revised"]);
-	pendingReview = review;
-	await run("developer-review.refresh");
-	await ui.waitForFrame((frame) => frame.includes("Implementation summary"));
-	expect(ui.captureCharFrame()).not.toContain("Draft feedback");
-	run("developer-review.open");
 	run("tab");
 	confirmation = Promise.withResolvers<boolean>();
-	run("return");
-	pendingReview = { ...review, id: "next", summary: "Next invocation" };
+	ui.mockInput.pressKey("f");
+	confirmation.resolve(true);
+	await ui.waitForFrame((frame) => !frame.includes("Summary"));
+	expect(submissions).toEqual(["! Draft feedback", "! Draft feedback revised"]);
+	pendingReview = review;
+	await run("developer-review.refresh");
+	await ui.waitForFrame((frame) => frame.includes("Summary"));
+	expect(ui.captureCharFrame()).not.toContain("Draft feedback");
+	run("developer-review.open");
+	run("shift+tab");
+	run("shift+tab");
+	confirmation = Promise.withResolvers<boolean>();
+	ui.mockInput.pressKey("f");
+	await ui.waitFor(() => confirmations === 4);
+	pendingReview = {
+		...review,
+		id: "next",
+		summary:
+			"SummaryLine01 SummaryLine02 SummaryLine03 SummaryLine04 SummaryLine05 SummaryLine06",
+		files: Array.from({ length: 22 }, (_, i) => ({
+			path: `r${String(i).padStart(2, "0")}`,
+			patch: "",
+		})),
+	};
 	await run("developer-review.refresh");
 	confirmation.resolve(true);
-	await ui.waitForFrame((frame) => frame.includes("Next invocation"));
-	expect(submissions).toEqual(["Draft feedback", "Draft feedback revised"]);
+	ui.resize(22, 44);
+	const overflow = await ui.waitForFrame(
+		(frame) =>
+			frame.includes("SummaryLine05") &&
+			frame.includes("r19") &&
+			frame.includes("editable"),
+	);
+	expect(overflow).not.toContain("SummaryLine06");
+	expect(overflow).not.toContain("r20");
+	expect(submissions).toEqual(["! Draft feedback", "! Draft feedback revised"]);
 	expect(ui.captureCharFrame()).not.toContain("Draft feedback");
+	run("developer-review.open");
+	for (let i = 0; i < 21; i++) ui.mockInput.pressArrow("down");
+	await ui.waitForFrame((frame) => frame.includes("r21"));
+	run("shift+tab");
+	await ui.mockInput.typeText(
+		"DraftWord01 DraftWord02 DraftWord03 DraftWord04",
+	);
+	const wrappedDraft = await ui.waitForFrame(
+		(frame) => frame.includes("DraftWord04") && frame.includes("DraftWord02"),
+	);
+	expect(wrappedDraft).not.toContain("DraftWord01");
+	ui.mockInput.pressArrow("up");
+	ui.mockInput.pressArrow("up");
+	ui.mockInput.pressArrow("up");
+	await ui.waitForFrame((frame) => frame.includes("DraftWord01"));
+	run("shift+tab");
+	run("down");
+	await ui.waitForFrame((frame) => frame.includes("SummaryLine06"));
 });

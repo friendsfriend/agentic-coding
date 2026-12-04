@@ -2,22 +2,25 @@ import { Plugin } from "@opencode/plugin/tui";
 import type { Context } from "@opencode/plugin/tui/context";
 import type {
 	BoxRenderable,
+	KeyEvent,
 	MouseEvent,
 	Renderable,
 	ScrollBoxRenderable,
+	TextareaRenderable,
+	TextRenderable,
 } from "@opentui/core";
 import { CliRenderEvents } from "@opentui/core";
 import { useRenderer, useTerminalDimensions } from "@opentui/solid";
 import {
+	batch,
 	createEffect,
 	createMemo,
 	createSignal,
 	onCleanup,
 	Show,
+	untrack,
 } from "solid-js";
 import {
-	ActionFooter,
-	CommentInput,
 	GitTree,
 	NativeDiff,
 	primaryClick,
@@ -179,7 +182,7 @@ function FileDiff(props: {
 	);
 }
 
-const controls = ["summary", "feedback", "tree", "finish"] as const;
+const controls = ["summary", "feedback", "tree", "help"] as const;
 type Control = (typeof controls)[number];
 
 // Let safe activation, rather than a press on a focusable ancestor, transfer
@@ -212,79 +215,128 @@ function InlineReview(props: {
 	const [focusedNode, setFocusedNode] = createSignal(
 		renderer.currentFocusedRenderable,
 	);
-	const readFocus = (node: Renderable | null) => setFocusedNode(node);
-	renderer.on(CliRenderEvents.FOCUSED_RENDERABLE, readFocus);
-	onCleanup(() => renderer.off(CliRenderEvents.FOCUSED_RENDERABLE, readFocus));
 	const [control, setControl] = createSignal<Control>();
-	const nodes = new Map<Control, BoxRenderable>();
+	const nodes = new Map<Control, Renderable>();
 	let viewport: ScrollBoxRenderable;
 	let summary: ScrollBoxRenderable;
-	let feedbackField: BoxRenderable;
-	let feedbackInput: BoxRenderable;
-	let treeField: BoxRenderable | undefined;
+	let summaryText: TextRenderable;
+	let helpText: TextRenderable;
+	let editor: TextareaRenderable;
+	let treeField: Renderable;
 	let previous: Renderable | null = null;
-	const compact = () => dimensions().height < 30;
-	const reviewHeight = () =>
-		Math.max(
-			1,
-			Math.min(
-				24,
-				dimensions().height - 7,
-				Math.floor(dimensions().height * 0.65),
-			),
-		);
+	const [summaryRows, setSummaryRows] = createSignal(1);
+	const [editorRows, setEditorRows] = createSignal(1);
+	const [treeRows, setTreeRows] = createSignal(1);
+	const [helpRows, setHelpRows] = createSignal(1);
+	const budget = () => Math.max(1, dimensions().height - 7);
+	const summaryHeight = () => Math.min(5, budget(), summaryRows());
+	const editorHeight = () => Math.min(3, budget(), editorRows());
 	const treeHeight = () =>
-		Math.max(1, Math.min(reviewHeight() - 1, compact() ? 3 : 7));
-	const compactFeedbackLabel = () => {
-		// Leave room for panel padding, the scrollbar, and the input's cursor.
-		const innerWidth = dimensions().width - 3;
-		if (innerWidth >= 25) return "General feedback:";
-		if (innerWidth >= 17) return "Feedback:";
-		if (innerWidth >= 10) return "Draft:";
-		return innerWidth >= 4 ? "F:" : undefined;
-	};
+		props.files().length ? Math.max(1, Math.min(20, budget(), treeRows())) : 1;
+	const contentHeight = () =>
+		3 + summaryHeight() + editorHeight() + treeHeight() + helpRows();
+	const reviewHeight = () => Math.min(budget(), contentHeight());
 	const heading = (name: Control) =>
 		control() === name && ownsFocus() ? colors.accent : colors.text;
 	const ownsFocus = () => {
-		const node = nodes.get(control() ?? "tree");
-		for (let active = focusedNode(); active; active = active.parent) {
-			if (active === node) return true;
-		}
-		return false;
+		const active = focusedNode();
+		return active != null && active === nodes.get(control() ?? "tree");
 	};
+	const reveal = (next: Control) => {
+		const target =
+			next === "feedback"
+				? editor
+				: next === "tree"
+					? treeField
+					: next === "help"
+						? helpText
+						: summary;
+		if (target)
+			viewport.afterLayout(() => {
+				if (target.isDestroyed || control() !== next || !ownsFocus()) return;
+				const top = target.y - viewport.y;
+				const bottom = top + target.height;
+				if (top < 0 || target.height >= viewport.height) viewport.scrollBy(top);
+				else if (bottom > viewport.height)
+					viewport.scrollBy(bottom - viewport.height);
+			});
+	};
+	const readFocus = (node: Renderable | null) => {
+		if (node === editor && props.enabled()) {
+			const prior = focusedNode();
+			if (prior && !controls.some((name) => nodes.get(name) === prior))
+				previous = prior;
+			setControl("feedback");
+			reveal("feedback");
+		}
+		setFocusedNode(node);
+	};
+	renderer.on(CliRenderEvents.FOCUSED_RENDERABLE, readFocus);
+	onCleanup(() => renderer.off(CliRenderEvents.FOCUSED_RENDERABLE, readFocus));
 	const focus = (next: Control, remember = true) => {
 		if (!props.enabled()) return;
 		if (remember && !ownsFocus()) previous = renderer.currentFocusedRenderable;
 		setControl(next);
-		const node = nodes.get(next);
-		if (next === "feedback") feedbackInput.getChildren()[0]?.focus();
-		else node?.focus();
-		const target =
-			next === "feedback"
-				? feedbackField
-				: next === "tree"
-					? (treeField ?? node)
-					: next === "summary"
-						? summary
-						: node;
-		// Keep the full inner tree viewport visible so its own scrolling can
-		// reveal any selected row. For feedback, reveal the control itself.
-		if (target)
-			viewport.afterLayout(() => {
-				if (target.isDestroyed || control() !== next) return;
-				const top = target.y - viewport.y;
-				const bottom = top + target.height;
-				if (top < 0) viewport.scrollBy(top);
-				else if (target.height > reviewHeight()) viewport.scrollBy(top);
-				else if (bottom > reviewHeight())
-					viewport.scrollBy(bottom - reviewHeight());
-			});
+		nodes.get(next)?.focus();
+		reveal(next);
 	};
+	const helpNeeded = () => contentHeight() > reviewHeight();
+	let measurementPending = false;
+	const measureLayout = () => {
+		if (measurementPending) return;
+		measurementPending = true;
+		viewport.afterLayout(() => {
+			measurementPending = false;
+			if (viewport.isDestroyed) return;
+			const summaryLines = Math.max(1, summaryText.virtualLineCount);
+			const editorLines = Math.max(
+				1,
+				editor.editorView.getTotalVirtualLineCount(),
+			);
+			const helpLines = Math.max(1, helpText.virtualLineCount);
+			if (
+				summaryLines !== summaryRows() ||
+				editorLines !== editorRows() ||
+				helpLines !== helpRows()
+			) {
+				batch(() => {
+					setSummaryRows(summaryLines);
+					setEditorRows(editorLines);
+					setHelpRows(helpLines);
+				});
+				// New heights can change scrollbar gutters and thus wrap widths.
+				measureLayout();
+				return;
+			}
+			if (control() === "help" && ownsFocus() && !helpNeeded()) leave();
+		});
+	};
+	createEffect(() => {
+		props.review()?.summary;
+		dimensions();
+		measureLayout();
+	});
+	createEffect(() => {
+		const draft = props.draft();
+		if (editor.plainText !== draft) editor.setText(draft);
+		measureLayout();
+	});
 	const leave = () => {
 		if (ownsFocus()) renderer.currentFocusedRenderable?.blur();
 		setControl(undefined);
 		if (previous && !previous.isDestroyed) previous.focus();
 	};
+	createEffect(() => {
+		dimensions();
+		reviewHeight();
+		contentHeight();
+		editorHeight();
+		treeHeight();
+		summaryHeight();
+		if (!ownsFocus()) return;
+		if (control() === "help") measureLayout();
+		reveal(control() ?? "tree");
+	});
 	onCleanup(() => {
 		if (ownsFocus()) leave();
 	});
@@ -296,7 +348,7 @@ function InlineReview(props: {
 	);
 	const step = (direction: number) => {
 		const next = controls[controls.indexOf(control() ?? "tree") + direction];
-		if (next) focus(next);
+		if (next && (next !== "help" || helpNeeded())) focus(next);
 		else leave();
 	};
 	props.context.keymap.layer(() => ({
@@ -326,38 +378,60 @@ function InlineReview(props: {
 				},
 			},
 			{
-				bind: "return",
-				run: () => {
-					if (!ownsFocus() || control() !== "finish") return false;
-					props.finish();
-				},
-			},
-			{
 				bind: "up",
 				run: () => {
-					if (!ownsFocus() || control() !== "summary") return false;
-					summary.scrollBy(-1);
+					if (!ownsFocus()) return false;
+					if (control() === "summary") summary.scrollBy(-1);
+					else if (control() === "help") {
+						if (helpText.y < viewport.y) viewport.scrollBy(-1);
+					} else return false;
 				},
 			},
 			{
 				bind: "down",
 				run: () => {
-					if (!ownsFocus() || control() !== "summary") return false;
-					summary.scrollBy(1);
+					if (!ownsFocus()) return false;
+					if (control() === "summary") summary.scrollBy(1);
+					else if (control() === "help") {
+						if (helpText.y + helpText.height > viewport.y + viewport.height)
+							viewport.scrollBy(1);
+					} else return false;
 				},
 			},
 		],
 	}));
-	const section = (name: Control) => ({
+	const section = (name: "summary" | "tree") => ({
 		ref: (node: BoxRenderable) => {
 			nodes.set(name, node);
+			node.onKeyDown = (key: KeyEvent) => {
+				if (
+					key.defaultPrevented ||
+					key.name !== "f" ||
+					key.ctrl ||
+					key.meta ||
+					key.shift ||
+					key.option ||
+					key.super ||
+					key.hyper ||
+					!props.enabled() ||
+					renderer.currentFocusedRenderable !== node ||
+					control() !== name
+				)
+					return;
+				key.preventDefault();
+				props.finish();
+			};
 		},
 		focusable: true,
 		flexDirection: "column" as const,
 		flexShrink: 0,
 		backgroundColor: props.context.theme.background.raised.base,
 		paddingX: 1,
-		onMouseDown: (event: MouseEvent) => event.preventDefault(),
+		onMouseDown: (event: MouseEvent) => {
+			// The editor needs the renderer's native focus and caret placement.
+			// The navigation panels transfer focus only through safe activation.
+			if (!props.enabled() || event.target !== editor) event.preventDefault();
+		},
 	});
 	return (
 		<scrollbox
@@ -367,77 +441,69 @@ function InlineReview(props: {
 			flexShrink={0}
 			height={reviewHeight()}
 			focusable={false}
-			contentOptions={{ gap: compact() ? 0 : 1 }}
 		>
-			<box {...section("summary")} height={compact() ? 4 : 5}>
+			<box {...section("summary")}>
 				<text
 					fg={heading("summary")}
 					wrapMode="none"
 					truncate
 					{...reviewClick(() => focus("summary"))}
 				>
-					<b>Implementation summary</b> · {props.review()?.scope}
+					<b>Summary</b>
 				</text>
 				<scrollbox
 					ref={(node) => {
 						summary = node;
 					}}
-					height={compact() ? 1 : 2}
+					height={summaryHeight()}
 					focusable={false}
 					{...reviewClick(() => focus("summary"))}
 				>
-					<text fg={colors.text} wrapMode="word">
+					<text
+						fg={colors.text}
+						wrapMode="word"
+						flexShrink={0}
+						ref={(node) => {
+							summaryText = node;
+						}}
+						height={summaryRows()}
+						onSizeChange={measureLayout}
+					>
 						{props.review()?.summary}
 					</text>
 				</scrollbox>
-				<Show when={reviewHeight() > 1}>
-					<text
-						fg={heading("feedback")}
-						wrapMode="none"
-						truncate
-						{...reviewClick(() => focus("feedback"))}
-					>
-						<b>General feedback</b> · {props.review()?.comments.length} saved
-						comments
-					</text>
-				</Show>
-				<box
+				<box height={1} flexShrink={0} />
+				<textarea
 					ref={(node) => {
-						feedbackField = node;
+						editor = node;
 						nodes.set("feedback", node);
 					}}
-					flexDirection="row"
-					{...reviewClick(() => focus("feedback"))}
-				>
-					<Show when={reviewHeight() === 1 && compactFeedbackLabel()}>
-						{(label) => (
-							<text fg={heading("feedback")} flexShrink={0} wrapMode="none">
-								<b>{label()}</b>{" "}
-							</text>
-						)}
-					</Show>
-					<box
-						ref={(node) => {
-							feedbackInput = node;
-						}}
-						flexGrow={1}
-						flexBasis={0}
-						minWidth={0}
-					>
-						<CommentInput
-							draft={props.draft()}
-							colors={colors}
-							focused={control() === "feedback" && props.enabled()}
-							onEdit={(value) => {
-								if (props.enabled() && ownsFocus()) props.edit(value);
-							}}
-							onSubmit={() => focus("finish")}
-							placeholder="Optional feedback, submitted with Finish"
-						/>
-					</box>
-				</box>
+					initialValue={untrack(props.draft)}
+					placeholder="Optional feedback"
+					wrapMode="word"
+					height={editorHeight()}
+					flexShrink={0}
+					textColor={colors.text}
+					focusedTextColor={colors.text}
+					backgroundColor={props.context.theme.background.raised.high}
+					focusedBackgroundColor={props.context.theme.background.raised.max}
+					onSizeChange={measureLayout}
+					onMouseDown={(event) => {
+						// Focus explicitly on primary press instead of relying on renderer autofocus.
+						if (
+							event.button === 0 &&
+							!event.isDragging &&
+							!event.defaultPrevented
+						)
+							focus("feedback");
+					}}
+					onContentChange={() => {
+						if (props.enabled() && editor === renderer.currentFocusedRenderable)
+							props.edit(editor.plainText);
+					}}
+				/>
 			</box>
-			<box {...section("tree")} height={1 + treeHeight()}>
+			<box {...section("tree")}>
 				<text
 					fg={heading("tree")}
 					wrapMode="none"
@@ -448,20 +514,28 @@ function InlineReview(props: {
 				</text>
 				<Show
 					when={props.files().length}
-					fallback={<text>No checkout changes</text>}
+					fallback={
+						<text
+							ref={(node) => {
+								treeField = node;
+							}}
+							wrapMode="none"
+							truncate
+						>
+							No checkout changes
+						</text>
+					}
 				>
 					<box
 						ref={(value) => {
 							treeField = value;
-							onCleanup(() => {
-								treeField = undefined;
-							});
 						}}
 						flexShrink={0}
 						height={treeHeight()}
 					>
 						<GitTree
 							files={props.files()}
+							onVisibleCountChange={setTreeRows}
 							colors={colors}
 							presentation={{
 								get markerColor() {
@@ -496,32 +570,33 @@ function InlineReview(props: {
 				</Show>
 			</box>
 			<box
-				flexShrink={0}
-				paddingX={1}
 				ref={(node) => {
-					nodes.set("finish", node);
+					nodes.set("help", node);
+					// Help is a keyboard-only stop, not a clickable control.
+					node.onMouseDown = (event) => event.preventDefault();
 				}}
 				focusable
-				{...reviewClick(() => {
-					if (props.enabled()) {
-						focus("finish");
-						props.finish();
-					}
-				})}
+				flexShrink={0}
 			>
-				<ActionFooter
-					actions={[
-						{
-							id: "finish",
-							label: "Finish",
-							variant: "primary",
-							...(control() === "finish" && ownsFocus()
-								? { shortcut: "Enter" }
-								: {}),
-						},
-					]}
-					colors={colors}
-				/>
+				<text
+					ref={(node) => {
+						helpText = node;
+					}}
+					paddingX={1}
+					flexShrink={0}
+					wrapMode="word"
+					height={helpRows()}
+					fg={
+						control() === "help" && ownsFocus()
+							? colors.accent
+							: props.context.theme.text.muted
+					}
+					onSizeChange={measureLayout}
+				>
+					<span style={{ fg: colors.text }}>Tab / Shift+Tab</span> Move ·{" "}
+					<span style={{ fg: colors.text }}>Esc</span> Return to prompt ·{" "}
+					<span style={{ fg: colors.text }}>f</span> Finish (navigation)
+				</text>
 			</box>
 		</scrollbox>
 	);
