@@ -9,7 +9,7 @@ import type {
 	TextareaRenderable,
 	TextRenderable,
 } from "@opentui/core";
-import { CliRenderEvents } from "@opentui/core";
+import { CliRenderEvents, MouseButton } from "@opentui/core";
 import { useRenderer, useTerminalDimensions } from "@opentui/solid";
 import {
 	batch,
@@ -182,7 +182,15 @@ function FileDiff(props: {
 	);
 }
 
-const controls = ["summary", "feedback", "tree", "help"] as const;
+const controls = [
+	"summary",
+	"feedback",
+	"tree",
+	"finish",
+	"minimize",
+	"help",
+	"restore",
+] as const;
 type Control = (typeof controls)[number];
 
 // Let safe activation, rather than a press on a focusable ancestor, transfer
@@ -215,6 +223,7 @@ function InlineReview(props: {
 	const [focusedNode, setFocusedNode] = createSignal(
 		renderer.currentFocusedRenderable,
 	);
+	const [minimized, setMinimized] = createSignal(false);
 	const [control, setControl] = createSignal<Control>();
 	const nodes = new Map<Control, Renderable>();
 	let viewport: ScrollBoxRenderable;
@@ -233,8 +242,13 @@ function InlineReview(props: {
 	const editorHeight = () => Math.min(3, budget(), editorRows());
 	const treeHeight = () =>
 		props.files().length ? Math.max(1, Math.min(20, budget(), treeRows())) : 1;
+	const stackActions = () => dimensions().width < 23;
 	const contentHeight = () =>
-		3 + summaryHeight() + editorHeight() + treeHeight() + helpRows();
+		(stackActions() ? 5 : 4) +
+		summaryHeight() +
+		editorHeight() +
+		treeHeight() +
+		helpRows();
 	const reviewHeight = () => Math.min(budget(), contentHeight());
 	const heading = (name: Control) =>
 		control() === name && ownsFocus() ? colors.accent : colors.text;
@@ -243,6 +257,7 @@ function InlineReview(props: {
 		return active != null && active === nodes.get(control() ?? "tree");
 	};
 	const reveal = (next: Control) => {
+		if (minimized()) return;
 		const target =
 			next === "feedback"
 				? editor
@@ -250,7 +265,9 @@ function InlineReview(props: {
 					? treeField
 					: next === "help"
 						? helpText
-						: summary;
+						: next === "summary"
+							? summary
+							: nodes.get(next);
 		if (target)
 			viewport.afterLayout(() => {
 				if (target.isDestroyed || control() !== next || !ownsFocus()) return;
@@ -287,7 +304,7 @@ function InlineReview(props: {
 		measurementPending = true;
 		viewport.afterLayout(() => {
 			measurementPending = false;
-			if (viewport.isDestroyed) return;
+			if (viewport.isDestroyed || minimized()) return;
 			const summaryLines = Math.max(1, summaryText.virtualLineCount);
 			const editorLines = Math.max(
 				1,
@@ -313,6 +330,7 @@ function InlineReview(props: {
 	};
 	createEffect(() => {
 		props.review()?.summary;
+		if (minimized()) return;
 		dimensions();
 		measureLayout();
 	});
@@ -342,13 +360,21 @@ function InlineReview(props: {
 	});
 	props.register((restore) =>
 		focus(
-			restore ?? (props.files().length ? "tree" : "feedback"),
+			minimized()
+				? "restore"
+				: (restore ?? (props.files().length ? "tree" : "feedback")),
 			restore === undefined,
 		),
 	);
 	const step = (direction: number) => {
 		const next = controls[controls.indexOf(control() ?? "tree") + direction];
-		if (next && (next !== "help" || helpNeeded())) focus(next);
+		if (
+			!minimized() &&
+			next &&
+			next !== "restore" &&
+			(next !== "help" || helpNeeded())
+		)
+			focus(next);
 		else leave();
 	};
 	props.context.keymap.layer(() => ({
@@ -403,24 +429,6 @@ function InlineReview(props: {
 	const section = (name: "summary" | "tree") => ({
 		ref: (node: BoxRenderable) => {
 			nodes.set(name, node);
-			node.onKeyDown = (key: KeyEvent) => {
-				if (
-					key.defaultPrevented ||
-					key.name !== "f" ||
-					key.ctrl ||
-					key.meta ||
-					key.shift ||
-					key.option ||
-					key.super ||
-					key.hyper ||
-					!props.enabled() ||
-					renderer.currentFocusedRenderable !== node ||
-					control() !== name
-				)
-					return;
-				key.preventDefault();
-				props.finish();
-			};
 		},
 		focusable: true,
 		flexDirection: "column" as const,
@@ -433,13 +441,59 @@ function InlineReview(props: {
 			if (!props.enabled() || event.target !== editor) event.preventDefault();
 		},
 	});
-	return (
+	const toggle = (value: boolean) => {
+		if (ownsFocus()) leave();
+		setMinimized(value);
+	};
+	const action = (
+		name: "finish" | "minimize" | "restore",
+		label: string,
+		activate: () => void,
+	) => (
+		// biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI box is a focusable terminal control.
+		<box
+			ref={(node) => {
+				nodes.set(name, node);
+				node.onKeyDown = (key: KeyEvent) => {
+					if (
+						key.defaultPrevented ||
+						(key.name !== "return" && key.name !== "kpenter") ||
+						key.ctrl ||
+						key.meta ||
+						key.shift ||
+						key.option ||
+						key.super ||
+						key.hyper ||
+						!props.enabled() ||
+						renderer.currentFocusedRenderable !== node
+					)
+						return;
+					key.preventDefault();
+					activate();
+				};
+			}}
+			focusable
+			flexShrink={0}
+			onMouseDown={(event) => {
+				const pressed =
+					!event.defaultPrevented && event.button === MouseButton.LEFT;
+				event.preventDefault();
+				if (pressed && props.enabled()) activate();
+			}}
+		>
+			<text fg={heading(name)}>{label}</text>
+		</box>
+	);
+
+	// Keep the editor and tree mounted so their selection and expansion survive.
+	const expanded = (
 		<scrollbox
+			visible={!minimized()}
 			ref={(node) => {
 				viewport = node;
 			}}
 			flexShrink={0}
-			height={reviewHeight()}
+			height={minimized() ? 0 : reviewHeight()}
 			focusable={false}
 		>
 			<box {...section("summary")}>
@@ -570,6 +624,16 @@ function InlineReview(props: {
 				</Show>
 			</box>
 			<box
+				flexDirection={stackActions() ? "column" : "row"}
+				alignItems="flex-start"
+				flexShrink={0}
+				paddingX={1}
+				columnGap={1}
+			>
+				{action("finish", "[Finish]", props.finish)}
+				{action("minimize", "[Minimize]", () => toggle(true))}
+			</box>
+			<box
 				ref={(node) => {
 					nodes.set("help", node);
 					// Help is a keyboard-only stop, not a clickable control.
@@ -595,10 +659,20 @@ function InlineReview(props: {
 				>
 					<span style={{ fg: colors.text }}>Tab / Shift+Tab</span> Move ·{" "}
 					<span style={{ fg: colors.text }}>Esc</span> Return to prompt ·{" "}
-					<span style={{ fg: colors.text }}>f</span> Finish (navigation)
+					<span style={{ fg: colors.text }}>Enter</span> Activate action
 				</text>
 			</box>
 		</scrollbox>
+	);
+	return (
+		<>
+			{expanded}
+			<Show when={minimized()}>
+				<box flexDirection="row" flexShrink={0} paddingX={1}>
+					{action("restore", "[Restore]", () => toggle(false))}
+				</box>
+			</Show>
+		</>
 	);
 }
 
