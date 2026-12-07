@@ -21,6 +21,7 @@ function EventWatches(props: { sessionID: string }) {
 	const context = usePlugin();
 	const theme = () => context.theme;
 	const dimensions = useTerminalDimensions();
+	const [refreshHovered, setRefreshHovered] = createSignal(false);
 	const [snapshot, setSnapshot] = createSignal<{
 		key: string;
 		state: WatchSnapshot;
@@ -92,8 +93,11 @@ function EventWatches(props: { sessionID: string }) {
 					Events
 				</text>
 				{/* biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI text; the same action is available in the keyboard command palette. */}
+				{/* biome-ignore lint/a11y/useKeyWithMouseEvents: Pointer hover only changes foreground; activation is separate. */}
 				<text
-					fg={theme().hue.accent[200]}
+					fg={refreshHovered() ? theme().text.base : theme().hue.accent[200]}
+					onMouseOver={() => setRefreshHovered(true)}
+					onMouseOut={() => setRefreshHovered(false)}
 					selectable={false}
 					flexShrink={0}
 					wrapMode="none"

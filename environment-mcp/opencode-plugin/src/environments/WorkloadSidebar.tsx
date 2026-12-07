@@ -1,5 +1,13 @@
 /** @jsxImportSource @opentui/solid */
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { MouseButton, type MouseEvent, TextAttributes } from "@opentui/core";
+import {
+	createEffect,
+	createSignal,
+	For,
+	type JSX,
+	onCleanup,
+	Show,
+} from "solid-js";
 import type { WorkspaceNotice } from "../../../src/domain/workspace-notification.ts";
 import {
 	createEnvironmentApi,
@@ -26,11 +34,95 @@ const noticeLabel = (row: WorkspaceNotice) =>
 
 type SessionWorkspace = { id: string; directory: string };
 
+function SidebarAction(props: {
+	context: Context;
+	primary?: boolean;
+	disabled?: boolean;
+	bold?: boolean;
+	onMouseDown?: (event: MouseEvent) => void;
+	onMouseOut?: () => void;
+	onMouseDrop?: () => void;
+	onMouseDragEnd?: (event: MouseEvent) => void;
+	onMouseUp: (event: MouseEvent) => void;
+	children: JSX.Element;
+}) {
+	const [hovered, setHovered] = createSignal(false);
+	const text = () => props.context.theme.text;
+	return (
+		// biome-ignore lint/a11y/useKeyWithMouseEvents: Pointer hover only changes foreground; activation is separate.
+		<text
+			fg={
+				props.disabled
+					? text().muted
+					: hovered()
+						? text().base
+						: props.primary
+							? text().action.primary.base
+							: text().muted
+			}
+			attributes={props.bold ? TextAttributes.BOLD : undefined}
+			selectable={!props.bold}
+			alignSelf={props.bold ? "flex-start" : undefined}
+			onMouseOver={() => setHovered(true)}
+			onMouseOut={() => {
+				setHovered(false);
+				props.onMouseOut?.();
+			}}
+			onMouseDrop={props.onMouseDrop}
+			onMouseDown={props.onMouseDown}
+			onMouseDragEnd={props.onMouseDragEnd}
+			onMouseUp={props.onMouseUp}
+		>
+			{props.children}
+		</text>
+	);
+}
+
+function SidebarDisclosure(props: {
+	context: Context;
+	label: string;
+	expanded: boolean;
+	toggle: () => void;
+}) {
+	let pressed = false;
+	const cancelPress = () => {
+		pressed = false;
+	};
+	return (
+		<SidebarAction
+			context={props.context}
+			bold
+			onMouseDown={(event) => {
+				if (event.button !== MouseButton.LEFT) return;
+				pressed = !event.defaultPrevented;
+				event.preventDefault();
+			}}
+			// OpenTUI sends both captured and hit-tested ups after a drag.
+			onMouseDragEnd={cancelPress}
+			onMouseDrop={cancelPress}
+			onMouseOut={cancelPress}
+			onMouseUp={(event) => {
+				if (event.button !== MouseButton.LEFT) return;
+				const wasPressed = pressed;
+				pressed = false;
+				if (!wasPressed || event.isDragging) return;
+				event.preventDefault();
+				event.stopPropagation();
+				props.toggle();
+			}}
+		>
+			{props.expanded ? "▼" : "▶"} {props.label}
+		</SidebarAction>
+	);
+}
+
 export function WorkloadSidebar(props: {
 	context: Context;
 	sessionID: string;
 }) {
 	const context = props.context;
+	const [environmentExpanded, setEnvironmentExpanded] = createSignal(true);
+	const [notificationsExpanded, setNotificationsExpanded] = createSignal(true);
 	const [inventory, setInventory] = createSignal<SidebarInventory>();
 	const [issue, setIssue] = createSignal<
 		InventoryIssue | "setup-unavailable"
@@ -219,147 +311,164 @@ export function WorkloadSidebar(props: {
 	return (
 		<box flexDirection="column">
 			<box flexDirection="row" justifyContent="space-between">
-				<text fg={context.theme.text.base}>Environment</text>
-				<box flexDirection="row" gap={1}>
-					<text fg={pushColor()}>{pushIndicator().glyph}</text>
-					<Show when={refresh()}>
-						<text
-							fg={
-								canRefresh()
-									? context.theme.text.action.primary.base
-									: context.theme.text.muted
-							}
-							onMouseUp={requestRefresh}
-						>
-							↻
-						</text>
-					</Show>
-				</box>
+				<SidebarDisclosure
+					context={context}
+					label="Environment"
+					expanded={environmentExpanded()}
+					toggle={() => setEnvironmentExpanded((value) => !value)}
+				/>
+				<Show when={environmentExpanded()}>
+					<box flexDirection="row" gap={1}>
+						<text fg={pushColor()}>{pushIndicator().glyph}</text>
+						<Show when={refresh()}>
+							<SidebarAction
+								context={context}
+								primary
+								disabled={!canRefresh()}
+								onMouseUp={requestRefresh}
+							>
+								↻
+							</SidebarAction>
+						</Show>
+					</box>
+				</Show>
 			</box>
-			<Show when={pushIndicator().detail}>
-				{(label) => <text fg={context.theme.text.muted}>{label()}</text>}
-			</Show>
-			<Show
-				when={visible()}
-				fallback={
-					<text fg={context.theme.text.muted}>
-						{reading() ? "Checking apps…" : guidance()}
-					</text>
-				}
-			>
-				{(data) => (
-					<>
-						<Show when={stale()}>
-							<text fg={context.theme.text.muted}>
-								Updates offline · last observation
-							</text>
-						</Show>
-						<For each={data().rows}>
-							{(row) => (
-								<box flexDirection="column">
-									<text fg={context.theme.text.base} wrapMode="none">
-										{row.name}
-									</text>
-									<text fg={context.theme.text.muted}>● {row.status}</text>
-								</box>
-							)}
-						</For>
-						<Show when={!data().rows.length}>
-							<text fg={context.theme.text.muted}>
-								{data().unknown || data().truncated || stale()
-									? "No verified running apps"
-									: "No running apps"}
-							</text>
-						</Show>
-						<Show when={data().unknown}>
-							<text fg={context.theme.text.muted}>○ Some statuses unknown</text>
-						</Show>
-						<Show when={data().truncated}>
-							<text fg={context.theme.text.muted}>More apps not shown</text>
-						</Show>
-					</>
-				)}
-			</Show>
-			<text fg={context.theme.text.base}>Notifications</text>
-			<Show
-				when={visibleNotices()}
-				fallback={
-					<text fg={context.theme.text.muted}>Notifications unavailable</text>
-				}
-			>
-				{(view) => (
-					<>
-						<Show when={view().offline || view().failed}>
-							<text fg={context.theme.text.muted}>
-								Notification updates unavailable
-							</text>
-						</Show>
-						<Show when={view().retained?.overflow}>
-							<text fg={context.theme.text.feedback.warning.base}>
-								Some errors could not be retained.
-							</text>
-						</Show>
-						<Show when={view().liveOverflow}>
-							<text fg={context.theme.text.feedback.warning.base}>
-								Some live notifications could not be shown.
-							</text>
-						</Show>
-						<For each={view().retained?.rows}>
-							{(row) => (
-								<box flexDirection="column">
-									<text fg={context.theme.text.feedback.error.base}>
-										{noticeLabel(row)}
-									</text>
-									<Show when={row.details === "expired"}>
-										<text fg={context.theme.text.muted}>
-											Receipt details expired
+			<Show when={environmentExpanded()}>
+				<Show when={pushIndicator().detail}>
+					{(label) => <text fg={context.theme.text.muted}>{label()}</text>}
+				</Show>
+				<Show
+					when={visible()}
+					fallback={
+						<text fg={context.theme.text.muted}>
+							{reading() ? "Checking apps…" : guidance()}
+						</text>
+					}
+				>
+					{(data) => (
+						<>
+							<Show when={stale()}>
+								<text fg={context.theme.text.muted}>
+									Updates offline · last observation
+								</text>
+							</Show>
+							<For each={data().rows}>
+								{(row) => (
+									<box flexDirection="column">
+										<text fg={context.theme.text.base} wrapMode="none">
+											{row.name}
 										</text>
-									</Show>
-									<Show
-										when={row.acknowledgeable}
-										fallback={
+										<text fg={context.theme.text.muted}>● {row.status}</text>
+									</box>
+								)}
+							</For>
+							<Show when={!data().rows.length}>
+								<text fg={context.theme.text.muted}>
+									{data().unknown || data().truncated || stale()
+										? "No verified running apps"
+										: "No running apps"}
+								</text>
+							</Show>
+							<Show when={data().unknown}>
+								<text fg={context.theme.text.muted}>
+									○ Some statuses unknown
+								</text>
+							</Show>
+							<Show when={data().truncated}>
+								<text fg={context.theme.text.muted}>More apps not shown</text>
+							</Show>
+						</>
+					)}
+				</Show>
+			</Show>
+			<SidebarDisclosure
+				context={context}
+				label="Notifications"
+				expanded={notificationsExpanded()}
+				toggle={() => setNotificationsExpanded((value) => !value)}
+			/>
+			<Show when={notificationsExpanded()}>
+				<Show
+					when={visibleNotices()}
+					fallback={
+						<text fg={context.theme.text.muted}>Notifications unavailable</text>
+					}
+				>
+					{(view) => (
+						<>
+							<Show when={view().offline || view().failed}>
+								<text fg={context.theme.text.muted}>
+									Notification updates unavailable
+								</text>
+							</Show>
+							<Show when={view().retained?.overflow}>
+								<text fg={context.theme.text.feedback.warning.base}>
+									Some errors could not be retained.
+								</text>
+							</Show>
+							<Show when={view().liveOverflow}>
+								<text fg={context.theme.text.feedback.warning.base}>
+									Some live notifications could not be shown.
+								</text>
+							</Show>
+							<For each={view().retained?.rows}>
+								{(row) => (
+									<box flexDirection="column">
+										<text fg={context.theme.text.feedback.error.base}>
+											{noticeLabel(row)}
+										</text>
+										<Show when={row.details === "expired"}>
 											<text fg={context.theme.text.muted}>
-												{row.details === "private"
-													? "Read-only · another client"
-													: "Read-only · acknowledgment unavailable"}
+												Receipt details expired
 											</text>
+										</Show>
+										<Show
+											when={row.acknowledgeable}
+											fallback={
+												<text fg={context.theme.text.muted}>
+													{row.details === "private"
+														? "Read-only · another client"
+														: "Read-only · acknowledgment unavailable"}
+												</text>
+											}
+										>
+											<SidebarAction
+												context={context}
+												primary
+												onMouseUp={() => acknowledge(row.id)}
+											>
+												Acknowledge
+											</SidebarAction>
+										</Show>
+									</box>
+								)}
+							</For>
+							<For each={view().live}>
+								{(row) => (
+									<text
+										fg={
+											row.outcome === "completed"
+												? context.theme.text.feedback.success.base
+												: context.theme.text.muted
 										}
 									>
-										<text
-											fg={context.theme.text.action.primary.base}
-											onMouseUp={() => acknowledge(row.id)}
-										>
-											Acknowledge
-										</text>
-									</Show>
-								</box>
-							)}
-						</For>
-						<For each={view().live}>
-							{(row) => (
-								<text
-									fg={
-										row.outcome === "completed"
-											? context.theme.text.feedback.success.base
-											: context.theme.text.muted
-									}
-								>
-									{noticeLabel(row)}
-								</text>
-							)}
-						</For>
-						<Show
-							when={
-								view().retained &&
-								!view().retained?.rows.length &&
-								!view().live.length &&
-								!view().retained?.overflow
-							}
-						>
-							<text fg={context.theme.text.muted}>No notifications</text>
-						</Show>
-					</>
-				)}
+										{noticeLabel(row)}
+									</text>
+								)}
+							</For>
+							<Show
+								when={
+									view().retained &&
+									!view().retained?.rows.length &&
+									!view().live.length &&
+									!view().retained?.overflow
+								}
+							>
+								<text fg={context.theme.text.muted}>No notifications</text>
+							</Show>
+						</>
+					)}
+				</Show>
 			</Show>
 		</box>
 	);
