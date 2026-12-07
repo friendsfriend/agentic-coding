@@ -19,11 +19,14 @@ test("two linked worktrees launch their own immutable builds without mutating so
 	const root = fs.realpathSync(
 		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-launch-")),
 	);
-	const repository = path.join(root, "repo");
+	const checkout = path.join(root, "repo");
+	const repository = path.join(checkout, "app");
 	const linkedOne = path.join(root, "linked-one");
 	const linkedTwo = path.join(root, "linked-two");
+	const mappedOne = path.join(linkedOne, "app");
+	const mappedTwo = path.join(linkedTwo, "app");
 	const state = path.join(root, "state");
-	fs.mkdirSync(repository);
+	fs.mkdirSync(repository, { recursive: true });
 	fs.mkdirSync(state, { mode: 0o700 });
 	const composeSource = [
 		"services:",
@@ -32,7 +35,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		"",
 	].join("\n");
 	fs.writeFileSync(path.join(repository, "compose.yaml"), composeSource);
-	git(repository, "init", "--quiet");
+	git(checkout, "init", "--quiet");
 	git(repository, "config", "user.name", "Fixture");
 	git(repository, "config", "user.email", "fixture@example.invalid");
 	git(repository, "add", ".");
@@ -56,8 +59,24 @@ test("two linked worktrees launch their own immutable builds without mutating so
 			{ stdout: "ignore", stderr: "ignore" },
 		);
 		if (added.exitCode !== 0) throw new Error("Fixture worktree failed");
-		fs.writeFileSync(path.join(directory, "compose.yaml"), composeSource);
+		fs.writeFileSync(
+			path.join(directory, "app", "compose.yaml"),
+			composeSource,
+		);
 	}
+	git(mappedOne, "init", "--quiet");
+	git(
+		mappedOne,
+		"-c",
+		"user.name=Fixture",
+		"-c",
+		"user.email=fixture@example.invalid",
+		"commit",
+		"--allow-empty",
+		"--quiet",
+		"-m",
+		"nested fixture",
+	);
 	const manifest = serverManifestSchema.parse({
 		version: 1,
 		repositories: [repository],
@@ -213,12 +232,17 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		};
 	};
 	try {
+		const notices: string[] = [];
+		journal.subscribeOperationEvents((event) => {
+			const source = journal.notificationSource(event);
+			if (source) notices.push(source.directory);
+		});
 		const originalOne = fs.readFileSync(
-			path.join(linkedOne, "compose.yaml"),
+			path.join(mappedOne, "compose.yaml"),
 			"utf8",
 		);
 		const originalTwo = fs.readFileSync(
-			path.join(linkedTwo, "compose.yaml"),
+			path.join(mappedTwo, "compose.yaml"),
 			"utf8",
 		);
 		const first = await launch("launch-one", linkedOne);
@@ -248,8 +272,9 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		expect(first.operation.operation.id).not.toBe(
 			second.operation.operation.id,
 		);
-		expect(composeCalls[0]?.cwd).toBe(linkedOne);
-		expect(composeCalls[1]?.cwd).toBe(linkedTwo);
+		expect(notices).toEqual([linkedOne, linkedTwo]);
+		expect(composeCalls[0]?.cwd).toBe(mappedOne);
+		expect(composeCalls[1]?.cwd).toBe(mappedTwo);
 		expect(composeCalls[0]?.noBuild).toBe(true);
 		expect(composeCalls[1]?.noBuild).toBe(true);
 		expect(composeCalls[0]?.serviceImages).toEqual({
@@ -262,12 +287,12 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		expect(builds[1]?.image).toMatch(/^environment-mcp-build:/);
 		expect(builds[0]?.image).not.toBe(builds[1]?.image);
 		expect(builds[0]?.image).not.toBe("fixture:latest");
-		expect(builds[0]?.context).toBe(linkedOne);
-		expect(builds[1]?.context).toBe(linkedTwo);
-		expect(fs.readFileSync(path.join(linkedOne, "compose.yaml"), "utf8")).toBe(
+		expect(builds[0]?.context).toBe(mappedOne);
+		expect(builds[1]?.context).toBe(mappedTwo);
+		expect(fs.readFileSync(path.join(mappedOne, "compose.yaml"), "utf8")).toBe(
 			originalOne,
 		);
-		expect(fs.readFileSync(path.join(linkedTwo, "compose.yaml"), "utf8")).toBe(
+		expect(fs.readFileSync(path.join(mappedTwo, "compose.yaml"), "utf8")).toBe(
 			originalTwo,
 		);
 
@@ -293,7 +318,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 			kind: "launch",
 		});
 		expect(
-			agent.status().owned.filter((item) => item.workspace === linkedOne),
+			agent.status().owned.filter((item) => item.workspace === mappedOne),
 		).toHaveLength(0);
 		expect(stoppedContainers.flat()).toEqual(
 			expect.arrayContaining(["c".repeat(64), "d".repeat(64)]),

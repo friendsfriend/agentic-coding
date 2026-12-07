@@ -6,6 +6,7 @@ import { serverManifestSchema } from "../src/configuration/server-manifest.ts";
 import type { ExecutionPort, ProcessHandle } from "../src/domain/execution.ts";
 import { createExecutionService } from "../src/services/execution-service.ts";
 import { openOperationJournal } from "../src/services/operation-journal.ts";
+import { openWorkspaceNotifications } from "../src/services/workspace-notifications.ts";
 
 test("direct shell run keeps process ownership, logs and stop in the scope", async () => {
 	const root = fs.realpathSync(
@@ -136,6 +137,12 @@ test("direct shell run keeps process ownership, logs and stop in the scope", asy
 		},
 	};
 	let journal = openOperationJournal(state, [repository]);
+	const notifications = openWorkspaceNotifications(state, () => new Map());
+	journal.subscribeOperationEvents((event) => {
+		const source = journal.notificationSource(event);
+		if (source) notifications.record(event, source);
+	});
+	const sidebar = notifications.bind("another-client", [repository]);
 	const scope = journal.createScope("client", repository, "scope");
 	const service = createExecutionService(
 		manifest,
@@ -239,6 +246,7 @@ test("direct shell run keeps process ownership, logs and stop in the scope", asy
 			retainedLogsAvailable: true,
 		});
 		expect(stopped).toBe(1);
+		expect(sidebar.list(linked).rows).toEqual([]);
 		expect(agent.status().owned).toEqual([]);
 		expect(await agent.logs("web", 50, signal)).toMatchObject({
 			historical: true,
@@ -262,6 +270,10 @@ test("direct shell run keeps process ownership, logs and stop in the scope", asy
 		crash.resolve({ exitCode: 7 });
 		await publication.promise;
 		unsubscribe();
+		expect(sidebar.list(linked).rows).toMatchObject([
+			{ app: "web", outcome: "exited", acknowledgeable: false },
+		]);
+		expect(sidebar.list(repository).rows).toEqual([]);
 		expect((await agent.workloads(linked, signal)).workloads).toMatchObject([
 			{
 				operationId: restarted.operation.id,

@@ -29,6 +29,7 @@ import {
 	createRepositoryRuntime,
 } from "./multi-repository-session.ts";
 import { openOperationJournal } from "./operation-journal.ts";
+import { openWorkspaceNotifications } from "./workspace-notifications.ts";
 
 const clientsSchema = z.strictObject({
 	version: z.literal(1),
@@ -116,6 +117,29 @@ export async function startSharedServer(
 	try {
 		diagnostics = openDiagnosticsLog(options.directory);
 		const events = createEnvironmentEventBus();
+		// Use only new journal publications; don't rebuild the feed from event
+		// replay. The journal lock already makes this state's controller exclusive.
+		const notifications = openWorkspaceNotifications(
+			options.directory,
+			() =>
+				new Map(
+					journal.liveSafetyOperations().map(({ id, scope }) => [id, scope]),
+				),
+		);
+		const recordNotice = (
+			event: Parameters<typeof notifications.record>[0],
+		) => {
+			try {
+				const source = journal.notificationSource(event);
+				if (source) notifications.record(event, source);
+			} catch {
+				/* A notification failure must not fail startup or push. */
+			}
+		};
+		journal.subscribeOperationEvents(recordNotice);
+		for (const event of journal.takeStartupNotificationEvents())
+			recordNotice(event);
+		journal.subscribePrunedScopes(notifications.receiptsPruned);
 		const secrets = loadSecretSource(options.configDir);
 		const fallbackSecrets = options.providerEnvFile
 			? loadSecretFile(options.providerEnvFile)
@@ -207,6 +231,7 @@ export async function startSharedServer(
 							),
 					),
 				token: client.token,
+				notifications: notifications.bind(client.id, client.repositories),
 				repositories: client.repositories,
 				execution: boundExecution,
 				eventScopes: () =>

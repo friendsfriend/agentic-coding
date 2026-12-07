@@ -1,8 +1,17 @@
 /** @jsxImportSource @opentui/solid */
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
-import { createEnvironmentApi, createEnvironmentEvents } from "../client.ts";
+import type { WorkspaceNotice } from "../../../src/domain/workspace-notification.ts";
+import {
+	createEnvironmentApi,
+	createEnvironmentEvents,
+	createNotificationEvents,
+} from "../client.ts";
 import type { Context } from "../opencode-types.ts";
 import type { PushHealth } from "../push-health.ts";
+import {
+	type NotificationView,
+	watchNotifications,
+} from "./notification-sidebar.ts";
 import { watchPushHealth } from "./push-health-client.ts";
 import {
 	type InventoryIssue,
@@ -11,6 +20,11 @@ import {
 	watchWorkloads,
 	workloadPushIndicator,
 } from "./workload-sidebar.ts";
+
+const noticeLabel = (row: WorkspaceNotice) =>
+	`${row.app}: ${{ completed: "Completed", cancelled: "Cancelled", failed: "Operation failed", exited: "Exited unexpectedly" }[row.outcome]}`;
+
+type SessionWorkspace = { id: string; directory: string };
 
 export function WorkloadSidebar(props: {
 	context: Context;
@@ -25,10 +39,13 @@ export function WorkloadSidebar(props: {
 	const [reading, setReading] = createSignal(false);
 	const [push, setPush] = createSignal<PushHealth>();
 	const [refresh, setRefresh] = createSignal<() => void>();
-	const [session, setSession] = createSignal<{
-		id: string;
-		directory: string;
+	const [notices, setNotices] = createSignal<{
+		selection: SessionWorkspace;
+		view: NotificationView;
 	}>();
+	const [notificationWatch, setNotificationWatch] =
+		createSignal<ReturnType<typeof watchNotifications>>();
+	const [session, setSession] = createSignal<SessionWorkspace>();
 	createEffect(() => {
 		const id = props.sessionID;
 		const cached = context.data?.session.get(id);
@@ -69,6 +86,8 @@ export function WorkloadSidebar(props: {
 		setReading(false);
 		setStale(true);
 		setPush(undefined);
+		setNotices(undefined);
+		setNotificationWatch(undefined);
 		if (!selected || selected.id !== props.sessionID || !selected.directory)
 			return;
 		const directory = selected.directory;
@@ -84,9 +103,10 @@ export function WorkloadSidebar(props: {
 			// Inventory observation does not require an event stream.
 		}
 		try {
+			const api = createEnvironmentApi(context.options);
 			const watch = watchWorkloads({
 				workspace: directory,
-				api: createEnvironmentApi(context.options),
+				api,
 				events,
 				show(state) {
 					setInventory(state.inventory);
@@ -97,6 +117,18 @@ export function WorkloadSidebar(props: {
 			});
 			setRefresh(() => watch.refresh);
 			onCleanup(watch.dispose);
+			try {
+				const feed = watchNotifications({
+					workspace: directory,
+					api,
+					events: createNotificationEvents(context.options, directory),
+					show: (view) => setNotices({ selection: selected, view }),
+				});
+				setNotificationWatch(feed);
+				onCleanup(feed.dispose);
+			} catch {
+				// Notification setup must not affect app observation.
+			}
 		} catch {
 			setIssue("setup-unavailable");
 		}
@@ -123,6 +155,28 @@ export function WorkloadSidebar(props: {
 	const requestRefresh = () => {
 		if (canRefresh()) refresh()?.();
 	};
+	const visibleNotices = () => {
+		const current = notices();
+		return current?.selection.id === props.sessionID &&
+			current.selection === session()
+			? current.view
+			: undefined;
+	};
+	const acknowledge = (id: string) => {
+		if (
+			!visibleNotices()?.retained?.rows.some(
+				(row) => row.id === id && row.acknowledgeable,
+			)
+		)
+			return;
+		const watch = notificationWatch();
+		void watch?.acknowledge(id).catch(() => {
+			if (notificationWatch() === watch)
+				context.ui.toast.show({
+					message: "Could not acknowledge notification.",
+				});
+		});
+	};
 	context.keymap.layer(() => ({
 		mode: "global",
 		commands: [
@@ -141,6 +195,25 @@ export function WorkloadSidebar(props: {
 				enabled: canRefresh,
 				run: requestRefresh,
 			},
+			{
+				id: "environment.refresh-notifications",
+				title: "Refresh Environment notifications",
+				group: "Environment",
+				palette: true,
+				enabled: () => Boolean(visibleNotices()),
+				run: () => {
+					if (visibleNotices()) void notificationWatch()?.refresh();
+				},
+			},
+			...(visibleNotices()?.retained?.rows ?? [])
+				.filter((row) => row.acknowledgeable)
+				.map((row) => ({
+					id: `environment.acknowledge-${row.id}`,
+					title: `Acknowledge ${noticeLabel(row)}`,
+					group: "Environment",
+					palette: true as const,
+					run: () => acknowledge(row.id),
+				})),
 		],
 	}));
 	return (
@@ -203,6 +276,87 @@ export function WorkloadSidebar(props: {
 						</Show>
 						<Show when={data().truncated}>
 							<text fg={context.theme.text.muted}>More apps not shown</text>
+						</Show>
+					</>
+				)}
+			</Show>
+			<text fg={context.theme.text.base}>Notifications</text>
+			<Show
+				when={visibleNotices()}
+				fallback={
+					<text fg={context.theme.text.muted}>Notifications unavailable</text>
+				}
+			>
+				{(view) => (
+					<>
+						<Show when={view().offline || view().failed}>
+							<text fg={context.theme.text.muted}>
+								Notification updates unavailable
+							</text>
+						</Show>
+						<Show when={view().retained?.overflow}>
+							<text fg={context.theme.text.feedback.warning.base}>
+								Some errors could not be retained.
+							</text>
+						</Show>
+						<Show when={view().liveOverflow}>
+							<text fg={context.theme.text.feedback.warning.base}>
+								Some live notifications could not be shown.
+							</text>
+						</Show>
+						<For each={view().retained?.rows}>
+							{(row) => (
+								<box flexDirection="column">
+									<text fg={context.theme.text.feedback.error.base}>
+										{noticeLabel(row)}
+									</text>
+									<Show when={row.details === "expired"}>
+										<text fg={context.theme.text.muted}>
+											Receipt details expired
+										</text>
+									</Show>
+									<Show
+										when={row.acknowledgeable}
+										fallback={
+											<text fg={context.theme.text.muted}>
+												{row.details === "private"
+													? "Read-only · another client"
+													: "Read-only · acknowledgment unavailable"}
+											</text>
+										}
+									>
+										<text
+											fg={context.theme.text.action.primary.base}
+											onMouseUp={() => acknowledge(row.id)}
+										>
+											Acknowledge
+										</text>
+									</Show>
+								</box>
+							)}
+						</For>
+						<For each={view().live}>
+							{(row) => (
+								<text
+									fg={
+										row.outcome === "completed"
+											? context.theme.text.feedback.success.base
+											: context.theme.text.muted
+									}
+								>
+									{noticeLabel(row)}
+								</text>
+							)}
+						</For>
+						<Show
+							when={
+								view().retained &&
+								!view().retained?.rows.length &&
+								!view().live.length &&
+								!view().retained?.overflow
+							}
+						>
+							<text fg={context.theme.text.muted}>No notifications</text>
 						</Show>
 					</>
 				)}

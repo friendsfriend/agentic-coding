@@ -18,6 +18,7 @@ import {
 	type JournalDocument,
 	openJournalStore,
 } from "../persistence/journal-store.ts";
+import type { NotificationCheckout } from "./workspace-notifications.ts";
 
 const digest = (value: string) =>
 	createHash("sha256").update(value).digest("hex");
@@ -83,6 +84,7 @@ function pruneForCapacity(document: JournalDocument) {
 	const victim = candidates[0];
 	if (!victim) throw new OperationRefusal("journal-capacity");
 	removeScope(document, victim);
+	return victim;
 }
 
 function workspaceMatches(scope: ScopeRecord) {
@@ -115,6 +117,16 @@ export function openOperationJournal(
 		{ revision: number; digest: string }
 	>();
 	const terminalListeners = new Set<(event: OperationEventRecord) => void>();
+	const pruneListeners = new Set<(scope: string) => void>();
+	const emitPruned = (scopes: string[]) => {
+		for (const scope of scopes)
+			for (const listener of pruneListeners)
+				try {
+					listener(scope);
+				} catch {
+					/* Observers cannot fail journal changes. */
+				}
+	};
 	const eventLimit = 512;
 	const appendTerminalEvent = (
 		document: JournalDocument,
@@ -146,6 +158,7 @@ export function openOperationJournal(
 				/* A transport listener cannot fail durable publication. */
 			}
 	};
+	const newlyInterrupted: OperationEventRecord[] = [];
 	try {
 		store.transaction((document) => {
 			const now = Date.now();
@@ -162,7 +175,8 @@ export function openOperationJournal(
 					operation.state = "interrupted";
 					operation.updatedAt = now;
 					operation.revision++;
-					appendTerminalEvent(document, operation);
+					const event = appendTerminalEvent(document, operation);
+					if (event?.data.outcome === "failed") newlyInterrupted.push(event);
 				}
 			}
 			for (const service of Object.values(document.sharedServices)) {
@@ -209,6 +223,39 @@ export function openOperationJournal(
 	return {
 		host,
 		close: () => store.close(),
+		takeStartupNotificationEvents() {
+			// These came from this open's committed transitions, never the replay ring.
+			return newlyInterrupted.splice(0);
+		},
+		subscribePrunedScopes(listener: (scope: string) => void) {
+			pruneListeners.add(listener);
+			return () => pruneListeners.delete(listener);
+		},
+		notificationSource(event: OperationEventRecord) {
+			const document = store.read();
+			const scope = document.scopes[event.scope];
+			const operation = document.operations[event.operationId];
+			if (
+				!scope ||
+				!operation ||
+				operation.scope !== scope.id ||
+				!workspaceMatches(scope)
+			)
+				return;
+			const checkout = (
+				JSON.parse(operation.plan) as {
+					notificationCheckout?: NotificationCheckout | null;
+				}
+			).notificationCheckout;
+			if (
+				!checkout ||
+				typeof checkout.directory !== "string" ||
+				typeof checkout.workspace !== "string" ||
+				typeof checkout.repositoryIdentity !== "string"
+			)
+				return;
+			return { ...checkout, owner: scope.principal };
+		},
 		operationScope(id: string) {
 			if (!/^[0-9a-f-]{36}$/.test(id)) return undefined;
 			return store.read().operations[id]?.scope;
@@ -327,7 +374,8 @@ export function openOperationJournal(
 				throw new OperationRefusal("scope-unavailable");
 			const identity = JSON.stringify({ principal, repository }),
 				request = key([principal, requestId]);
-			return store.transaction((document) => {
+			const pruned: string[] = [];
+			const created = store.transaction((document) => {
 				const previous = document.scopeRequests[request];
 				if (previous) {
 					if (previous.identity !== identity)
@@ -335,7 +383,7 @@ export function openOperationJournal(
 					return readScope(document, previous.scope, principal);
 				}
 				if (Object.keys(document.scopes).length >= 64)
-					pruneForCapacity(document);
+					pruned.push(pruneForCapacity(document));
 				const stat = fs.lstatSync(repository);
 				if (!stat.isDirectory() || fs.realpathSync(repository) !== repository)
 					throw new OperationRefusal("scope-unavailable");
@@ -355,6 +403,8 @@ export function openOperationJournal(
 				document.scopeRequests[request] = { identity, scope: scope.id };
 				return scope;
 			});
+			emitPruned(pruned);
+			return created;
 		},
 		bind(principal: string, scopeId: string) {
 			return {
@@ -416,7 +466,8 @@ export function openOperationJournal(
 						identity.length > 1024
 					)
 						throw new OperationRefusal("operation-unavailable");
-					return store.transaction((document) => {
+					const pruned: string[] = [];
+					const admitted = store.transaction((document) => {
 						const scope = readScope(document, scopeId, principal);
 						const request = key([principal, scopeId, requestId]),
 							previous = document.operationRequests[request];
@@ -442,7 +493,7 @@ export function openOperationJournal(
 						)
 							throw new OperationRefusal("operation-unavailable");
 						while (Object.keys(document.operations).length >= 128)
-							pruneForCapacity(document);
+							pruned.push(pruneForCapacity(document));
 						const operation: OperationRecord = {
 							id: randomUUID(),
 							scope: scopeId,
@@ -460,6 +511,8 @@ export function openOperationJournal(
 						document.operationRequests[request] = operation.id;
 						return operation;
 					});
+					emitPruned(pruned);
+					return admitted;
 				},
 				issue(id: string, expected: { digest: string; revision: number }) {
 					const issued = store.transaction((document) => {

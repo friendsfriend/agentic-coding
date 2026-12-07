@@ -86,6 +86,12 @@ state, separately from application health and generic **Events** automations.
 **Environment workloads** in the native session sidebar reports verified
 running controller-owned workloads in the open session's worktree, excludes
 shared/borrowed services, and labels unavailable or stale observations.
+The sidebar's **Notifications** section shows live outcomes and retained errors
+for that worktree. Live notices expire after ten seconds and are not replayed.
+Use a row's **Acknowledge** action or its command palette entry to dismiss an
+error owned by your authenticated client. Another client's errors are read-only; receipt details may expire
+before acknowledgment. This feed does not replace generic **Events** or the
+agent's completion and crash notices.
 See [async operations](../docs/async-operations.md#opencode-environment-push-and-workloads)
 for the status semantics, public contracts, and planned-stop verification.
 

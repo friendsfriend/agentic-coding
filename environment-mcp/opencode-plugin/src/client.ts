@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {
+	type NotificationSignal,
+	notificationSchema,
+} from "../../src/domain/workspace-notification.ts";
 import type { UiCapabilityApi } from "../../src/ui/capability-api.ts";
 import {
 	createHttpUiCapabilityApi,
@@ -109,27 +113,82 @@ export function drainSseFrames(
 export function createEnvironmentEvents(
 	options?: Readonly<Record<string, unknown>>,
 ) {
+	return createEventStream(
+		options,
+		"/events",
+		(value): EnvironmentStreamEvent | undefined => {
+			if (
+				value &&
+				typeof value === "object" &&
+				"type" in value &&
+				typeof value.type === "string" &&
+				"seq" in value &&
+				typeof value.seq === "number"
+			)
+				return value as EnvironmentStreamEvent;
+		},
+		"snapshot",
+		true,
+	);
+}
+
+export function createNotificationEvents(
+	options: Readonly<Record<string, unknown>> | undefined,
+	workspace: string,
+) {
+	return createEventStream(
+		options,
+		`/notification-events?${new URLSearchParams({ workspace })}`,
+		(value): NotificationSignal | { type: "ready" } | undefined => {
+			if (!value || typeof value !== "object" || !("type" in value)) return;
+			if (value.type === "changed" || value.type === "ready")
+				return { type: value.type };
+			if (value.type !== "live" || !("notice" in value)) return;
+			const parsed = notificationSchema.safeParse(value.notice);
+			if (parsed.success && parsed.data.expiresAt !== undefined)
+				return { type: "live", notice: parsed.data };
+		},
+		"ready",
+		false,
+	);
+}
+
+function createEventStream<T extends { type: string }>(
+	options: Readonly<Record<string, unknown>> | undefined,
+	path: string,
+	parse: (value: unknown) => T | undefined,
+	ready: string,
+	replay: boolean,
+) {
 	const { url, token } = resolveConnection(options);
 	const base = loopbackBaseUrl(url);
 	return {
 		async subscribe(
 			signal: AbortSignal,
-			onEvent: (event: EnvironmentStreamEvent) => void,
+			onEvent: (event: T) => void,
 			onDisconnect?: () => void,
-		) {
+		): Promise<"workspace-missing" | undefined> {
 			let lastId = "";
 			let backoff = 500;
 			while (!signal.aborted) {
 				try {
-					const response = await fetch(`${base}/events`, {
+					const response = await fetch(`${base}${path}`, {
 						redirect: "error",
 						signal,
 						headers: {
 							authorization: `Bearer ${token}`,
 							accept: "text/event-stream",
-							...(lastId ? { "last-event-id": lastId } : {}),
+							...(replay && lastId ? { "last-event-id": lastId } : {}),
 						},
 					});
+					if (!replay && response.status === 409) {
+						const body = await response.json().catch(() => undefined);
+						return body?.error === "notification-workspace-missing"
+							? "workspace-missing"
+							: undefined;
+					}
+					if (!replay && [400, 401, 403, 404, 406].includes(response.status))
+						return;
 					if (response.status !== 200 || !response.body)
 						throw new Error(`event-stream-${response.status}`);
 					const reader = response.body.getReader();
@@ -147,14 +206,9 @@ export function createEnvironmentEvents(
 								if (frame.id) lastId = frame.id;
 								if (!frame.data) return;
 								try {
-									const event = JSON.parse(
-										frame.data,
-									) as EnvironmentStreamEvent;
-									if (
-										typeof event.type === "string" &&
-										typeof event.seq === "number"
-									) {
-										if (event.type === "snapshot") backoff = 500;
+									const event = parse(JSON.parse(frame.data));
+									if (event) {
+										if (event.type === ready) backoff = 500;
 										onEvent(event);
 									}
 								} catch {

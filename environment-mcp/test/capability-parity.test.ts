@@ -29,6 +29,11 @@ function fixture(): EnvironmentCapabilities {
 		catalog: fakeCatalog,
 		repositories: ["/fixture/repo"],
 		execution: fakeExecution,
+		notifications: {
+			list: () => ({ rows: [], overflow: false }),
+			acknowledge: () => ({ acknowledged: true }),
+			subscribe: () => Object.assign(() => {}, { revalidate: () => true }),
+		},
 		gitActions: {
 			family: async (directory) => ({
 				requested: directory,
@@ -268,6 +273,8 @@ test("MCP and UI expose exactly the same capabilities from one registry", async 
 	expect(actions.map((action) => action.name)).toEqual(names);
 	expect(new Set(names).size).toBe(names.length);
 	expect(names).toContain("env_refresh");
+	expect(names).toContain("env_notifications");
+	expect(names).toContain("env_acknowledge_notification");
 	expect(names).toContain("env_container_stats");
 	expect(names).toContain("env_providers");
 	expect(names).toContain("env_provider_repository");

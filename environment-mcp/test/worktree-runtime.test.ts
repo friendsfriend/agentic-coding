@@ -11,10 +11,12 @@ test("compose and container targets execute from a linked worktree", async () =>
 	const root = fs.realpathSync(
 		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-worktree-runtime-")),
 	);
-	const repository = path.join(root, "repo");
+	const checkout = path.join(root, "repo");
+	const repository = path.join(checkout, "app");
 	const linked = path.join(root, "linked");
+	const mapped = path.join(linked, "app");
 	const state = path.join(root, "state");
-	fs.mkdirSync(repository);
+	fs.mkdirSync(repository, { recursive: true });
 	fs.mkdirSync(state, { mode: 0o700 });
 	fs.writeFileSync(path.join(repository, "compose.yaml"), "services: {}\n");
 	const git = (cwd: string, ...args: string[]) => {
@@ -24,7 +26,7 @@ test("compose and container targets execute from a linked worktree", async () =>
 		});
 		if (child.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`);
 	};
-	git(repository, "init", "--quiet");
+	git(checkout, "init", "--quiet");
 	git(repository, "config", "user.name", "Fixture");
 	git(repository, "config", "user.email", "fixture@example.invalid");
 	git(repository, "add", ".");
@@ -44,6 +46,21 @@ test("compose and container targets execute from a linked worktree", async () =>
 		{ stdout: "ignore", stderr: "ignore" },
 	);
 	if (worktree.exitCode !== 0) throw new Error("Fixture worktree failed");
+	// The mapped application directory may itself resolve to a different Git
+	// root. Notification attribution must still use the explicitly selected root.
+	git(mapped, "init", "--quiet");
+	git(
+		mapped,
+		"-c",
+		"user.name=Fixture",
+		"-c",
+		"user.email=fixture@example.invalid",
+		"commit",
+		"--allow-empty",
+		"--quiet",
+		"-m",
+		"nested fixture",
+	);
 	const manifest = serverManifestSchema.parse({
 		version: 1,
 		repositories: [repository],
@@ -161,6 +178,11 @@ test("compose and container targets execute from a linked worktree", async () =>
 	const agent = service.bind("client", scope.id);
 	const signal = new AbortController().signal;
 	try {
+		const notices: string[] = [];
+		journal.subscribeOperationEvents((event) => {
+			const source = journal.notificationSource(event);
+			if (source) notices.push(source.directory);
+		});
 		const compose = await agent.admit(
 			"compose-worktree",
 			{ app: "api", target: "compose", worktree: linked },
@@ -172,18 +194,24 @@ test("compose and container targets execute from a linked worktree", async () =>
 			kind: "compose",
 			readiness: "ready",
 		});
-		expect(seen.compose?.cwd).toBe(linked);
+		expect(notices).toEqual([linked]);
+		expect(seen.compose?.cwd).toBe(mapped);
 		expect(seen.compose?.project).toMatch(/^fixture-wt-[a-f0-9]{8}$/);
 		expect(seen.compose?.file).toBe(
-			fs.realpathSync(path.join(linked, "compose.yaml")),
+			fs.realpathSync(path.join(mapped, "compose.yaml")),
 		);
 		await agent.stop("api", signal, undefined, linked);
 
-		const container = await agent.admit(
+		const containerAdmission = agent.admit(
 			"container-worktree",
 			{ app: "api", target: "container", worktree: linked },
 			signal,
 		);
+		const replacement = path.join(root, "replacement");
+		fs.cpSync(linked, replacement, { recursive: true });
+		fs.renameSync(linked, path.join(root, "original-linked"));
+		fs.renameSync(replacement, linked);
+		const container = await containerAdmission;
 		await agent.execute(container.id, signal);
 		expect((await agent.wait(container.id, 5, signal)).receipt).toMatchObject({
 			status: "completed",
@@ -191,7 +219,8 @@ test("compose and container targets execute from a linked worktree", async () =>
 			containerId,
 			readiness: "ready",
 		});
-		expect(seen.container?.cwd).toBe(linked);
+		expect(seen.container?.cwd).toBe(mapped);
+		expect(notices).toEqual([linked]);
 		expect(seen.container?.name).toMatch(
 			/^environment-mcp-api-container-wt-[a-f0-9]{8}$/,
 		);

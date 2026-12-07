@@ -74,6 +74,7 @@ export class OperationRefusal extends Error {
 	constructor(
 		readonly code:
 			| "journal-unavailable"
+			| "notifications-unavailable"
 			| "scope-unavailable"
 			| "operation-unavailable"
 			| "compose-model-too-large"

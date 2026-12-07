@@ -6,11 +6,15 @@ import type {
 	OperationEventRecord,
 	OperationEventSource,
 } from "../src/domain/operation-event.ts";
+import { notificationSnapshotSchema } from "../src/domain/workspace-notification.ts";
 import { serveMcpHttp } from "../src/mcp/serve-http.ts";
 import type { createCatalogService } from "../src/services/catalog-service.ts";
 import { createEnvironmentEventBus } from "../src/services/event-bus.ts";
 import type { ExecutionSession } from "../src/services/execution-service.ts";
+import { openOperationJournal } from "../src/services/operation-journal.ts";
 import { startSharedServer } from "../src/services/shared-server.ts";
+import { captureNotificationCheckout } from "../src/services/workspace-notifications.ts";
+import { createHttpUiCapabilityApi } from "../src/ui/http-capability-api.ts";
 
 test("UI event capacity refusal sends no snapshot and exit invalidation is scope-private", async () => {
 	const repository = "/repository";
@@ -62,7 +66,7 @@ test("UI event capacity refusal sends no snapshot and exit invalidation is scope
 	}
 });
 
-test("authenticated SSE sends a snapshot frame", async () => {
+test("authenticated snapshots isolate notification ownership and admit only new attributable startup failures", async () => {
 	const root = fs.realpathSync(
 		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-events-")),
 	);
@@ -71,8 +75,23 @@ test("authenticated SSE sends a snapshot frame", async () => {
 	const state = path.join(root, "state");
 	const clients = path.join(root, "clients.json");
 	const tokenFile = path.join(root, "token");
+	const observerFile = path.join(root, "observer-token");
+	const linked = path.join(root, "linked");
 	for (const directory of [repository, configDir, state])
 		fs.mkdirSync(directory, { mode: directory === state ? 0o700 : 0o755 });
+	expect(Bun.spawnSync(["git", "init", "-q", repository]).exitCode).toBe(0);
+	expect(
+		Bun.spawnSync([
+			"git",
+			"-C",
+			repository,
+			"worktree",
+			"add",
+			"-q",
+			"--orphan",
+			linked,
+		]).exitCode,
+	).toBe(0);
 	fs.writeFileSync(
 		path.join(configDir, "config.json"),
 		JSON.stringify({ repositories: [repository] }),
@@ -85,14 +104,45 @@ test("authenticated SSE sends a snapshot frame", async () => {
 		}),
 	);
 	const token = "e".repeat(64);
+	const observerToken = "f".repeat(64);
 	fs.writeFileSync(tokenFile, token, { mode: 0o600 });
+	fs.writeFileSync(observerFile, observerToken, { mode: 0o600 });
 	fs.writeFileSync(
 		clients,
 		JSON.stringify({
 			version: 1,
-			clients: [{ id: "client", repositories: [repository], tokenFile }],
+			clients: [
+				{ id: "client", repositories: [repository], tokenFile },
+				{ id: "observer", repositories: [repository], tokenFile: observerFile },
+			],
 		}),
 	);
+	const initial = openOperationJournal(state, [repository]);
+	const scope = initial.createScope("client", repository, "original");
+	const binding = initial.bind("client", scope.id);
+	const checkout = captureNotificationCheckout(repository, repository);
+	if (!checkout) throw new Error("Expected checkout attribution");
+	const admit = (request: string, attributed: boolean) =>
+		binding.admit(
+			request,
+			request,
+			JSON.stringify({
+				kind: "executable",
+				scope: scope.id,
+				principal: "client",
+				workspace: scope.workspace,
+				intent: { app: "alpha", target: "test" },
+				...(attributed ? { notificationCheckout: checkout } : {}),
+			}),
+			"executable",
+		);
+	const interrupted = admit("interrupted", true);
+	const legacy = admit("legacy", false);
+	const historical = admit("historical", true);
+	const permit = binding.issue(historical.id, historical).permit;
+	if (!permit) throw new Error("Expected historical fixture permit");
+	binding.complete(permit, JSON.stringify({ status: "failed" }));
+	initial.close();
 	const server = await startSharedServer({
 		configDir,
 		directory: state,
@@ -101,6 +151,58 @@ test("authenticated SSE sends a snapshot frame", async () => {
 		idleTimeoutSec: 0,
 	});
 	try {
+		const api = (credential: string) =>
+			createHttpUiCapabilityApi({
+				url: new URL(server.url).origin,
+				token: credential,
+			});
+		const owner = api(token);
+		const observer = api(observerToken);
+		const list = (client: typeof owner) =>
+			client.invoke("env_notifications", { workspace: repository });
+		const { rows } = notificationSnapshotSchema.parse(await list(owner));
+		expect(rows).toEqual([
+			{
+				id: expect.any(String),
+				app: "alpha",
+				outcome: "failed",
+				operationId: interrupted.id,
+				acknowledgeable: true,
+				details: "available",
+			},
+		]);
+		const id = rows[0]?.id;
+		expect((await list(observer)).rows).toEqual([
+			{
+				id,
+				app: "alpha",
+				outcome: "failed",
+				acknowledgeable: false,
+				details: "private",
+			},
+		]);
+		await expect(
+			observer.invoke("env_acknowledge_notification", {
+				workspace: repository,
+				id,
+			}),
+		).rejects.toMatchObject({ code: "operation-unavailable" });
+		await expect(
+			owner.invoke("env_acknowledge_notification", { workspace: linked, id }),
+		).rejects.toMatchObject({ code: "operation-unavailable" });
+		await expect(
+			observer.invoke("env_operation", { operationId: interrupted.id }),
+		).rejects.toMatchObject({ code: "operation-unavailable" });
+		expect(
+			await owner.invoke("env_operation", { operationId: legacy.id }),
+		).toMatchObject({ state: "interrupted" });
+		expect(
+			await owner.invoke("env_acknowledge_notification", {
+				workspace: repository,
+				id,
+			}),
+		).toEqual({ acknowledged: true });
+		expect((await list(observer)).rows).toEqual([]);
 		const response = await fetch(`${new URL(server.url).origin}/events`, {
 			headers: {
 				authorization: `Bearer ${token}`,
@@ -116,6 +218,23 @@ test("authenticated SSE sends a snapshot frame", async () => {
 		expect(frame).toContain("event: snapshot");
 		expect(frame).toContain('"type":"snapshot"');
 		await reader.cancel().catch(() => {});
+		const url = new URL("/notification-events", server.url);
+		url.searchParams.set("workspace", root);
+		const headers = {
+			authorization: `Bearer ${token}`,
+			accept: "text/event-stream",
+			"last-event-id": "123",
+		};
+		expect((await fetch(url, { headers })).status).toBe(403);
+		url.searchParams.set("workspace", repository);
+		const feed = await fetch(url, { headers });
+		expect(feed.status).toBe(200);
+		const notices = feed.body?.getReader();
+		if (!notices) throw new Error("expected notification body");
+		expect(new TextDecoder().decode((await notices.read()).value)).toBe(
+			'data: {"type":"ready"}\n\n',
+		);
+		await notices.cancel().catch(() => {});
 	} finally {
 		await server.stop();
 		fs.rmSync(root, { recursive: true, force: true });

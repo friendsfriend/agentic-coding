@@ -334,6 +334,47 @@ palette (or the sidebar's **Refresh workloads** control) performs one read.
 On inventory stream loss, the last observation is labeled stale independently
 from both application state and the direct MCP push indicator.
 
+### Workspace notifications
+
+The shared controller projects new operation outcomes and unexpected owned exits
+into the canonical Git worktree feed. Requested exits are not crashes. The
+feed shows only an app identifier and a fixed outcome description; it does not
+copy logs, runtime identifiers, credentials or receipt contents. Worktree
+authorization is checked by the controller against the client's configured
+Git repository families. Linked worktrees remain separate, even when they share
+a branch; different controllers do not synchronize.
+
+`env_notifications` lists retained errors for the selected worktree and reports
+whether the authenticated client can acknowledge each error. Both MCP and the
+sidebar use `env_acknowledge_notification` with the same authority: the original
+configured client identity and repository that owned the operation, and the
+notice's canonical worktree. That durable ownership binding survives controller
+reopen and journal scope pruning. Sessions sharing that credential can acknowledge
+across historical scopes; scope UUIDs are receipt provenance, not authentication.
+The sidebar labels expired receipts without
+restoring access. Foreign observers cannot use a notice to inspect a receipt or
+control a runtime. Acknowledgment only removes the notice.
+
+The state directory retains up to 128 unacknowledged errors, without eviction.
+If full, the controller remembers lossy worktrees in up to 128 overflow markers.
+Beyond that it displays a controller-wide warning without exposing worktree
+identities. Overflow warnings survive reopen and clear when the last retained
+error is acknowledged. Lost notices are not reconstructed. A storage failure
+surfaces a warning and disables acknowledgment until the ledger can be reopened
+successfully; it does not fail an operation or alter its push delivery.
+
+The private worktree feed invalidates snapshots after changes and reconnects.
+If a snapshot fails, stale rows cannot be acknowledged; use **Refresh Environment
+notifications** to retry without waiting for another event. Operations lacking
+original checkout attribution do not produce notices. An attributable operation
+newly interrupted at controller startup can produce a durable failure notice.
+It does not replay live notices. Successes and cancellations reach only active
+subscribers and expire ten seconds from occurrence, using the original expiry
+even across refresh. The sidebar also bounds live rows and indicates overflow
+without evicting active rows. No new workload monitoring or polling is used.
+These checks use offline fixtures; they do not establish live OpenCode host
+compatibility or replace planned-stop acceptance.
+
 ### OpenCode 2.4.3 public contract provenance
 
 Implementation checked the extracted npm `@opencode/plugin`, `@opencode/client`

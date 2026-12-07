@@ -44,6 +44,10 @@ import {
 import type { ExecutionSession } from "../services/execution-service.ts";
 import { createGitActionService } from "../services/git-action-service.ts";
 import { createGitStatusService } from "../services/git-status-service.ts";
+import {
+	NotificationWorkspaceMissing,
+	type WorkspaceNotificationAccess,
+} from "../services/workspace-notifications.ts";
 import { matchesBearerCredential } from "../transports/http/authentication.ts";
 import { readBoundedBody } from "../transports/http/read-body.ts";
 import { createMcpServer, type McpServerExtension } from "./create-server.ts";
@@ -69,6 +73,7 @@ export function serveMcpHttp(
 		token: string;
 		repositories: readonly string[];
 		execution?: ExecutionSession;
+		notifications?: WorkspaceNotificationAccess;
 		/** Exact durable scopes owned by this authenticated client. Event push
 		 * rechecks this at delivery so two clients in one repository cannot
 		 * observe one another's operations. */
@@ -104,7 +109,15 @@ export function serveMcpHttp(
 		throw new Error("Invalid MCP listener configuration");
 	let activeInvocations = 0;
 	const entries = clients.map(
-		({ token, repositories, execution, eventScopes, touch, onAction }) => {
+		({
+			token,
+			repositories,
+			execution,
+			notifications,
+			eventScopes,
+			touch,
+			onAction,
+		}) => {
 			const staticExtensions = options.extensions ?? [];
 			const modernExtensions: McpServerExtension[] = [
 				...(execution ? [createTasksExtension(execution)] : []),
@@ -116,6 +129,7 @@ export function serveMcpHttp(
 				catalog,
 				repositories,
 				execution,
+				notifications,
 				...(options.providers ? { providers: options.providers } : {}),
 				...(options.kubernetes ? { kubernetes: options.kubernetes } : {}),
 				...(options.config ? { config: options.config } : {}),
@@ -168,6 +182,7 @@ export function serveMcpHttp(
 					: base;
 			return {
 				token,
+				notifications,
 				repositories,
 				execution,
 				eventScopes: eventScopes ?? (() => new Set<string>()),
@@ -189,6 +204,7 @@ export function serveMcpHttp(
 	const events = options.events ?? createEnvironmentEventBus();
 	const pending = new Set<Promise<Response>>();
 	const eventStreams = new Set<() => void>();
+	const notificationStreams = new Set<() => void>();
 	const maxEventStreamBufferBytes = 1_048_576;
 	const maxEventSubscriptions = Math.min(
 		Math.max(options.maxEventSubscriptions ?? 64, 1),
@@ -581,11 +597,19 @@ export function serveMcpHttp(
 		);
 		if (!client)
 			return errorResponse("Environment authentication required", 401);
-		if (url.pathname === "/events") {
+		const notificationStream = url.pathname === "/notification-events";
+		if (url.pathname === "/events" || notificationStream) {
 			if (request.method !== "GET")
 				return errorResponse("Event method not allowed", 405);
-			if (url.searchParams.size)
+			const workspace = url.searchParams.get("workspace");
+			if (
+				notificationStream
+					? url.searchParams.size !== 1 || !workspace || workspace.length > 4096
+					: url.searchParams.size
+			)
 				return errorResponse("Unexpected event query", 400);
+			if (notificationStream && !client.notifications)
+				return errorResponse("Notification stream unavailable", 404);
 			if (
 				!request.headers
 					.get("accept")
@@ -602,61 +626,118 @@ export function serveMcpHttp(
 			let unsubscribe: (() => void) | undefined;
 			let heartbeat: ReturnType<typeof setInterval> | undefined;
 			let refused = false;
-			const stream = new ReadableStream<Uint8Array>({
-				start(controller) {
-					const close = () => {
-						if (closed) return;
-						closed = true;
-						if (heartbeat) clearInterval(heartbeat);
-						unsubscribe?.();
-						try {
-							controller.close();
-						} catch {
-							// The stream was already closed by the client.
-						}
-					};
-					const send = (event: EnvironmentStreamEvent, liveOnly = false) => {
-						if (closed) return;
-						const id = liveOnly ? "" : `id: ${event.seq}\n`;
-						try {
+			let unauthorized = false;
+			let workspaceMissing = false;
+			let dispose: (() => void) | undefined;
+			let revalidate: (() => boolean) | undefined;
+			const stream = new ReadableStream<Uint8Array>(
+				{
+					start(controller) {
+						const close = () => {
+							if (closed) return;
+							closed = true;
+							if (heartbeat) clearInterval(heartbeat);
+							unsubscribe?.();
+							if (notificationStream) notificationStreams.delete(close);
+							request.signal.removeEventListener("abort", close);
+							try {
+								controller.close();
+							} catch {
+								// The stream was already closed by the client.
+							}
+						};
+						dispose = close;
+						const notify = (value: unknown) => {
+							if (closed) return;
+							if ((controller.desiredSize ?? 0) <= 0) {
+								close();
+								return;
+							}
 							controller.enqueue(
-								encoder.encode(
-									`${id}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
-								),
+								encoder.encode(`data: ${JSON.stringify(value)}\n\n`),
 							);
-						} catch {
-							close();
-						}
-					};
-					unsubscribe = events.subscribe(
-						client.repositories,
-						send,
-						client.eventScopes,
-					);
-					if (!unsubscribe) {
-						refused = true;
-						close();
-						return;
-					}
-					if (Number.isFinite(lastId) && lastId > 0)
-						for (const event of events.replayAfter(lastId, client.repositories))
-							send(event);
-					send({
-						type: "snapshot",
-						seq: events.currentSeq(),
-						at: Date.now(),
-					});
-					heartbeat = setInterval(() => {
-						if (closed) return;
+						};
+						const send = (event: EnvironmentStreamEvent, liveOnly = false) => {
+							if (closed) return;
+							const id = liveOnly ? "" : `id: ${event.seq}\n`;
+							try {
+								controller.enqueue(
+									encoder.encode(
+										`${id}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+									),
+								);
+							} catch {
+								close();
+							}
+						};
 						try {
-							controller.enqueue(encoder.encode(": keepalive\n\n"));
-						} catch {
+							if (notificationStream && workspace) {
+								const subscription = client.notifications?.subscribe(
+									workspace,
+									notify,
+									close,
+								);
+								unsubscribe = subscription;
+								revalidate = subscription?.revalidate;
+							} else
+								unsubscribe = events.subscribe(
+									client.repositories,
+									send,
+									client.eventScopes,
+								);
+						} catch (error) {
+							workspaceMissing =
+								notificationStream &&
+								error instanceof NotificationWorkspaceMissing;
+							unauthorized = !workspaceMissing;
 							close();
+							return;
 						}
-					}, 15_000);
-					request.signal.addEventListener("abort", close, { once: true });
+						if (!unsubscribe) {
+							refused = true;
+							close();
+							return;
+						}
+						if (notificationStream) notify({ type: "ready" });
+						else {
+							if (Number.isFinite(lastId) && lastId > 0)
+								for (const event of events.replayAfter(
+									lastId,
+									client.repositories,
+								))
+									send(event);
+							send({
+								type: "snapshot",
+								seq: events.currentSeq(),
+								at: Date.now(),
+							});
+						}
+						heartbeat = setInterval(() => {
+							if (closed) return;
+							if (revalidate && !revalidate()) return;
+							if (notificationStream && (controller.desiredSize ?? 0) <= 0) {
+								close();
+								return;
+							}
+							try {
+								controller.enqueue(encoder.encode(": keepalive\n\n"));
+							} catch {
+								close();
+							}
+						}, 15_000);
+						request.signal.addEventListener("abort", close, { once: true });
+						if (notificationStream) notificationStreams.add(close);
+						if (request.signal.aborted) close();
+					},
+					cancel() {
+						dispose?.();
+					},
 				},
-			});
+				notificationStream ? { highWaterMark: 64 } : undefined,
+			);
+			if (workspaceMissing)
+				return errorResponse("notification-workspace-missing", 409);
+			if (unauthorized) return errorResponse("repository-unauthorized", 403);
 			if (refused)
 				return errorResponse(
 					"Environment event subscriptions unavailable",
@@ -785,6 +866,7 @@ export function serveMcpHttp(
 			closing = true;
 			stopping ??= (async () => {
 				for (const close of [...eventStreams]) close();
+				for (const close of [...notificationStreams]) close();
 				await server.stop(true);
 				await Promise.allSettled(entries.map(({ handler }) => handler.close()));
 				await Promise.allSettled([...pending]);

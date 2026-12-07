@@ -56,6 +56,10 @@ import { createTelemetryReceiver } from "../telemetry/receiver.ts";
 import { createDependencyBindingService } from "./dependency-binding-service.ts";
 import type { EnvironmentEventInput } from "./event-bus.ts";
 import type { OperationJournal } from "./operation-journal.ts";
+import {
+	captureNotificationCheckout,
+	currentNotificationCheckout,
+} from "./workspace-notifications.ts";
 
 type FrozenDependency = {
 	service: string;
@@ -2413,6 +2417,10 @@ export function createExecutionService(
 						const worktree = intent.worktree
 							? resolveWorktreeContext(app.repository, intent.worktree)
 							: undefined;
+						const selectedCheckout = captureNotificationCheckout(
+							scope.workspace.directory,
+							worktree?.root ?? scope.workspace.directory,
+						);
 						if (worktree) {
 							if (descriptor.executable.kind === "network-only")
 								throw new OperationRefusal("worktree-unsupported");
@@ -2553,6 +2561,10 @@ export function createExecutionService(
 								principal,
 								workspace: scope.workspace,
 								...(worktree ? { executionWorkspace: worktree.directory } : {}),
+								notificationCheckout: currentNotificationCheckout(
+									scope.workspace.directory,
+									selectedCheckout,
+								),
 								intent,
 								descriptor,
 								dependencies,
@@ -3252,6 +3264,10 @@ export function createExecutionService(
 							? resolveWorktreeContext(app.repository, intent.worktree)
 							: undefined;
 						const executionWorkspace = worktree?.directory ?? app.repository;
+						const selectedCheckout = captureNotificationCheckout(
+							scope.workspace.directory,
+							worktree?.root ?? executionWorkspace,
+						);
 						const liveInstance = liveOwnedForInstance(
 							app.id,
 							executionWorkspace,
@@ -3428,6 +3444,10 @@ export function createExecutionService(
 								principal,
 								workspace: scope.workspace,
 								executionWorkspace,
+								notificationCheckout: currentNotificationCheckout(
+									scope.workspace.directory,
+									selectedCheckout,
+								),
 								intent: {
 									app: intent.app,
 									target: intent.target,

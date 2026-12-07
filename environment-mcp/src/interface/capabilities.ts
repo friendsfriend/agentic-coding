@@ -87,6 +87,7 @@ function capability<I extends z.ZodType>(
 /** The single capability registry. MCP and OpenTUI both enumerate and invoke
  * this list; neither owns a separate action table or implementation. */
 export function createCapabilities(deps: {
+	notifications?: import("../services/workspace-notifications.ts").WorkspaceNotificationAccess;
 	catalog: ReturnType<typeof createCatalogService>;
 	repositories: readonly string[];
 	git: GitStatusPort;
@@ -2373,6 +2374,28 @@ export function createCapabilities(deps: {
 		);
 	}
 	const sharedSession = deps.execution;
+	const notifications = deps.notifications;
+	if (notifications) {
+		const workspace = z.string().min(1).max(4096);
+		capabilities.push(
+			capability(
+				"env_notifications",
+				"Workspace notifications",
+				"Read retained Environment errors for an authorized canonical worktree. Foreign-scope notices are read-only.",
+				z.strictObject({ workspace }),
+				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+				async (input) => notifications.list(input.workspace),
+			),
+			capability(
+				"env_acknowledge_notification",
+				"Acknowledge workspace notification",
+				"Dismiss one retained error as its original authenticated client in the exact authorized worktree and repository. Does not restore receipt access or change the operation or its resources.",
+				z.strictObject({ workspace, id: z.string().regex(/^[0-9a-f]{64}$/) }),
+				{ readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+				async (input) => notifications.acknowledge(input.workspace, input.id),
+			),
+		);
+	}
 	if (sharedSession) {
 		capabilities.push(
 			capability(
