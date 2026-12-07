@@ -694,6 +694,7 @@ function AgentTree(props: {
 										selectable={false}
 										wrapMode="none"
 										minWidth={0}
+										paddingLeft={Math.min(row().depth, 4) * 2 + 2}
 										bg={rowBackground(id)}
 										fg={
 											isSelected(id)
@@ -702,7 +703,7 @@ function AgentTree(props: {
 										}
 										onMouseUp={(event) => clickAgent(id, event)}
 									>
-										{`obs ${elapsed()} last ${model().rate}t/s ${model().name}`}
+										{`${elapsed()} ${model().rate}t/s ${model().name}`}
 									</text>
 								</box>
 							);

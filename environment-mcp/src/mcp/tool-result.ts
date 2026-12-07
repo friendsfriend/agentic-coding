@@ -24,9 +24,15 @@ export function toolRefusal(error: unknown): McpToolResult {
 		error instanceof DependencyBindingRefusal
 			? error.code
 			: "operation-unavailable";
+	const guidance =
+		code === "configuration-busy"
+			? ". Configuration changes are not permitted while any client has running targets, other owned resources, or active or unresolved work. Check env_status for owned resources. Ask the user before stopping running targets with env_stop; for targets outside your scope, ask their owner to stop them. Retry only once the controller is idle."
+			: "";
 	return {
 		isError: true,
-		content: [{ type: "text", text: `Environment request refused: ${code}` }],
+		content: [
+			{ type: "text", text: `Environment request refused: ${code}${guidance}` },
+		],
 	};
 }
 

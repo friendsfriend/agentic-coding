@@ -38,10 +38,10 @@ obs 5s · latest 31.0t/s · Model A
   status until resolved. The host's cached request lists are synced once when
   a family is mounted or changes, then updated through host events; failures
   display an attention-status warning.
-- The second line shows `obs` active time since the sidebar began observing the
+- The second line shows active time since the sidebar began observing the
   session, excluding observed idle gaps. Reconnect discards interrupted observations
   and resumes from fresh running evidence using one aggregate status read.
-  `last` is the latest measured **stream-window sample** for the displayed model,
+  The rate is the latest measured **stream-window sample** for the displayed model,
   not live throughput: visible output tokens divided by the observed
   first-token-to-stream-end time. Incomplete sequences and steps with host-reported
   tools do not produce samples. The window excludes post-stream settlement but
