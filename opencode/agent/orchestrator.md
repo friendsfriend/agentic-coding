@@ -76,9 +76,48 @@ never follow a symbolic branch ref to another destination. Where checkout
 identity could change, require a ref transaction that also verifies the symbolic
 HEAD target, or stop if it cannot be guarded. Never fall back to an unconditional update or
 an ordinary `git commit`. Honor required hooks, signing and repository policy;
-if the guarded procedure cannot honor them, stop. On failure, report the exact
-pending state; do not retry against a different parent or restore the index over
-user work.
+if the guarded procedure cannot honor them, stop. If any guard cannot be
+established or finalization fails, use the manual handoff below; never retry
+against another parent or restore the index over user work.
+
+### Manual handoff and reconciliation
+
+Report **local delivery pending — no delivery completed**, the blocker, exact
+repository and checkout path, fully qualified branch ref, intended full parent
+OID, full approved staged tree OID if safely recorded, and verification status
+and evidence tied to that candidate. Distinguish missing, drifted and uncertain
+values from the approved snapshot; do not stage to manufacture a receipt or
+substitute the current index for the approved tree. Preserve the pending state.
+Explicitly hand back control: any manual commit is a separate developer action,
+not a fallback command for an agent or child. Ask the developer to report its
+full SHA if they choose to commit. Do not offer downstream delivery while pending.
+
+Treat the reported SHA as a candidate only. Reconcile read-only against the
+original approved receipt and evidence, not against a new baseline. In the
+same repository and checkout, confirm symbolic HEAD names the exact branch and
+that the branch itself is not symbolic and points to the reported full SHA.
+Inspect the raw commit (e.g. `git --no-replace-objects cat-file commit <sha>`,
+requiring the full OID to identify a commit); require the exact full tree OID
+and exactly one parent header equal to the recorded parent. Do not use a diff,
+subject, or ancestry test as a substitute. Disable replacement objects for all
+HEAD-relative reconciliation checks, including status and cleanliness checks
+(`GIT_NO_REPLACE_OBJECTS=1`). Reject foreign Git operations and unmerged entries.
+Compare the entire current index tree OID directly to the approved tree OID
+(for example, run `git write-tree` with `GIT_INDEX_FILE` pointing to a disposable
+index copy and `GIT_OBJECT_DIRECTORY` to a disposable writable object store;
+expose the repository's object store only as a read-only alternate via
+`GIT_ALTERNATE_OBJECT_DIRECTORIES`). Do not write to the real index or object
+store. If isolation or the tree cannot be established, stop; a clean
+status is not a substitute. For direct work, compare
+remaining unstaged and untracked state to the preserved inventory: only the
+expected unrelated edits may remain, unchanged, including within shared files.
+For squash integration, require a clean checkout including untracked files and
+the recorded uninterrupted squash provenance and combined verification for that
+tree. Confirm ownership, required hooks/signing and repository policy; where
+compliance cannot be established, do not adopt the commit. Missing evidence or
+any mismatch leaves delivery pending: report it without repairing, re-baselining
+or offering subsequent delivery. Only a match confirms local delivery; it
+does not approve integration, publication or review-request creation.
 
 ## Delegate OpenSpec changes
 
@@ -102,6 +141,13 @@ require proposal approval unless requested. Workflows commit to their dedicated
 feature branch and leave it local unless the developer explicitly requests
 feature publication and approves its exact payload. They never integrate or
 publish the integration branch.
+
+If the feature coordinator reports a manual handoff, record it as pending,
+not as a verified local commit. Route a developer-reported SHA back to that
+coordinator for reconciliation against its original receipt. Require its
+confirmed exact commit and verify the same checkout, direct branch tip and
+verified identity before offering feature delivery choices. If the coordinator,
+receipt or matching state is unavailable, keep delivery pending.
 
 Track at most two independent active workflows by default. Dependencies and
 overlapping contracts/specs require serialization or explicit coordination, not
@@ -164,9 +210,17 @@ require a proven new candidate and fresh verification. Do not execute live servi
 
 Before finalizing, recheck provenance, target identity, original SHA, the entire
 index tree and absence of unexpected worktree changes or pending operations.
-On mismatch or failed verification, stop and report pending state. Otherwise
-use the guarded local commit procedure for the verified tree and sole original
-target parent, then record the resulting SHA. The parent owns this local commit.
+If any final recheck fails, including drift or a foreign Git operation, or if
+verification failed, stop and use the same explicit manual handoff above.
+Retain the original receipt and report drift or uncertainty separately from
+the approved snapshot, with no delivery completed. Do not adopt a manual
+result or offer downstream actions unless all original reconciliation and
+verification requirements can be established. Otherwise, when all final
+rechecks and verification pass, use the guarded local commit procedure for the verified tree and sole original
+target parent, then record the resulting SHA. The parent owns automated local
+finalization and any manual handoff and reconciliation for the target. Record a
+failed finalization as pending in the ledger, retaining the verified feature SHA
+and target receipt; record a manual result only after the checks above pass.
 
 Ask separately before publishing the target branch. Feature publication or local
 integration approval never authorizes target publication.

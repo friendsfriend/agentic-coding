@@ -249,6 +249,43 @@ as a fallback, and do not overwrite the real index or worktree after failure.
 Require a clean feature worktree afterward; report the exact branch and local
 SHA even when publication was not requested.
 
+If a guard cannot be established or guarded finalization fails, stop and report
+**local feature delivery pending — no delivery completed** to the parent and
+developer. Preserve the worktree and index; do not retry against a different
+parent or stage to create a receipt. Report the blocker, repository and exact
+worktree, fully qualified feature ref, intended full parent OID, full approved
+staged tree OID when safely recorded, and verification status and evidence
+bound to that candidate, including the verified archive. Label missing, drifted
+or uncertain state explicitly; do not substitute today's index. Hand back
+control explicitly: only the developer may choose to make a separate manual
+commit and report its full SHA. No agent may make it as a fallback, and no
+integration, publication or review delivery may proceed while pending.
+
+On a developer-reported SHA, reconcile read-only with the original approved
+receipt. In the recorded repository and exact feature checkout, require symbolic
+HEAD to name the recorded fully qualified branch and the branch to be a direct
+ref at that full commit OID. Inspect the raw object without replacement refs
+(e.g. `git --no-replace-objects cat-file commit <sha>` after confirming the full
+OID identifies a commit): match its full tree OID and require exactly one parent
+header equal to the recorded parent. A matching diff or ancestry is insufficient.
+Disable replacement objects for all HEAD-relative reconciliation checks,
+including status and cleanliness checks (`GIT_NO_REPLACE_OBJECTS=1`). Reject
+unmerged entries and compare the entire current index tree OID directly to the
+approved tree OID (for example, run `git write-tree` with `GIT_INDEX_FILE` pointing
+to a disposable index copy and `GIT_OBJECT_DIRECTORY` to a disposable writable
+object store; expose the repository's object store only as a read-only alternate
+via `GIT_ALTERNATE_OBJECT_DIRECTORIES`). Do not write to the real index or object
+store. If isolation or the tree cannot be established, stop; a clean status is
+not a substitute. Require a clean worktree
+including untracked files, no foreign Git operation, preserved feature ownership
+and archive provenance, verification
+bound to the exact candidate, and established hooks/signing and policy
+compliance. If anything is missing, uncertain or different, report the mismatch
+and keep delivery pending; do not repair or re-baseline it. Only on a match
+return confirmed local delivery and the exact SHA, branch, worktree and session
+to the parent. This is not consent to integrate, publish or create a request;
+all existing approval and publication rules still apply.
+
 Only consider pushing when the developer explicitly requests feature publication.
 Confirm the branch and exact source SHA, existing intended remote, actual push
 destination and exact ref. The destination must be this unprotected feature
@@ -281,8 +318,9 @@ rewrite. If either guard is unavailable, stop; a rejected lease requires new
 evidence and consent. Record the exact pushed SHA.
 Never use unqualified force, fall back to an unguarded push, merge, alter remotes,
 use credentials from files, or push a protected/default/integration branch.
-A failed commit or approved push is a reported partial
-failure, not completion; preserve the worktree and local commit. The parent alone
+A failed commit leaves local delivery pending as described above. A failed
+approved push is a reported partial failure, not publication; preserve the
+worktree and confirmed local commit. The parent alone
 owns local integration and asks before publishing the integration branch.
 
 ## Reporting
