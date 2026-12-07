@@ -54,7 +54,7 @@ obs 5s · latest 31.0t/s · Model A
 - Uses the host's reactive cache, including persisted execution outcomes. Metrics
   use bounded local state and a shared refresh clock for visible metrics; they add
   no polling or per-agent fetches.
-- The tree has a viewport of at most six terminal lines, smaller on short terminals.
+- The tree has a viewport of at most twelve terminal lines (six agents), smaller on short terminals.
   Every filtered agent remains in tree order: mouse-wheel scrolling and a
   scrollbar replace the old hard-limited subset and omitted-agent summary.
   Keyboard navigation scrolls the selection into view. Filtering/resizing clamps

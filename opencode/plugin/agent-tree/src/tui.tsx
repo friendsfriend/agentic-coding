@@ -317,8 +317,8 @@ function AgentTree(props: {
 			AGENT_ROW_HEIGHT,
 			Math.min(
 				rows().length * AGENT_ROW_HEIGHT,
-				6,
-				Math.floor(dimensions().height / 4) - 1,
+				12,
+				2 * (Math.floor(dimensions().height / 4) - 1),
 			),
 		),
 	);
@@ -712,8 +712,17 @@ function AgentTree(props: {
 													onMouseUp={(event) => clickAgent(id, event)}
 												>
 													{isModel
-														? model().name
-														: `${elapsed()} ${model().rate}t/s`}
+														? model().name === "—"
+															? ""
+															: model().name
+														: [
+																elapsed(),
+																model().rate === "—"
+																	? ""
+																	: `${model().rate}t/s`,
+															]
+																.filter((value) => value && value !== "—")
+																.join(" ")}
 												</text>
 											)}
 										</For>
