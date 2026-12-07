@@ -85,17 +85,37 @@ export function moveSelection(
 }
 
 /** Preserve mouse scroll unless selection must be revealed; clamp after filtering. */
+export const AGENT_ROW_HEIGHT = 2;
+
+/** OpenTUI's scrollbar change event wraps the numeric offset. */
+export function metricScrollListener(update: (offset: number) => void) {
+	return ({ position }: { position: number }) => update(position);
+}
+
+/** Only entries whose second terminal line intersects the viewport need a metric update. */
+export function visibleMetricIDs(
+	ids: readonly string[],
+	top: number,
+	height: number,
+): readonly string[] {
+	const first = Math.floor(top / AGENT_ROW_HEIGHT);
+	const end = Math.floor((top + height) / AGENT_ROW_HEIGHT);
+	return ids.slice(first, end);
+}
+
 export function scrollOffset(
 	count: number,
 	height: number,
 	current: number,
 	selected?: number,
 ): number {
-	const maximum = Math.max(0, count - height);
+	const maximum = Math.max(0, count * AGENT_ROW_HEIGHT - height);
 	let top = Math.max(0, Math.min(current, maximum));
 	if (selected !== undefined && selected >= 0 && selected < count) {
-		if (selected < top) top = selected;
-		else if (selected >= top + height) top = selected - height + 1;
+		const start = selected * AGENT_ROW_HEIGHT;
+		const end = start + AGENT_ROW_HEIGHT;
+		if (start < top || height < AGENT_ROW_HEIGHT) top = start;
+		else if (end > top + height) top = end - height;
 	}
 	return Math.max(0, Math.min(top, maximum));
 }

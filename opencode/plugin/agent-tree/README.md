@@ -8,12 +8,16 @@ The old above-prompt panel is no longer mounted.
 ```text
 Agents · Active [All]
 ○ build
+obs 12s · latest 28.1t/s · Model A
   ⠋ explore        thinking
+obs 3s · latest —t/s · Model B
   ⠋ general          shell
+obs 8s · latest —t/s · Model A
     ✓ reviewer
+obs 5s · latest 31.0t/s · Model A
 ```
 
-- Shows the root session and its descendants in one line each, using only the
+- Shows the root session and its descendants in two lines each, using only the
   agent type (no session titles). The open agent uses bold accent text; keyboard
   selection uses a background highlight. The background matches the sidebar.
 - State glyphs: spinner = working, `○` = idle, `!` = attention required,
@@ -34,9 +38,23 @@ Agents · Active [All]
   status until resolved. The host's cached request lists are synced once when
   a family is mounted or changes, then updated through host events; failures
   display an attention-status warning.
-- Uses the host's reactive cache, including persisted execution outcomes. No
-  polling, message-history downloads, server plugin, or separate state store.
-- The tree has a viewport of at most six rows, smaller on short terminals.
+- The second line shows `obs` active time since the sidebar began observing the
+  session, excluding observed idle gaps. Reconnect discards interrupted observations
+  and resumes from fresh running evidence using one aggregate status read.
+  `last` is the latest measured **stream-window sample** for the displayed model,
+  not live throughput: visible output tokens divided by the observed
+  first-token-to-stream-end time. Incomplete sequences and steps with host-reported
+  tools do not produce samples. The window excludes post-stream settlement but
+  can include opaque provider latency; it is not a measure of model compute speed.
+  `—` means unavailable. Model names come from the cached host catalog, with ID
+  fallback. The sidebar does not restore previous measurements from history.
+  An observed active step shows its effective model. On settlement, an observed
+  explicit selection takes precedence over a conflicting effective model; the
+  rate is `—` if no eligible sample matches the model shown.
+- Uses the host's reactive cache, including persisted execution outcomes. Metrics
+  use bounded local state and a shared refresh clock for visible metrics; they add
+  no polling or per-agent fetches.
+- The tree has a viewport of at most six terminal lines, smaller on short terminals.
   Every filtered agent remains in tree order: mouse-wheel scrolling and a
   scrollbar replace the old hard-limited subset and omitted-agent summary.
   Keyboard navigation scrolls the selection into view. Filtering/resizing clamps
@@ -54,10 +72,11 @@ Agents · Active [All]
   shown. No extra transcript downloads or polling are added.
 - **Ctrl+A** focuses the tree (overriding the prompt's usual Ctrl+A action in
   session views while the sidebar section is mounted). **↑/↓** or **k/j** select an agent; **Enter** opens its session.
+  Press **m** to reveal the selected agent’s full model name if it is clipped.
   **Escape** or **Ctrl+A** returns to the previous input without opening anything.
   The selected row is highlighted and the scroll viewport follows it, making
   offscreen agents reachable. Navigation keys apply only while the tree has focus.
-- Left-click an agent row to open its session directly. Drag gestures and other
+- Left-click either line of an agent row to open its session directly. Drag gestures and other
   mouse buttons do not open sessions. Interactive labels are not text-selectable;
   clicks on the agent name are handled directly as well as by the row.
 

@@ -18,6 +18,7 @@ import {
 	onCleanup,
 	Show,
 } from "solid-js";
+import { createStore } from "solid-js/store";
 import {
 	type Activity,
 	type ActivityChange,
@@ -27,13 +28,25 @@ import {
 	statusLabel,
 } from "./agent-activity";
 import {
+	describeModel,
+	durationLabel,
+	type MetricIdentity,
+	type Metrics,
+	observeRunning,
+	observeStep,
+	reconnectScope,
+} from "./agent-metrics";
+import {
+	AGENT_ROW_HEIGHT,
 	agentTree,
 	type FilterMode,
 	filterAgents,
+	metricScrollListener,
 	moveSelection,
 	type Status,
 	scrollOffset,
 	stateGlyph,
+	visibleMetricIDs,
 } from "./agent-tree-model";
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -69,6 +82,69 @@ function AgentTree(props: {
 	const [activities, setActivities] = createSignal<Record<string, Activity>>(
 		{},
 	);
+	const familyIDs = createMemo(() => new Set(sessions().map(({ id }) => id)));
+	const observations = new Map<string, Metrics>();
+	const [lifetimes, setLifetime] = createStore<
+		Record<string, Pick<Metrics, "active" | "since"> | undefined>
+	>({});
+	const [identities, setIdentity] = createStore<
+		Record<string, MetricIdentity | undefined>
+	>({});
+	const empty: Metrics = {};
+	const updateMetrics = (id: string, update: (state: Metrics) => Metrics) => {
+		const old = observations.get(id) ?? empty;
+		const next = update(old);
+		if (next === old) return;
+		observations.set(id, next);
+		if (next.active !== old.active || next.since !== old.since) {
+			setLifetime(id, { active: next.active, since: next.since });
+		}
+		if (
+			next.selected !== old.selected ||
+			next.activeStep?.model !== old.activeStep?.model ||
+			next.effective !== old.effective ||
+			next.sample !== old.sample
+		) {
+			setIdentity(id, {
+				selected: next.selected,
+				activeStep: next.activeStep,
+				effective: next.effective,
+				sample: next.sample,
+			});
+		}
+	};
+	let knownStatus = new Map<string, boolean>();
+	let hydration:
+		| { controller: AbortController; scope: ReturnType<typeof reconnectScope> }
+		| undefined;
+	onCleanup(() => hydration?.controller.abort());
+	createEffect(
+		on(
+			() =>
+				sessions().map(
+					({ id }) =>
+						[id, context.data.session.status(id) === "running"] as const,
+				),
+			(family) => {
+				const now = performance.now();
+				const statuses = new Map(family);
+				// A member that leaves loses its place in this request, even if it rejoins.
+				hydration?.scope.retain(familyIDs());
+				for (const id of knownStatus.keys()) {
+					if (statuses.has(id)) continue;
+					observations.delete(id);
+					setLifetime(id, undefined);
+					setIdentity(id, undefined);
+				}
+				for (const [id, running] of statuses) {
+					if (knownStatus.get(id) !== running) {
+						updateMetrics(id, (state) => observeRunning(state, running, now));
+					}
+				}
+				knownStatus = statuses;
+			},
+		),
+	);
 	createEffect(
 		on(sessions, (family) => {
 			const ids = new Set(family.map((session) => session.id));
@@ -80,7 +156,7 @@ function AgentTree(props: {
 		}),
 	);
 	const updateActivity = (id: string, change: ActivityChange) => {
-		if (!sessions().some((session) => session.id === id)) return;
+		if (!familyIDs().has(id)) return;
 		setActivities((current) => ({
 			...current,
 			[id]: changeActivity(
@@ -91,6 +167,59 @@ function AgentTree(props: {
 	};
 	onCleanup(
 		context.data.listen(({ details: event }) => {
+			if (event.type === "server.connected") {
+				for (const id of observations.keys())
+					updateMetrics(id, (state) => observeStep(state, event));
+				hydration?.controller.abort();
+				const request = {
+					controller: new AbortController(),
+					scope: reconnectScope(familyIDs()),
+				};
+				hydration = request;
+				// The public cache has no refresh notification for running → running.
+				// Use one aggregate snapshot per reconnect, not one request per member.
+				void context.client.session
+					.active({ signal: request.controller.signal })
+					.then((active) => {
+						if (request.controller.signal.aborted) return;
+						const now = performance.now();
+						for (const [id, running] of request.scope.statuses(
+							familyIDs(),
+							active,
+						)) {
+							updateMetrics(id, (state) => observeRunning(state, running, now));
+						}
+					})
+					.catch(() => {
+						/* Wait for fresh lifecycle evidence if hydration fails. */
+					})
+					.finally(() => {
+						if (hydration === request) hydration = undefined;
+					});
+			} else if (
+				"durable" in event &&
+				event.durable &&
+				"data" in event &&
+				"sessionID" in event.data &&
+				typeof event.data.sessionID === "string"
+			) {
+				const id = event.data.sessionID;
+				if (event.type.startsWith("session.execution."))
+					hydration?.scope.observeLifecycle(id);
+				if (familyIDs().has(id)) {
+					updateMetrics(id, (state) => {
+						const lifetime =
+							event.type === "session.execution.started"
+								? observeRunning(state, true, performance.now())
+								: event.type === "session.execution.succeeded" ||
+										event.type === "session.execution.failed" ||
+										event.type === "session.execution.interrupted"
+									? observeRunning(state, false, performance.now())
+									: state;
+						return observeStep(lifetime, event);
+					});
+				}
+			}
 			switch (event.type) {
 				case "session.execution.started":
 				case "session.execution.succeeded":
@@ -175,6 +304,8 @@ function AgentTree(props: {
 		),
 	);
 	const rows = createMemo(() => filterAgents(allRows(), props.filter));
+	const byID = createMemo(() => new Map(rows().map((row) => [row.id, row])));
+	const rowIDs = createMemo(() => rows().map(({ id }) => id));
 	const selected = createMemo(
 		() =>
 			rows().find((row) => row.id === selectedID()) ??
@@ -183,8 +314,12 @@ function AgentTree(props: {
 	);
 	const viewportHeight = createMemo(() =>
 		Math.max(
-			1,
-			Math.min(rows().length, 6, Math.floor(dimensions().height / 4) - 1),
+			AGENT_ROW_HEIGHT,
+			Math.min(
+				rows().length * AGENT_ROW_HEIGHT,
+				6,
+				Math.floor(dimensions().height / 4) - 1,
+			),
 		),
 	);
 	createEffect(() => {
@@ -203,6 +338,29 @@ function AgentTree(props: {
 		});
 	});
 	const [spinnerFrame, setSpinnerFrame] = createSignal(0);
+	const [clock, setClock] = createSignal(performance.now());
+	const [scrollTop, setScrollTop] = createSignal(0);
+	const [laidOutHeight, setLaidOutHeight] = createSignal(0);
+	const shownMetrics = createMemo(
+		() => new Set(visibleMetricIDs(rowIDs(), scrollTop(), laidOutHeight())),
+	);
+	const timing = createMemo(() =>
+		Array.from(shownMetrics()).some((id) => lifetimes[id]?.since !== undefined),
+	);
+	createEffect(() => {
+		if (!timing()) return;
+		setClock(performance.now());
+		const timer = setInterval(() => setClock(performance.now()), 1000);
+		onCleanup(() => clearInterval(timer));
+	});
+	const modelDetails = (id: string) => {
+		const session = context.data.session.get(id);
+		return describeModel(
+			identities[id] ?? empty,
+			session?.model,
+			context.data.location.model.list(session?.location),
+		);
+	};
 	const animating = createMemo(() =>
 		rows().some((row) => row.status === "working"),
 	);
@@ -273,6 +431,18 @@ function AgentTree(props: {
 				},
 			},
 			{ bind: "escape,ctrl+a", run: leave },
+			{
+				bind: "m",
+				run: () => {
+					const id = selected()?.id;
+					if (!id) return;
+					const model = modelDetails(id);
+					void context.ui.dialog.alert({
+						title: "Agent model",
+						message: model.name,
+					});
+				},
+			},
 			{
 				bind: "enter",
 				run: () => {
@@ -390,7 +560,7 @@ function AgentTree(props: {
 				</box>
 				<Show when={focused()}>
 					<text fg={theme().text.muted} wrapMode="none">
-						↑↓ j/k · Enter · f · Esc
+						↑↓ j/k · m model · Enter · f · Esc
 					</text>
 				</Show>
 				<Show when={rows().length === 0}>
@@ -406,6 +576,18 @@ function AgentTree(props: {
 				<scrollbox
 					ref={(node) => {
 						list = node;
+						const resize = () => {
+							setLaidOutHeight(node.viewport.height);
+							setScrollTop(node.scrollTop);
+						};
+						node.viewport.on("resize", resize);
+						const onScroll = metricScrollListener(setScrollTop);
+						node.verticalScrollBar.on("change", onScroll);
+						node.afterLayout(resize);
+						onCleanup(() => {
+							node.viewport.off("resize", resize);
+							node.verticalScrollBar.off("change", onScroll);
+						});
 					}}
 					height={rows().length ? viewportHeight() : 0}
 					flexShrink={0}
@@ -414,83 +596,117 @@ function AgentTree(props: {
 					scrollY
 					horizontalScrollbarOptions={{ visible: false }}
 					verticalScrollbarOptions={{
-						visible: rows().length > viewportHeight(),
+						visible: rows().length * AGENT_ROW_HEIGHT > viewportHeight(),
 					}}
 				>
-					<For each={rows()}>
-						{(row) => (
-							// biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI box, not HTML; Enter opens the selected row through the tree keymap.
-							<box
-								height={1}
-								flexShrink={0}
-								flexDirection="row"
-								gap={1}
-								backgroundColor={rowBackground(row.id)}
-								onMouseDown={(event) => {
-									if (event.button !== MouseButton.LEFT) return;
-									event.preventDefault();
-									event.stopPropagation();
-								}}
-								onMouseUp={(event) => clickAgent(row.id, event)}
-							>
-								<text
-									selectable={false}
-									width={Math.min(row.depth, 4) * 2 + 1}
+					<For each={rowIDs()}>
+						{(id) => {
+							const row = () =>
+								byID().get(id) ?? {
+									depth: 0,
+									status: "idle" as const,
+									label: "",
+								};
+							const model = createMemo(() => modelDetails(id));
+							const visible = createMemo(() => shownMetrics().has(id));
+							const elapsed = () => {
+								const lifetime = lifetimes[id] ?? empty;
+								return durationLabel(
+									lifetime,
+									lifetime.since !== undefined && visible() ? clock() : 0,
+								);
+							};
+							return (
+								// biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI box, not HTML; Enter opens the selected row through the tree keymap.
+								<box
+									height={AGENT_ROW_HEIGHT}
 									flexShrink={0}
-									fg={
-										isSelected(row.id)
-											? theme().text.selection
-											: color(row.status)
-									}
-									bg={rowBackground(row.id)}
+									flexDirection="column"
+									backgroundColor={rowBackground(id)}
+									onMouseDown={(event) => {
+										if (event.button !== MouseButton.LEFT) return;
+										event.preventDefault();
+										event.stopPropagation();
+									}}
+									onMouseUp={(event) => clickAgent(id, event)}
 								>
-									{`${"  ".repeat(Math.min(row.depth, 4))}${stateGlyph(row.status, row.status === "working" ? SPINNER_FRAMES[spinnerFrame()] : "")}`}
-								</text>
-								{/* biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI row label; the tree provides keyboard navigation. */}
-								<text
-									selectable={false}
-									minWidth={0}
-									onMouseUp={(event) => clickAgent(row.id, event)}
-									flexGrow={1}
-									flexShrink={1}
-									wrapMode="none"
-									fg={rowForeground(row.id)}
-									attributes={
-										row.id === props.sessionID ? TextAttributes.BOLD : undefined
-									}
-									bg={rowBackground(row.id)}
-								>
-									{row.label}
-								</text>
-								<Show
-									when={
-										row.status === "working" &&
-										activity(row.id, row.status) &&
-										statusWidth(row.depth, row.label) >= 4
-									}
-								>
+									<box height={1} flexShrink={0} flexDirection="row" gap={1}>
+										<text
+											selectable={false}
+											width={Math.min(row().depth, 4) * 2 + 1}
+											flexShrink={0}
+											fg={
+												isSelected(id)
+													? theme().text.selection
+													: color(row().status)
+											}
+											bg={rowBackground(id)}
+										>
+											{`${"  ".repeat(Math.min(row().depth, 4))}${stateGlyph(row().status, row().status === "working" ? SPINNER_FRAMES[spinnerFrame()] : "")}`}
+										</text>
+										{/* biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI row label; the tree provides keyboard navigation. */}
+										<text
+											selectable={false}
+											minWidth={0}
+											onMouseUp={(event) => clickAgent(id, event)}
+											flexGrow={1}
+											flexShrink={1}
+											wrapMode="none"
+											fg={rowForeground(id)}
+											attributes={
+												id === props.sessionID ? TextAttributes.BOLD : undefined
+											}
+											bg={rowBackground(id)}
+										>
+											{row().label}
+										</text>
+										<Show
+											when={
+												row().status === "working" &&
+												activity(id, row().status) &&
+												statusWidth(row().depth, row().label) >= 4
+											}
+										>
+											<text
+												selectable={false}
+												width={statusWidth(row().depth, row().label)}
+												flexShrink={0}
+												wrapMode="none"
+												fg={
+													isSelected(id)
+														? theme().text.selection
+														: color(row().status)
+												}
+												bg={rowBackground(id)}
+											>
+												{statusLabel(
+													row().status,
+													activity(id, row().status),
+													"",
+													statusWidth(row().depth, row().label),
+												)}
+											</text>
+										</Show>
+									</box>
+									{/* biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI metrics line shares the row target. */}
 									<text
+										height={1}
 										selectable={false}
-										width={statusWidth(row.depth, row.label)}
-										flexShrink={0}
 										wrapMode="none"
+										minWidth={0}
+										bg={rowBackground(id)}
 										fg={
-											isSelected(row.id)
+											isSelected(id)
 												? theme().text.selection
-												: color(row.status)
+												: theme().text.muted
 										}
-										bg={rowBackground(row.id)}
+										onMouseUp={(event) => clickAgent(id, event)}
 									>
-										{statusLabel(
-											row.status,
-											activity(row.id, row.status),
-											"",
-											statusWidth(row.depth, row.label),
-										)}
+										{`obs ${elapsed()} last ${model().rate}t/s ${model().name}`}
 									</text>
-								</Show>
-							</box>
-						)}
+								</box>
+							);
+						}}
 					</For>
 				</scrollbox>
 			</box>

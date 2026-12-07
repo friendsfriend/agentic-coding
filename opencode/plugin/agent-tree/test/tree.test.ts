@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import {
 	type AgentSession,
 	agentTree,
 	filterAgents,
+	metricScrollListener,
 	moveSelection,
 	scrollOffset,
 	stateGlyph,
+	visibleMetricIDs,
 } from "../src/agent-tree-model";
 
 const sessions: AgentSession[] = [
@@ -125,8 +128,8 @@ describe("agent tree", () => {
 		for (let step = 0; step < rows.length; step++) {
 			selected = moveSelection(rows, selected, 1) ?? "";
 			const index = rows.findIndex((row) => row.id === selected);
-			top = scrollOffset(rows.length, 2, top, index);
-			expect(index >= top && index < top + 2).toBe(true);
+			top = scrollOffset(rows.length, 3, top, index);
+			expect(index * 2 >= top && index * 2 + 2 <= top + 3).toBe(true);
 		}
 		expect(selected).toBe("review");
 		expect(moveSelection(rows, selected, -1)).toBe("implement");
@@ -167,10 +170,28 @@ describe("agent tree", () => {
 
 	test("scrolling reaches the full tree and clamps when filtering or resizing", () => {
 		expect(scrollOffset(20, 6, 14)).toBe(14);
-		expect(scrollOffset(20, 6, 0, 19)).toBe(14);
+		expect(scrollOffset(20, 6, 0, 19)).toBe(34);
 		expect(scrollOffset(20, 6, 14, 0)).toBe(0);
-		expect(scrollOffset(3, 3, 14)).toBe(0);
-		expect(scrollOffset(20, 10, 14)).toBe(10);
+		expect(scrollOffset(3, 3, 14)).toBe(3);
+		expect(scrollOffset(20, 10, 34)).toBe(30);
+		const ids = ["root", "worker", "reviewer"];
+		expect(visibleMetricIDs(ids, 1, 3)).toEqual(["root", "worker"]);
+		expect(visibleMetricIDs(ids, 2, 3)).toEqual(["worker"]);
+	});
+
+	test("the OpenTUI scrollbar payload moves the visible metrics window until detached", () => {
+		const bar = new EventEmitter();
+		const ids = ["root", "worker", "reviewer"];
+		let shown = visibleMetricIDs(ids, 0, 2);
+		const listener = metricScrollListener((offset) => {
+			shown = visibleMetricIDs(ids, offset, 2);
+		});
+		bar.on("change", listener);
+		bar.emit("change", { position: 2 });
+		expect(shown).toEqual(["worker"]);
+		bar.off("change", listener);
+		bar.emit("change", { position: 4 });
+		expect(shown).toEqual(["worker"]);
 	});
 
 	test("handles unavailable session data and cyclic hierarchy without leaking unrelated sessions", () => {
