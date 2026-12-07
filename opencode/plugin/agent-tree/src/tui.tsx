@@ -688,23 +688,36 @@ function AgentTree(props: {
 											</text>
 										</Show>
 									</box>
-									{/* biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI metrics line shares the row target. */}
-									<text
+									<box
 										height={1}
-										selectable={false}
-										wrapMode="none"
-										minWidth={0}
+										flexDirection="row"
+										gap={1}
 										paddingLeft={Math.min(row().depth, 4) * 2 + 2}
-										bg={rowBackground(id)}
-										fg={
-											isSelected(id)
-												? theme().text.selection
-												: theme().text.muted
-										}
-										onMouseUp={(event) => clickAgent(id, event)}
 									>
-										{`${elapsed()} ${model().rate}t/s ${model().name}`}
-									</text>
+										<For each={[false, true]}>
+											{(isModel) => (
+												// biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI metrics text shares the keyboard-accessible row target.
+												<text
+													selectable={false}
+													wrapMode="none"
+													minWidth={0}
+													flexGrow={isModel ? 0 : 1}
+													flexShrink={isModel ? 1 : 0}
+													bg={rowBackground(id)}
+													fg={
+														isSelected(id)
+															? theme().text.selection
+															: theme().text.muted
+													}
+													onMouseUp={(event) => clickAgent(id, event)}
+												>
+													{isModel
+														? model().name
+														: `${elapsed()} ${model().rate}t/s`}
+												</text>
+											)}
+										</For>
+									</box>
 								</box>
 							);
 						}}
