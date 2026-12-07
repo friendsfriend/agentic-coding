@@ -1,18 +1,46 @@
 import fs from "node:fs";
 import type { ServerManifest } from "../configuration/server-manifest.ts";
 import { readV2Configuration } from "../configuration/v2-configuration.ts";
+import {
+	type ConfigurationBlocker,
+	ConfigurationBusyRefusal,
+	configurationExecutionBlockers,
+} from "../domain/configuration-busy.ts";
 import { OperationRefusal } from "../domain/operation.ts";
+
+export function sharedConfigurationBlockers(
+	bindings: Iterable<{
+		scopeId: string;
+		execution: { isBusy(): boolean; status(): { owned: readonly unknown[] } };
+	}>,
+	scopeHasOpenWork: (scopeId: string) => boolean,
+) {
+	function* checks() {
+		for (const binding of bindings) {
+			yield [
+				"active-work",
+				() => scopeHasOpenWork(binding.scopeId) || binding.execution.isBusy(),
+			] as const;
+			yield [
+				"owned-workloads",
+				() => binding.execution.status().owned.length !== 0,
+			] as const;
+		}
+	}
+	return configurationExecutionBlockers(checks());
+}
 
 /** Synchronous validation and publication: no admission can interleave between
  * the idle check and the swap. Authorization is fixed for the server lifetime. */
 export function createConfigurationRefresh(options: {
 	configDir: string;
 	repositories: readonly string[];
-	isIdle(): boolean;
+	blockers(): readonly ConfigurationBlocker[];
 	apply(manifest: ServerManifest): void;
 }) {
 	return () => {
-		if (!options.isIdle()) throw new OperationRefusal("configuration-busy");
+		const blockers = options.blockers();
+		if (blockers.length) throw new ConfigurationBusyRefusal(blockers);
 		let next: ServerManifest;
 		try {
 			next = readV2Configuration(options.configDir);

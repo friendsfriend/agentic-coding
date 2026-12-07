@@ -1,5 +1,6 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
+import { ConfigurationBusyRefusal } from "../domain/configuration-busy.ts";
 import type { ControllerSafetyInventory } from "../domain/controller-safety.ts";
 import { DependencyBindingRefusal } from "../domain/dependency-binding.ts";
 import type { KubernetesPort } from "../domain/kubernetes.ts";
@@ -141,7 +142,9 @@ export function serveMcpHttp(
 					? {
 							refresh: () => {
 								if (activeInvocations > 1)
-									throw new OperationRefusal("configuration-busy");
+									throw new ConfigurationBusyRefusal([
+										"concurrent-invocations",
+									]);
 								return options.refresh?.() ?? {};
 							},
 						}

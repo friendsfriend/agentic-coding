@@ -1049,9 +1049,19 @@ never an HTTP surface and never contains plans, arguments or credentials.
 `env_refresh({})` reloads the v2 environment definitions for future executions
 without restarting the shared HTTP server or discarding receipts and retained
 logs. It is also available through the registry-derived UI capability transport.
-Stop owned apps and let active operations settle first: refresh refuses with
-`configuration-busy` if **any client** has owned resources, open/uncertain work,
-or another capability request in progress. Refresh never stops resources itself.
+Refresh refuses with `configuration-busy` if **any client** has owned resources,
+open or uncertain execution work, or another capability request in progress.
+The MCP error explains which categories blocked the request at the rejecting
+gate, without exposing identities, paths, secrets, or counts. Use `env_status`
+and operation receipts you are already authorized to see. Wait for active work
+or other requests to settle, and coordinate with the controller operator if a
+blocker is outside your scope. Refresh never stops resources itself.
+
+A confirmed configuration write blocked by its execution guard also returns
+`configuration-busy`. If it instead reaches shared refresh and that gate is
+busy, the original configuration file is restored and MCP retains
+`configuration-refresh-invalid` with an explanation of the rollback and its
+blockers.
 
 The reload validates the complete configuration before synchronously publishing
 it. Invalid input or a changed repository allowlist returns the sanitized

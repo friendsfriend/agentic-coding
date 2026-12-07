@@ -18,7 +18,10 @@ import { serveMcpHttp } from "../mcp/serve-http.ts";
 import { openDiagnosticsLog } from "../persistence/diagnostics-log.ts";
 import { createEnvironmentAuthoringSkills } from "../skills/environment-authoring.ts";
 import { createCatalogService } from "./catalog-service.ts";
-import { createConfigurationRefresh } from "./configuration-refresh.ts";
+import {
+	createConfigurationRefresh,
+	sharedConfigurationBlockers,
+} from "./configuration-refresh.ts";
 import { createConfigurationWriteService } from "./configuration-write-service.ts";
 import { createEnvironmentEventBus } from "./event-bus.ts";
 import { createExecutionService } from "./execution-service.ts";
@@ -175,7 +178,16 @@ export async function startSharedServer(
 		const refreshConfiguration = createConfigurationRefresh({
 			configDir: options.configDir,
 			repositories: [...manifest.repositories],
-			isIdle: () => bindings.every((binding) => binding.isRefreshIdle()),
+			blockers: () =>
+				sharedConfigurationBlockers(
+					(function* () {
+						for (const binding of bindings) {
+							for (const runtime of binding.runtimes)
+								yield* runtime.executionBindings();
+						}
+					})(),
+					(scopeId) => journal.scopeHasOpenWork(scopeId),
+				),
 			apply: (next) => execution.refresh(next),
 		});
 		const configuration = createConfigurationWriteService({
@@ -219,17 +231,7 @@ export async function startSharedServer(
 			);
 			const activity = { at: Date.now() };
 			return {
-				isRefreshIdle: () =>
-					runtimes.every((runtime) =>
-						runtime
-							.executionBindings()
-							.every(
-								(binding) =>
-									!journal.scopeHasOpenWork(binding.scopeId) &&
-									!binding.execution.isBusy() &&
-									binding.execution.status().owned.length === 0,
-							),
-					),
+				runtimes,
 				token: client.token,
 				notifications: notifications.bind(client.id, client.repositories),
 				repositories: client.repositories,

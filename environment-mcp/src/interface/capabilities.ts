@@ -1,5 +1,9 @@
 import path from "node:path";
 import * as z from "zod/v4";
+import {
+	ConfigurationBusyRefusal,
+	configurationExecutionBlockers,
+} from "../domain/configuration-busy.ts";
 import type {
 	ConfigurationMutation,
 	ConfigurationMutationResult,
@@ -1109,11 +1113,13 @@ export function createCapabilities(deps: {
 	const configText = z.string().min(1).max(65536);
 	const configStrings = z.record(z.string(), z.string().max(16000));
 	const guardConfigWrite = () => {
-		if (
-			deps.execution?.isBusy() ||
-			(deps.execution?.status().owned.length ?? 0) > 0
-		)
-			throw new OperationRefusal("configuration-busy");
+		const execution = deps.execution;
+		if (!execution) return;
+		const blockers = configurationExecutionBlockers([
+			["active-work", () => execution.isBusy()],
+			["owned-workloads", () => execution.status().owned.length > 0],
+		]);
+		if (blockers.length) throw new ConfigurationBusyRefusal(blockers);
 	};
 	const configMutation = async (
 		mutation: ConfigurationMutation,

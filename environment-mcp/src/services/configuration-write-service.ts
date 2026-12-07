@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { readV2Configuration } from "../configuration/v2-configuration.ts";
+import { ConfigurationBusyRefusal } from "../domain/configuration-busy.ts";
 import type {
 	ConfigurationMutation,
 	ConfigurationMutationResult,
@@ -510,13 +511,21 @@ export function createConfigurationWriteService(options: {
 			}
 			try {
 				options.refresh();
-			} catch {
+			} catch (error) {
 				writeAtomic(file, current.bytes, current.mode);
 				try {
 					options.refresh();
 				} catch {
 					/* The on-disk configuration is restored; report refresh refusal. */
 				}
+				if (
+					error instanceof ConfigurationBusyRefusal &&
+					error.code === "configuration-busy"
+				)
+					throw new ConfigurationBusyRefusal(
+						error.blockers,
+						"configuration-refresh-invalid",
+					);
 				throw new OperationRefusal("configuration-refresh-invalid");
 			}
 			return {

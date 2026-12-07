@@ -1,3 +1,7 @@
+import {
+	type ConfigurationBlocker,
+	ConfigurationBusyRefusal,
+} from "../domain/configuration-busy.ts";
 import { DependencyBindingRefusal } from "../domain/dependency-binding.ts";
 import { OperationRefusal } from "../domain/operation.ts";
 
@@ -115,7 +119,7 @@ const refusalGuidance: Record<
 	"dependency-preparation-unavailable":
 		"Inspect the declared prerequisites and any preparation receipt. Resolve the blocker before retrying; do not bypass dependency preparation.",
 	"configuration-busy":
-		"Configuration changes are not permitted while any client has running targets, other owned resources, or active or unresolved work. Check env_status for owned resources. Ask the user before stopping running targets with env_stop; for targets outside your scope, ask their owner to stop them. Retry only once the controller is idle.",
+		"Retry once the controller is idle, or ask the controller operator to investigate.",
 	"config-stale":
 		"Read the current configuration, regenerate the preview, and review the new diff before confirming. Do not reuse the old digest or confirmation.",
 	"operation-in-progress":
@@ -140,18 +144,38 @@ const refusalGuidance: Record<
 		"Inspect target dependencies with env_list and ask the user before changing or removing references to allow deletion.",
 };
 
+const blockerGuidance: Record<ConfigurationBlocker, string> = {
+	"owned-workloads":
+		"Owned workloads are present. Use env_status to inspect workloads in your own scope; coordinate with the controller operator if the blocker is outside your scope.",
+	"active-work":
+		"Execution work is active or unresolved. Wait for active work to settle, check receipts you can access with env_operation or env_history, or ask the controller operator to reconcile unresolved work.",
+	"concurrent-invocations":
+		"Concurrent tool activity is in progress. Retry after that activity settles.",
+};
+
 export function toolRefusal(error: unknown): McpToolResult {
 	const code =
 		error instanceof OperationRefusal ||
 		error instanceof DependencyBindingRefusal
 			? error.code
 			: "operation-unavailable";
+	const guidance =
+		error instanceof ConfigurationBusyRefusal
+			? [
+					...(code === "configuration-refresh-invalid"
+						? [
+								"The write was rolled back because configuration refresh was busy.",
+							]
+						: []),
+					...error.blockers.map((blocker) => blockerGuidance[blocker]),
+				].join(" ")
+			: refusalGuidance[code];
 	return {
 		isError: true,
 		content: [
 			{
 				type: "text",
-				text: `Environment request refused: ${code}. ${refusalGuidance[code]}`,
+				text: `Environment request refused: ${code}. ${guidance}`,
 			},
 		],
 	};
