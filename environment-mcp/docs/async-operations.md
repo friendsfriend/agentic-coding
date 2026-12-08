@@ -372,9 +372,9 @@ It does not replay live notices. Successes and cancellations reach only active
 subscribers and expire ten seconds from occurrence, using the original expiry
 even across refresh. The sidebar also bounds live rows and indicates overflow
 without evicting active rows. No new workload monitoring or polling is used.
-Automated checks use offline fixtures. The separate pinned live acceptance below
-establishes the listed native-sidebar and direct-MCP behaviors, not session-bound
-agent wake-up suppression.
+Automated checks use offline fixtures. The separate pinned live runs below
+establish the listed native-sidebar and direct-MCP behaviors, plus one bounded
+session-bound planned-stop scenario.
 
 #### Pinned live notification acceptance (recorded 2026-12-08)
 
@@ -401,14 +401,53 @@ providers. No model calls, image pulls or shared-service changes occurred.
 Neither stopped operation retained a runtime-exit record, and the connected MCP
 watch saw no exit event. There is therefore no `requested: true` record to cite.
 The starts used direct authenticated MCP, not OpenCode's session-bound transformed
-tool path. **Host agent wake-up suppression remains unverified:** no supported
+tool path. That run did not verify host agent wake-up suppression: no supported
 model-free invocation of that path was established, and silence is not a pass.
+The separately authorized model-backed check below supplies the host-routing
+positive control for one later start/stop cycle.
 This run also did not exercise controller restart or receipt pruning.
 
 Cleanup was confirmed through Environment MCP: zero owned resources and empty
 workload views in both fixture worktrees. Private TUIs, host and controller were
 closed, and the exact fixture and source snapshot were removed. Existing sessions,
 shared configuration, services, and repository files were not changed by the run.
+
+#### Session-bound planned-stop acceptance (2026-12-08)
+
+A separately authorized private OpenCode **2.4.5** host used the explicitly
+selected model `opencode-go/deepseek-v4.1-flash` (reported as DeepSeek V4.1 Flash
+1017). The controller and plugin ran from commit
+`90809c8357dd7cad121acde51b677184f576756e`, tree
+`e00235d0be409a8519c52974236a7ec52430729d`. All 2,319 tracked blobs and modes
+matched the pinned source before and after the test.
+
+**PASS for one live session-bound cycle and its bounded observation window.**
+Session `ses_daa6dfe65ffe2ijv0aRA2jYZai` invoked the fixture tool through Code
+Mode, admitting operation `b996f10f-ce8c-481a-aa8e-e7698ea457e9`. Unlike a direct
+MCP start, this established the completion adapter's originating-session routing:
+
+| Boundary | Observed time (UTC) |
+| --- | --- |
+| Operation settled ready | 12:12:53.415 |
+| Matching startup notice enqueued by adapter | 12:12:53.436 |
+| Startup notice delivered by host | 12:12:54.981 |
+| Agent execution, including startup handling, succeeded | 12:12:56.099 |
+| Exact owned process released through authenticated Environment MCP | 12:12:56.125 |
+
+Through three subsequent runtime-stream heartbeats and final receipt,
+notification-feed and inbox reads (**2.723 seconds**), there was no observed
+stream gap, crash record, unexpected-exit notice or new host execution. The host
+recorded four completed model steps in one execution and zero post-stop steps in
+that window. It recorded two Code Mode calls referencing fixture `env_execute`
+discovery, but only one fixture operation was admitted. Provider-side request
+counts were unavailable. No runtime-exit record was retained, so this check does
+not provide a `requested: true` record.
+
+This is not an unlimited no-wake-up guarantee, a second session-bound cycle, or
+proof for container engines or later source/host versions. Environment MCP
+confirmed empty ownership before the private host and controller were stopped.
+The exact temporary root, including its ephemeral login store, was removed.
+Shared configuration, sessions and repository files were untouched.
 
 ### OpenCode 2.4.3 public contract provenance
 
@@ -427,13 +466,15 @@ read and then delivers location-scoped change notifications. The typed RPC
 event helper filters out `server.connected`, so the UI uses the shared stream
 directly for this ordering boundary. No private host modules are imported.
 
-### Remaining parent-owned session-bound planned-stop verification
+### Parent-owned session-bound planned-stop regression procedure
 
-The pinned run above covers two direct-MCP normal stops and sidebar behavior.
-The session-bound startup positive controls, inbox/execution correlation and
-no-model-wake-up assertions below remain open. Direct MCP starts cannot establish
-host routing. Running this procedure requires a supported model-free dispatch
-path, or separate explicit approval for any expected live-provider/model calls.
+The pinned runs above cover two direct-MCP normal stops and one model-backed
+session-bound cycle with a startup positive control and bounded no-wake-up
+observation. The broader two-session procedure below was not completed in full;
+its second session-bound cycle remains unverified. Direct MCP starts cannot
+establish host routing. Repeating this procedure requires a supported model-free
+dispatch path, or separate explicit approval for expected live-provider/model
+calls; the recorded approval is not standing authorization for future runs.
 
 After independent local verification, the parent must separately confirm
 authorization for the exact configured repository, disposable worktree, app,
