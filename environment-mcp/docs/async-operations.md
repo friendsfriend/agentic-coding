@@ -372,8 +372,43 @@ It does not replay live notices. Successes and cancellations reach only active
 subscribers and expire ten seconds from occurrence, using the original expiry
 even across refresh. The sidebar also bounds live rows and indicates overflow
 without evicting active rows. No new workload monitoring or polling is used.
-These checks use offline fixtures; they do not establish live OpenCode host
-compatibility or replace planned-stop acceptance.
+Automated checks use offline fixtures. The separate pinned live acceptance below
+establishes the listed native-sidebar and direct-MCP behaviors, not session-bound
+agent wake-up suppression.
+
+#### Pinned live notification acceptance (recorded 2026-12-08)
+
+The explicitly authorized run used source commit
+`8501253d043951983051176d41ab586952f86ed0`, tree
+`f397e4157e0d35704a7592434a3c98f6cb299261`, extracted into a disposable
+snapshot. The controller and both OpenCode plugin entrypoints used that snapshot;
+all 2,319 tracked blobs and modes matched before and after the run. These results
+apply to that pinned source, not automatically to subsequent changes.
+
+A private OpenCode 2.4.3 host and Environment controller used isolated settings,
+state and credentials, a disposable Git repository and linked worktree, and shell
+fixtures. Before dispatch, the host reported zero credentials and zero available
+providers. No model calls, image pulls or shared-service changes occurred.
+
+| Check | Observed result |
+| --- | --- |
+| Success expiry and isolation | Operation `445a21d9-fdb9-451d-b05a-6e5f2d8e1a68` appeared only in the originating native sidebar. Refresh at +4.83 s did not reset expiry; the row was visible at +9.55 s and absent at +10.56 s, measured from settlement. |
+| Persistent error | Error `8e361d03-ab16-4086-ba54-1264b47a636e` survived refresh and TUI reconnect and remained absent from the linked worktree. |
+| Acknowledgment authority | A second client could observe the error read-only. Wrong-client and wrong-worktree acknowledgment attempts returned `operation-unavailable` and left it intact. |
+| User and agent-tool acknowledgment routes | The origin's native TUI command removed the first error; an explicit origin-authenticated MCP call removed error `0a0a433b-5f24-47fd-a9ee-efa5dfb15571`. Both removals reached the sidebar, with both receipts unchanged. This verifies the tool route, not a model choosing to invoke it. |
+| Two intentional owned-process stops | Starts `25b06fd0-1e6f-40d2-bf4b-ac8bcfafca6a` and `fb382906-6e26-47a8-9dfd-5629c7d6308b` each reached ready and owned distinct processes. Each exact stop returned `remaining: 0`; MCP inventory and native app rows cleared without a crash notification. |
+
+Neither stopped operation retained a runtime-exit record, and the connected MCP
+watch saw no exit event. There is therefore no `requested: true` record to cite.
+The starts used direct authenticated MCP, not OpenCode's session-bound transformed
+tool path. **Host agent wake-up suppression remains unverified:** no supported
+model-free invocation of that path was established, and silence is not a pass.
+This run also did not exercise controller restart or receipt pruning.
+
+Cleanup was confirmed through Environment MCP: zero owned resources and empty
+workload views in both fixture worktrees. Private TUIs, host and controller were
+closed, and the exact fixture and source snapshot were removed. Existing sessions,
+shared configuration, services, and repository files were not changed by the run.
 
 ### OpenCode 2.4.3 public contract provenance
 
@@ -392,7 +427,13 @@ read and then delivers location-scoped change notifications. The typed RPC
 event helper filters out `server.connected`, so the UI uses the shared stream
 directly for this ordering boundary. No private host modules are imported.
 
-### Parent-owned planned-stop verification (not performed locally)
+### Remaining parent-owned session-bound planned-stop verification
+
+The pinned run above covers two direct-MCP normal stops and sidebar behavior.
+The session-bound startup positive controls, inbox/execution correlation and
+no-model-wake-up assertions below remain open. Direct MCP starts cannot establish
+host routing. Running this procedure requires a supported model-free dispatch
+path, or separate explicit approval for any expected live-provider/model calls.
 
 After independent local verification, the parent must separately confirm
 authorization for the exact configured repository, disposable worktree, app,
