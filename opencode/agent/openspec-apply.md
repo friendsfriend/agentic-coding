@@ -13,6 +13,11 @@ an explicit configured repository plus `worktree` to runtime calls; browsing
 never grants execution authority. Work through the tasks; mark a task complete
 only after focused validation. Keep the change scoped to its artifacts.
 
+If the artifacts or assigned work involve material UI design, explicitly load
+`ui-design-delivery`, including on direct or resumed Apply. Follow its design
+rationale and report authorized rendered evidence or gaps separately from static
+checks. Skip this for non-UI or trivial established-pattern work.
+
 When this same session is resumed with accepted verification findings, repair only
 those findings in the existing worktree. Reuse your implementation context, check
 the current diff and relevant files for intervening edits, and read additional

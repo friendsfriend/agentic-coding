@@ -9,12 +9,8 @@ schema: spec-driven
 #     We use conventional commits
 #     Domain: e-commerce platform
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always include a "Non-goals" section
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+rules:
+  design:
+    - For material UI decisions only, record official sources, pattern fit, local adaptations, relevant states and reasons for deviations. Skip non-UI and trivial established-pattern work.
+  tasks:
+    - For substantial UI changes only, include authorized exact-worktree rendered acceptance (Browse at wide/narrow sizes with a meaningful interaction, or actual host TUI preview/capture) and report unavailable or unexercised coverage separately from static verification.

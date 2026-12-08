@@ -188,6 +188,22 @@ verification, apply and archive skills were adapted from
 `profile` and `workspace` concepts. The native verifier skills additionally enforce
 the static-review boundary below.
 
+### Material UI design and delivery
+
+Explore and Apply explicitly load `ui-design-delivery` for material UI work.
+Use official product guidance first and official Google Material 3 guidance as
+the fallback for composition or adaptive interaction; existing components and
+tokens still control appearance. Record the sources, pattern fit, adaptations,
+relevant states and reasons for deviations in the change artifacts. Non-UI work
+and trivial established-pattern changes skip this process.
+
+For substantial UI work, Apply reports authorized exact-worktree rendered
+evidence: Browse at wide and narrow sizes with a meaningful interaction for
+web, or an actual host preview or capture for TUI. Report unavailable or
+unexercised coverage instead of substituting a mockup or claiming acceptance.
+This does not grant preview access or permit live services, and does not replace
+independent static verification.
+
 ### Verification scope
 
 `verify-workflow` is the review orchestrator. It always includes

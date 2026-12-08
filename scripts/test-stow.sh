@@ -8,6 +8,7 @@ trap 'rm -rf "$home"' EXIT
 HOME="$home" "$root/scripts/stow.sh"
 asset="$home/.config/opencode/agent/openspec.md"
 [[ "$(readlink "$asset")" == "$root/opencode/agent/openspec.md" ]]
+[[ "$home/.config/opencode/skills/ui-design-delivery/SKILL.md" -ef "$root/opencode/skills/ui-design-delivery/SKILL.md" ]]
 [[ ! -e "$home/.pi" && ! -e "$home/.config/agentic-coding" ]]
 config='{"agents":{"openspec-apply":{"model":"user-provider/user-model#user-variant"}},"compaction":{"buffer":750000}}'
 printf '%s\n' "$config" > "$home/.config/opencode/opencode.json"
