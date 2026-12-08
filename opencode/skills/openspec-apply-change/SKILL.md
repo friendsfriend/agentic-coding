@@ -16,6 +16,9 @@ and required local quality checks, and report each finding addressed or blocked
 with changed files and exact check outcomes. Return to the caller for independent
 re-review; do not archive or declare the change independently verified.
 
+For resumed material UI work, explicitly load `ui-design-delivery` without
+expanding accepted repair scope or overriding preview restrictions.
+
 **Input**: Optionally specify a change name. If omitted, check if it can be inferred from conversation context. If vague or ambiguous you MUST prompt for available changes.
 
 **Steps**
@@ -60,6 +63,12 @@ re-review; do not archive or declare the change independently verified.
    The files depend on the schema being used:
    - **spec-driven**: proposal, specs, design, tasks
    - Other schemas: follow the contextFiles from CLI output
+
+   For material UI work, explicitly load `ui-design-delivery` and follow the
+   approved design rationale and rendered evidence guidance. This also applies
+   to direct Apply and resumed material UI work; on repair, stay within the
+   accepted findings and preserve any preview restrictions. Skip non-UI and
+   trivial established-pattern work.
 
 5. **Show current progress**
 

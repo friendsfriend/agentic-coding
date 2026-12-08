@@ -85,6 +85,10 @@ implement. Ask only questions whose answers change the work. Once the intent is
 clear and the developer says to proceed, continue without a redundant approval
 question.
 
+For material UI decisions, explicitly load `ui-design-delivery` during Explore
+and carry the sourced rationale into the artifacts. Skip non-UI and trivial
+established-pattern changes.
+
 ## 2. Propose
 
 Load `openspec-propose` and follow those instructions in this conversation. Use
@@ -106,8 +110,12 @@ start_agent({
   directory: "<same worktree>",
   prompt: "Apply the OpenSpec change <id> in <directory>. Read the proposal,
            design, tasks and spec deltas. Implement every task, run focused
-           checks plus lint/type/build, and report changed files and exact
-           outcomes. Do not commit, push, archive or spawn agents."
+           checks plus lint/type/build. For material UI work, explicitly load
+           ui-design-delivery, follow the approved rationale, and report
+           authorized exact-worktree rendered evidence or gaps separately from
+           static checks. Skip this for non-UI or trivial established-pattern
+           work. Report changed files and exact outcomes. Do not commit, push,
+           archive or spawn agents."
 })
 ```
 

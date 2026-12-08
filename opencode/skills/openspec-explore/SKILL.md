@@ -14,6 +14,10 @@ Enter explore mode. Think deeply. Visualize freely. Follow the conversation wher
 
 ## The Stance
 
+For material UI design decisions, explicitly load `ui-design-delivery` and use
+its sourcing and artifact guidance. Skip this for non-UI or trivial work that
+follows an established pattern.
+
 - **Curious, not prescriptive** - Ask questions that emerge naturally, don't follow a script
 - **Open threads, not interrogations** - Surface multiple interesting directions and let the user follow what resonates. Don't funnel them through a single path of questions.
 - **Visual** - Use ASCII diagrams liberally when they'd help clarify thinking
