@@ -173,10 +173,11 @@ test("Agents preserves row interaction and returns owned focus before folding", 
 	await ui.mockMouse.moveTo(...locate("Coordinator"));
 	await ui.flush();
 	expect(style("Worker")?.fg.toString()).toBe(muted);
-	expect(style("Coordinator")?.fg.toString()).toBe(current);
+	expect(style("Coordinator")?.fg.toString()).not.toBe(current);
 	const filterNormal = style("All")?.fg.toString();
 	await ui.mockMouse.moveTo(...locate("All"));
 	await ui.flush();
+	expect(style("Coordinator")?.fg.toString()).toBe(current);
 	expect(style("All")?.fg.toString()).not.toBe(filterNormal);
 	expect(ui.captureCharFrame()).toContain("[Active]");
 	await ui.mockMouse.click(...locate("All"));

@@ -67,7 +67,6 @@ function AgentTree(props: {
 	let previousFocus: Renderable | null = null;
 	let releaseMode: (() => void) | undefined;
 	const [expanded, setExpanded] = createSignal(true);
-	const [headerHovered, setHeaderHovered] = createSignal(false);
 	const [focused, setFocused] = createSignal(false);
 	const [selectedID, setSelectedID] = createSignal(props.sessionID);
 	const [attentionUnavailable, setAttentionUnavailable] = createSignal(false);
@@ -540,9 +539,10 @@ function AgentTree(props: {
 	};
 	const rowForeground = (id: string, hovered: boolean) => {
 		if (isSelected(id)) return theme().text.selection;
+		if (hovered) return theme().text.base;
 		// Theme steps 100–300 are foreground colors; higher steps are surfaces.
 		if (id === props.sessionID) return theme().hue.accent[200];
-		return hovered ? theme().text.base : theme().text.muted;
+		return theme().text.muted;
 	};
 	return (
 		<Show when={allRows().length > 0}>
@@ -567,7 +567,6 @@ function AgentTree(props: {
 						if (panel === node) {
 							panel = undefined;
 							disclosurePressed = false;
-							setHeaderHovered(false);
 						}
 					});
 				}}
@@ -582,13 +581,11 @@ function AgentTree(props: {
 			>
 				<box flexDirection="row" gap={1}>
 					{/* biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI disclosure text, not HTML. */}
-					{/* biome-ignore lint/a11y/useKeyWithMouseEvents: Pointer hover only changes foreground; activation is separate. */}
+					{/* biome-ignore lint/a11y/useKeyWithMouseEvents: Mouse-out only cancels an in-progress pointer press. */}
 					<text
-						fg={headerHovered() ? theme().text.base : theme().text.muted}
-						onMouseOver={() => setHeaderHovered(true)}
+						fg={theme().text.base}
 						onMouseOut={() => {
 							disclosurePressed = false;
-							setHeaderHovered(false);
 						}}
 						onMouseDown={(event) => {
 							if (event.button !== MouseButton.LEFT) return;

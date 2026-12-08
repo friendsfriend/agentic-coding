@@ -52,18 +52,20 @@ function SidebarAction(props: {
 		// biome-ignore lint/a11y/useKeyWithMouseEvents: Pointer hover only changes foreground; activation is separate.
 		<text
 			fg={
-				props.disabled
-					? text().muted
-					: hovered()
-						? text().base
-						: props.primary
-							? text().action.primary.base
-							: text().muted
+				props.bold
+					? text().base
+					: props.disabled
+						? text().muted
+						: hovered()
+							? text().base
+							: props.primary
+								? text().action.primary.base
+								: text().muted
 			}
 			attributes={props.bold ? TextAttributes.BOLD : undefined}
 			selectable={!props.bold}
 			alignSelf={props.bold ? "flex-start" : undefined}
-			onMouseOver={() => setHovered(true)}
+			onMouseOver={props.bold ? undefined : () => setHovered(true)}
 			onMouseOut={() => {
 				setHovered(false);
 				props.onMouseOut?.();
