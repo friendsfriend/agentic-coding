@@ -10,18 +10,18 @@ trivial uses of an established pattern without a new design decision.
 ## Material OpenCode plugin TUI
 
 For material interaction, layout or state changes in an OpenCode plugin or its
-shared terminal components, read upstream OpenCode V2's
+shared terminal components, consult relevant upstream OpenCode V2 guidance:
 [TUI Stories and Theme Tokens](https://github.com/anomalyco/opencode/blob/dev/AGENTS.md),
 [tui-tests](https://github.com/anomalyco/opencode/blob/dev/.opencode/skills/tui-tests/SKILL.md)
 and [opencode-dev](https://github.com/anomalyco/opencode/blob/dev/.opencode/skills/opencode-dev/SKILL.md).
 This branch does not apply to unrelated UI.
 
-- **Explore:** Record the host pattern and why it fits, supported semantic theme
+- **Design handoff:** Record the host pattern and why it fits, supported semantic theme
   roles and adaptations, states and keys, the production fixture entry point
   and focused renderer assertions, and an authorized host acceptance plan or
   named gap. Use supported plugin roles, not raw hues or outcome colors as
   decoration; do not assume upstream-internal tokens or story APIs are public.
-- **Apply:** Follow that handoff. Prefer reusing a fixture mounting production UI
+- **Implementation evidence:** Prefer reusing a fixture mounting production UI
   with local effects and a repeatable starting state. Exercise meaningful keys
   and narrow/wide layouts with focused observable assertions, not snapshots.
   Report the fixture and results separately from actual-host evidence.
@@ -39,17 +39,12 @@ This branch does not apply to unrelated UI.
 
 ## Explore and document
 
-- Find applicable official product design guidance first. Inspect existing host
-  components, tokens and analogous screens. Where that guidance does not cover
-  a composition or adaptive interaction decision, consult the relevant official
-  [Google Material 3 guidance](https://m3.material.io/).
-- Choose the pattern for the user task and surface constraints. The product or
-  host components and tokens control appearance; the fallback does not imply
-  adopting a library or importing Material styling into the host.
-- Record source links, why the pattern fits, local adaptations, relevant states
-  (including focus, narrow layout, empty/error states as applicable), and reasons
-  for deviations in the change artifacts. Find the references yourself; ask the
-  developer only for decisions that materially affect the product or its scope.
+- Start with existing product or host patterns and applicable official guidance.
+  Seek external references when they help resolve a material design question;
+  keep the product's components and tokens.
+- Record the rationale, sources, adaptations, relevant states and deviations in
+  the existing brief or design artifact. Ask about consequential decisions, not
+  facts you can establish yourself.
 
 ## Apply and report
 
@@ -65,7 +60,5 @@ This branch does not apply to unrelated UI.
   or use live services. Report the surface, worktree, conditions, interaction and
   observed result; label unavailable or unexercised coverage explicitly and do
   not claim rendered acceptance for it.
-- Report rendered evidence separately from independent static verification.
-  Preserve the generalist and optional accessibility review and the bounded
-  same-session repair loop; loading this skill during repair does not expand
-  the accepted repair scope or grant preview authority.
+- Report rendered evidence separately from static review. Loading this skill
+  during repair does not expand the repair scope or grant preview authority.
