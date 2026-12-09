@@ -5,7 +5,7 @@ This repository contains two independent pieces:
 - **[Environment MCP](environment-mcp/README.md)** — a standalone Bun environment
   server with repository inspection, build/test/run targets, owned-resource
   cleanup, telemetry, and an OpenCode bridge and UI.
-- **[OpenCode configuration](opencode/README.md)** — OpenSpec agents, commands,
+- **[OpenCode configuration](opencode/README.md)** — development agents, optional OpenSpec workflow,
   skills, worktree/session tools, and standalone Agents, Events, and Vim TUI plugins.
 
 The former `agentic-coding` and `agentic-coding-v2` applications, bundled agent

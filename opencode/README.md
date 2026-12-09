@@ -1,4 +1,4 @@
-# OpenCode OpenSpec workflow
+# OpenCode development workflow
 
 For material plugin UI work, see [TUI design and evidence](tui-design.md) for
 the owned-surface audit and workflow walkthrough.
@@ -13,8 +13,8 @@ It is a standalone TUI-only package; see its README for loading and checks.
 watch snapshots for the currently open session. If you previously loaded only
 agent-tree, add the Events package path to retain the section.
 
-OpenCode agent, skill and server-plugin definitions for the OpenSpec workflow
-adapted from `agentic-coding-v2`.
+OpenCode agent, skill and server-plugin definitions, including an optional
+isolated OpenSpec workflow adapted from `agentic-coding-v2`.
 
 ## Install
 
@@ -47,7 +47,7 @@ Add the orchestrator defaults and nested-verification limit to
 }
 ```
 
-`subagent_depth: 3` is required because `orchestrator` delegates to
+The optional nested route needs `subagent_depth: 3`: `orchestrator` delegates to
 `openspec-workflow`, which delegates to `verify-workflow`, which spawns
 `generalist-verifier` and any risk-selected specialists.
 
@@ -55,22 +55,29 @@ Add the orchestrator defaults and nested-verification limit to
 
 - Use the **orchestrator** primary agent (configured as `default_agent`). Model
   preferences are user-owned; no shipped agent pins a model.
-- Small direct edits can be handled directly in the current checkout (with
-  risk-based `verify-workflow` verification). After checks, choose whether to
+- The primary agent owns work by default, regardless of size. For substantial
+  work, use a short acceptance brief when helpful and ask the developer about
+  consequential uncertainties. Choose OpenSpec for repository requirements or
+  durable contracts, isolation for checkout safety, and delegation when useful
+  or required. These choices are independent: direct OpenSpec and isolated work
+  without OpenSpec are both valid. After required checks and review, choose whether to
   leave edits uncommitted (the default), commit only task-owned hunks locally,
   or commit and pursue publication. Existing user edits and staging are preserved;
   the agent refuses to commit if it cannot isolate the owned payload safely.
   Local commits bind the approved tree and exact parent to a guarded update of
   the intended branch.
-- Substantial features in OpenSpec repositories are delegated to
-  `openspec-workflow` subagents (up to two independent workflows in parallel by
-  default). Each workflow owns one isolated worktree and `feature/<change-id>`
+- The explicitly selected `openspec-workflow` route supports up to two
+  independent delegated workflows in parallel by default. Each workflow owns
+  one isolated worktree and `feature/<change-id>`
   branch from exploration through verification, archive and local feature commit.
   The feature branch stays local unless you explicitly request publication and
   approve the exact outgoing payload.
-- If a repository does not use OpenSpec, `orchestrator` asks once per session
-  whether to initialize it; if declined, it handles work directly without
-  writing a persistent preference.
+- If OpenSpec is selected but not initialized, get approval before initializing
+  it. Size or uncertainty alone does not trigger setup.
+- The parent must load `opencode-git-delivery` before feature coordination or
+  delivery, and the opted-in feature agent must load `openspec-workflow` before
+  acting. If a required procedure cannot be loaded, stop that path and report
+  any pending delivery. Checks and review do not grant delivery authority.
 - `orchestrator` coordinates multiple changes with a local ledger under the
   repository's Git common dir. Its native single-select question (or explicit
   text fallback) lets you leave direct work uncommitted, commit locally, or
@@ -102,7 +109,7 @@ Add the orchestrator defaults and nested-verification limit to
 
 | Agent | Mode | Role |
 | --- | --- | --- |
-| `orchestrator` | primary | Default entry point; direct edits, OpenSpec delegation, multi-change coordination and local integration |
+| `orchestrator` | primary | Owns work by default; selects specs, isolation, review and delivery independently |
 | `openspec-workflow` | subagent | Owns one OpenSpec change in a worktree from exploration through archive and local feature commit |
 | `openspec` | subagent | Legacy single-change OpenSpec orchestrator |
 | `openspec-apply` | subagent | Implement the change tasks |
@@ -169,8 +176,9 @@ the native worktree/session APIs as tools:
 prompts it. The child remains a child of the caller, so its completion is
 delivered to the orchestrator. It returns immediately; do not poll.
 
-Use **one worktree with a dedicated `feature/<change-id>` branch per OpenSpec
-change**. After exploration and before writing proposal artifacts, choose the
+In the opted-in delegated route, use **one worktree with a dedicated
+`feature/<change-id>` branch per OpenSpec change**. After exploration and before
+writing proposal artifacts, choose the
 change id, call `create_worktree`, then run
 `git -C "<returned directory>" switch -c "feature/<change-id>"` through the shell.
 Verify the branch with `git -C "<returned directory>" branch --show-current`
@@ -184,7 +192,8 @@ independent workstream.
 
 ## Skills
 
-`skills/` contains the OpenSpec workflow and verifier skills. The workflow,
+`skills/` contains the [Git delivery procedure](skills/opencode-git-delivery/SKILL.md),
+the OpenSpec workflow and verifier skills. The workflow,
 verification, apply and archive skills were adapted from
 `agentic-coding-v2/skills` to remove v2-only `catalog`, `start_task`,
 `feature_worktree`, `request_review`, `schedule_skill`, `topicId`, `requestId`,
@@ -209,8 +218,9 @@ independent static verification.
 
 ### Verification scope
 
-`verify-workflow` is the review orchestrator. It always includes
-`generalist-verifier` over the complete feature diff (also after repairs), and
+Honor required local checks and repository-mandated reviews. High-risk work
+defaults to independent review of the exact owned candidate. `verify-workflow`
+always includes `generalist-verifier` over that candidate (also after repairs), and
 chooses zero or more specialists for concrete risk questions. Generalist-only is
 valid. No fixed panel, no specialist quota, and no automatic OpenSpec reviewer:
 requirements, task truth and test adequacy remain with the generalist. Each
@@ -228,8 +238,9 @@ When updating an existing symlink installation, rerun the agent/skill install
 loops above so the new agents and `static-review`/role skills become available.
 The older standalone reviewer definitions are retained for explicit callers.
 
-Reviewers read assigned changes and only necessary nearby context, report defects
-introduced by those changes, then stop. Verification does not use environment-mcp,
+Reviewers read assigned changes and only necessary nearby context. Candidate
+defects may block; adjacent debt is advisory, and consequential scope changes
+require developer agreement. Verification does not use environment-mcp,
 browsers, running apps, service logs/telemetry or live infrastructure, even for
 read-only investigation. Manual runtime validation, smoke tests, stress probes
 and benchmarks are out of scope.
@@ -247,10 +258,9 @@ policy change.
 
 ### Repair ownership
 
-The orchestrator saves the original apply child's `sessionID`. Verification
-returns accepted blockers without spawning a fixer. The orchestrator resumes that
-same apply session through native `subagent` continuation (`sessionID`), preserving
-implementation context. It also saves and resumes the same verification coordinator,
+Verification returns accepted blockers without spawning a fixer. The primary
+agent repairs its own work or resumes the original implementing child by saved
+`sessionID`, preserving implementation context. Reuse the verification coordinator,
 which continues its original generalist and affected specialist sessions with the
 repair delta, finding ledger and current checks. Initial full-change review plus
 incremental repair/regression review replaces fresh panels and automatic fresh

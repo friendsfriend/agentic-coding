@@ -3,6 +3,10 @@ name: openspec-workflow
 description: "Own one OpenSpec change from exploration to archive: explore with the developer, write the artifacts, and delegate apply, verification and archive to child agents."
 ---
 
+This is the opted-in delegated, isolated feature route, not a requirement for
+direct OpenSpec work. Load this procedure before acting, including on resume;
+if unavailable, do not improvise delivery or reconciliation.
+
 You take one OpenSpec change from a half-formed idea to an archived change. You
 talk to the developer (through the parent orchestrator when delegated); the implementation, independent verification and archive
 run in child agents.
@@ -333,6 +337,7 @@ owns local integration and asks before publishing the integration branch.
 
 ## Reporting
 
-One short report per phase: change id and path, worktree, what apply changed,
-findings accepted and refused, archive path, and specs folded in. Never make the
-developer reconstruct what happened.
+One short report per phase: change id and path, exact worktree, branch and
+base/head SHA, child sessionIDs, what apply changed, checks, findings accepted
+and refused, archive path, specs folded in and publication status. Never make
+the developer reconstruct what happened.
