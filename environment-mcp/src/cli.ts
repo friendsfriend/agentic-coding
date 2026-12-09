@@ -8,6 +8,7 @@ import { parseDoctorOptions } from "./cli/doctor-options.ts";
 import { parseServerOptions } from "./cli/options.ts";
 import { parseSharedServerOptions } from "./cli/shared-options.ts";
 import { parseUiOptions } from "./cli/ui-options.ts";
+import { AppRepositoryFamilyError } from "./configuration/app-repository-family.ts";
 import { createDoctorReport } from "./configuration/doctor.ts";
 import { loadSecretSource } from "./configuration/secrets.ts";
 import { readV2Configuration } from "./configuration/v2-configuration.ts";
@@ -58,10 +59,25 @@ if (process.argv.slice(2).length === 1 && process.argv[2] === "--help") {
 			secrets: loadSecretSource(options.configDir),
 		});
 		process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-	} catch {
-		process.stderr.write(
-			"Environment configuration doctor failed; verify the absolute config directory and repository authorization. Details withheld.\n",
-		);
+	} catch (error) {
+		if (error instanceof AppRepositoryFamilyError) {
+			process.stdout.write(
+				`${JSON.stringify(
+					{
+						status: "invalid",
+						issues: error.issues.slice(0, 16),
+						truncated: error.issues.length > 16,
+						hint: "Back up the configuration, retain one app at the primary checkout, move distinct settings into explicit targets/profiles and update references before removing conflicting records.",
+					},
+					null,
+					2,
+				)}\n`,
+			);
+		} else {
+			process.stderr.write(
+				"Environment configuration doctor failed; verify the absolute config directory and repository authorization. Details withheld.\n",
+			);
+		}
 		process.exitCode = 1;
 	}
 } else if (process.argv[2] === "--connect") {

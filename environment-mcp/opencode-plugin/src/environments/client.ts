@@ -149,6 +149,7 @@ export class EnvironmentMcpClient {
 		app: string,
 		target: string,
 		worktree?: string,
+		repository?: string,
 	): Promise<{
 		operation?: OperationSummary;
 		receipt: ExecutionReceipt | null;
@@ -157,6 +158,7 @@ export class EnvironmentMcpClient {
 			await this.invoke("env_execute", {
 				app,
 				target,
+				...(repository ? { repository } : {}),
 				...(worktree ? { worktree } : {}),
 				requestId: crypto.randomUUID(),
 			}),
@@ -168,6 +170,7 @@ export class EnvironmentMcpClient {
 		target: string,
 		worktree?: string,
 		replace = false,
+		repository?: string,
 	): Promise<{
 		operation?: OperationSummary;
 		receipt: ExecutionReceipt | null;
@@ -176,6 +179,7 @@ export class EnvironmentMcpClient {
 			await this.invoke("env_launch", {
 				app,
 				target,
+				...(repository ? { repository } : {}),
 				...(worktree ? { worktree } : {}),
 				...(replace ? { replace: true } : {}),
 				requestId: crypto.randomUUID(),
@@ -186,11 +190,13 @@ export class EnvironmentMcpClient {
 	async workspaces(
 		directory?: string,
 		browsed?: string,
+		repository?: string,
 	): Promise<WorkspaceSnapshot> {
 		return parseWorkspaces(
 			await this.invoke("env_workspaces", {
 				...(directory ? { directory } : {}),
 				...(browsed ? { browsed } : {}),
+				...(repository ? { repository } : {}),
 			}),
 		);
 	}

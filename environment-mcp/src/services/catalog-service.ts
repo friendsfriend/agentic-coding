@@ -81,6 +81,8 @@ export function createCatalogService(options: CatalogSourceOptions) {
 				if (!root) throw new Error("Repository not authorized");
 				return { ...app, repository: root.canonical };
 			});
+			// Legacy inspection formats cannot admit execution. Keep their old
+			// records visible for reconciliation; the native reader is strict.
 			if (
 				repository !== undefined &&
 				!roots.some((root) => root.canonical === repository)

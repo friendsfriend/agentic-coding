@@ -3,7 +3,7 @@ import { createEnvironmentStore } from "../src/environments/store.ts";
 
 const empty = <T>(repository: string, value: T) => ({ repository, ...value });
 
-function snapshot(requested: string, family: string) {
+function snapshot(requested: string, family: string, app?: string) {
 	return {
 		requested,
 		current: requested,
@@ -19,8 +19,8 @@ function snapshot(requested: string, family: string) {
 				main: true,
 				current: true,
 				browsed: false,
-				authorized: false,
-				apps: [],
+				authorized: Boolean(app),
+				apps: app ? [{ id: app, directory: requested }] : [],
 			},
 		],
 	};
@@ -234,7 +234,28 @@ test("a stale Git operation failure cannot clear a newer session busy state", as
 	expect(store.branches()?.repository).toBe("/b");
 });
 
-test("early family lookup completion cannot mutate a newer fresh session", async () => {
+test("a workspace selection finishing after exit cannot restore old navigation", async () => {
+	const git = gate<unknown>();
+	const fake = client(async () => snapshot("/repo", "/repo/.git"), {
+		async gitBranches() {
+			git.mark();
+			return git.promise;
+		},
+	});
+	const store = createEnvironmentStore(fake as never);
+	await store.loadWorkspaces("/repo");
+	const selection = store.selectWorkspace(0);
+	await git.started;
+	store.selectTab("applications");
+	git.resolve({ branches: [], remoteBranches: [] });
+	await selection;
+	expect(store.view()).toBe("table");
+	expect(store.workspaceIndex()).toBe(0);
+	expect(store.gitTab()).toBe("changes");
+	expect(store.message()).toBeUndefined();
+});
+
+test("a late early-lookup failure cannot suspend a newer validated session binding", async () => {
 	const familyGate = gate<unknown>();
 	const app = {
 		id: "api",
@@ -250,7 +271,7 @@ test("early family lookup completion cannot mutate a newer fresh session", async
 				return familyGate.promise;
 			}
 			if (directory === "/other") return snapshot("/other", "/other/.git");
-			return snapshot("/repo", "/repo/.git");
+			return snapshot("/repo", "/repo/.git", "api");
 		},
 		{
 			async list() {
@@ -259,15 +280,19 @@ test("early family lookup completion cannot mutate a newer fresh session", async
 		},
 	);
 	const store = createEnvironmentStore(fake as never);
+	await store.load();
 	await store.loadSessionGit("/repo", app, true);
 	await store.loadWorkspaces("/repo");
 	const late = store.loadSessionGit("/repo/apps/api");
 	await familyGate.started;
-	await store.loadSessionGit("/other", undefined, true);
-	familyGate.resolve(snapshot("/repo", "/repo/.git"));
+	store.beginAppEdit();
+	expect(store.view()).toBe("git");
+	await store.loadWorkspaces();
+	familyGate.reject(new Error("late lookup failure"));
 	await late;
-	expect(store.sessionApp()).toMatchObject({ repository: "/other" });
-	expect(store.workspaces()?.repositoryFamily).toBe("/other/.git");
+	store.beginAppEdit();
+	expect(store.view()).toBe("config-write");
+	expect(store.configRepository()).toBe("/repo");
 	expect(store.error()).toBeUndefined();
 	expect(store.busy()).toBe(false);
 });

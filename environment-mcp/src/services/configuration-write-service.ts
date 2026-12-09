@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { validateAppRepositoryFamilies } from "../configuration/app-repository-family.ts";
 import { readV2Configuration } from "../configuration/v2-configuration.ts";
 import { ConfigurationBusyRefusal } from "../domain/configuration-busy.ts";
 import type {
@@ -44,6 +45,19 @@ const text = (value: unknown) =>
 const digest = (value: string | Buffer) =>
 	createHash("sha256").update(value).digest("hex");
 const invalid = () => new OperationRefusal("config-invalid");
+function authorizedRepository(
+	repository: string,
+	repositories: readonly string[],
+) {
+	let canonical: string;
+	try {
+		canonical = fs.realpathSync(repository);
+	} catch {
+		throw invalid();
+	}
+	if (!repositories.includes(canonical)) throw invalid();
+	return canonical;
+}
 const digestOfMutation = (
 	expectedDigest: string,
 	mutation: ConfigurationMutation,
@@ -121,13 +135,18 @@ function validateDocument(
 	const appIds = new Set<string>();
 	let targetTotal = 0;
 	const allTargets: { app: string; target: RawTarget }[] = [];
-	for (const project of projects(document)) {
-		if (
-			!idPattern.test(project.id) ||
-			appIds.has(project.id) ||
-			!repositories.includes(project.repository)
-		)
-			throw invalid();
+	const list = projects(document);
+	if (list.length > 64) throw invalid();
+	const canonicalProjects = list.map((project) => {
+		if (!idPattern.test(project.id)) throw invalid();
+		return {
+			id: project.id,
+			repository: authorizedRepository(project.repository, repositories),
+		};
+	});
+	validateAppRepositoryFamilies(canonicalProjects, repositories);
+	for (const project of list) {
+		if (!idPattern.test(project.id) || appIds.has(project.id)) throw invalid();
 		appIds.add(project.id);
 		if (
 			project.kind !== undefined &&
@@ -204,9 +223,10 @@ function applyMutation(
 	repositories: readonly string[],
 ) {
 	const list = projects(document);
+	let movingAppWithTargets = false;
 	if (mutation.operation === "app-create") {
 		if (!idPattern.test(mutation.app.id)) throw invalid();
-		if (!repositories.includes(mutation.app.repository)) throw invalid();
+		if (!path.isAbsolute(mutation.app.repository)) throw invalid();
 		if (list.some((project) => project.id === mutation.app.id))
 			throw new OperationRefusal("app-exists");
 		const defaults = mutation.app.defaults ?? {};
@@ -226,9 +246,14 @@ function applyMutation(
 			mutation.repository !== undefined &&
 			mutation.repository !== project.repository
 		) {
-			if (project.targets.length) throw new OperationRefusal("app-has-targets");
-			if (!repositories.includes(mutation.repository)) throw invalid();
-			project.repository = mutation.repository;
+			if (!path.isAbsolute(mutation.repository)) throw invalid();
+			const candidate = authorizedRepository(mutation.repository, repositories);
+			if (
+				candidate !== authorizedRepository(project.repository, repositories)
+			) {
+				movingAppWithTargets = project.targets.length > 0;
+				project.repository = mutation.repository;
+			}
 		}
 		if (mutation.defaults !== undefined)
 			project.defaults = { ...mutation.defaults };
@@ -370,6 +395,7 @@ function applyMutation(
 	}
 	document.projects = list;
 	const counts = validateDocument(document, repositories);
+	if (movingAppWithTargets) throw new OperationRefusal("app-has-targets");
 	return { document, counts, summary: summaryFor(mutation) };
 }
 

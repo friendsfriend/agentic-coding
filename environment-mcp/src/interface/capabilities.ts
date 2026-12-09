@@ -1,5 +1,6 @@
 import path from "node:path";
 import * as z from "zod/v4";
+import { AppRepositoryFamilyError } from "../configuration/app-repository-family.ts";
 import {
 	ConfigurationBusyRefusal,
 	configurationExecutionBlockers,
@@ -1129,14 +1130,20 @@ export function createCapabilities(deps: {
 	): Promise<Record<string, unknown>> => {
 		signal.throwIfAborted();
 		if (!config) throw new OperationRefusal("config-write-unavailable");
-		if (!expectedDigest || !confirm) return config.preview(mutation);
-		guardConfigWrite();
-		const result: ConfigurationMutationResult = await config.apply(
-			mutation,
-			expectedDigest,
-			confirm,
-		);
-		return result;
+		try {
+			if (!expectedDigest || !confirm) return config.preview(mutation);
+			guardConfigWrite();
+			const result: ConfigurationMutationResult = await config.apply(
+				mutation,
+				expectedDigest,
+				confirm,
+			);
+			return result;
+		} catch (error) {
+			if (error instanceof AppRepositoryFamilyError)
+				throw error.refusal(deps.repositories);
+			throw error;
+		}
 	};
 	const configCapabilities: Capability[] = config
 		? [
@@ -1635,27 +1642,77 @@ export function createCapabilities(deps: {
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async (input, { signal }) => {
 				const directory = resolveWorkspaceDirectory(input);
+				const boundRepository =
+					input.directory &&
+					input.repository &&
+					deps.repositories.includes(input.repository)
+						? input.repository
+						: undefined;
 				const family = await deps.gitActions.family(directory, signal);
 				const apps = await Promise.all(
-					(deps.workspaceApps?.() ?? []).map(async (app) => {
-						const appFamily = await deps.gitActions
-							.family(app.repository, signal)
-							.catch(() => undefined);
-						return {
-							...app,
-							...(appFamily && !appFamily.note
-								? { commonDirectory: appFamily.commonDirectory }
-								: {}),
-						};
-					}),
+					(deps.workspaceApps?.() ?? [])
+						.filter((app) => deps.repositories.includes(app.repository))
+						.map(async (app) => {
+							const appFamily = await deps.gitActions
+								.family(app.repository, signal)
+								.catch(() => undefined);
+							const containsApp = (root: string) =>
+								app.repository === root ||
+								app.repository.startsWith(`${root}${path.sep}`);
+							if (
+								!boundRepository &&
+								(!appFamily || appFamily.note) &&
+								!family.note &&
+								(containsApp(family.root) ||
+									family.worktrees.some(
+										(row) => row.main && containsApp(row.path),
+									))
+							)
+								throw new OperationRefusal("operation-unavailable");
+							return {
+								...app,
+								unresolved: !appFamily || !!appFamily.note,
+								...(appFamily && !appFamily.note
+									? {
+											commonDirectory: appFamily.commonDirectory,
+											primarySource: appFamily.primarySource,
+										}
+									: {}),
+							};
+						}),
 				);
-				return buildWorkspaceSnapshot({
+				const browsedFamily =
+					input.browsed &&
+					apps.some(
+						(app) =>
+							(!boundRepository || app.repository === boundRepository) &&
+							app.commonDirectory === family.commonDirectory,
+					)
+						? await deps.gitActions.family(input.browsed, signal)
+						: undefined;
+				if (browsedFamily?.note)
+					throw new OperationRefusal("operation-unavailable");
+				const snapshot = buildWorkspaceSnapshot({
 					family,
 					apps,
+					browsedFamily,
 					...(input.browsed ? { browsed: input.browsed } : {}),
 					...(input.change ? { change: input.change } : {}),
 					...(input.session ? { session: input.session } : {}),
-				}) as unknown as Record<string, unknown>;
+				});
+				// A separate Git directory need not share a path prefix with its
+				// primary source. An unresolved authorized app is not proof of absence.
+				const unresolved =
+					apps.some(
+						(app) =>
+							app.unresolved &&
+							(!boundRepository || app.repository === boundRepository),
+					) &&
+					(boundRepository ||
+						!snapshot.workspaces.some((row) => row.authorized));
+				return (unresolved
+					? { ...snapshot, note: "unavailable" }
+					: snapshot) as unknown as Record<string, unknown>;
 			},
 		),
 		capability(

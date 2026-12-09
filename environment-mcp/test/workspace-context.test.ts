@@ -27,12 +27,12 @@ const worktree = (
 	current,
 });
 
-test("workspace projection maps app directories into linked worktrees", () => {
+test("workspace projection retains the active authorized binding beyond the display limit", () => {
 	const primary = "/fixture/repo";
 	const family: RepositoryFamily = {
-		requested: path.join(primary, "apps", "api"),
-		root: primary,
-		directory: path.join(primary, "apps", "api"),
+		requested: "/fixture/linked/apps/api",
+		root: "/fixture/linked",
+		directory: "/fixture/linked/apps/api",
 		commonDirectory: "/fixture/repo/.git",
 		prefix: "apps/api",
 		worktrees: [
@@ -44,7 +44,10 @@ test("workspace projection maps app directories into linked worktrees", () => {
 				main: true,
 				current: false,
 			},
-			worktree("/fixture", "linked", true),
+			...Array.from({ length: 70 }, (_, index) =>
+				worktree("/fixture", `other-${index}`, false),
+			),
+			worktree("/fixture", "linked", false),
 		],
 	};
 	const snapshot = buildWorkspaceSnapshot({
@@ -56,7 +59,7 @@ test("workspace projection maps app directories into linked worktrees", () => {
 				commonDirectory: "/fixture/repo/.git",
 			},
 		],
-		browsed: path.join("/fixture/linked", "apps", "api"),
+		browsed: "/fixture/other-69/apps/api",
 		change: "workspace-openspec-environments",
 	});
 	expect(snapshot.primary).toBe(primary);
@@ -70,15 +73,21 @@ test("workspace projection maps app directories into linked worktrees", () => {
 		apps: [{ id: "api", directory: primary }],
 		detached: false,
 		bare: false,
-		current: true,
+		current: false,
 		browsed: false,
 	});
-	expect(snapshot.workspaces[1]).toMatchObject({
+	expect(snapshot.workspaces).toHaveLength(64);
+	expect(snapshot.truncated).toBe(true);
+	expect(snapshot.workspaces.find((row) => row.browsed)).toMatchObject({
+		path: "/fixture/other-69",
+		authorized: true,
+	});
+	expect(snapshot.workspaces.find((row) => row.current)).toMatchObject({
 		path: "/fixture/linked",
 		directory: "/fixture/linked/apps/api",
 		authorized: true,
-		current: false,
-		browsed: true,
+		current: true,
+		browsed: false,
 		apps: [{ id: "api", directory: "/fixture/linked" }],
 		detached: false,
 		bare: false,
@@ -135,9 +144,16 @@ test("browsing falls back to cwd without granting execution authority", async ()
 	fs.mkdirSync(repository);
 	fs.mkdirSync(state, { mode: 0o700 });
 	try {
+		const source = path.join(root, "separate-source");
+		const moved = path.join(root, "moved-source");
+		const authorized = [repository];
 		const capabilities = createCapabilities({
 			catalog: { list: () => ({ apps: [] }) } as never,
-			repositories: [repository],
+			repositories: authorized,
+			workspaceApps: () => [
+				{ id: "private-app", repository: source },
+				{ id: "moved-app", repository: moved },
+			],
 			git: {
 				changes: async (directory: string) => ({
 					repository: directory,
@@ -145,22 +161,26 @@ test("browsing falls back to cwd without granting execution authority", async ()
 				}),
 			} as never,
 			gitActions: {
-				family: async () => ({
-					requested: repository,
-					root: repository,
-					directory: repository,
-					commonDirectory: path.join(repository, ".git"),
-					prefix: "",
-					worktrees: [
-						{
-							path: repository,
-							detached: false,
-							bare: false,
-							main: true,
-							current: true,
-						},
-					],
-				}),
+				family: async (directory: string) => {
+					if (directory === source)
+						throw new Error("source lookup unavailable");
+					return {
+						requested: repository,
+						root: repository,
+						directory: repository,
+						commonDirectory: path.join(directory, ".git"),
+						prefix: "",
+						worktrees: [
+							{
+								path: repository,
+								detached: false,
+								bare: false,
+								main: true,
+								current: true,
+							},
+						],
+					};
+				},
 			} as never,
 		});
 		const result = await capabilities.invoke(
@@ -175,6 +195,26 @@ test("browsing falls back to cwd without granting execution authority", async ()
 				authorized: false,
 			}),
 		]);
+		authorized.push(source);
+		const unresolved = await capabilities.invoke(
+			"env_workspaces",
+			{ directory: repository },
+			{ signal: AbortSignal.timeout(1000) },
+		);
+		expect(unresolved).toMatchObject({
+			note: "unavailable",
+			workspaces: result.workspaces,
+		});
+		authorized.push(moved);
+		for (const bound of [moved, source]) {
+			const outcome = await capabilities.invoke(
+				"env_workspaces",
+				{ directory: repository, repository: bound },
+				{ signal: AbortSignal.timeout(1000) },
+			);
+			expect(outcome.note).toBe(bound === source ? "unavailable" : undefined);
+			expect(outcome.workspaces).toEqual(result.workspaces);
+		}
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}

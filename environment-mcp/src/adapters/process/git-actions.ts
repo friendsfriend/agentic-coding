@@ -634,10 +634,11 @@ export async function readRepositoryFamily(
 		note: "unavailable",
 	};
 	try {
-		const [top, common, prefix] = await Promise.all([
+		const [top, common, prefix, gitDirectory] = await Promise.all([
 			capture(directory, ["rev-parse", "--show-toplevel"], signal, 5000),
 			capture(directory, ["rev-parse", "--git-common-dir"], signal, 5000),
 			capture(directory, ["rev-parse", "--show-prefix"], signal, 5000),
+			capture(directory, ["rev-parse", "--absolute-git-dir"], signal, 5000),
 		]);
 		if (top.code !== 0 || !top.stdout.trim()) return unavailable;
 		const root = fs.realpathSync(top.stdout.trim());
@@ -660,6 +661,11 @@ export async function readRepositoryFamily(
 			root,
 			directory: appDirectory,
 			commonDirectory,
+			...(gitDirectory.code === 0 &&
+			gitDirectory.stdout.trim() &&
+			fs.realpathSync(gitDirectory.stdout.trim()) === commonDirectory
+				? { primarySource: root }
+				: {}),
 			prefix: relativePrefix,
 			worktrees: listed.worktrees,
 			...(listed.note ? { note: listed.note } : {}),

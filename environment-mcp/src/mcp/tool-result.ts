@@ -1,3 +1,4 @@
+import { AppRepositoryFamilyRefusal } from "../configuration/app-repository-family.ts";
 import {
 	type ConfigurationBlocker,
 	ConfigurationBusyRefusal,
@@ -73,7 +74,9 @@ const refusalGuidance: Record<
 	"git-write-in-progress":
 		"Inspect the existing Git operation and wait for it to finish or for its owner to resolve it. Do not clear locks or start a competing write.",
 	"config-invalid":
-		"Recheck the proposed configuration against the supported schema and current inventory. Correct the proposal and preview it again before confirming.",
+		"Recheck the proposed configuration against the supported schema and current inventory. For Git apps use the authorized primary checkout; ask the operator to run the local configuration doctor if needed. Correct the proposal and preview it again before confirming.",
+	"config-repository-family":
+		"Use the authorized primary checkout and one app per Git family. Ask the operator to run the local configuration doctor.",
 	"config-write-unavailable":
 		"Check the current configuration read-only before retrying. If the controller still cannot save it, ask the operator to investigate rather than editing around the refusal.",
 	"app-not-found":
@@ -165,7 +168,9 @@ export function toolRefusal(error: unknown): McpToolResult {
 						: []),
 					...error.blockers.map((blocker) => blockerGuidance[blocker]),
 				].join(" ")
-			: refusalGuidance[code];
+			: error instanceof AppRepositoryFamilyRefusal
+				? error.guidance
+				: refusalGuidance[code];
 	return {
 		isError: true,
 		content: [

@@ -8,6 +8,7 @@ export type RepositoryFamily = {
 	root: string;
 	directory: string;
 	commonDirectory: string;
+	primarySource?: string;
 	prefix: string;
 	worktrees: readonly GitWorktree[];
 	note?: "unavailable";
@@ -19,6 +20,7 @@ export type WorkspaceAppRef = {
 	/** Canonical Git common directory of the configured app repository. Apps
 	 * without equal family identity are not associated with this workspace. */
 	commonDirectory?: string;
+	primarySource?: string;
 };
 
 export type WorkspaceAppBinding = {
@@ -81,6 +83,7 @@ export function buildWorkspaceSnapshot(input: {
 	family: RepositoryFamily;
 	apps?: readonly WorkspaceAppRef[];
 	browsed?: string;
+	browsedFamily?: RepositoryFamily;
 	change?: string;
 	session?: string;
 }): WorkspaceSnapshot {
@@ -97,7 +100,14 @@ export function buildWorkspaceSnapshot(input: {
 		};
 	const main =
 		family.worktrees.find((worktree) => worktree.main) ?? family.worktrees[0];
-	const primary = main?.path ?? family.root;
+	const primary =
+		family.primarySource ??
+		input.apps?.find(
+			(app) =>
+				app.commonDirectory === family.commonDirectory && app.primarySource,
+		)?.primarySource ??
+		main?.path ??
+		family.root;
 	const browsed = input.browsed ? path.resolve(input.browsed) : undefined;
 	const allApplications = (input.apps ?? []).filter(
 		(app) =>
@@ -106,12 +116,60 @@ export function buildWorkspaceSnapshot(input: {
 			(inside(primary, path.resolve(app.repository)) ||
 				inside(path.resolve(app.repository), primary)),
 	);
-	const applications = allApplications.slice(0, 32);
-	const listedWorktrees = family.worktrees.slice(0, 64);
-	const workspaces = listedWorktrees.map((worktree) => {
+	// Reserve a slot for the active checkout regardless of display ordering.
+	// Resolve bindings from the authorized app set, not an inventory slice.
+	const rows = family.worktrees.map((row) =>
+		row === main && row.path !== primary ? { ...row, path: primary } : row,
+	);
+	const active = rows.find(
+		(worktree) => path.resolve(worktree.path) === family.root,
+	) ?? {
+		path: family.root,
+		detached: false,
+		bare: false,
+		main: family.root === primary,
+		current: true,
+	};
+	const eligible =
+		browsed && allApplications.some((app) => inside(primary, app.repository));
+	const browsedRow = eligible
+		? rows
+				.filter((row) => inside(path.resolve(row.path), browsed))
+				.sort((a, b) => b.path.length - a.path.length)[0]
+		: undefined;
+	const verified = input.browsedFamily;
+	const extraBrowsed =
+		eligible &&
+		verified &&
+		!verified.note &&
+		verified.commonDirectory === family.commonDirectory
+			? (rows.find((row) => path.resolve(row.path) === verified.root) ??
+				verified.worktrees.find(
+					(row) => path.resolve(row.path) === verified.root,
+				) ?? {
+					path: verified.root,
+					detached: false,
+					bare: false,
+					main: verified.root === primary,
+					current: false,
+				})
+			: undefined;
+	const selectedBrowsed = verified ? extraBrowsed : browsedRow;
+	const reserved = new Set(
+		[active, selectedBrowsed].filter((row) => row !== undefined),
+	);
+	const listedWorktrees = rows
+		.filter((row) => !reserved.has(row))
+		.slice(0, 64 - reserved.size);
+	const selected = new Set([...listedWorktrees, ...reserved]);
+	const projected = [
+		...rows.filter((row) => selected.has(row)),
+		...[...reserved].filter((row) => !rows.includes(row)),
+	];
+	const workspaces = projected.map((worktree) => {
 		const root = path.resolve(worktree.path);
 		const appBindings: WorkspaceAppBinding[] = [];
-		for (const app of applications) {
+		for (const app of allApplications) {
 			const repository = path.resolve(app.repository);
 			if (!inside(primary, repository)) continue;
 			const relative = path.relative(primary, repository);
@@ -127,7 +185,12 @@ export function buildWorkspaceSnapshot(input: {
 			bare: worktree.bare,
 			main: worktree.main,
 			current: root === family.root,
-			browsed: browsed !== undefined && inside(root, browsed),
+			browsed: selectedBrowsed
+				? worktree === selectedBrowsed
+				: !verified &&
+					!eligible &&
+					browsed !== undefined &&
+					inside(root, browsed),
 			authorized: appBindings.length > 0,
 			apps: appBindings.slice(0, 8),
 			...(worktree.locked ? { locked: worktree.locked } : {}),
@@ -149,8 +212,7 @@ export function buildWorkspaceSnapshot(input: {
 		prefix: family.prefix,
 		workspaces,
 		...(association ? { association } : {}),
-		...(family.worktrees.length > listedWorktrees.length ||
-		allApplications.length > applications.length
+		...(rows.length > 64 || !rows.includes(active) || allApplications.length > 8
 			? { truncated: true }
 			: {}),
 	};

@@ -480,8 +480,14 @@ It emits a bounded JSON report with app/target counts, executable counts by kind
 unavailable targets, sanitized migration hints and `secretGaps` naming declared
 references absent from the config `.env`/process fallback without printing
 values. `env_execute` also refuses admission for a target with missing declared
-references. It does not print commands, plans, credentials or repository
-paths. `env_execute` accepts an optional `worktree` for a linked worktree of the
+references. The successful report does not print commands, plans, credentials,
+or repository paths. On a repository-family conflict the local doctor exits
+with status 1 and prints a bounded JSON repair report to stdout with app IDs
+and local paths, including a primary source checkout when verified. Treat that
+report as local configuration data and redact it before sharing. Remote errors
+outside the authorized scope remain masked.
+
+`env_execute` accepts an optional `worktree` for a linked worktree of the
 app repository. Shell/process commands, Docker builds, Compose, container-run
 and Helm targets run there. Repository-local program/argument, Dockerfile,
 Compose-file, Helm chart and chart-digest values are rewritten to the worktree.
@@ -904,6 +910,11 @@ standalone manifest, whose repository allowlist is in the manifest itself.
 The response states `validation: v2-catalog-metadata-only` and
 `dependencyDeclarations: not-imported`; discarded execution fields have **not**
 been validated as runnable plans. No implicit v1/v2 configuration discovery.
+Both legacy inspection formats can display linked or duplicate app records for
+reconciliation; they cannot execute them. Before switching to the native v2
+runtime, authorize the verified primary repository directory in `config.json`
+if only a linked directory was authorized, and retain one app for the family
+in `environments.json`.
 
 ## MCP contract and bounds
 
@@ -1073,6 +1084,23 @@ untouched. Unknown artifacts also require offline inspection. To roll back after
 an abrupt exit, start the new version and stop it cleanly before starting the
 old version: clean shutdown removes the marker, but an abrupt exit deliberately
 leaves it in place to block legacy startup.
+
+Configure one app per local Git repository family, using a repository directory
+in the primary checkout. Linked worktrees inherit that app's targets and defaults.
+Choose an explicit target (optionally labeled with a profile) for a different
+setup instead of creating a worktree-specific app. Execution uses the configured
+repository for authorization and the worktree for sources and instance identity.
+An unconfigured family is
+still available for Git browsing, not configuration editing or execution.
+
+Legacy linked or duplicate records are refused without migration. Run
+`environment-mcp --doctor --config-dir /absolute/config-dir` locally for the
+conflicting IDs and primary checkout. Back up the actual configuration first.
+Retain one primary record, move variants into explicit targets/profiles, update
+defaults and cross-app references, then remove the rejected records. If rolling
+back, revert the software and restore your verified backup if you edited the
+files. Do not assume a historical `~/.config/agentic-coding-v2` directory exists
+or recreate it as a backup.
 
 `env_refresh({})` reloads the v2 environment definitions for future executions
 without restarting the shared HTTP server or discarding receipts and retained

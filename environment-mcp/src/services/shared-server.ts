@@ -175,6 +175,7 @@ export async function startSharedServer(
 				onEvent: (event, scope) => events.publish(event, scope),
 			},
 		);
+		let workspaceApps = manifest.apps;
 		const refreshConfiguration = createConfigurationRefresh({
 			configDir: options.configDir,
 			repositories: [...manifest.repositories],
@@ -188,7 +189,10 @@ export async function startSharedServer(
 					})(),
 					(scopeId) => journal.scopeHasOpenWork(scopeId),
 				),
-			apply: (next) => execution.refresh(next),
+			apply: (next) => {
+				execution.refresh(next);
+				workspaceApps = next.apps;
+			},
 		});
 		const configuration = createConfigurationWriteService({
 			configDir: options.configDir,
@@ -329,7 +333,7 @@ export async function startSharedServer(
 				refresh: refreshConfiguration,
 				safety: execution.safetyInventory(),
 				workspaceApps: () =>
-					manifest.apps.map((app) => ({
+					workspaceApps.map((app) => ({
 						id: app.id,
 						repository: app.repository,
 					})),

@@ -23,6 +23,18 @@ Read the current files first. Before a manual write, copy
 
 ## Profiles
 
+Configure only one app per local Git repository family, with its repository in
+the primary checkout. Linked worktrees inherit the shared app and can select an
+explicit target/profile; they are not separate configuration records. Browsing
+an unconfigured Git family does not make it an editable app.
+
+If the local configuration doctor rejects a linked path or duplicate family,
+back up the actual configuration before reconciling it. Keep one primary
+record, move wanted variants into its targets/profiles, update references and
+defaults, then remove the rejected records. Nothing is merged automatically.
+For rollback, revert the software and restore the verified operator backup if
+you edited the files. Do not rely on or recreate `~/.config/agentic-coding-v2`.
+
 `profile` is only a free-form label on a target. There is no profile entity and
 no MCP profile CRUD. To offer a variant, duplicate the target and set a different
 `id` and `profile`. Defaults are `{ "build": "<target>", "test": "<target>",

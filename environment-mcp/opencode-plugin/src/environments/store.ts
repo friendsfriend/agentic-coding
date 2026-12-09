@@ -371,10 +371,15 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const [sessionApp, setSessionApp] = createSignal<EnvironmentApp>();
 	const [sessionMode, setSessionMode] = createSignal(false);
 	const [sessionBindingAppId, setSessionBindingAppId] = createSignal<string>();
+	const [sessionBindingRepository, setSessionBindingRepository] =
+		createSignal<string>();
+	const [sessionBindingFresh, setSessionBindingFresh] = createSignal(false);
 	const [executionWorktree, setExecutionWorktree] = createSignal<{
 		appId: string;
 		path: string;
 	}>();
+	let inferredExecutionWorktree: ReturnType<typeof executionWorktree>;
+	let inferredExecutionRepository: string | undefined;
 	const [executionInstance, setExecutionInstance] = createSignal<{
 		appId: string;
 		directory: string;
@@ -449,9 +454,21 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const counts = createMemo(() => tabCounts(apps()));
 	const tabApps = () => appsForTab(apps(), tab());
 	const filteredApps = () => filterApps(tabApps(), query());
+	const boundSessionApp = () =>
+		apps().find(
+			(app) =>
+				app.id === sessionBindingAppId() &&
+				app.repository === sessionBindingRepository(),
+		);
 	const selectedApp = () => {
 		const session = sessionApp();
-		if (session) return session;
+		if (session) {
+			const configured =
+				session.kind === "session" ? undefined : boundSessionApp();
+			return configured
+				? { ...configured, repository: session.repository }
+				: session;
+		}
 		const id = view() === "table" ? undefined : selectedAppId();
 		return (
 			(id ? filteredApps().find((app) => app.id === id) : undefined) ??
@@ -460,8 +477,21 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		);
 	};
 	const executionRepository = (app: EnvironmentApp) =>
-		apps().find((candidate) => candidate.id === app.id)?.repository ??
-		(app.kind === "session" ? undefined : app.repository);
+		app.kind === "session"
+			? undefined
+			: sessionMode()
+				? boundSessionApp()?.repository
+				: (apps().find((candidate) => candidate.id === app.id)?.repository ??
+					app.repository);
+	const configuredSelection = () => {
+		if (sessionMode() && !sessionBindingFresh()) return undefined;
+		const selected = selectedApp();
+		return selected?.kind === "session"
+			? undefined
+			: sessionMode()
+				? boundSessionApp()
+				: apps().find((app) => app.id === selected?.id);
+	};
 	const targetList = createMemo(() =>
 		targetsFor(selectedApp(), targetAction()),
 	);
@@ -1009,6 +1039,24 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				client.history(0, 20),
 			]);
 			setApps(list.apps);
+			if (
+				inferredExecutionWorktree &&
+				executionWorktree() === inferredExecutionWorktree &&
+				!list.apps.some(
+					(app) =>
+						app.id === inferredExecutionWorktree?.appId &&
+						app.repository === inferredExecutionRepository,
+				)
+			) {
+				setExecutionWorktree(undefined);
+				setExecutionInstance(undefined);
+				inferredExecutionWorktree = undefined;
+				inferredExecutionRepository = undefined;
+			}
+			if (sessionMode()) {
+				if (sessionBindingAppId() && !boundSessionApp()) clearSessionBinding();
+				await loadWorkspaces();
+			}
 			setServices(list.services);
 			setRepositories(list.repositories);
 			setStatus(nextStatus);
@@ -1105,7 +1153,12 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 
 	const executeTarget = async (action: string, target: EnvironmentTarget) => {
 		const app = selectedApp();
-		if (!app) return;
+		if (
+			!app ||
+			app.kind === "session" ||
+			(sessionMode() && !configuredSelection())
+		)
+			return;
 		setBusy(true);
 		setError(undefined);
 		try {
@@ -1114,6 +1167,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				app.id,
 				target.id,
 				worktree?.appId === app.id ? worktree.path : undefined,
+				executionRepository(app),
 			);
 			const next = result.operation;
 			if (!next) throw new Error("invalid-operation-response");
@@ -1147,7 +1201,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const launchSelectedTarget = async () => {
 		const app = selectedApp();
 		const target = selectedTarget();
-		if (!app || !target) return;
+		if (!app || !target || (sessionMode() && !configuredSelection())) return;
 		if (!target.launch) {
 			setMessage(`Target ${target.id} declares no launch relationship`);
 			return;
@@ -1159,7 +1213,13 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				executionWorktree()?.appId === app.id
 					? executionWorktree()?.path
 					: undefined;
-			const result = await client.launch(app.id, target.id, worktree);
+			const result = await client.launch(
+				app.id,
+				target.id,
+				worktree,
+				false,
+				executionRepository(app),
+			);
 			const next = result.operation;
 			if (!next) throw new Error("invalid-operation-response");
 			subjects.set(next.id, {
@@ -1212,8 +1272,94 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			Math.min(current, Math.max(0, next.worktrees.length - 1)),
 		);
 	};
+	const clearSessionBinding = () => {
+		setSessionBindingFresh(false);
+		const id = sessionBindingAppId();
+		setSessionBindingAppId(undefined);
+		setSessionBindingRepository(undefined);
+		if (id && selectedAppId() === id) setSelectedAppId(undefined);
+		if (id && executionWorktree()?.appId === id)
+			setExecutionWorktree(undefined);
+		if (id && executionInstance()?.appId === id)
+			setExecutionInstance(undefined);
+		inferredExecutionWorktree = undefined;
+		inferredExecutionRepository = undefined;
+		if (view() === "config-write" && configAction() !== "app-create") {
+			setConfigPreview(undefined);
+			setView("git");
+		}
+		const session = sessionApp();
+		if (session)
+			setSessionApp({
+				id: basename(session.repository) || session.repository,
+				repository: session.repository,
+				kind: "session",
+				defaults: {},
+				targets: [],
+			});
+	};
+	const snapshotRepository = (
+		snapshot: WorkspaceSnapshot | undefined,
+		id: string,
+	) =>
+		snapshot?.workspaces
+			.find((row) => row.path === snapshot.primary && row.authorized)
+			?.apps.find((app) => app.id === id)?.directory;
+	const bindDiscoveredSession = (
+		snapshot: WorkspaceSnapshot | undefined,
+		previous?: WorkspaceSnapshot,
+	) => {
+		if (!snapshot || snapshot.note === "unavailable") return;
+		const session = sessionApp();
+		const id = sessionBindingAppId();
+		if (session && id) {
+			const selectedRow = snapshot?.workspaces.find(
+				(row) =>
+					row.authorized && (browsedWorkspace() ? row.browsed : row.current),
+			);
+			if (
+				(previous && previous.repositoryFamily !== snapshot.repositoryFamily) ||
+				snapshotRepository(snapshot, id) !== sessionBindingRepository() ||
+				!selectedRow?.apps.some((app) => app.id === id)
+			)
+				clearSessionBinding();
+			else setSessionBindingFresh(true);
+			return;
+		}
+		if (session?.kind !== "session") return;
+		const index = snapshot.workspaces.findIndex(
+			(workspace) =>
+				(browsedWorkspace() ? workspace.browsed : workspace.current) &&
+				workspace.authorized,
+		);
+		const binding = index < 0 ? undefined : workspaceSelection(snapshot, index);
+		const configured = binding?.app
+			? apps().find(
+					(app) =>
+						app.id === binding.app &&
+						app.repository === snapshotRepository(snapshot, app.id),
+				)
+			: undefined;
+		if (!configured || !binding) return;
+		setSessionBindingAppId(configured.id);
+		setSessionBindingRepository(configured.repository);
+		setSessionBindingFresh(true);
+		setSelectedAppId(configured.id);
+		setSessionApp({ ...configured, repository: session.repository });
+		inferredExecutionWorktree = {
+			appId: configured.id,
+			path: binding.worktree,
+		};
+		inferredExecutionRepository = configured.repository;
+		setExecutionWorktree(inferredExecutionWorktree);
+		setExecutionInstance({
+			appId: configured.id,
+			directory: binding.appDirectory ?? binding.browseDirectory,
+		});
+	};
 	const loadWorkspaces = async (directory?: string) => {
 		const generation = ++workspaceDiscoveryGeneration;
+		setSessionBindingFresh(false);
 		const target =
 			workspaceFamilyRoot() ??
 			directory ??
@@ -1221,9 +1367,16 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			selectedApp()?.repository ??
 			process.cwd();
 		try {
-			const next = await client.workspaces(target, browsedWorkspace());
+			const next = await client.workspaces(
+				target,
+				browsedWorkspace(),
+				sessionBindingRepository(),
+			);
 			if (generation !== workspaceDiscoveryGeneration) return;
+			if (next.note === "unavailable" && sessionBindingAppId()) return;
+			const previous = workspaces();
 			setWorkspaces(next);
+			bindDiscoveredSession(next, previous);
 			setWorkspaceIndex((current) => {
 				const browsed = next.workspaces.findIndex(
 					(workspace) => workspace.browsed,
@@ -1240,7 +1393,8 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				return selected;
 			});
 		} catch {
-			if (generation === workspaceDiscoveryGeneration) setWorkspaces(undefined);
+			// Unknown is not a mismatch: keep the last projection and editor,
+			// but leave session actions suspended until a successful refresh.
 		}
 	};
 	const loadRemotes = async (app?: EnvironmentApp, session = sessionMode()) => {
@@ -1428,9 +1582,12 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		fresh = false,
 	) => {
 		const generation = ++sessionGitGeneration;
-		workspaceDiscoveryGeneration++;
+		const discovery = ++workspaceDiscoveryGeneration;
+		setSessionBindingFresh(false);
 		if (fresh) {
+			setSessionBindingFresh(false);
 			setSessionBindingAppId(undefined);
+			setSessionBindingRepository(undefined);
 			setWorkspaceFamilyRoot(undefined);
 			setBrowsedWorkspace(undefined);
 			setExecutionWorktree(undefined);
@@ -1440,24 +1597,33 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		if (!selected && !fresh && sessionBindingAppId()) {
 			const currentFamily = workspaces()?.repositoryFamily;
 			if (currentFamily) {
-				const next = await client.workspaces(directory).catch(() => undefined);
-				if (generation !== sessionGitGeneration) return;
-				if (!next || next.repositoryFamily !== currentFamily) {
-					setSessionBindingAppId(undefined);
+				const next = await client
+					.workspaces(directory, undefined, sessionBindingRepository())
+					.catch(() => undefined);
+				if (
+					generation !== sessionGitGeneration ||
+					discovery !== workspaceDiscoveryGeneration
+				)
+					return;
+				if (!next || next.note === "unavailable") {
+					setSessionBindingFresh(false);
+					return;
+				}
+				if (next.repositoryFamily !== currentFamily) {
+					clearSessionBinding();
 					setWorkspaceFamilyRoot(undefined);
 					setBrowsedWorkspace(undefined);
 					setExecutionWorktree(undefined);
 					setExecutionInstance(undefined);
+					setWorkspaces(undefined);
 				}
 			}
 		}
-		if (selected) setSessionBindingAppId(selected.id);
-		const preserved = selected
-			? selected
-			: (() => {
-					const id = sessionBindingAppId();
-					return id ? apps().find((app) => app.id === id) : undefined;
-				})();
+		if (selected) {
+			setSessionBindingAppId(selected.id);
+			setSessionBindingRepository(selected.repository);
+		}
+		const preserved = selected ?? boundSessionApp();
 		const app: EnvironmentApp = preserved
 			? { ...preserved, repository: directory }
 			: {
@@ -1485,6 +1651,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setChangeIndex(0);
 		setBusy(true);
 		setError(undefined);
+		void loadWorkspaces(directory);
 		try {
 			const [
 				nextBranches,
@@ -1534,9 +1701,9 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setGitTabValue("changes");
 			setDiffOrigin("git");
 			setView(operation ? "git-conflict" : "git");
-			void loadWorkspaces(directory);
 			if (nextBranches.note === "unavailable")
 				setMessage(`No git repository at ${directory}`);
+			return generation;
 		} catch (reason) {
 			if (generation === sessionGitGeneration) fail(reason);
 		} finally {
@@ -1544,9 +1711,22 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		}
 	};
 	const endSessionGit = () => {
+		if (sessionMode()) {
+			sessionGitGeneration++;
+			workspaceDiscoveryGeneration++;
+			setBusy(false);
+			if (!sessionBindingFresh() || !boundSessionApp()) {
+				setExecutionWorktree(undefined);
+				setExecutionInstance(undefined);
+				inferredExecutionWorktree = undefined;
+				inferredExecutionRepository = undefined;
+			}
+		}
+		setSessionBindingFresh(false);
 		setSessionApp(undefined);
 		setSessionMode(false);
 		setSessionBindingAppId(undefined);
+		setSessionBindingRepository(undefined);
 		setWorkspaces(undefined);
 		setBrowsedWorkspace(undefined);
 		setWorkspaceFamilyRoot(undefined);
@@ -1818,10 +1998,15 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setWorkspaceIndex(selectedIndex);
 		setWorkspaceHighlight(selectedIndex);
 		setBrowsedWorkspace(selection.browseDirectory);
-		const configured = selection.app
-			? apps().find((app) => app.id === selection.app)
-			: undefined;
-		if (selection.app) {
+		const configured =
+			selection.app && workspace.authorized
+				? apps().find(
+						(app) =>
+							app.id === selection.app &&
+							app.repository === snapshotRepository(workspaces(), app.id),
+					)
+				: undefined;
+		if (configured && selection.app) {
 			setSelectedAppId(selection.app);
 			setExecutionWorktree({
 				appId: selection.app,
@@ -1833,10 +2018,15 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			});
 		} else {
 			setSessionBindingAppId(undefined);
+			setSessionBindingRepository(undefined);
 			setExecutionWorktree(undefined);
 			setExecutionInstance(undefined);
 		}
-		await loadSessionGit(selection.browseDirectory, configured);
+		const generation = await loadSessionGit(
+			selection.browseDirectory,
+			configured,
+		);
+		if (generation === undefined || generation !== sessionGitGeneration) return;
 		setWorkspaceIndex(
 			Math.max(
 				0,
@@ -1847,7 +2037,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		);
 		setGitTabValue("workspaces");
 		setMessage(
-			selection.app
+			configured
 				? `Browsing ${workspace.branch ?? workspace.path} · app ${selection.app}`
 				: `Browsing ${workspace.branch ?? workspace.path} · unconfigured`,
 		);
@@ -1855,20 +2045,26 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const useSelectedWorktree = () => {
 		const app = selectedApp();
 		const worktree = selectedWorktree();
-		if (!app || !worktree) return;
+		if (!app || !worktree || (sessionMode() && !configuredSelection())) return;
 		if (app.kind === "session") {
 			setMessage("Session Git has no environment targets.");
 			return;
 		}
+		const current = executionWorktree();
+		// Taking the existing session location into the app view is the first
+		// explicit selection, not a request to clear worktree execution.
 		if (
-			executionWorktree()?.appId === app.id &&
-			executionWorktree()?.path === worktree.path
+			current?.appId === app.id &&
+			current.path === worktree.path &&
+			current !== inferredExecutionWorktree
 		) {
 			setExecutionWorktree(undefined);
 			setExecutionInstance(undefined);
 			setMessage("Worktree execution cleared");
 			return;
 		}
+		inferredExecutionWorktree = undefined;
+		inferredExecutionRepository = undefined;
 		setExecutionWorktree({ appId: app.id, path: worktree.path });
 		const matching = workspaces()?.workspaces.find(
 			(workspace) => workspace.path === worktree.path,
@@ -3089,7 +3285,12 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 
 	const stop = async () => {
 		const app = selectedApp();
-		if (!app) return;
+		if (
+			!app ||
+			app.kind === "session" ||
+			(sessionMode() && !configuredSelection())
+		)
+			return;
 		setBusy(true);
 		setError(undefined);
 		try {
@@ -4299,7 +4500,10 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setConfigField(0);
 		setConfigId("");
 		setConfigKind("app");
-		setConfigRepository(repositories()[0] ?? selectedApp()?.repository ?? "");
+		setConfigRepository(
+			(sessionMode() ? configuredSelection()?.repository : repositories()[0]) ??
+				"",
+		);
 		setConfigDefaultsBuild("");
 		setConfigDefaultsTest("");
 		setConfigDefaultsRun("");
@@ -4310,7 +4514,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setView("config-write");
 	};
 	const beginAppEdit = () => {
-		const app = selectedApp();
+		const app = configuredSelection();
 		if (!app) return;
 		setConfigAction("app-edit");
 		setConfigStage("edit");
@@ -4331,7 +4535,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setView("config-write");
 	};
 	const beginAppDelete = () => {
-		const app = selectedApp();
+		const app = configuredSelection();
 		if (!app) return;
 		setConfigAction("app-delete");
 		setConfigStage("confirm");
@@ -4345,7 +4549,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		void previewConfigWrite();
 	};
 	const beginTargetDuplicate = () => {
-		const app = selectedApp();
+		const app = configuredSelection();
 		const target = selectedTarget();
 		if (!app || !target) return;
 		setConfigAction("target-duplicate");
@@ -4364,7 +4568,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setView("config-write");
 	};
 	const beginTargetShellCreate = () => {
-		const app = selectedApp();
+		const app = configuredSelection();
 		if (!app) return;
 		setConfigAction("target-shell");
 		setConfigStage("edit");
@@ -4385,7 +4589,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setView("config-write");
 	};
 	const beginTargetEdit = () => {
-		const app = selectedApp();
+		const app = configuredSelection();
 		const target = selectedTarget();
 		if (!app || !target) return;
 		setConfigAction("target-edit");
@@ -4429,7 +4633,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setView("config-write");
 	};
 	const beginTargetDelete = () => {
-		const app = selectedApp();
+		const app = configuredSelection();
 		const target = selectedTarget();
 		if (!app || !target) return;
 		setConfigAction("target-delete");
@@ -4452,6 +4656,8 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		confirm?: string,
 	) => {
 		const action = configAction();
+		if (sessionMode() && action !== "app-create" && !configuredSelection())
+			return undefined;
 		const kind = configKind() as "app" | "library" | "infrastructure";
 		const repository = configRepository().trim();
 		const id = configId().trim();

@@ -106,6 +106,7 @@ export class OperationRefusal extends Error {
 			| "provider-head-changed"
 			| "config-stale"
 			| "config-invalid"
+			| "config-repository-family"
 			| "config-write-unavailable"
 			| "app-not-found"
 			| "app-exists"

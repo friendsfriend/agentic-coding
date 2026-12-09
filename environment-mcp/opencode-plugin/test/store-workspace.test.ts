@@ -45,22 +45,24 @@ test("store workspace selection routes execution to the worktree root and switch
 			},
 		],
 	};
+	const defaultTarget = {
+		id: "api-run",
+		action: "run",
+		runtime: "compose",
+		serviceImages: {},
+		dependsOn: [],
+		prerequisites: [],
+		endpoints: {},
+		endpointServices: {},
+	};
 	const configuredApp = {
 		id: "api",
 		repository: "/repo",
 		kind: "app",
 		defaults: { run: "api-run" },
 		targets: [
-			{
-				id: "api-run",
-				action: "run",
-				runtime: "compose",
-				serviceImages: {},
-				dependsOn: [],
-				prerequisites: [],
-				endpoints: {},
-				endpointServices: {},
-			},
+			defaultTarget,
+			{ ...defaultTarget, id: "api-alt", profile: "alternate" },
 		],
 	};
 	const stopCalls: {
@@ -68,14 +70,29 @@ test("store workspace selection routes execution to the worktree root and switch
 		repository?: string;
 		worktree?: string;
 	}[] = [];
+	const executionCalls: unknown[] = [];
+	let inventoryRepository = configuredApp.repository;
+	let workspaceLookupFails = false;
 	const client = {
+		async execute(
+			app: string,
+			target: string,
+			worktree?: string,
+			repository?: string,
+		) {
+			executionCalls.push({ app, target, worktree, repository });
+			return {
+				operation: { id: "operation", state: "completed" },
+				receipt: null,
+			};
+		},
 		async stop(app: string, repository?: string, worktree?: string) {
 			stopCalls.push({ app, repository, worktree });
 			return { stopped: [], remaining: 1 };
 		},
 		async list() {
 			return {
-				apps: [configuredApp],
+				apps: [{ ...configuredApp, repository: inventoryRepository }],
 				services: [],
 				repositories: ["/repo"],
 				total: 1,
@@ -112,6 +129,7 @@ test("store workspace selection routes execution to the worktree root and switch
 			return [];
 		},
 		async workspaces(directory?: string, browsed?: string) {
+			if (workspaceLookupFails) throw new Error("discovery unavailable");
 			if (directory?.startsWith("/other")) {
 				return {
 					requested: "/other",
@@ -140,6 +158,17 @@ test("store workspace selection routes execution to the worktree root and switch
 					workspaces: snapshot.workspaces.map((workspace) => ({
 						...workspace,
 						browsed: workspace.path === "/repo",
+					})),
+				};
+			}
+			if (directory === "/repo/worktrees/change" && !browsed) {
+				return {
+					...snapshot,
+					current: directory,
+					workspaces: snapshot.workspaces.map((workspace) => ({
+						...workspace,
+						current: workspace.path === directory,
+						browsed: false,
 					})),
 				};
 			}
@@ -278,8 +307,11 @@ test("store workspace selection routes execution to the worktree root and switch
 	expect(store.sessionApp()).toMatchObject({
 		id: "api",
 		repository: "/repo/worktrees/change/apps/api",
-		targets: [{ id: "api-run" }],
 	});
+	expect(store.sessionApp()?.targets.map((target) => target.id)).toEqual([
+		"api-run",
+		"api-alt",
+	]);
 	await store.loadSessionGit("/other", undefined, true);
 	expect(store.sessionApp()).toMatchObject({
 		repository: "/other",
@@ -288,4 +320,63 @@ test("store workspace selection routes execution to the worktree root and switch
 	});
 	expect(store.executionWorktree()).toBeUndefined();
 	expect(store.workspaces()?.repositoryFamily).toBe("/other/.git");
+	store.beginAppEdit();
+	expect(store.view()).toBe("git");
+	await store.loadSessionGit("/repo/worktrees/change", undefined, true);
+	store.setView("worktrees");
+	store.useSelectedWorktree();
+	expect(store.view()).toBe("detail");
+	store.beginAppEdit();
+	expect(store.configRepository()).toBe("/repo");
+	const target = store
+		.sessionApp()
+		?.targets.find((entry) => entry.id === "api-alt");
+	expect(target?.profile).toBe("alternate");
+	if (!target) throw new Error("Expected the shared app target");
+	await store.executeTarget("run", target);
+	expect(executionCalls).toEqual([
+		{
+			app: "api",
+			target: "api-alt",
+			worktree: "/repo/worktrees/change",
+			repository: "/repo",
+		},
+	]);
+	await store.selectWorkspace(
+		store
+			.workspaces()
+			?.workspaces.findIndex((row) => row.path === "/repo/worktrees/change"),
+	);
+	store.beginAppEdit();
+	workspaceLookupFails = true;
+	await store.loadWorkspaces();
+	expect(store.view()).toBe("config-write");
+	expect(store.browsedWorkspace()).toBe("/repo/worktrees/change");
+	expect(store.configRepository()).toBe("/repo");
+	await store.executeTarget("run", target);
+	expect(executionCalls).toHaveLength(1);
+	workspaceLookupFails = false;
+	await store.loadWorkspaces();
+	await store.executeTarget("run", target);
+	expect(executionCalls).toHaveLength(2);
+	store.beginAppEdit();
+	inventoryRepository = "/replacement";
+	await store.load();
+	expect(store.sessionApp()?.kind).toBe("session");
+	expect(store.executionWorktree()).toBeUndefined();
+	store.beginAppEdit();
+	expect(store.view()).toBe("git");
+	inventoryRepository = configuredApp.repository;
+	await store.load();
+	await store.loadSessionGit("/repo/worktrees/change", undefined, true);
+	workspaceLookupFails = true;
+	await store.loadWorkspaces();
+	store.selectTab("applications");
+	store.openApp(configuredApp as never);
+	await store.executeTarget("run", target);
+	expect(executionCalls).toHaveLength(3);
+	expect(executionCalls.at(-1)).toMatchObject({
+		repository: "/repo",
+		worktree: undefined,
+	});
 });

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import * as z from "zod/v4";
 import { type Executable, executableSchema } from "../domain/execution.ts";
+import { validateAppRepositoryFamilies } from "./app-repository-family.ts";
 import { captureHelmChart, readHelmSpec } from "./helm-chart.ts";
 import {
 	type KubernetesCluster,
@@ -60,6 +61,13 @@ export function readV2Configuration(
 			}),
 		),
 	];
+	const configuredApps = environments.projects.map((project) => {
+		const repository = fs.realpathSync(project.repository);
+		if (!repositories.includes(repository))
+			throw new Error("Unauthorized repository");
+		return { ...project, repository };
+	});
+	validateAppRepositoryFamilies(configuredApps, repositories);
 	const bindings = environments.serviceBindings ?? {};
 	const services = Object.entries(bindings).map(([id, binding]) => ({
 		id,
@@ -74,10 +82,8 @@ export function readV2Configuration(
 			if (compose?.networkOnly === true)
 				networkTargets.add(`${project.id}\0${String(target.id)}`);
 		}
-	const apps = environments.projects.map((project) => {
-		const repository = fs.realpathSync(project.repository);
-		if (!repositories.includes(repository))
-			throw new Error("Unauthorized repository");
+	const apps = configuredApps.map((project) => {
+		const { repository } = project;
 		return {
 			id: project.id,
 			repository,

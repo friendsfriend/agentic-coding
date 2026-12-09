@@ -2,7 +2,12 @@ import { expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { AppRepositoryFamilyError } from "../src/configuration/app-repository-family.ts";
+import { readV2Configuration } from "../src/configuration/v2-configuration.ts";
 import type { ConfigurationMutation } from "../src/domain/configuration-write.ts";
+import { createCapabilities } from "../src/interface/capabilities.ts";
+import { toolRefusal } from "../src/mcp/tool-result.ts";
+import { createCatalogService } from "../src/services/catalog-service.ts";
 import { createConfigurationWriteService } from "../src/services/configuration-write-service.ts";
 
 function fixture() {
@@ -69,6 +74,195 @@ async function apply(
 	expect(preview.status).toBe("confirmation-required");
 	return await service.apply(mutation, preview.expectedDigest, preview.confirm);
 }
+
+test("linked checkout proposals and legacy conflicts leave configuration untouched", async () => {
+	const { root, repository, configDir, environments } = fixture();
+	try {
+		const linked = path.join(root, "linked");
+		const git = (...args: string[]) => {
+			const result = Bun.spawnSync(["git", "-C", repository, ...args]);
+			if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+		};
+		git("init", "--quiet");
+		git(
+			"-c",
+			"user.name=Fixture",
+			"-c",
+			"user.email=fixture@example.invalid",
+			"commit",
+			"--quiet",
+			"--allow-empty",
+			"-m",
+			"fixture",
+		);
+		git("worktree", "add", "--quiet", "--detach", linked);
+		const repositories = [repository, linked];
+		fs.writeFileSync(
+			path.join(configDir, "config.json"),
+			JSON.stringify({ repositories }),
+		);
+		const before = fs.readFileSync(environments, "utf8");
+		expect(readV2Configuration(configDir).apps.map((app) => app.id)).toEqual([
+			"app-a",
+		]);
+		const service = createConfigurationWriteService({
+			configDir,
+			repositories,
+			refresh: () => {
+				throw new Error("Refused writes must not refresh");
+			},
+		});
+		const mutation: ConfigurationMutation = {
+			operation: "app-create",
+			app: { id: "linked-app", repository: linked },
+		};
+		const preview = async (authorized: string[]) => {
+			const capabilities = createCapabilities({
+				repositories: authorized,
+				config: service,
+				catalog: {} as never,
+				git: {} as never,
+				gitActions: {} as never,
+			});
+			return capabilities
+				.invoke("env_app_create", mutation.app, {
+					signal: AbortSignal.timeout(1000),
+				})
+				.catch(toolRefusal);
+		};
+		const authorized = JSON.stringify(await preview([repository]));
+		expect(authorized).toContain("config-repository-family");
+		expect(authorized).toContain(repository);
+		const masked = JSON.stringify(await preview([linked]));
+		expect(masked).toContain("config-invalid");
+		expect(masked).not.toContain(repository);
+		await expect(
+			service.apply(mutation, service.revision().digest, "0".repeat(64)),
+		).rejects.toThrow("primary checkout");
+		expect(fs.readFileSync(environments, "utf8")).toBe(before);
+		expect(fs.readdirSync(configDir).sort()).toEqual([
+			"config.json",
+			"environments.json",
+		]);
+		const empty = JSON.stringify({ version: 1, projects: [] });
+		fs.writeFileSync(environments, empty);
+		expect(() => service.preview(mutation)).toThrow("primary checkout");
+		expect(fs.readFileSync(environments, "utf8")).toBe(empty);
+		fs.writeFileSync(environments, before);
+		const alias = path.join(root, "alias");
+		fs.symlinkSync(repository, alias);
+		expect(() =>
+			service.preview({
+				operation: "app-create",
+				app: { id: "alias-app", repository: alias },
+			}),
+		).toThrow("primary checkout");
+		const legacy = JSON.parse(before);
+		legacy.projects.push({ ...mutation.app, kind: "app", targets: [] });
+		fs.writeFileSync(environments, JSON.stringify(legacy));
+		const compatibility = createCatalogService({
+			file: environments,
+			format: "v2-catalog",
+			repositories,
+		});
+		expect(compatibility.list({ offset: 0, limit: 10 })).toMatchObject({
+			executionAvailable: false,
+			total: 2,
+		});
+		const result = Bun.spawnSync([
+			process.execPath,
+			path.resolve(import.meta.dir, "../src/cli.ts"),
+			"--doctor",
+			"--config-dir",
+			configDir,
+		]);
+		expect(result.exitCode).toBe(1);
+		expect(JSON.parse(result.stdout.toString())).toMatchObject({
+			status: "invalid",
+			issues: expect.arrayContaining([
+				{
+					issue: "duplicate-app-repository-family",
+					apps: ["app-a", "linked-app"],
+					primary: repository,
+					repositories,
+				},
+			]),
+		});
+		expect(() =>
+			service.preview({
+				operation: "target-update",
+				app: "app-a",
+				id: "build",
+				profile: "alternate",
+			}),
+		).toThrow("primary checkout");
+		expect(fs.readFileSync(environments, "utf8")).toBe(JSON.stringify(legacy));
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("separate Git metadata is not a linked checkout or a primary source recommendation", () => {
+	const { root, repository, configDir, environments } = fixture();
+	try {
+		const metadata = path.join(root, "metadata");
+		const linked = path.join(root, "linked");
+		const git = (...args: string[]) => {
+			const result = Bun.spawnSync(["git", "-C", repository, ...args]);
+			if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+		};
+		git("init", "--quiet", "--separate-git-dir", metadata);
+		git(
+			"-c",
+			"user.name=Fixture",
+			"-c",
+			"user.email=fixture@example.invalid",
+			"commit",
+			"--quiet",
+			"--allow-empty",
+			"-m",
+			"fixture",
+		);
+		git("worktree", "add", "--quiet", "--detach", linked);
+		expect(readV2Configuration(configDir).apps[0]?.repository).toBe(repository);
+		const source = path.join(repository, "app");
+		fs.mkdirSync(source);
+		fs.writeFileSync(
+			path.join(configDir, "config.json"),
+			JSON.stringify({ repositories: [linked, source] }),
+		);
+		fs.writeFileSync(
+			environments,
+			JSON.stringify({
+				version: 1,
+				projects: [{ id: "linked", repository: linked, targets: [] }],
+			}),
+		);
+		try {
+			readV2Configuration(configDir);
+			throw new Error("Expected linked checkout refusal");
+		} catch (error) {
+			expect(error).toMatchObject({
+				issues: [
+					{
+						issue: "linked-app-repository",
+						apps: ["linked"],
+						primary: repository,
+						repositories: [linked],
+					},
+				],
+			});
+			expect(JSON.stringify(error)).not.toContain(metadata);
+			if (!(error instanceof AppRepositoryFamilyError)) throw error;
+			expect(JSON.stringify(toolRefusal(error.refusal([source])))).toContain(
+				JSON.stringify(source).slice(1, -1),
+			);
+			expect(error.refusal([linked]).code).toBe("config-invalid");
+		}
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
 
 test("configuration writes preview, validate, back up and refresh", async () => {
 	const { root, repository, configDir, environments } = fixture();
