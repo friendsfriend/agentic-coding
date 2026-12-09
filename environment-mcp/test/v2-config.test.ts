@@ -11,6 +11,139 @@ import {
 import { readV2Configuration } from "../src/configuration/v2-configuration.ts";
 import { createCatalogService } from "../src/services/catalog-service.ts";
 
+test("native repository references are canonical, bounded, and scoped to stored repository fields", () => {
+	const root = fs.realpathSync(
+		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-repo-base-")),
+	);
+	const name = "ENVIRONMENT_MCP_BASE_DIR";
+	const previous = process.env[name];
+	const token = `\${${name}}`;
+	try {
+		const repository = path.join(root, "repo");
+		fs.mkdirSync(repository);
+		fs.symlinkSync(repository, path.join(root, "alias"));
+		const other = path.join(root, "other");
+		fs.mkdirSync(other);
+		const env = path.join(root, ".env");
+		const file = path.join(root, "environments.json");
+		const config = (value: string) =>
+			fs.writeFileSync(
+				path.join(root, "config.json"),
+				JSON.stringify({ repositories: [value] }),
+			);
+		const project = (value: string) =>
+			fs.writeFileSync(
+				file,
+				JSON.stringify({
+					version: 1,
+					projects: [
+						{
+							id: "app",
+							kind: "app",
+							repository: value,
+							targets: [
+								{
+									id: "build",
+									action: "build",
+									runtime: "shell",
+									command: token,
+								},
+							],
+						},
+					],
+				}),
+			);
+		config(`${token}/alias`);
+		project(`${token}/repo`);
+		process.env[name] = other;
+		fs.writeFileSync(env, `${name}=${root}\n`);
+		const manifest = readV2Configuration(root);
+		expect(manifest.repositories).toEqual([repository]);
+		expect(manifest.apps[0]).toMatchObject({
+			repository,
+			targets: [{ executable: { args: ["-lc", token] } }],
+		});
+		expect(() => readV2Configuration(root, [`${token}/repo`])).toThrow();
+		const metadata = createCatalogService({
+			format: "v2-catalog",
+			file,
+			repositories: [repository],
+		});
+		expect(() => metadata.list({ offset: 0, limit: 10 })).toThrow();
+		fs.unlinkSync(env);
+		process.env[name] = root;
+		expect(readV2Configuration(root).repositories).toEqual([repository]);
+		const literalBase = path.join(root, token);
+		fs.symlinkSync(root, literalBase);
+		process.env[name] = literalBase;
+		expect(readV2Configuration(root).repositories).toEqual([repository]);
+		delete process.env[name];
+		const read = () => readV2Configuration(root);
+		expect(read).toThrow(
+			/^config\.json repositories\[0\]: ENVIRONMENT_MCP_BASE_DIR must name an accessible absolute directory$/,
+		);
+		process.env[name] = root;
+		for (const base of [
+			"",
+			"relative",
+			path.join(root, "missing"),
+			file,
+			`/${"x".repeat(16001)}`,
+		]) {
+			fs.writeFileSync(env, `${name}=${base}\n`);
+			expect(read).toThrow(
+				/^config\.json repositories\[0\]: ENVIRONMENT_MCP_BASE_DIR must name an accessible absolute directory$/,
+			);
+		}
+		const doctor = Bun.spawnSync([
+			process.execPath,
+			path.resolve(import.meta.dir, "../src/cli.ts"),
+			"--doctor",
+			"--config-dir",
+			root,
+		]);
+		expect(doctor.exitCode).toBe(1);
+		expect(JSON.parse(doctor.stdout.toString())).toMatchObject({
+			status: "invalid",
+			issues: [
+				{
+					issue: "repository-reference-invalid",
+					detail:
+						"config.json repositories[0]: ENVIRONMENT_MCP_BASE_DIR must name an accessible absolute directory",
+				},
+			],
+		});
+		fs.unlinkSync(env);
+		const longBase = path.join(root, `long-base-${"x".repeat(64)}`);
+		fs.symlinkSync(root, longBase);
+		process.env[name] = longBase;
+		project(token.repeat(100)); // The raw expression fits; its expansion does not.
+		expect(read).toThrow(
+			/^environments\.json projects\[0\]\.repository: expanded repository reference exceeds the path length limit$/,
+		);
+		process.env[name] = root;
+		project(`${token}/missing`);
+		expect(read).toThrow(
+			/^environments\.json projects\[0\]\.repository: repository reference must resolve to an absolute repository directory$/,
+		);
+		project(`${token}/other`);
+		expect(read).toThrow(
+			/^environments\.json projects\[0\]\.repository: repository reference is not authorized$/,
+		);
+		config(repository);
+		project(repository);
+		fs.mkdirSync(env); // Invalid as a dotenv file, irrelevant to literal-only loading.
+		expect(read().repositories).toEqual([repository]);
+		expect(metadata.list({ offset: 0, limit: 10 }).apps[0]?.repository).toBe(
+			repository,
+		);
+	} finally {
+		if (previous === undefined) delete process.env[name];
+		else process.env[name] = previous;
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("the standalone server reads the v2 environments.json structure directly", () => {
 	const root = fs.realpathSync(
 		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-v2-config-")),

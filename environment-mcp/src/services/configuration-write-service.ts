@@ -2,13 +2,20 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { validateAppRepositoryFamilies } from "../configuration/app-repository-family.ts";
+import {
+	RepositoryReferenceError,
+	repositoryBaseToken,
+	repositoryReferences,
+} from "../configuration/repository-reference.ts";
+import type { ServerManifest } from "../configuration/server-manifest.ts";
 import { readV2Configuration } from "../configuration/v2-configuration.ts";
 import { ConfigurationBusyRefusal } from "../domain/configuration-busy.ts";
-import type {
-	ConfigurationMutation,
-	ConfigurationMutationResult,
-	ConfigurationPreview,
-	ConfigurationRevision,
+import {
+	type ConfigurationMutation,
+	type ConfigurationMutationResult,
+	type ConfigurationPreview,
+	ConfigurationRepositoryRefusal,
+	type ConfigurationRevision,
 } from "../domain/configuration-write.ts";
 import { OperationRefusal } from "../domain/operation.ts";
 
@@ -58,10 +65,42 @@ function authorizedRepository(
 	if (!repositories.includes(canonical)) throw invalid();
 	return canonical;
 }
+function configuredRepository(
+	repository: string,
+	index: number,
+	repositories: readonly string[],
+	resolveReference: ReturnType<typeof repositoryReferences>,
+) {
+	try {
+		return (
+			resolveReference(
+				repository,
+				`environments.json projects[${index}].repository`,
+				repositories,
+			) ?? authorizedRepository(repository, repositories)
+		);
+	} catch (error) {
+		if (error instanceof RepositoryReferenceError)
+			throw new ConfigurationRepositoryRefusal(error.message);
+		throw error;
+	}
+}
 const digestOfMutation = (
 	expectedDigest: string,
 	mutation: ConfigurationMutation,
-) => digest(JSON.stringify({ expectedDigest, mutation }));
+	nextDigest: string,
+	canonicalProjects: readonly { id: string; repository: string }[],
+	previousRepository: string | undefined,
+) =>
+	digest(
+		JSON.stringify({
+			expectedDigest,
+			mutation,
+			nextDigest,
+			canonicalProjects,
+			previousRepository,
+		}),
+	);
 
 function projects(document: RawObject): RawProject[] {
 	if (document.version !== 1) throw invalid();
@@ -131,22 +170,27 @@ function references(
 function validateDocument(
 	document: RawObject,
 	repositories: readonly string[],
+	resolveReference: ReturnType<typeof repositoryReferences>,
 ) {
 	const appIds = new Set<string>();
-	let targetTotal = 0;
 	const allTargets: { app: string; target: RawTarget }[] = [];
 	const list = projects(document);
 	if (list.length > 64) throw invalid();
-	const canonicalProjects = list.map((project) => {
+	const canonicalProjects = list.map((project, index) => {
 		if (!idPattern.test(project.id)) throw invalid();
 		return {
 			id: project.id,
-			repository: authorizedRepository(project.repository, repositories),
+			repository: configuredRepository(
+				project.repository,
+				index,
+				repositories,
+				resolveReference,
+			),
 		};
 	});
 	validateAppRepositoryFamilies(canonicalProjects, repositories);
 	for (const project of list) {
-		if (!idPattern.test(project.id) || appIds.has(project.id)) throw invalid();
+		if (appIds.has(project.id)) throw invalid();
 		appIds.add(project.id);
 		if (
 			project.kind !== undefined &&
@@ -156,7 +200,6 @@ function validateDocument(
 		const targets = project.targets as RawTarget[];
 		const targetIds = new Set<string>();
 		for (const target of targets) {
-			targetTotal++;
 			if (
 				typeof target.id !== "string" ||
 				!idPattern.test(target.id) ||
@@ -198,7 +241,7 @@ function validateDocument(
 			if (prerequisite.app === app && prerequisite.target === target.id)
 				throw invalid();
 		}
-	return { apps: appIds.size, targets: targetTotal };
+	return canonicalProjects;
 }
 
 function summaryFor(mutation: ConfigurationMutation) {
@@ -221,12 +264,19 @@ function applyMutation(
 	document: RawObject,
 	mutation: ConfigurationMutation,
 	repositories: readonly string[],
+	configDir: string,
 ) {
 	const list = projects(document);
+	const resolveReference = repositoryReferences(configDir);
 	let movingAppWithTargets = false;
+	let previousRepository: string | undefined;
 	if (mutation.operation === "app-create") {
 		if (!idPattern.test(mutation.app.id)) throw invalid();
-		if (!path.isAbsolute(mutation.app.repository)) throw invalid();
+		if (
+			mutation.app.repository.includes(repositoryBaseToken) ||
+			!path.isAbsolute(mutation.app.repository)
+		)
+			throw invalid();
 		if (list.some((project) => project.id === mutation.app.id))
 			throw new OperationRefusal("app-exists");
 		const defaults = mutation.app.defaults ?? {};
@@ -239,8 +289,10 @@ function applyMutation(
 			targets: [],
 		});
 	} else if (mutation.operation === "app-update") {
-		const project = list.find((entry) => entry.id === mutation.id);
+		const index = list.findIndex((entry) => entry.id === mutation.id);
+		const project = list[index];
 		if (!project) throw new OperationRefusal("app-not-found");
+		if (mutation.repository?.includes(repositoryBaseToken)) throw invalid();
 		if (mutation.kind !== undefined) project.kind = mutation.kind;
 		if (
 			mutation.repository !== undefined &&
@@ -248,9 +300,13 @@ function applyMutation(
 		) {
 			if (!path.isAbsolute(mutation.repository)) throw invalid();
 			const candidate = authorizedRepository(mutation.repository, repositories);
-			if (
-				candidate !== authorizedRepository(project.repository, repositories)
-			) {
+			previousRepository = configuredRepository(
+				project.repository,
+				index,
+				repositories,
+				resolveReference,
+			);
+			if (candidate !== previousRepository) {
 				movingAppWithTargets = project.targets.length > 0;
 				project.repository = mutation.repository;
 			}
@@ -266,6 +322,22 @@ function applyMutation(
 		for (const target of project.targets)
 			if (references(document, project.id, String(target.id)))
 				throw new OperationRefusal("target-referenced");
+		try {
+			previousRepository = configuredRepository(
+				project.repository,
+				index,
+				repositories,
+				resolveReference,
+			);
+		} catch (error) {
+			// Removing an invalid record must remain possible. Its unresolved
+			// state cannot confirm deletion of a subsequently authorized record.
+			if (
+				!(error instanceof OperationRefusal) ||
+				error.code !== "config-invalid"
+			)
+				throw error;
+		}
 		list.splice(index, 1);
 	} else if (mutation.operation === "target-create") {
 		const project = list.find((entry) => entry.id === mutation.app);
@@ -394,9 +466,18 @@ function applyMutation(
 		project.targets.splice(index, 1);
 	}
 	document.projects = list;
-	const counts = validateDocument(document, repositories);
+	const canonicalProjects = validateDocument(
+		document,
+		repositories,
+		resolveReference,
+	);
 	if (movingAppWithTargets) throw new OperationRefusal("app-has-targets");
-	return { document, counts, summary: summaryFor(mutation) };
+	return {
+		document,
+		canonicalProjects,
+		previousRepository,
+		summary: summaryFor(mutation),
+	};
 }
 
 export type ConfigurationWriteService = ReturnType<
@@ -406,7 +487,7 @@ export type ConfigurationWriteService = ReturnType<
 export function createConfigurationWriteService(options: {
 	configDir: string;
 	repositories: readonly string[];
-	refresh: () => Record<string, unknown>;
+	refresh: (validated?: ServerManifest) => Record<string, unknown>;
 }) {
 	const root = fs.realpathSync(options.configDir);
 	const file = path.join(root, "environments.json");
@@ -491,14 +572,21 @@ export function createConfigurationWriteService(options: {
 	const preview = (mutation: ConfigurationMutation): ConfigurationPreview => {
 		const current = readRaw();
 		const clone = structuredClone(current.document);
-		const applied = applyMutation(clone, mutation, options.repositories);
+		const applied = applyMutation(clone, mutation, options.repositories, root);
 		const next = `${JSON.stringify(applied.document, null, 2)}\n`;
 		const expectedDigest = current.digest;
+		const nextDigest = digest(next);
 		return {
 			status: "confirmation-required",
 			expectedDigest,
-			nextDigest: digest(next),
-			confirm: digestOfMutation(expectedDigest, mutation),
+			nextDigest,
+			confirm: digestOfMutation(
+				expectedDigest,
+				mutation,
+				nextDigest,
+				applied.canonicalProjects,
+				applied.previousRepository,
+			),
 			summary: applied.summary,
 		};
 	};
@@ -512,16 +600,28 @@ export function createConfigurationWriteService(options: {
 			if (current.digest !== expectedDigest)
 				throw new OperationRefusal("config-stale");
 			const clone = structuredClone(current.document);
-			const applied = applyMutation(clone, mutation, options.repositories);
+			const applied = applyMutation(
+				clone,
+				mutation,
+				options.repositories,
+				root,
+			);
 			const next = Buffer.from(
 				`${JSON.stringify(applied.document, null, 2)}\n`,
 			);
-			const expectedConfirm = digestOfMutation(expectedDigest, mutation);
+			const nextDigest = digest(next);
+			const expectedConfirm = digestOfMutation(
+				expectedDigest,
+				mutation,
+				nextDigest,
+				applied.canonicalProjects,
+				applied.previousRepository,
+			);
 			if (confirm !== expectedConfirm)
 				return {
 					status: "confirmation-required" as const,
 					expectedDigest,
-					nextDigest: digest(next),
+					nextDigest,
 					confirm: expectedConfirm,
 					summary: applied.summary,
 				};
@@ -529,14 +629,28 @@ export function createConfigurationWriteService(options: {
 				throw new OperationRefusal("config-stale");
 			const backupFile = backup(current.bytes, current.mode);
 			writeAtomic(file, next, current.mode);
+			let validated: ServerManifest;
 			try {
-				readV2Configuration(root);
-			} catch {
+				validated = readV2Configuration(root);
+				const loadedProjects = validated.apps.map(({ id, repository }) => ({
+					id,
+					repository,
+				}));
+				if (
+					JSON.stringify(loadedProjects) !==
+					JSON.stringify(applied.canonicalProjects)
+				)
+					throw new OperationRefusal("config-stale");
+			} catch (error) {
 				writeAtomic(file, current.bytes, current.mode);
+				if (error instanceof RepositoryReferenceError)
+					throw new ConfigurationRepositoryRefusal(error.message);
+				if (error instanceof OperationRefusal && error.code === "config-stale")
+					throw error;
 				throw new OperationRefusal("config-invalid");
 			}
 			try {
-				options.refresh();
+				options.refresh(validated);
 			} catch (error) {
 				writeAtomic(file, current.bytes, current.mode);
 				try {
@@ -556,7 +670,7 @@ export function createConfigurationWriteService(options: {
 			}
 			return {
 				status: "completed" as const,
-				digest: digest(next),
+				digest: nextDigest,
 				summary: `${applied.summary} (backup ${path.basename(backupFile)})`,
 			};
 		});

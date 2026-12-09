@@ -1,3 +1,5 @@
+import { OperationRefusal } from "./operation.ts";
+
 export type AppDefaults = {
 	build?: string;
 	test?: string;
@@ -86,3 +88,11 @@ export type ConfigurationApplyResult = {
 export type ConfigurationMutationResult =
 	| ConfigurationPreview
 	| ConfigurationApplyResult;
+
+/** A write refusal with an explicitly sanitized repository diagnostic. */
+export class ConfigurationRepositoryRefusal extends OperationRefusal {
+	constructor(readonly detail: string) {
+		super("config-invalid");
+		this.message = `${this.code}: ${detail}`;
+	}
+}

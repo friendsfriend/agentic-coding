@@ -11,6 +11,7 @@ import {
 import { networkName } from "./network-name.ts";
 import { action, identifier, runtime } from "./primitives.ts";
 import { readConfigurationJson } from "./read-json.ts";
+import { repositoryReferences } from "./repository-reference.ts";
 import {
 	type ServerManifest,
 	serverManifestSchema,
@@ -42,6 +43,7 @@ export function readV2Configuration(
 	repositoryOverride?: readonly string[],
 ): ServerManifest {
 	const root = path.resolve(configDir);
+	const resolveReference = repositoryReferences(root);
 	const rawConfig = repositoryOverride?.length
 		? { repositories: [...repositoryOverride] }
 		: configSchema.parse(readConfigurationJson(path.join(root, "config.json")));
@@ -50,7 +52,14 @@ export function readV2Configuration(
 	);
 	const repositories = [
 		...new Set(
-			rawConfig.repositories.map((repository) => {
+			rawConfig.repositories.map((repository, index) => {
+				if (!repositoryOverride?.length) {
+					const resolved = resolveReference(
+						repository,
+						`config.json repositories[${index}]`,
+					);
+					if (resolved !== undefined) return resolved;
+				}
 				const canonical = fs.realpathSync(repository);
 				if (
 					!path.isAbsolute(repository) ||
@@ -61,8 +70,13 @@ export function readV2Configuration(
 			}),
 		),
 	];
-	const configuredApps = environments.projects.map((project) => {
-		const repository = fs.realpathSync(project.repository);
+	const configuredApps = environments.projects.map((project, index) => {
+		const repository =
+			resolveReference(
+				project.repository,
+				`environments.json projects[${index}].repository`,
+				repositories,
+			) ?? fs.realpathSync(project.repository);
 		if (!repositories.includes(repository))
 			throw new Error("Unauthorized repository");
 		return { ...project, repository };

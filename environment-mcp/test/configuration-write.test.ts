@@ -8,6 +8,7 @@ import type { ConfigurationMutation } from "../src/domain/configuration-write.ts
 import { createCapabilities } from "../src/interface/capabilities.ts";
 import { toolRefusal } from "../src/mcp/tool-result.ts";
 import { createCatalogService } from "../src/services/catalog-service.ts";
+import { createConfigurationRefresh } from "../src/services/configuration-refresh.ts";
 import { createConfigurationWriteService } from "../src/services/configuration-write-service.ts";
 
 function fixture() {
@@ -169,6 +170,15 @@ test("linked checkout proposals and legacy conflicts leave configuration untouch
 			executionAvailable: false,
 			total: 2,
 		});
+		fs.writeFileSync(
+			path.join(configDir, ".env"),
+			`ENVIRONMENT_MCP_BASE_DIR=${root}\n`,
+		);
+		const portableLegacy = JSON.stringify(legacy).replace(
+			JSON.stringify(linked),
+			JSON.stringify(`\${ENVIRONMENT_MCP_BASE_DIR}/linked`),
+		);
+		fs.writeFileSync(environments, portableLegacy);
 		const result = Bun.spawnSync([
 			process.execPath,
 			path.resolve(import.meta.dir, "../src/cli.ts"),
@@ -196,7 +206,7 @@ test("linked checkout proposals and legacy conflicts leave configuration untouch
 				profile: "alternate",
 			}),
 		).toThrow("primary checkout");
-		expect(fs.readFileSync(environments, "utf8")).toBe(JSON.stringify(legacy));
+		expect(fs.readFileSync(environments, "utf8")).toBe(portableLegacy);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
@@ -259,6 +269,173 @@ test("separate Git metadata is not a linked checkout or a primary source recomme
 			);
 			expect(error.refusal([linked]).code).toBe("config-invalid");
 		}
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("native writes preserve a stored repository reference without widening authority", async () => {
+	const { root, repository, configDir, environments } = fixture();
+	try {
+		const expression = `\${ENVIRONMENT_MCP_BASE_DIR}/repo`;
+		const env = path.join(configDir, ".env");
+		const config = path.join(configDir, "config.json");
+		fs.writeFileSync(config, JSON.stringify({ repositories: [expression] }));
+		fs.writeFileSync(env, `ENVIRONMENT_MCP_BASE_DIR=${root}\n`);
+		fs.writeFileSync(
+			environments,
+			fs.readFileSync(environments, "utf8").replace(repository, expression),
+		);
+		let refreshedRepository: string | undefined;
+		const refresh = createConfigurationRefresh({
+			configDir,
+			repositories: [repository],
+			blockers: () => [],
+			apply: (manifest) => {
+				refreshedRepository = manifest.apps[0]?.repository;
+			},
+		});
+		const service = createConfigurationWriteService({
+			configDir,
+			repositories: [repository],
+			refresh,
+		});
+		const mutation = {
+			operation: "app-update",
+			id: "app-a",
+			kind: "library",
+		} as const;
+		expect(() =>
+			service.preview({ ...mutation, repository: expression }),
+		).toThrow("config-invalid");
+		await apply(service, { ...mutation, repository });
+		const saved = fs.readFileSync(environments, "utf8");
+		expect(JSON.parse(saved).projects[0]).toMatchObject({
+			repository: expression,
+			kind: "library",
+		});
+		expect(refreshedRepository).toBe(repository);
+
+		const next = { ...mutation, kind: "app" } as const;
+		const preview = service.preview(next);
+		const otherBase = path.join(root, "other");
+		fs.writeFileSync(env, `ENVIRONMENT_MCP_BASE_DIR=${otherBase}\n`);
+		expect(() => service.preview(next)).toThrow(
+			/^config-invalid: environments\.json projects\[0\]\.repository: ENVIRONMENT_MCP_BASE_DIR must name an accessible absolute directory$/,
+		);
+		fs.mkdirSync(path.join(otherBase, "repo"), { recursive: true });
+		expect(() => refresh()).toThrow("configuration-refresh-invalid");
+		const refusal = await service
+			.apply(next, preview.expectedDigest, preview.confirm)
+			.then(() => undefined, toolRefusal);
+		expect(refusal?.isError).toBe(true);
+		expect(refusal?.content[0]?.text).toContain(
+			"config-invalid. environments.json projects[0].repository: repository reference is not authorized.",
+		);
+		expect(refusal?.content[0]?.text).not.toContain(root);
+		expect(refusal?.content[0]?.text).not.toContain(expression);
+		expect(fs.readFileSync(environments, "utf8")).toBe(saved);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a portable repository edit confirms and publishes the same identity", async () => {
+	const { root, repository, configDir, environments } = fixture();
+	try {
+		const env = path.join(configDir, ".env");
+		const otherBase = path.join(root, "other");
+		const otherRepository = path.join(otherBase, "repo");
+		fs.mkdirSync(otherRepository, { recursive: true });
+		const repositories = [repository, otherRepository];
+		fs.writeFileSync(
+			path.join(configDir, "config.json"),
+			JSON.stringify({ repositories }),
+		);
+		fs.writeFileSync(env, `ENVIRONMENT_MCP_BASE_DIR=${root}\n`);
+		const before = JSON.stringify({
+			version: 1,
+			projects: [
+				{
+					id: "app-a",
+					repository: `\${ENVIRONMENT_MCP_BASE_DIR}/repo`,
+					targets: [],
+				},
+			],
+		});
+		fs.writeFileSync(environments, before);
+		const published: (string | undefined)[] = [];
+		const refresh = createConfigurationRefresh({
+			configDir,
+			repositories,
+			blockers: () => [],
+			apply: (manifest) => published.push(manifest.apps[0]?.repository),
+		});
+		const service = createConfigurationWriteService({
+			configDir,
+			repositories,
+			refresh: (validated) => {
+				fs.writeFileSync(env, `ENVIRONMENT_MCP_BASE_DIR=${otherBase}\n`);
+				return refresh(validated);
+			},
+		});
+		const mutation = {
+			operation: "app-update",
+			id: "app-a",
+			repository,
+		} as const;
+		const preview = service.preview(mutation);
+		const kindEdit = {
+			operation: "app-update",
+			id: "app-a",
+			kind: "library",
+		} as const;
+		const kindPreview = service.preview(kindEdit);
+		const deleteApp = {
+			operation: "app-delete",
+			id: "app-a",
+			deleteTargets: false,
+		} as const;
+		const deletePreview = service.preview(deleteApp);
+		fs.writeFileSync(env, `ENVIRONMENT_MCP_BASE_DIR=${otherBase}\n`);
+		const changed = await service.apply(
+			mutation,
+			preview.expectedDigest,
+			preview.confirm,
+		);
+		expect(changed).toEqual(service.preview(mutation));
+		expect(changed).toMatchObject({ status: "confirmation-required" });
+		expect(changed).not.toMatchObject({ nextDigest: preview.nextDigest });
+		const changedIdentity = await service.apply(
+			kindEdit,
+			kindPreview.expectedDigest,
+			kindPreview.confirm,
+		);
+		expect(changedIdentity).toMatchObject({
+			status: "confirmation-required",
+			nextDigest: kindPreview.nextDigest,
+		});
+		expect(changedIdentity).not.toMatchObject({ confirm: kindPreview.confirm });
+		const changedDelete = await service.apply(
+			deleteApp,
+			deletePreview.expectedDigest,
+			deletePreview.confirm,
+		);
+		expect(changedDelete).toMatchObject({
+			status: "confirmation-required",
+			nextDigest: deletePreview.nextDigest,
+		});
+		expect(changedDelete).not.toMatchObject({ confirm: deletePreview.confirm });
+		expect(fs.readFileSync(environments, "utf8")).toBe(before);
+		expect(published).toEqual([]);
+
+		fs.writeFileSync(env, `ENVIRONMENT_MCP_BASE_DIR=${root}\n`);
+		expect(await apply(service, kindEdit)).toMatchObject({
+			status: "completed",
+		});
+		expect(published).toEqual([repository]);
+		refresh();
+		expect(published).toEqual([repository, otherRepository]);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}

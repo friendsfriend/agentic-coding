@@ -1,6 +1,7 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { ConfigurationBusyRefusal } from "../domain/configuration-busy.ts";
+import { ConfigurationRepositoryRefusal } from "../domain/configuration-write.ts";
 import type { ControllerSafetyInventory } from "../domain/controller-safety.ts";
 import { DependencyBindingRefusal } from "../domain/dependency-binding.ts";
 import type { KubernetesPort } from "../domain/kubernetes.ts";
@@ -795,6 +796,8 @@ export function serveMcpHttp(
 				});
 				return json({ result });
 			} catch (error) {
+				if (error instanceof ConfigurationRepositoryRefusal)
+					return json({ error: error.code, detail: error.detail }, 409);
 				if (
 					error instanceof OperationRefusal ||
 					error instanceof DependencyBindingRefusal

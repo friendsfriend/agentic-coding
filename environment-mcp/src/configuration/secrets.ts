@@ -6,50 +6,51 @@ const envByteLimit = 64 * 1024;
 
 export type SecretSource = { get(reference: string): string | undefined };
 
+function parseConfigurationEnv(configDir: string): ReturnType<typeof parseEnv> {
+	const file = path.join(configDir, ".env");
+	if (!fs.existsSync(file)) return {};
+	const fd = fs.openSync(
+		file,
+		fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+	);
+	try {
+		const stat = fs.fstatSync(fd);
+		if (!stat.isFile() || stat.size > envByteLimit)
+			throw new Error("Invalid environment file");
+		const bytes = Buffer.alloc(envByteLimit + 1);
+		let length = 0;
+		while (length < bytes.length) {
+			const size = fs.readSync(fd, bytes, length, bytes.length - length, null);
+			if (!size) break;
+			length += size;
+		}
+		if (length > envByteLimit) throw new Error("Invalid environment file");
+		return parseEnv(bytes.subarray(0, length).toString("utf8"));
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
+/** A defined file value is authoritative, even if the caller rejects it. */
+export function readConfigurationVariable(configDir: string, name: string) {
+	const fileValues = parseConfigurationEnv(configDir);
+	return Object.hasOwn(fileValues, name) ? fileValues[name] : process.env[name];
+}
+
 /** Same mechanism as the v1/v2 environments UI: the configuration root's `.env`
  * is parsed once at startup, process environment is the fallback, and only
  * explicitly declared references are resolved at dispatch. Values stay in this
  * private source; they are never returned by a tool or written to state. */
 export function loadSecretSource(configDir: string): SecretSource {
-	const file = path.join(configDir, ".env");
-	let fileValues: Record<string, string> = {};
-	if (fs.existsSync(file)) {
-		const fd = fs.openSync(
-			file,
-			fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
-		);
-		try {
-			const stat = fs.fstatSync(fd);
-			if (!stat.isFile() || stat.size > envByteLimit)
-				throw new Error("Invalid environment file");
-			const bytes = Buffer.alloc(envByteLimit + 1);
-			let length = 0;
-			while (length < bytes.length) {
-				const size = fs.readSync(
-					fd,
-					bytes,
-					length,
-					bytes.length - length,
-					null,
-				);
-				if (!size) break;
-				length += size;
-			}
-			if (length > envByteLimit) throw new Error("Invalid environment file");
-			const parsed = parseEnv(bytes.subarray(0, length).toString("utf8"));
-			fileValues = Object.fromEntries(
-				Object.entries(parsed).filter(
-					([key, value]) =>
-						/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) &&
-						typeof value === "string" &&
-						!value.includes("\0") &&
-						value.length <= 16000,
-				),
-			) as Record<string, string>;
-		} finally {
-			fs.closeSync(fd);
-		}
-	}
+	const fileValues = Object.fromEntries(
+		Object.entries(parseConfigurationEnv(configDir)).filter(
+			([key, value]) =>
+				/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) &&
+				typeof value === "string" &&
+				!value.includes("\0") &&
+				value.length <= 16000,
+		),
+	) as Record<string, string>;
 	return {
 		get(reference) {
 			return fileValues[reference] ?? process.env[reference];

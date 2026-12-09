@@ -50,6 +50,45 @@ function install(home: string, ...args: string[]) {
 const service = (home: string) =>
 	join(home, ".config/systemd/user/environment-mcp.service");
 
+test("missing client bindings use canonical paths from a portable allowlist", () =>
+	fixture((home) => {
+		const config = join(home, ".config/environment-mcp");
+		const repository = join(home, "repo");
+		mkdirSync(config, { recursive: true });
+		mkdirSync(repository);
+		symlinkSync(repository, join(home, "alias"));
+		const configPath = join(config, "config.json");
+		const allowlist = JSON.stringify({
+			repositories: [
+				checkout,
+				`\${ENVIRONMENT_MCP_BASE_DIR}/alias`,
+				repository,
+			],
+		});
+		writeFileSync(configPath, allowlist);
+		writeFileSync(join(config, ".env"), `ENVIRONMENT_MCP_BASE_DIR=${home}\n`);
+		const result = install(home);
+		expect(result.code, result.message).toBe(0);
+		expect(read(configPath)).toBe(allowlist);
+		expect(json(join(config, "clients.json")).clients).toMatchObject([
+			{
+				id: "opencode-agent",
+				repositories: [checkout, realpathSync(repository)],
+			},
+			{ id: "opencode-ui", repositories: [checkout, realpathSync(repository)] },
+		]);
+	}));
+
+test("fresh installation refuses a literal repository name that would become a stored expression", () =>
+	fixture((home) => {
+		const repository = join(home, `\${ENVIRONMENT_MCP_BASE_DIR}`);
+		mkdirSync(repository);
+		const result = install(home, "--repository", repository);
+		expect(result.code).toBe(1);
+		expect(result.message).toContain("literal repository path");
+		expect(existsSync(join(home, ".config/environment-mcp"))).toBe(false);
+	}));
+
 test("fresh installation registers the checkout without targets and creates private credentials and idempotent integration files", () =>
 	fixture((home) => {
 		const config = join(home, ".config/environment-mcp");

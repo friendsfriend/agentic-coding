@@ -139,6 +139,16 @@ The public configuration is the existing v2 shape, not a new manifest:
   environment is the fallback. Only declared references are resolved at dispatch,
   and values never enter plans, tools or state.
 
+For portable native repository paths, set `ENVIRONMENT_MCP_BASE_DIR=/absolute/checkout-parent`
+in `CONFIG_DIR/.env` (or in the process environment if the file does not define it).
+Use `"${ENVIRONMENT_MCP_BASE_DIR}/my-repo"` in `config.json` `repositories`
+and `environments.json` `projects[].repository`. The base must be an existing
+absolute directory, and the resolved project must match a canonical allowlisted
+repository. Native edits preserve stored expressions; refresh cannot change the
+startup allowlist. The token is not expanded recursively or in mutation inputs,
+`--repository` overrides, cluster declarations, standalone manifests, metadata-only
+catalogs, or other fields.
+
 ```sh
 bun dist/cli.js --config-dir /absolute/v2/config-dir
 bun dist/cli.js --serve --config-dir /absolute/v2/config-dir \

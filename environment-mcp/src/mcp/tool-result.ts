@@ -3,6 +3,7 @@ import {
 	type ConfigurationBlocker,
 	ConfigurationBusyRefusal,
 } from "../domain/configuration-busy.ts";
+import { ConfigurationRepositoryRefusal } from "../domain/configuration-write.ts";
 import { DependencyBindingRefusal } from "../domain/dependency-binding.ts";
 import { observationalRefusalGuidance } from "../domain/failure-guidance.ts";
 import { OperationRefusal } from "../domain/operation.ts";
@@ -176,7 +177,7 @@ export function toolRefusal(error: unknown): McpToolResult {
 		content: [
 			{
 				type: "text",
-				text: `Environment request refused: ${code}. ${guidance}`,
+				text: `Environment request refused: ${code}. ${error instanceof ConfigurationRepositoryRefusal ? `${error.detail}. ` : ""}${guidance}`,
 			},
 		],
 	};

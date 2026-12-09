@@ -15,6 +15,10 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import {
+	repositoryBaseToken,
+	repositoryReferences,
+} from "../src/configuration/repository-reference.ts";
 
 const checkout = realpathSync(join(import.meta.dir, "../.."));
 const url = "http://127.0.0.1:38471";
@@ -598,6 +602,16 @@ function install() {
 	const cli = join(checkout, "environment-mcp/dist/cli.js");
 	const configPath = join(config, "config.json");
 	const previousConfig = existing(configPath);
+	const environmentsPath = join(config, "environments.json");
+	if (
+		(previousConfig === undefined &&
+			repositories.some((entry) => entry.includes(repositoryBaseToken))) ||
+		(checkout.includes(repositoryBaseToken) &&
+			existing(environmentsPath) === undefined)
+	)
+		throw new Error(
+			"A literal repository path containing the repository base token cannot be written to native configuration.",
+		);
 	checkRepositoryLimit(config, repositories);
 	const authorized =
 		previousConfig === undefined
@@ -608,31 +622,54 @@ function install() {
 		!authorized.every((entry) => typeof entry === "string")
 	)
 		throw new Error(`Invalid repositories: ${configPath}`);
+	const clientsPath = join(config, "clients.json");
+	const previousClients = existing(clientsPath);
+	const resolveReference = repositoryReferences(config);
+	const resolved = (entry: string, index: number) => {
+		const reference = resolveReference(
+			entry,
+			`config.json repositories[${index}]`,
+		);
+		if (reference !== undefined) return reference;
+		if (!isAbsolute(entry))
+			throw new Error(`Invalid repository: ${configPath}`);
+		const canonical = realpathSync(entry);
+		if (!statSync(canonical).isDirectory())
+			throw new Error(`Invalid repository: ${configPath}`);
+		return canonical;
+	};
+	const defaultRepositories =
+		previousClients !== undefined
+			? []
+			: previousConfig === undefined
+				? repositories
+				: [...new Set(authorized.map(resolved))];
 	if (
-		!authorized.some((entry) => {
-			try {
-				return isAbsolute(entry) && realpathSync(entry) === checkout;
-			} catch {
-				return false;
-			}
-		})
+		previousConfig !== undefined &&
+		!(previousClients === undefined
+			? defaultRepositories.includes(checkout)
+			: authorized.some((entry, index) => {
+					try {
+						return resolved(entry, index) === checkout;
+					} catch {
+						return false;
+					}
+				}))
 	)
 		console.warn(
 			`Warning: ${configPath} does not authorize ${checkout}; update it manually.`,
 		);
 
-	const clientsPath = join(config, "clients.json");
-	const previousClients = existing(clientsPath);
 	const defaults = [
 		{
 			id: "opencode-agent",
 			tokenFile: join(config, "agent-token"),
-			repositories: authorized,
+			repositories: defaultRepositories,
 		},
 		{
 			id: "opencode-ui",
 			tokenFile: join(config, "client-token"),
-			repositories: authorized,
+			repositories: defaultRepositories,
 		},
 	];
 	const rawClients =
@@ -706,7 +743,7 @@ function install() {
 	const files = [
 		[configPath, json({ repositories })],
 		[
-			join(config, "environments.json"),
+			environmentsPath,
 			json({
 				version: 1,
 				projects: [

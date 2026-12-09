@@ -10,6 +10,7 @@ import { parseSharedServerOptions } from "./cli/shared-options.ts";
 import { parseUiOptions } from "./cli/ui-options.ts";
 import { AppRepositoryFamilyError } from "./configuration/app-repository-family.ts";
 import { createDoctorReport } from "./configuration/doctor.ts";
+import { RepositoryReferenceError } from "./configuration/repository-reference.ts";
 import { loadSecretSource } from "./configuration/secrets.ts";
 import { readV2Configuration } from "./configuration/v2-configuration.ts";
 import { createCapabilities } from "./interface/capabilities.ts";
@@ -72,6 +73,15 @@ if (process.argv.slice(2).length === 1 && process.argv[2] === "--help") {
 					null,
 					2,
 				)}\n`,
+			);
+		} else if (error instanceof RepositoryReferenceError) {
+			process.stdout.write(
+				`${JSON.stringify({
+					status: "invalid",
+					issues: [
+						{ issue: "repository-reference-invalid", detail: error.message },
+					],
+				})}\n`,
 			);
 		} else {
 			process.stderr.write(

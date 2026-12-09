@@ -38,12 +38,14 @@ export function createConfigurationRefresh(options: {
 	blockers(): readonly ConfigurationBlocker[];
 	apply(manifest: ServerManifest): void;
 }) {
-	return () => {
+	return (validated?: ServerManifest) => {
 		const blockers = options.blockers();
 		if (blockers.length) throw new ConfigurationBusyRefusal(blockers);
 		let next: ServerManifest;
 		try {
-			next = readV2Configuration(options.configDir);
+			// A configuration write already validated the exact manifest it confirmed.
+			// A standalone refresh still loads the current files itself.
+			next = validated ?? readV2Configuration(options.configDir);
 			if (
 				JSON.stringify(next.repositories) !==
 					JSON.stringify(options.repositories) ||
