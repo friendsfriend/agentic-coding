@@ -1,3 +1,4 @@
+import { isSessionNotFoundError } from "@opencode/client";
 import { Plugin } from "@opencode/plugin";
 import { pendingReviews } from "./pending";
 import { request, rpc } from "./protocol";
@@ -11,10 +12,13 @@ export default Plugin.define({
 				// Clients can refresh pending state even if the notification was lost.
 			});
 		});
+		async function matchesLocation(sessionID: string) {
+			const session = await context.session.get({ sessionID });
+			return session?.location.directory === context.location.directory;
+		}
 		async function local(sessionID: string) {
 			try {
-				const session = await context.session.get({ sessionID });
-				return session.location.directory === context.location.directory;
+				return await matchesLocation(sessionID);
 			} catch {
 				return false;
 			}
@@ -23,8 +27,16 @@ export default Plugin.define({
 			error: "The session is not available in this review's worktree.",
 		};
 		const registration = await context.rpc.register(rpc, {
-			pending: async ({ sessionID }) =>
-				(await local(sessionID)) ? state.get(sessionID) : null,
+			pending: async ({ sessionID }) => {
+				try {
+					return (await matchesLocation(sessionID))
+						? state.get(sessionID)
+						: null;
+				} catch (error) {
+					if (isSessionNotFoundError(error)) return null;
+					throw error;
+				}
+			},
 			comment: async ({ sessionID, reviewID, comment }, { signal }) =>
 				(await local(sessionID)) && !signal.aborted
 					? state.comment(sessionID, reviewID, comment)

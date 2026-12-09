@@ -28,6 +28,7 @@ export interface GitTreeProps {
 	presentation?: {
 		fileDecoration?: (path: string) => string | undefined;
 		preferFileDecoration?: boolean;
+		adaptiveReviewRows?: boolean;
 		markerColor: TuiColors["text"];
 		markerBackground: TuiColors["text"];
 		selectionBackground: TuiColors["text"];
@@ -229,6 +230,43 @@ export function GitTree(props: GitTreeProps) {
 			props.presentation?.fileDecoration && row.counts.indicator
 				? 1 + Bun.stringWidth(row.counts.indicator)
 				: 0;
+		const adaptive = createMemo(() => {
+			if (!props.presentation?.adaptiveReviewRows) return;
+			const room = width() - cursorWidth();
+			const labelWidth = Bun.stringWidth(row.label);
+			const reserve = Math.min(labelReserve, labelWidth);
+			let remaining = room - reserve;
+			const statusWidth = row.counts.indicator
+				? 1 + Bun.stringWidth(row.counts.indicator)
+				: 0;
+			const status = statusWidth > 0 && remaining >= statusWidth;
+			if (status) remaining -= statusWidth;
+			const counts = decorationWidth() > 0 && remaining >= decorationWidth();
+			if (counts) remaining -= decorationWidth();
+			const marker = remaining >= markerWidth();
+			if (marker) remaining -= markerWidth();
+			// Totals must not force truncation or displace higher-priority metadata.
+			const stats =
+				(!statusWidth || status) &&
+				(!decorationWidth() || counts) &&
+				remaining >=
+					Math.max(labelReserve, labelWidth) -
+						reserve +
+						statsWidth() -
+						statusWidth;
+			const labelRoom =
+				reserve + remaining - (stats ? statsWidth() - statusWidth : 0);
+			const indent = Math.min(
+				row.depth * 2,
+				4,
+				Math.max(
+					0,
+					labelRoom -
+						(stats ? Math.max(labelReserve, labelWidth) : labelReserve),
+				),
+			);
+			return { status, counts, marker, stats, labelRoom, indent };
+		});
 		const decorationMinimum = () =>
 			cursorWidth() +
 			row.depth * 2 +
@@ -236,6 +274,8 @@ export function GitTree(props: GitTreeProps) {
 			markerWidth() +
 			decorationWidth();
 		const showStats = () => {
+			const layout = adaptive();
+			if (layout) return layout.stats;
 			const minimum =
 				cursorWidth() + labelReserve + statWidths().marker + statsWidth();
 			if (
@@ -248,26 +288,33 @@ export function GitTree(props: GitTreeProps) {
 			return width() >= minimum;
 		};
 		const trailingWidth = () => (showStats() ? 0 : standaloneIndicatorWidth());
-		const showTrailing = () =>
-			trailingWidth() > 0 &&
-			width() >= cursorWidth() + labelReserve + trailingWidth();
+		const showTrailing = () => {
+			const layout = adaptive();
+			return layout
+				? layout.status && !layout.stats
+				: trailingWidth() > 0 &&
+						width() >= cursorWidth() + labelReserve + trailingWidth();
+		};
 		const showMarker = () =>
+			adaptive()?.marker ??
 			width() >=
-			cursorWidth() +
-				labelReserve +
-				markerWidth() +
-				(showTrailing() ? trailingWidth() : 0);
+				cursorWidth() +
+					labelReserve +
+					markerWidth() +
+					(showTrailing() ? trailingWidth() : 0);
 		const showDecoration = () =>
-			decorationWidth() > 0 &&
-			width() >=
-				decorationMinimum() + (showStats() ? statsWidth() : trailingWidth());
+			adaptive()?.counts ??
+			(decorationWidth() > 0 &&
+				width() >=
+					decorationMinimum() + (showStats() ? statsWidth() : trailingWidth()));
 		const labelRoom = () =>
+			adaptive()?.labelRoom ??
 			width() -
-			cursorWidth() -
-			(showMarker() ? markerWidth() : 0) -
-			(showStats() ? statsWidth() : 0) -
-			(showTrailing() ? trailingWidth() : 0) -
-			(showDecoration() ? decorationWidth() : 0);
+				cursorWidth() -
+				(showMarker() ? markerWidth() : 0) -
+				(showStats() ? statsWidth() : 0) -
+				(showTrailing() ? trailingWidth() : 0) -
+				(showDecoration() ? decorationWidth() : 0);
 		return (
 			// biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI tree row uses terminal pointer and keyboard navigation.
 			// biome-ignore lint/a11y/useKeyWithMouseEvents: The tree's keyboard cursor has a separate selection cue.
@@ -332,10 +379,13 @@ export function GitTree(props: GitTreeProps) {
 								overflow="hidden"
 							>
 								<box
-									width={Math.min(
-										row.depth * 2,
-										Math.max(0, labelRoom() - labelReserve),
-									)}
+									width={
+										adaptive()?.indent ??
+										Math.min(
+											row.depth * 2,
+											Math.max(0, labelRoom() - labelReserve),
+										)
+									}
 									flexShrink={0}
 								/>
 								<Show when={cursorWidth()}>

@@ -21,7 +21,7 @@ import {
 } from "solid-js";
 import { GitTree, primaryClick } from "../../../tui-components/src/index";
 import { EditorChrome, editorViewport } from "./editor-chrome";
-import { FileDiff } from "./file-diff";
+import { FileDiff, type RejectedComment } from "./file-diff";
 import { type ReviewFile, reviewFiles } from "./frozen-diff";
 import {
 	anchorKey,
@@ -36,8 +36,8 @@ function reviewColors(context: Context) {
 		get text() {
 			return context.theme.text.base;
 		},
-		get accent() {
-			return context.theme.text.feedback.warning.base;
+		get focus() {
+			return context.theme.text.action.primary.focused;
 		},
 		get added() {
 			return context.theme.diff.text.added;
@@ -151,7 +151,7 @@ function InlineReview(props: {
 		treeHeight();
 	const reviewHeight = () => Math.min(budget(), contentHeight());
 	const heading = (name: Control) =>
-		control() === name && ownsFocus() ? colors.accent : colors.text;
+		control() === name && ownsFocus() ? colors.focus : colors.text;
 	const ownsFocus = () => {
 		const active = focusedNode();
 		return active != null && active === nodes.get(control() ?? "tree");
@@ -412,9 +412,9 @@ function InlineReview(props: {
 			<text
 				fg={
 					control() === name && ownsFocus()
-						? colors.accent
+						? colors.focus
 						: props.enabled() && hoveredAction() === name
-							? colors.text
+							? props.context.theme.text.action.primary.hovered
 							: props.context.theme.text.muted
 				}
 				selectable={name !== "finish"}
@@ -470,7 +470,7 @@ function InlineReview(props: {
 					ref={(node) => {
 						editorChrome = node;
 					}}
-					accent={props.context.theme.text.feedback.info.base}
+					accent={props.context.theme.text.formfield.focused}
 					surface={props.context.theme.background.raised.high}
 					padded={editorPadding()}
 				>
@@ -481,6 +481,7 @@ function InlineReview(props: {
 						}}
 						initialValue={untrack(props.draft)}
 						placeholder="Optional feedback"
+						placeholderColor={props.context.theme.text.muted}
 						wrapMode="word"
 						height={feedbackViewport.rows()}
 						flexShrink={0}
@@ -520,7 +521,12 @@ function InlineReview(props: {
 					truncate
 					{...reviewClick(() => focus("tree"))}
 				>
-					<b>Changes</b> · {props.files().length} files
+					<b>Changes</b>
+					<span style={{ fg: props.context.theme.text.muted }}>
+						{" · "}
+						{props.files().length}{" "}
+						{props.files().length === 1 ? "file" : "files"}
+					</span>
 				</text>
 				<Show
 					when={props.files().length}
@@ -530,6 +536,7 @@ function InlineReview(props: {
 								treeField = node;
 							}}
 							wrapMode="none"
+							fg={props.context.theme.text.muted}
 							truncate
 						>
 							No checkout changes
@@ -548,7 +555,7 @@ function InlineReview(props: {
 							onVisibleCountChange={setTreeRows}
 							colors={colors}
 							presentation={{
-								preferFileDecoration: true,
+								adaptiveReviewRows: true,
 								fileDecoration: (path) => {
 									const count = feedbackCounts().get(path);
 									if (!count) return;
@@ -570,7 +577,7 @@ function InlineReview(props: {
 										: undefined;
 								},
 								get markerColor() {
-									return colors.accent;
+									return props.context.theme.text.feedback.info.base;
 								},
 								get markerBackground() {
 									return props.context.theme.background.raised.high;
@@ -639,14 +646,17 @@ function InlineReview(props: {
 
 function ComposerReview(props: { context: Context; sessionID: string }) {
 	const { context } = props;
+	const dimensions = useTerminalDimensions();
 	const client = context.client.rpc(rpc);
 	const [review, setReview] = createSignal<Review | null>(null);
-	const [actionOwner, setActionOwner] = createSignal<Review["id"]>();
-	const busy = () =>
-		actionOwner() !== undefined && actionOwner() === review()?.id;
+	const [actionOwner, setActionOwner] = createSignal<symbol>();
+	const busy = () => actionOwner() !== undefined;
 	const [error, setError] = createSignal<string>();
-	// An empty refresh can mean a temporary location lookup failure, not that
-	// the review ended. Keep drafts keyed by identity until explicitly cleared.
+	const [finishFailed, setFinishFailed] = createSignal(false);
+	const [rejected, setRejected] = createSignal<
+		{ file: ReviewFile; draft: RejectedComment }[]
+	>([]);
+	// Keep general feedback keyed by review identity until explicitly cleared.
 	const [drafts, setDrafts] = createSignal(new Map<string, string>());
 	const storeDraft = (id: string, text: string) =>
 		setDrafts((previous) => {
@@ -663,9 +673,19 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 	let request: AbortController | undefined;
 	let mounted = true;
 	let scopeEpoch = 0;
+	const invalidate = () => {
+		scopeEpoch++;
+		setActionOwner(undefined);
+		setRejected([]);
+		setFinishFailed(false);
+	};
 	const location = () =>
 		context.data.session.get(props.sessionID)?.location ?? context.location;
 	const directory = createMemo(() => location()?.directory);
+	const workspace = createMemo(() => {
+		const active = location();
+		return active && "workspaceID" in active ? active.workspaceID : undefined;
+	});
 	const read = async () => {
 		request?.abort();
 		const controller = new AbortController();
@@ -676,18 +696,21 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 				{ location: location(), signal: controller.signal },
 			);
 			if (!controller.signal.aborted) {
+				if (review()?.id !== next?.id) invalidate();
 				setReview(next);
 				setError(undefined);
 			}
 		} catch {
 			if (!controller.signal.aborted)
-				setError("Review unavailable. Use Refresh developer review to retry.");
+				setError("Use Refresh developer review to retry.");
 		}
 	};
 	createEffect(() => {
 		const sessionID = props.sessionID;
 		const mountedDirectory = directory();
-		scopeEpoch++;
+		workspace();
+		invalidate();
+		setError(undefined);
 		setReview(null);
 		const unlisten = context.data.listen(({ details: event }) => {
 			if (
@@ -716,34 +739,42 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 		if (!target || !isCurrent(target) || busy()) return;
 		const sessionID = props.sessionID;
 		const loc = location();
+		const workspaceID = workspace();
 		const epoch = scopeEpoch;
 		const current = () =>
 			isCurrent(target) &&
 			scopeEpoch === epoch &&
 			props.sessionID === sessionID &&
-			directory() === loc?.directory;
+			directory() === loc?.directory &&
+			workspace() === workspaceID;
 		const run = async (
 			action: () => Promise<{ error?: string } | undefined>,
 		) => {
 			if (!current() || busy()) return;
-			setActionOwner(target.id);
+			const owner = Symbol();
+			setActionOwner(owner);
 			try {
 				const response = await action();
 				if (response?.error) throw new Error(response.error);
-				if (response !== undefined) storeDraft(target.id, "");
+				if (response !== undefined && current()) {
+					setFinishFailed(false);
+					storeDraft(target.id, "");
+				}
 			} catch (error) {
-				if (current())
+				if (current()) {
+					setFinishFailed(true);
 					context.ui.toast.show({
 						title: "Developer review",
 						message:
 							error instanceof Error ? error.message : "Review action failed.",
 						variant: "error",
 					});
+				}
 			} finally {
 				// Settling an RPC may refresh the inline state, but it no longer
 				// owns focus or the dialog once the user has left the action.
 				if (current()) await read();
-				if (mounted && actionOwner() === target.id) setActionOwner(undefined);
+				if (mounted && actionOwner() === owner) setActionOwner(undefined);
 			}
 		};
 		const identity = { sessionID, reviewID: target.id };
@@ -768,19 +799,23 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 		const target = review();
 		const frozenFiles = files();
 		const index = frozenFiles.findIndex((entry) => entry.path === path);
-		const file = frozenFiles[index];
+		// Snapshot the queue on explicit open; settlement must never change a later dialog.
+		const recovery = rejected().filter((entry) => entry.file.path === path);
+		const file = recovery[0]?.file ?? frozenFiles[index];
 		if (!target || !file || busy() || diff()) return;
 		const token = { path };
 		setDiff(token);
 		const sessionID = props.sessionID;
 		const dir = directory();
+		const workspaceID = workspace();
 		const epoch = scopeEpoch;
-		const current = () =>
+		const sameScope = () =>
 			isCurrent(target) &&
 			scopeEpoch === epoch &&
 			sessionID === props.sessionID &&
 			dir === directory() &&
-			diff() === token;
+			workspace() === workspaceID;
+		const current = () => sameScope() && diff() === token;
 		dialog.show(
 			() => (
 				<Show
@@ -793,13 +828,21 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 						annotations={target.annotations}
 						comments={review()?.comments ?? target.comments}
 						current={current}
-						comment={async (comment: Note | RangeNote) => {
+						rejected={recovery.map((entry) => entry.draft)}
+						onRecover={(draft) => {
+							if (current())
+								setRejected((entries) =>
+									entries.filter((entry) => entry.draft !== draft),
+								);
+						}}
+						comment={async (comment) => {
 							if (!current() || busy())
 								throw new Error("Review is no longer available for editing.");
 							const before = review()?.comments ?? [];
 							const identity = { sessionID, reviewID: target.id };
 							const options = { location: location() };
-							setActionOwner(target.id);
+							const owner = Symbol();
+							setActionOwner(owner);
 							try {
 								const reply =
 									"range" in comment
@@ -829,8 +872,24 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 										: pending,
 								);
 								void read();
+							} catch (failure) {
+								if (sameScope() && !current()) {
+									const draft: RejectedComment = {
+										target:
+											"range" in comment
+												? { range: comment.range }
+												: { anchor: comment.anchor },
+										text: comment.text,
+										error:
+											failure instanceof Error
+												? failure.message
+												: "Unable to save feedback.",
+									};
+									setRejected((entries) => [...entries, { file, draft }]);
+								}
+								throw failure;
 							} finally {
-								if (mounted && actionOwner() === target.id)
+								if (mounted && actionOwner() === owner)
 									setActionOwner(undefined);
 							}
 						}}
@@ -873,24 +932,94 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 			},
 		],
 	}));
+	const status = () => {
+		const fit = (full: string, compact: string) =>
+			dimensions().width >= Bun.stringWidth(full) ? full : compact;
+		if (busy()) return "Review busy…";
+		if (error()) {
+			return review()
+				? fit(`Review stale · ${error()}`, "Stale · Refresh")
+				: fit(`Review unavailable · ${error()}`, "Retry: Refresh");
+		}
+	};
+	const finishCue = () =>
+		!busy() && finishFailed()
+			? dimensions().width >=
+				Bun.stringWidth("Submission failed · retry from actions")
+				? "Submission failed · retry from actions"
+				: "Finish failed · retry"
+			: undefined;
+	const recoveryCue = () => {
+		const file = rejected()[0]?.file.path.split("/").at(-1);
+		if (!file || busy()) return;
+		const full = `Failed feedback · reopen ${file}; c recovers`;
+		const width = dimensions().width;
+		if (width >= Bun.stringWidth(full)) return full;
+		const instruction = " · c recovers";
+		const room = width - Bun.stringWidth(instruction);
+		if (room < 2) return "c recovers";
+		if (Bun.stringWidth(file) <= room) return file + instruction;
+		let label = "";
+		for (const { segment } of new Intl.Segmenter().segment(file)) {
+			if (Bun.stringWidth(`${label}${segment}…`) > room) break;
+			label += segment;
+		}
+		return `${label}…${instruction}`;
+	};
 	return (
-		<Show when={review()?.id} keyed>
-			{(target) => (
-				<InlineReview
-					context={context}
-					review={() => review()}
-					files={files}
-					enabled={() => !busy() && !diff()}
-					register={(focus) => {
-						focusReview = focus;
-					}}
-					draft={() => drafts().get(target) ?? ""}
-					edit={(value) => storeDraft(target, value)}
-					open={openDiff}
-					finish={finish}
-				/>
-			)}
-		</Show>
+		<>
+			<Show when={status()}>
+				<text
+					wrapMode="none"
+					truncate
+					flexShrink={0}
+					fg={
+						!busy() && error()
+							? context.theme.text.feedback.warning.base
+							: context.theme.text.muted
+					}
+				>
+					{status()}
+				</text>
+			</Show>
+			<Show when={finishCue()}>
+				<text
+					wrapMode="none"
+					truncate
+					flexShrink={0}
+					fg={context.theme.text.feedback.warning.base}
+				>
+					{finishCue()}
+				</text>
+			</Show>
+			<Show when={recoveryCue()}>
+				<text
+					wrapMode="none"
+					truncate
+					flexShrink={0}
+					fg={context.theme.text.feedback.warning.base}
+				>
+					{recoveryCue()}
+				</text>
+			</Show>
+			<Show when={review()?.id} keyed>
+				{(target) => (
+					<InlineReview
+						context={context}
+						review={() => review()}
+						files={files}
+						enabled={() => !busy() && !diff()}
+						register={(focus) => {
+							focusReview = focus;
+						}}
+						draft={() => drafts().get(target) ?? ""}
+						edit={(value) => storeDraft(target, value)}
+						open={openDiff}
+						finish={finish}
+					/>
+				)}
+			</Show>
+		</>
 	);
 }
 

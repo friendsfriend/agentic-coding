@@ -57,14 +57,19 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	const lineComments: (Note & { anchor: Anchor })[] = [];
 	const rangeComments: RangeNote[] = [];
 	const rangeRejection = Promise.withResolvers<{ error: string }>();
+	const lateRangeReply = Promise.withResolvers<{ error: string }>();
+	const queuedRangeReply = Promise.withResolvers<{ error: string }>();
+	const longNameReply = Promise.withResolvers<{ error: string }>();
 	const submissions: string[] = [];
 	let pendingReview: Review | null = review;
+	let readFails = true;
 	const [finishDialog, setFinishDialog] =
 		createSignal<(confirmed?: boolean) => void>();
 	const commentReply = Promise.withResolvers<object>();
 	const rejection = Promise.withResolvers<{ error: string }>();
 	const retryReply = Promise.withResolvers<object>();
 	const staleReply = Promise.withResolvers<object>();
+	const replacedReply = Promise.withResolvers<{ error: string }>();
 	const finishReply = Promise.withResolvers<{ error: string }>();
 	let reads = 0;
 	let confirmations = 0;
@@ -80,6 +85,8 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 			text: {
 				base: "white",
 				muted: "gray",
+				action: { primary: { focused: "magenta", hovered: "white" } },
+				formfield: { focused: "cyan" },
 				feedback: {
 					warning: { base: "yellow" },
 					info: { base: "cyan" },
@@ -91,6 +98,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 			rpc: () => ({
 				pending: async () => {
 					reads++;
+					if (readFails) throw new Error("Fixture read failure");
 					return pendingReview;
 				},
 				finish: async () => {
@@ -109,7 +117,11 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 							? rejection.promise
 							: lineComments.length === 3
 								? retryReply.promise
-								: staleReply.promise);
+								: lineComments.length === 4
+									? staleReply.promise
+									: lineComments.length === 5
+										? longNameReply.promise
+										: replacedReply.promise);
 					if (pendingReview && !("error" in reply))
 						pendingReview = {
 							...pendingReview,
@@ -120,6 +132,8 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 				commentRange: async ({ comment }: { comment: RangeNote }) => {
 					rangeComments.push(comment);
 					if (rangeComments.length === 1) return rangeRejection.promise;
+					if (rangeComments.length === 3) return lateRangeReply.promise;
+					if (rangeComments.length === 4) return queuedRangeReply.promise;
 					if (pendingReview)
 						pendingReview = {
 							...pendingReview,
@@ -268,6 +282,14 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	const foreground = (label: string) => styleAt(label)?.fg.toString();
 	const muted = "rgba(0.50, 0.50, 0.50, 1.00)";
 	const base = "rgba(1.00, 1.00, 1.00, 1.00)";
+	await ui.waitForFrame((frame) =>
+		frame.includes(
+			"Review unavailable · Use Refresh developer review to retry.",
+		),
+	);
+	expect(ui.renderer.currentFocusedRenderable).toBe(prompt);
+	readFails = false;
+	await run("developer-review.refresh");
 	const regular = await ui.waitForFrame(
 		(frame) =>
 			frame.includes("Session prompt") &&
@@ -277,6 +299,17 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	);
 
 	expect(regular).toContain(review.summary);
+	expect(regular).not.toContain("Review unavailable");
+	readFails = true;
+	await run("developer-review.refresh");
+	await ui.waitForFrame(
+		(frame) => frame.includes("Review stale") && frame.includes(review.summary),
+	);
+	expect(ui.renderer.currentFocusedRenderable).toBe(prompt);
+	readFails = false;
+	await run("developer-review.refresh");
+	await ui.waitForFrame((frame) => !frame.includes("Review stale"));
+	expect(foreground("3 files")).toBe(muted);
 	const summaryRow = regular
 		.split("\n")
 		.findIndex((line) => line.includes("Summary"));
@@ -429,7 +462,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	await ui.waitForFrame(
 		(frame) => frame.includes("Finish") && frame.includes("Session prompt"),
 	);
-	expect(foreground("Finish")).toBe("rgba(1.00, 1.00, 0.00, 1.00)");
+	expect(foreground("Finish")).toBe("rgba(1.00, 0.00, 1.00, 1.00)");
 	run("tab");
 	const constrained = await ui.waitForFrame(
 		(frame) => frame.includes("Minimize") && frame.includes("Session prompt"),
@@ -633,17 +666,78 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	);
 	expect(savedTree).toMatch(/type\.txt ◆\s+1\s+\+1 −16 T/);
 	expect(savedTree).not.toContain("Agent notes");
+	expect(savedTree).toContain("Review busy…");
 	ui.resize(92, 36);
 	const later = () => <text>Later dialog</text>;
 	setDialog(() => later);
-	staleReply.resolve({});
+	await ui.waitForFrame((frame) => frame.includes("Later dialog"));
+	const laterFocus = ui.renderer.currentFocusedRenderable;
+	readFails = true;
+	await run("developer-review.refresh");
+	staleReply.resolve({ error: "Late line rejected" });
 	await staleReply.promise;
 	await ui.flush();
 	expect(renderDialog()).toBe(later);
+	expect(ui.renderer.currentFocusedRenderable).toBe(laterFocus);
 	expect(ui.captureCharFrame()).toContain("Later dialog");
 	expect(ui.captureCharFrame()).not.toContain("Stale submitted feedback");
 	dismiss();
-	await ui.flush();
+	ui.resize(30, 12);
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Stale · Refresh") &&
+			frame.includes("file.txt · c recovers") &&
+			frame.includes("Session prompt"),
+	);
+	expect(lineComments).toHaveLength(4);
+	run("developer-review.open");
+	await ui.waitForFrame((frame) => frame.includes("> file.txt"));
+	ui.mockInput.pressEnter();
+	ui.resize(92, 36);
+	await ui.waitForFrame((frame) => frame.includes("c recovers draft"));
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Stale submitted feedback") &&
+			frame.includes("Comment · +1"),
+	);
+	expect(lineComments).toHaveLength(4);
+	expect(lineComments[3]?.anchor).toEqual({ path: filePath, newLine: 1 });
+	readFails = false;
+	await run("developer-review.refresh");
+	ui.mockInput.pressEscape();
+	await ui.waitForFrame((frame) => frame.includes("c comment"));
+	await ui.mockMouse.drag(...locate("hello"), ...locate("1 + hi"), 0, {
+		delayMs: 0,
+	});
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
+	await ui.mockInput.typeText("Late range feedback");
+	ui.mockInput.pressEnter();
+	await ui.waitFor(() => rangeComments.length === 3);
+	expect(rangeComments[2]?.range).toEqual(rangeComments[0]?.range);
+	dismiss();
+	lateRangeReply.resolve({ error: "Late range rejected" });
+	await ui.waitForFrame((frame) =>
+		frame.includes("Failed feedback · reopen file.txt; c recovers"),
+	);
+	readFails = true;
+	await run("developer-review.refresh");
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Review stale") &&
+			frame.includes("Failed feedback · reopen file.txt"),
+	);
+	await ui.mockMouse.click(...locate("file.txt ◆"));
+	await ui.waitForFrame((frame) => frame.includes("Late range rejected"));
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame(
+		(frame) => frame.includes("Late range feedback") && frame.includes("-1→+1"),
+	);
+	expect(rangeComments).toHaveLength(3);
+	readFails = false;
+	await run("developer-review.refresh");
+	dismiss();
 	prompt.focus();
 	run("developer-review.open");
 	run("shift+tab");
@@ -706,6 +800,23 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	await run("developer-review.refresh");
 	await ui.waitForFrame((frame) => frame.includes("Summary"));
 	ui.resize(92, 36);
+	await ui.waitForFrame((frame) => frame.includes("file.txt ◆"));
+	await ui.mockMouse.click(...locate("file.txt ◆"));
+	await ui.waitForFrame((frame) => frame.includes("1 + hi"));
+	await ui.mockMouse.drag(...locate("hello"), ...locate("1 + hi"), 0, {
+		delayMs: 0,
+	});
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
+	await ui.mockInput.typeText("Queued alongside Finish failure");
+	ui.mockInput.pressEnter();
+	await ui.waitFor(() => rangeComments.length === 4);
+	dismiss();
+	queuedRangeReply.resolve({ error: "Queued range rejected" });
+	await ui.waitForFrame((frame) =>
+		frame.includes("Failed feedback · reopen file.txt; c recovers"),
+	);
+	prompt.focus();
 	run("developer-review.open");
 	run("shift+tab");
 	await ui.waitForFrame(
@@ -769,7 +880,33 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	const readsBeforeFinish = reads;
 	finishReply.resolve({ error: "Fixture rejection" });
 	await ui.waitFor(() => reads > readsBeforeFinish);
-	await ui.flush();
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Submission failed · retry from actions") &&
+			frame.includes("Failed feedback · reopen file.txt; c recovers"),
+	);
+	expect(ui.renderer.currentFocusedRenderable).toBe(prompt);
+	await ui.mockMouse.click(...locate("Finish"));
+	await ui.waitForFrame((frame) => frame.includes("Keep reviewing"));
+	await ui.mockMouse.click(...locate("Keep reviewing"));
+	await ui.waitForFrame(
+		(frame) =>
+			!frame.includes("Confirm review") &&
+			frame.includes("Submission failed · retry from actions") &&
+			frame.includes("Failed feedback · reopen file.txt; c recovers"),
+	);
+	expect(submissions).toEqual(["! Draft feedback"]);
+	await ui.mockMouse.click(...locate("file.txt ◆"));
+	await ui.waitForFrame((frame) => frame.includes("Queued range rejected"));
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Queued alongside Finish failure") &&
+			frame.includes("-1→+1"),
+	);
+	expect(rangeComments).toHaveLength(4);
+	dismiss();
+	prompt.focus();
 	await ui.mockInput.typeText("Prompt still editable");
 	await ui.waitForFrame(
 		(frame) =>
@@ -794,7 +931,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	run("developer-review.open");
 	run("tab");
 	ui.mockInput.pressEnter();
-	await ui.waitFor(() => confirmations === 4);
+	await ui.waitFor(() => confirmations === 5);
 	pendingReview = {
 		...review,
 		id: "next",
@@ -860,4 +997,156 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	run("shift+tab");
 	run("down");
 	await ui.waitForFrame((frame) => frame.includes("SummaryLine06"));
+
+	run("escape");
+	const nested =
+		"one/two/three/four/triage-very-long-frozen-type-change-fixture.txt";
+	const typeFile = review.files.find((file) => file.path === "src/type.txt");
+	if (!typeFile) throw new Error("Missing type-change fixture");
+	pendingReview = {
+		...review,
+		id: "adaptive",
+		files: [
+			{ path: nested, patch: typeFile.patch.replaceAll(typeFile.path, nested) },
+		],
+		annotations: [{ anchor: { path: nested, newLine: 1 }, text: "Agent note" }],
+		comments: [
+			{ anchor: { path: nested, newLine: 1 }, text: "Saved feedback" },
+		],
+	};
+	ui.resize(100, 36);
+	await run("developer-review.refresh");
+	const triageRow = (frame: string) =>
+		frame.split("\n").find((row) => /tr(?:iage-|i?\.+)/.test(row));
+	const wide = await ui.waitForFrame(
+		(frame) => !!triageRow(frame)?.includes("1"),
+	);
+	expect(triageRow(wide)).toMatch(/fixture\.txt ◆\s+1 󰻞1\s+\+1 −16 T/);
+	const basename = nested.split("/").at(-1) ?? "";
+	const threshold = 4 + Bun.stringWidth(`${basename} ◆ 1 󰻞1 +1 −16 T`);
+	ui.resize(threshold, 36);
+	const exact = await ui.waitForFrame(
+		(frame) => !!triageRow(frame)?.includes("+1 −16 T"),
+	);
+	expect(triageRow(exact)).toContain(basename);
+	ui.resize(threshold - 1, 36);
+	const below = await ui.waitForFrame(
+		(frame) =>
+			!!triageRow(frame)?.includes(basename) &&
+			/1 󰻞1 T/.test(triageRow(frame) ?? ""),
+	);
+	expect(triageRow(below)).not.toContain("+1 −16 T");
+	run("developer-review.open");
+	for (let i = 0; i < 4; i++) ui.mockInput.pressArrow("down");
+	ui.resize(28, 36);
+	const ordinary = await ui.waitForFrame((frame) =>
+		/> tri.*1 󰻞1 T/.test(triageRow(frame) ?? ""),
+	);
+	expect(triageRow(ordinary)).toMatch(/> tri.*\.txt.*1 󰻞1 T/);
+	expect(triageRow(ordinary)).not.toContain("+1 −16");
+	ui.resize(16, 12);
+	const tiny = await ui.waitForFrame(
+		(frame) =>
+			/> tr.*T\s*$/.test(triageRow(frame) ?? "") && frame.includes("editable"),
+	);
+	expect(triageRow(tiny)).toMatch(/T\s*$/);
+	expect(triageRow(tiny)).not.toMatch(/|󰻞/);
+	readFails = true;
+	await run("developer-review.refresh");
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Stale · Refresh") &&
+			frame.includes("editable") &&
+			/> tr.*T\s*$/.test(triageRow(frame) ?? ""),
+	);
+	readFails = false;
+	await run("developer-review.refresh");
+	ui.mockInput.pressEnter();
+	ui.resize(100, 36);
+	await ui.waitForFrame(
+		(frame) => frame.includes(nested) && frame.includes("FIRST BLOCK"),
+	);
+	dismiss();
+	await ui.waitForFrame((frame) => !!triageRow(frame)?.includes("> triage-"));
+	run("escape");
+	expect(ui.renderer.currentFocusedRenderable).toBe(prompt);
+	run("developer-review.open");
+	ui.mockInput.pressEnter();
+	await ui.waitForFrame(
+		(frame) => frame.includes(nested) && frame.includes("FIRST BLOCK"),
+	);
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
+	await ui.mockInput.typeText("Recover the long filename draft");
+	ui.mockInput.pressEnter();
+	await ui.waitFor(() => lineComments.length === 5);
+	dismiss();
+	prompt.focus();
+	const focusBeforeRejection = ui.renderer.currentFocusedRenderable;
+	readFails = true;
+	await run("developer-review.refresh");
+	longNameReply.resolve({ error: "Long filename rejected" });
+	ui.resize(30, 12);
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Stale · Refresh") &&
+			/triage-.*… · c recovers/.test(frame) &&
+			frame.includes("editable"),
+	);
+	expect(ui.renderer.currentFocusedRenderable).toBe(focusBeforeRejection);
+	run("developer-review.open");
+	await ui.waitForFrame((frame) => /> tri/.test(frame));
+	ui.mockInput.pressEnter();
+	ui.resize(100, 36);
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes(nested) && frame.includes("Long filename rejected"),
+	);
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("Recover the long filename draft") &&
+			frame.includes("Comment · -1"),
+	);
+	expect(lineComments[4]?.anchor).toEqual({ path: nested, oldLine: 1 });
+	expect(lineComments).toHaveLength(5);
+	ui.mockInput.pressEscape();
+	await ui.waitForFrame((frame) => frame.includes("c comment"));
+	readFails = false;
+	await run("developer-review.refresh");
+	ui.mockInput.pressKey("c");
+	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
+	await ui.mockInput.typeText("Do not leak after replacement");
+	ui.mockInput.pressEnter();
+	await ui.waitFor(() => lineComments.length === 6);
+	dismiss();
+	const previousReview = pendingReview;
+	pendingReview = null;
+	await run("developer-review.refresh");
+	await ui.waitForFrame(
+		(frame) => !frame.includes("Summary") && !frame.includes("Review busy"),
+	);
+	// Even if the same ID becomes visible again, confirmed absence ended its previous ownership.
+	pendingReview = previousReview;
+	await run("developer-review.refresh");
+	replacedReply.resolve({ error: "Old review rejected" });
+	await replacedReply.promise;
+	await ui.waitForFrame((frame) => !!triageRow(frame));
+	expect(ui.captureCharFrame()).not.toMatch(
+		/Failed feedback|Old review rejected|Do not leak/,
+	);
+	pendingReview = { ...review, id: "empty", files: [], annotations: [] };
+	await run("developer-review.refresh");
+	await ui.waitForFrame((frame) => frame.includes("No checkout changes"));
+	expect(ui.captureCharFrame()).not.toMatch(
+		/Failed feedback|Old review rejected|Do not leak/,
+	);
+	pendingReview = null;
+	await run("developer-review.refresh");
+	await ui.waitForFrame(
+		(frame) =>
+			!frame.includes("Summary") &&
+			!frame.includes("No checkout changes") &&
+			frame.includes("editable"),
+	);
 });

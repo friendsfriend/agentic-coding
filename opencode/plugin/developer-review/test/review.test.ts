@@ -5,7 +5,53 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pendingReviews } from "../src/pending";
 import { diffRows, rpc } from "../src/protocol";
+import plugin from "../src/server";
 import { capture } from "../src/snapshot";
+
+test("pending RPC distinguishes lookup failure from confirmed absence", async () => {
+	let sessionDirectory = "/review";
+	let lookupError: unknown;
+	let pending!: (input: { sessionID: string }) => Promise<unknown>;
+	const context = {
+		location: { directory: "/review" },
+		session: {
+			get: async () => {
+				if (lookupError) throw lookupError;
+				return { location: { directory: sessionDirectory } };
+			},
+		},
+		rpc: {
+			register: async (
+				_definition: typeof rpc,
+				handlers: { pending: typeof pending },
+			) => {
+				pending = handlers.pending;
+				return { events: { emit: async () => {} }, dispose: async () => {} };
+			},
+		},
+		tool: { transform: async () => ({ dispose: async () => {} }) },
+		event: { subscribe: async function* () {} },
+	} as unknown as Parameters<typeof plugin.setup>[0];
+	const dispose = await plugin.setup(context);
+	try {
+		expect(await pending({ sessionID: "session" })).toBeNull();
+		lookupError = new Error("Session lookup unavailable");
+		await expect(pending({ sessionID: "session" })).rejects.toThrow(
+			"Session lookup unavailable",
+		);
+		lookupError = {
+			_tag: "SessionNotFoundError",
+			sessionID: "session",
+			message: "Not found",
+		};
+		expect(await pending({ sessionID: "session" })).toBeNull();
+		lookupError = undefined;
+		sessionDirectory = "/elsewhere";
+		expect(await pending({ sessionID: "session" })).toBeNull();
+	} finally {
+		if (typeof dispose === "function") await dispose();
+	}
+});
 
 async function fixture() {
 	const cwd = await mkdtemp(join(tmpdir(), "review-fixture-"));

@@ -26,14 +26,7 @@ import {
 	type ReviewFile,
 	type Segment,
 } from "./frozen-diff";
-import {
-	type Anchor,
-	anchorKey,
-	type Note,
-	type Range,
-	type RangeNote,
-	type Review,
-} from "./protocol";
+import { type Anchor, anchorKey, type Range, type Review } from "./protocol";
 
 type MountedSegment = {
 	body?: DiffRenderable;
@@ -70,21 +63,30 @@ function compactAnchor(anchor: Anchor) {
 		.join("/");
 }
 
+type CommentTarget = { anchor: Anchor } | { range: Range };
+
+export type RejectedComment = {
+	target: CommentTarget;
+	text: string;
+	error: string;
+};
+
 export function FileDiff(props: {
 	context: Context;
 	file: ReviewFile;
 	annotations: Review["annotations"];
 	comments: Review["comments"];
 	current: () => boolean;
-	comment: (note: Note | RangeNote) => Promise<void>;
+	comment: (note: CommentTarget & { text: string }) => Promise<void>;
+	rejected?: readonly RejectedComment[];
+	onRecover?: (draft: RejectedComment) => void;
 }) {
 	const dimensions = useTerminalDimensions();
 	const renderer = useRenderer();
 	const theme = props.context.theme;
 	const [selected, select] = createSignal(0);
-	type Target = { anchor: Anchor } | { range: Range };
 	const [editing, edit] = createSignal<{
-		target: Target;
+		target: CommentTarget;
 		initialText?: string;
 	}>();
 	const endpointKey = createMemo(() => {
@@ -120,13 +122,9 @@ export function FileDiff(props: {
 				),
 			),
 	);
-	const [recovery, setRecovery] = createSignal<
-		{
-			target: Target;
-			text: string;
-			error: string;
-		}[]
-	>([]);
+	const [recovery, setRecovery] = createSignal<readonly RejectedComment[]>(
+		props.rejected ?? [],
+	);
 	// Notes can regroup native segments, but the frozen patch's row indices stay stable.
 	const [range, setRange] = createSignal<{ start: number; end: number }>();
 	const [warning, setWarning] = createSignal("");
@@ -339,6 +337,7 @@ export function FileDiff(props: {
 					const selectedRange = range();
 					if (rejected && !selectedRange) {
 						setRecovery((drafts) => drafts.slice(1));
+						props.onRecover?.(rejected);
 						setWarning("");
 						follow = true;
 						edit({ target: rejected.target, initialText: rejected.text });
