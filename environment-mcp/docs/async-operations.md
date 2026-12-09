@@ -441,6 +441,73 @@ and empty workload views in both worktrees. Private TUIs, hosts and controller
 were closed, and the exact temporary root was removed. No production files,
 Git refs or shared services were changed during acceptance.
 
+#### Recovery and stale-detail acceptance (2026-12-09)
+
+Private OpenCode **2.4.5** hosts exercised controller restart, reconnect and
+worktree identity against committed snapshot
+`812ec023414600dd6b164f92c2547ba790a82260`, tree
+`87771efd7a77cb44acac7f7002d3fa2f54c3ce44`. Native checks established:
+
+- Graceful controller restart restored app inventory (an empty workload set) and
+  exactly one retained error in both sidebars.
+- TUI reconnect did not replay an expired success; live expiry occurred 10.026
+  seconds after settlement.
+- Origin acknowledgment cleared both native feeds; the observer remained
+  read-only without receipt expansion.
+- Restoring the same worktree recovered observation. A replacement checkout at
+  the same path did not inherit the original operation's notification.
+
+The initial run found that an explicitly failed refresh disabled acknowledgment
+but left receipt opening available from a cached row. The three-file fix guards
+both the visible action and its handler, closes details on observed invalidation,
+and fences pending results. It preserves existing receipt-read authority and
+explicit acknowledgment. Independent review was CLEAN; plugin lint, whole-package
+type-check and 78 tests passed (5.54 seconds).
+
+The live retest used base `3d3f2544adc9b53391daedaba0c7f47919861378` plus exactly
+the reviewed changes in `WorkloadSidebar.tsx`, `notification-sidebar.ts` and
+`notification-sidebar.test.ts`: diff hash
+`da2488eae525c45ada0b4f8d8e811ed2e00603db`, candidate tree
+`0704dc1f335d40491430486b06a7f37fc366d3eb`. All 2,346 tracked blobs and modes
+matched before and after; source manifest SHA-256 was
+`78b58063a7532dde1ad96945cbdd5288cbb82cd940592873275d9747bda72c8e`.
+Explicit refresh while the worktree was missing removed Open from both sidebar
+and palette, with no stale receipt reads or acknowledgments. Restoring the same
+checkout and refreshing restored the action.
+
+**Idle invalidation also passed at the existing 15-second SSE keepalive
+boundary**, without a manual refresh or feed publication after removal:
+
+| Boundary | Observed time (UTC) |
+| --- | --- |
+| Notification stream ready | 09:43:20.776–.777 |
+| Existing keepalive | 09:43:35.811 |
+| Original worktree moved away with receipt open | 09:43:35.821 |
+| Same stream reached upstream EOF, with no intervening frames | 09:43:50.774 |
+| Native dialog closed and stale actions disappeared | 09:43:50.804 |
+
+EOF arrived 14.953 seconds after removal; native invalidation followed 30 ms
+later. The stale palette offered no Open action, and pressing Enter added no
+receipt read. After same-identity restoration and explicit refresh, receipt
+`3112427d-6ea8-4ff3-8293-841cde1e350a` reopened at 09:43:51.425. Diagnostics
+recorded one read before removal, zero additional reads while stale, one after
+restoration and zero acknowledgments; the error remained retained.
+
+An earlier 12-second idle observation ended before this boundary and did not
+establish a failure of automatic invalidation. This evidence supports
+heartbeat-driven, best-effort detection, not immediate filesystem detection.
+No new watcher, polling loop or shorter keepalive was added. In-flight delayed
+receipt responses and previously captured palette callbacks were not exercised
+live. Graceful interruption settled its command before reopening; startup
+recovery of an unsettled journal entry and saved-PID non-adoption were not proved
+by these runs. The separate session-bound stop check below remains distinct.
+
+Authenticated MCP confirmed zero owned resources before cleanup. Private TUIs,
+hosts, relay and controllers were closed; exact temporary fixtures, source
+snapshots and ephemeral host credentials were removed. No provider credentials,
+model calls, shared-service changes or parent checkout edits occurred during
+acceptance.
+
 #### Session-bound planned-stop acceptance (2026-12-08)
 
 A separately authorized private OpenCode **2.4.5** host used the explicitly
