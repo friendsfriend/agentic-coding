@@ -97,7 +97,7 @@ The general draft SHALL have a prompt-like left accent as its only focus styling
 - **THEN** a left accent frames the editable area and its two blank spacing rows; only the textarea takes input, and multiline content remains editable through its scrolling viewport.
 
 ### Requirement: Frozen native unified diff navigation and notes
-The dedicated diff modal SHALL present outer breathing room, a header with only the filename and colored `+added -deleted` line counts, a blank row, a single scrollable viewport with the unified frozen diff, anchored editor and notes, a blank row, keybind help, and bottom spacing. The filename header and keybind help SHALL each have a left inset. It SHALL preserve code, numbering, EOF markers, priority cues, and substantive mode, rename and other metadata-only changes in readable form, without exposing Git commands, raw diff/index/path/hunk headers or active line position chatter. Agent and developer notes SHALL use the same accent chrome with one blank interior row above and below each note; notes SHALL remain distinguishable by authorship labels and stay anchored in the scroll flow across navigation and resize.
+The dedicated diff modal SHALL present outer breathing room, a header governed by Persistent frozen diff location, with optional colored `+added -deleted` line counts, a blank row, a single scrollable viewport with the unified frozen diff, anchored editor and notes, a blank row, keybind help, and bottom spacing. The filename header and keybind help SHALL each have a left inset. It SHALL preserve code, numbering, EOF markers, priority cues, and substantive mode, rename and other metadata-only changes in readable form, without exposing Git commands, raw diff/index/path/hunk headers or active line position chatter. Agent and developer notes SHALL use the same accent chrome with one blank interior row above and below each note; notes SHALL remain distinguishable by authorship labels and stay anchored in the scroll flow across navigation and resize.
 
 The modal SHALL open the shared left-accent comment editor with `c` on the active keyboard line or a mouse drag-selected code range. Before saving, the editor SHALL appear directly at the frozen anchor in the combined diff scroll flow (the normalized end for ranges, as for saved note placement), keeping surrounding lines and existing notes available. Enter outside the editor SHALL NOT start editing. Enter in a focused editor SHALL save nonblank feedback only to the current authorized review, consume the gesture without dismissing the modal and reveal the saved note in place. Failure SHALL retain the draft with visible feedback. Editor cancellation and modal dismissal SHALL preserve the general draft and existing review authority.
 
@@ -169,3 +169,20 @@ The Finish and Minimize row SHALL visually share the expanded review panel backg
 #### Scenario: Minimize the review
 - **WHEN** the compact Review action is shown
 - **THEN** its label is bold and existing interaction and layout are unchanged.
+
+### Requirement: Persistent frozen diff location
+The review diff SHALL use its existing fixed header to identify the file and the selected hunk and line when anchorable, or the actual comment target while editing, without changing the review workflow, shortcuts, focus handoff, or theme semantics.
+
+#### Scenario: Long path in a narrow diff
+- **WHEN** a long repository path and the active location compete for header space
+- **THEN** the header SHALL prioritize the distinguishing basename and active location over directories and optional diff counts
+- **AND** when room permits, the header SHALL show the complete path
+
+#### Scenario: Draft remains located
+- **WHEN** a reviewer types into an anchored comment editor, including a recovered draft
+- **THEN** the header SHALL keep the actual line or range target visible independently of the placeholder and patch scrolling
+- **AND** outside the editor, independent paging SHALL NOT label the viewport as the selected location
+
+#### Scenario: No anchorable hunk
+- **WHEN** the file has no anchorable hunk
+- **THEN** the header SHALL identify the file without inventing a target

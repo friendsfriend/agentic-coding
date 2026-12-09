@@ -42,6 +42,34 @@ type MountedSegment = {
 	editor?: BoxRenderable;
 };
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const cells = (text: string) => Bun.stringWidth(text);
+
+function fitLabel(text: string, width: number) {
+	if (cells(text) <= width) return text;
+	if (width < 1) return "";
+	if (width === 1) {
+		const first = graphemes.segment(text).containing(0)?.segment ?? "";
+		return cells(first) === 1 ? first : "…";
+	}
+	let prefix = "";
+	for (const { segment } of graphemes.segment(text)) {
+		if (cells(prefix + segment) + 1 > width) break;
+		prefix += segment;
+	}
+	return `${prefix}…`;
+}
+
+function compactAnchor(anchor: Anchor) {
+	if (anchor.oldLine === anchor.newLine) return `L${anchor.newLine}`;
+	return [
+		anchor.oldLine === undefined ? "" : `-${anchor.oldLine}`,
+		anchor.newLine === undefined ? "" : `+${anchor.newLine}`,
+	]
+		.filter(Boolean)
+		.join("/");
+}
+
 export function FileDiff(props: {
 	context: Context;
 	file: ReviewFile;
@@ -381,6 +409,52 @@ export function FileDiff(props: {
 		key.stopPropagation();
 	});
 	const height = () => Math.max(4, Math.min(30, dimensions().height - 6));
+	const [headerWidth, setHeaderWidth] = createSignal<number>();
+	let headerRow: BoxRenderable;
+	const header = createMemo(() => {
+		// Before the first layout callback, use the terminal width minus the outer insets.
+		const width = Math.max(0, (headerWidth() ?? dimensions().width - 2) - 1);
+		const path = props.file.path;
+		const basename = path.slice(path.lastIndexOf("/") + 1);
+		const target = editing()?.target;
+		const row = model().targets[selected()];
+		const location = target
+			? "range" in target
+				? `${compactAnchor(target.range.start)}→${compactAnchor(target.range.end)}`
+				: compactAnchor(target.anchor)
+			: row
+				? `H${row.hunk + 1} ${compactAnchor(row.anchor)}`
+				: "";
+		// Give the filename a recognizable prefix, then fit the complete
+		// coordinate before spending any remaining cells on the filename.
+		const preferredReserve = Math.min(cells(basename), 4, Math.ceil(width / 2));
+		const shorterReserve = Math.min(preferredReserve, 3);
+		const fileReserve =
+			cells(location) + 1 + shorterReserve <= width
+				? shorterReserve
+				: preferredReserve;
+		const locationBudget = Math.max(0, width - 1 - fileReserve);
+		const coordinate = fitLabel(
+			!target && row && cells(location) > locationBudget
+				? compactAnchor(row.anchor)
+				: location,
+			locationBudget,
+		);
+		const fileBudget = width - (coordinate ? cells(coordinate) + 1 : 0);
+		const file =
+			cells(path) <= fileBudget ? path : fitLabel(basename, fileBudget);
+		const room = fileBudget - cells(file);
+		const prefix = "Comment · ";
+		const showPrefix = target && coordinate && cells(prefix) <= room;
+		const counts = `+${props.file.additions} -${props.file.deletions}`;
+		return {
+			file,
+			cue: showPrefix ? prefix + coordinate : coordinate,
+			counts:
+				file === path &&
+				cells(counts) + 1 <= room - (showPrefix ? cells(prefix) : 0),
+		};
+	});
 	const spacing = () => (height() >= 8 ? 1 : 0);
 	const editorBudget = () =>
 		Math.max(
@@ -419,22 +493,33 @@ export function FileDiff(props: {
 				if (event.button === 0) completeDrag(event.x, event.y);
 			}}
 		>
-			<box flexDirection="row" flexShrink={0} gap={1} paddingLeft={1}>
-				<text
-					wrapMode="none"
-					truncate
-					minWidth={0}
-					flexShrink={1}
-					fg={theme.text.base}
-				>
-					{props.file.path}
+			<box
+				flexDirection="row"
+				height={1}
+				flexShrink={0}
+				gap={1}
+				paddingLeft={1}
+				ref={(node) => {
+					headerRow = node;
+				}}
+				onSizeChange={() => setHeaderWidth(headerRow.width)}
+			>
+				<text wrapMode="none" flexShrink={0} fg={theme.text.base}>
+					{header().file}
 				</text>
-				<text wrapMode="none" flexShrink={0} fg={theme.diff.text.added}>
-					+{props.file.additions}
-				</text>
-				<text wrapMode="none" flexShrink={0} fg={theme.diff.text.removed}>
-					-{props.file.deletions}
-				</text>
+				<Show when={header().counts}>
+					<text wrapMode="none" flexShrink={0} fg={theme.diff.text.added}>
+						+{props.file.additions}
+					</text>
+					<text wrapMode="none" flexShrink={0} fg={theme.diff.text.removed}>
+						-{props.file.deletions}
+					</text>
+				</Show>
+				<Show when={header().cue}>
+					<text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+						{header().cue}
+					</text>
+				</Show>
 			</box>
 			<box height={spacing()} flexShrink={0} />
 			<scrollbox

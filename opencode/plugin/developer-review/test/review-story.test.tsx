@@ -13,6 +13,8 @@ import plugin from "../src/tui";
 import { modalKeymap } from "./host-keymap";
 
 test("developer review story: inline review, frozen diff, and feedback recovery", async () => {
+	const filePath =
+		"src/review-workflow-terminal-integration-and-presentation-fixtures/file.txt";
 	const review: Review = {
 		id: "review",
 		scope: "Frozen checkout",
@@ -20,9 +22,8 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 		summary: "Change the greeting",
 		files: [
 			{
-				path: "src/file.txt",
-				patch:
-					"diff --git a/src/file.txt b/src/file.txt\nold mode 100644\nnew mode 100755\n--- a/src/file.txt\n+++ b/src/file.txt\n@@ -1,2 +1,2 @@\n-hello\n+hi\n context\n",
+				path: filePath,
+				patch: `diff --git a/${filePath} b/${filePath}\nold mode 100644\nnew mode 100755\n--- a/${filePath}\n+++ b/${filePath}\n@@ -1,2 +1,2 @@\n-hello\n+hi\n context\n@@ -20,0 +21 @@\n+another greeting\n`,
 			},
 			{
 				path: "src/type.txt",
@@ -39,7 +40,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 				anchor: { path: "src/type.txt", newLine: 1 },
 				text: "Check symlink",
 			},
-			{ anchor: { path: "src/file.txt", newLine: 1 }, text: "Check greeting" },
+			{ anchor: { path: filePath, newLine: 1 }, text: "Check greeting" },
 		],
 		comments: [],
 	};
@@ -351,7 +352,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	run("developer-review.open");
 	ui.mockInput.pressArrow("left");
 	const folded = await ui.waitForFrame((frame) => frame.includes("▸ src"));
-	expect(folded.split("\n")[finishRow - 3]).toContain("Finish");
+	expect(folded.split("\n")[finishRow - 4]).toContain("Finish");
 	ui.mockInput.pressArrow("right");
 	const focusedTree = await ui.waitForFrame(
 		(frame) => frame.includes("> ▾ src") && frame.includes("mode.txt"),
@@ -467,6 +468,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	ui.mockInput.pressArrow("right");
 	ui.mockInput.pressArrow("down");
 	ui.mockInput.pressArrow("down");
+	ui.mockInput.pressArrow("down");
 	await ui.waitForFrame(
 		(frame) =>
 			frame.split("\n").some((line) => line.includes("> type.txt")) &&
@@ -477,6 +479,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	await ui.waitForFrame(
 		(frame) =>
 			frame.includes("deleted file mode 100644") &&
+			/^ {2}src\/type\.txt .*H1 -1 *$/m.test(frame) &&
 			frame.includes("1 - FIRST BLOCK 1") &&
 			!frame.includes("SECOND BLOCK"),
 	);
@@ -487,17 +490,18 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	await ui.waitForFrame(
 		(frame) =>
 			frame.includes("new file mode 120000") &&
+			/^ {2}src\/type\.txt .*H1 -1 *$/m.test(frame) &&
+			!frame.includes("1 - FIRST BLOCK 1") &&
 			frame.includes("SECOND BLOCK") &&
 			frame.includes("Check symlink"),
 	);
 	dismiss();
 	await ui.flush();
-	const fileRow = (await ui.waitForFrame((frame) => frame.includes("file.txt")))
-		.split("\n")
-		.findIndex((line) => line.includes("file.txt"));
-	await ui.mockMouse.click(8, fileRow, MouseButtons.RIGHT);
+	await ui.waitForFrame((frame) => frame.includes("file.txt"));
+	const fileCell = locate("file.txt");
+	await ui.mockMouse.click(...fileCell, MouseButtons.RIGHT);
 	expect(renderDialog()).toBeUndefined();
-	await ui.mockMouse.click(8, fileRow);
+	await ui.mockMouse.click(...fileCell);
 	await ui.waitForFrame(
 		(frame) => frame.includes("1 + hi") && !frame.includes("FIRST BLOCK"),
 	);
@@ -507,15 +511,21 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	ui.mockInput.pressKey("c");
 	await ui.waitForFrame((frame) => frame.includes("Enter saves"));
 	const originalDiff = renderDialog();
+	ui.resize(60, 22);
 	await ui.mockInput.typeText("Keep the context");
+	await ui.waitForFrame(
+		(frame) =>
+			/^ +file\.txt +Comment · L2 *$/m.test(frame) &&
+			frame.includes("Keep the context"),
+	);
+	ui.resize(100, 22);
 	ui.mockInput.pressEnter();
 	await ui.waitFor(() => lineComments.length > 0);
 	expect(lineComments.map(({ anchor }) => anchor)).toEqual([
-		{ path: "src/file.txt", oldLine: 2, newLine: 2 },
+		{ path: filePath, oldLine: 2, newLine: 2 },
 	]);
 	await ui.waitForFrame(
-		(frame) =>
-			frame.includes("Saving…") && frame.includes("src/file.txt +1 -1"),
+		(frame) => frame.includes("Saving…") && frame.includes(`${filePath} +2 -1`),
 	);
 	expect(renderDialog()).toBe(originalDiff);
 	commentReply.resolve({});
@@ -562,8 +572,8 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	await ui.waitFor(() => rangeComments.length === 1);
 	expect(rangeComments[0]).toEqual({
 		range: {
-			start: { path: "src/file.txt", oldLine: 1 },
-			end: { path: "src/file.txt", newLine: 1 },
+			start: { path: filePath, oldLine: 1 },
+			end: { path: filePath, newLine: 1 },
 		},
 		text: "Range submitted before leaving",
 	});
@@ -588,13 +598,16 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	await ui.waitForFrame((frame) =>
 		frame.includes("Developer: Submitted before leaving"),
 	);
-	await ui.waitForFrame((frame) =>
-		frame.includes("c recovers draft · Range rejected"),
+	await ui.waitForFrame(
+		(frame) =>
+			frame.includes("c recovers draft · Range rejected") &&
+			/^ {2}.*file\.txt .*H1 L2 *$/m.test(frame),
 	);
 	ui.mockInput.pressKey("c");
 	await ui.waitForFrame(
 		(frame) =>
 			frame.includes("Range submitted before leaving") &&
+			/^ {2}.*file\.txt .*?-1→\+1 *$/m.test(frame) &&
 			frame.includes("Enter saves"),
 	);
 	ui.mockInput.pressEnter();
@@ -614,9 +627,9 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	);
 	ui.mockInput.pressEscape();
 	await ui.waitFor(() => renderDialog() === undefined);
-	ui.resize(32, 36);
+	ui.resize(36, 36);
 	const savedTree = await ui.waitForFrame((frame) =>
-		/file\.txt ◆\s+1 󰻞3\s+\+1\s+−1 *$/m.test(frame),
+		/file\.txt ◆\s+1 󰻞3\s+\+2\s+−1 *$/m.test(frame),
 	);
 	expect(savedTree).toMatch(/type\.txt ◆\s+1\s+\+1 −16 T/);
 	expect(savedTree).not.toContain("Agent notes");

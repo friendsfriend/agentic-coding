@@ -151,6 +151,8 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 		y: row + 1,
 		visible: true,
 	});
+	ui.resize(16, 36);
+	await ui.waitForFrame((frame) => /^ {2}froz… -10\/\+20 *$/m.test(frame));
 	ui.resize(100, 18);
 	await ui.waitForFrame((frame) => frame.includes("Comment · old 10"));
 	const wheelAway = async (label: string) => {
@@ -182,15 +184,9 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 	detachedFailure.reject(new Error("Detached write rejected"));
 	await ui.waitForFrame((frame) => frame.includes("c recovers draft"));
 	ui.resize(16, 36);
-	const narrowHeader = await ui.waitForFrame(
-		(frame) => frame.includes("+3 -2") && !frame.includes(path),
-	);
-	expect(
-		narrowHeader
-			.split("\n")
-			.find((line) => line.includes("+3 -2"))
-			?.trim(),
-	).toMatch(/^sr.* \+3 -2$/);
+	ui.mockInput.pressArrow("down");
+	await ui.waitForFrame((frame) => /^ {2}froze… H1 -11 *$/m.test(frame));
+	ui.mockInput.pressArrow("up");
 	ui.resize(40, 36);
 	const narrow = await ui.waitForFrame((frame) =>
 		frame.includes("multiple visual lines"),
@@ -222,6 +218,27 @@ test("the native wrapped drag composes mixed rows, refuses cross-hunk selection,
 		(frame) =>
 			frame.includes("Detached draft") && frame.includes("Enter saves"),
 	);
+	ui.mockInput.pressEscape();
+	ui.resize(100, 36);
+	const cutoff = await ui.waitForFrame(
+		(frame) => frame.includes("old source") && frame.includes("final context"),
+	);
+	await ui.mockMouse.click(...locate(cutoff, "final context"));
+	ui.resize(17, 36);
+	await ui.waitForFrame((frame) => /^ {2}fr… H1 -12\/\+23 *$/m.test(frame));
+	ui.resize(100, 36);
+	const rangeFrame = await ui.waitForFrame(
+		(frame) => frame.includes("old source") && frame.includes("final context"),
+	);
+	await ui.mockMouse.drag(
+		...locate(rangeFrame, "old source"),
+		...locate(rangeFrame, "final context"),
+		0,
+		{ delayMs: 0 },
+	);
+	ui.mockInput.pressKey("c");
+	ui.resize(18, 36);
+	await ui.waitForFrame((frame) => /^ {2}fr… -11→-12\/\+23 *$/m.test(frame));
 	ui.mockInput.pressEscape();
 	ui.resize(40, 36);
 	const frame = await ui.waitForFrame((frame) =>
