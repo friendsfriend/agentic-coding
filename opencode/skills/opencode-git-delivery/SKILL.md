@@ -55,13 +55,14 @@ and evidence tied to that candidate. Distinguish missing, drifted and uncertain
 values from the approved snapshot; do not stage to manufacture a receipt or
 substitute the current index for the approved tree. Preserve the pending state.
 Explicitly hand back control: any manual commit is a separate developer action,
-not a fallback command for an agent or child. Ask the developer to report its
-full SHA if they choose to commit. Do not offer downstream delivery while pending.
+not a fallback command for an agent or child. Do not offer downstream delivery
+while pending.
 
-Treat the reported SHA as a candidate only. Reconcile read-only against the
+When the developer says they committed, resolve the candidate full commit OID
+from the recorded branch in Git; do not ask them to supply it. Reconcile read-only against the
 original approved receipt and evidence, not against a new baseline. In the
 same repository and checkout, confirm symbolic HEAD names the exact branch and
-that the branch itself is not symbolic and points to the reported full SHA.
+that the branch itself is not symbolic and points to the candidate full OID.
 Inspect the raw commit (e.g. `git --no-replace-objects cat-file commit <sha>`,
 requiring the full OID to identify a commit); require the exact full tree OID
 and exactly one parent header equal to the recorded parent. Do not use a diff,
@@ -103,8 +104,8 @@ publishes the integration branch. Feature publication requires separate
 exact-payload consent. Escalate consequential decisions to the developer.
 
 If the feature coordinator reports a manual handoff, record it as pending,
-not as a verified local commit. Route a developer-reported SHA back to that
-coordinator for reconciliation against its original receipt. Require its
+not as a verified local commit. When the developer says they committed, resume
+that coordinator to inspect Git and reconcile against its original receipt. Require its
 confirmed exact commit and verify the same checkout, direct branch tip and
 verified identity before offering feature delivery choices. If the coordinator,
 receipt or matching state is unavailable, keep delivery pending.
@@ -189,7 +190,7 @@ For the explicitly selected OpenSpec feature delivery route, confirm the
 exact source commit is the independently verified CLEAN, archived feature
 commit before proceeding, even if the source is already published.
 
-The parent alone owns request creation. Before offering this choice, identify
+The parent alone owns request creation. Before seeking concrete authorization, identify
 one existing remote and an explicit, distinct source and base branch in the
 same provider project. Resolve effective Git fetch and push URLs (including
 rewrites); refuse multiple or mismatched destinations and prove the authorized

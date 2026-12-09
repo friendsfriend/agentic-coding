@@ -1,7 +1,7 @@
 ---
 
 name: openspec-apply-change
-description: "Implement tasks from an OpenSpec change. Use when the user wants to start implementing, continue implementation, or work through tasks."
+description: Implement or repair tasks from a selected OpenSpec change.
 ---
 
 Implement tasks from an OpenSpec change.

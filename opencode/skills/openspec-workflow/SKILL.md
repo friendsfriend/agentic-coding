@@ -226,7 +226,7 @@ the commit local by default. This does not authorize direct-work commits,
 integration, or publishing an integration branch. Implementation, review and
 archive children do not publish; this coordinator owns feature delivery. Do not
 integrate or open a PR/MR. Return the exact verified local commit, branch,
-worktree and session identity to the parent for its delivery selector. If the
+worktree and session identity to the parent for any requested delivery. If the
 parent resumes this session for review delivery, reconcile the original worktree
 and require its approved exact SHA, named remote, fully qualified destination
 ref, credential-free effective push destination, and canonical provider/project
@@ -270,10 +270,11 @@ staged tree OID when safely recorded, and verification status and evidence
 bound to that candidate, including the verified archive. Label missing, drifted
 or uncertain state explicitly; do not substitute today's index. Hand back
 control explicitly: only the developer may choose to make a separate manual
-commit and report its full SHA. No agent may make it as a fallback, and no
+commit. No agent may make it as a fallback, and no
 integration, publication or review delivery may proceed while pending.
 
-On a developer-reported SHA, reconcile read-only with the original approved
+When the developer says they committed, resolve the candidate full commit OID
+from the recorded feature ref without asking for a SHA. Reconcile read-only with the original approved
 receipt. In the recorded repository and exact feature checkout, require symbolic
 HEAD to name the recorded fully qualified branch and the branch to be a direct
 ref at that full commit OID. Inspect the raw object without replacement refs
