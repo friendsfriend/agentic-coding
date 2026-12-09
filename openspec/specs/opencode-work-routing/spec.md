@@ -20,6 +20,10 @@ Shipped OpenCode policy SHALL allow the primary agent to own clear or uncertain 
 ### Requirement: Proportionate scoped evidence
 The primary agent SHALL review the finished candidate against agreed scope and required checks. It MAY delegate focused review questions. Repository-mandated reviews, including independence when required, SHALL remain in force. Out-of-scope findings SHALL be advisory; consequential scope changes SHALL require developer decision.
 
+#### Scenario: A delegated feature needs independent review
+- **WHEN** the assigned worker submits an isolated feature candidate for review
+- **THEN** the primary dispatches a separate read-only reviewer against the exact candidate and returns the independent result to the worker before archive. Focused review lenses do not require distinct agent definitions.
+
 #### Scenario: Independent review discovers adjacent debt
 - **WHEN** the reviewer identifies an unrelated improvement alongside a candidate defect
 - **THEN** review assesses the candidate defect against scope and reports the unrelated improvement separately without requiring its repair

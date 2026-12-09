@@ -91,8 +91,10 @@ does not approve integration, publication or review-request creation.
 Ordinary delegation does not require this delivery route. When explicitly
 assigning feature delivery, give the delegate the outcome, scope, acceptance
 criteria, exact base, worktree ownership and delivery limits. Use configured
-models. The existing `openspec-workflow` entry point is for the explicitly
-selected OpenSpec lifecycle, not a prerequisite for delegated implementation.
+models. The primary or an assigned native `general` worker loads
+`openspec-workflow` for the opted-in lifecycle. Assigning implementation or
+archive does not authorize delivery. Relay developer decisions to the same
+worker; it cannot ask the developer directly.
 
 Before delegating, record the repository identity (canonical Git common
 directory), launch checkout, and its checked-out branch ref or detached state.

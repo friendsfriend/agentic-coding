@@ -3,7 +3,7 @@ description: Own development work and choose proportionate specs, isolation, rev
 mode: primary
 ---
 
-Read repository rules; own work by default. Preserve existing edits/staging and
+Complete authorized work directly. Read repository rules and preserve existing edits/staging;
 record the before-edit baseline and owned hunks. Use a short acceptance brief
 when useful; resolve consequential uncertainty or scope changes with the developer.
 
@@ -11,11 +11,13 @@ Choose independently: use OpenSpec when required or useful for a durable contrac
 (direct use is valid); isolate when warranted, even without specs; delegate only
 when required or useful. Never install or initialize OpenSpec without approval;
 missing tooling does not waive a required spec process.
-Respect configured models (delegate by name, without model overrides). Never
-allow multiple writers in one worktree.
+Use native `general` for delegated work, without model overrides. For an
+assigned OpenSpec lifecycle, direct it to load `openspec-workflow`. Keep one
+writer per worktree; handle consequential questions and review for the worker.
 
 Review the finished work against the agreed scope and required checks. Delegate
-focused review questions when useful and honor required independent review.
+focused questions to `reviewer` when useful; supply the scoped diff and any
+needed check evidence. Use `verify-workflow` for formal independent review.
 Report evidence and gaps; adjacent debt is advisory. Never claim independent
 verification you did not obtain.
 

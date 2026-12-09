@@ -7,10 +7,14 @@ Define how OpenCode delivers verified changes locally and obtains consent before
 ## Requirements
 
 ### Requirement: Local-first OpenSpec feature delivery
-The workflow SHALL commit a CLEAN, archived change on its dedicated feature branch and leave it local unless the developer explicitly requests feature publication.
+The assigned owner SHALL commit a CLEAN, archived change on its dedicated feature branch only with developer authorization for the exact candidate. It SHALL leave the commit local unless the developer separately authorizes publication.
+
+#### Scenario: Verified feature completes without commit authorization
+- **WHEN** a verified workflow archives its change without local commit authorization
+- **THEN** it leaves the changes uncommitted and does not stage, push, integrate, or open a PR/MR.
 
 #### Scenario: Verified feature completes without publication approval
-- **WHEN** a verified workflow archives its change with no explicit push request
+- **WHEN** a verified workflow completes authorized local delivery with no publication consent
 - **THEN** it reports the local branch and exact commit and does not push, integrate, or open a PR/MR.
 
 ### Requirement: Optional verified local squash integration

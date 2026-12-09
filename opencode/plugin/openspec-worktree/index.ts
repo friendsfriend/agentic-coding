@@ -178,7 +178,7 @@ const agentInput = {
 		agent: {
 			type: "string",
 			description:
-				"Subagent ID, for example openspec-apply, verify-workflow, or openspec-verifier.",
+				"Subagent ID, for example general for delegated work or reviewer for independent review.",
 		},
 		description: {
 			type: "string",
@@ -352,7 +352,7 @@ export default {
 					"Start a child agent in the current directory or in a native OpenCode worktree.",
 					"Use this instead of `subagent` when a child needs its own worktree.",
 					"`worktree` creates a new worktree; `directory` reuses an existing one; omit both to share the caller's directory.",
-					"For one OpenSpec change, create the worktree once with create_worktree and pass the same `directory` to apply, verify, fix, and archive.",
+					"For an isolated change, reuse the same worktree directory for the assigned worker and any independent reviewer.",
 					"The tool returns immediately. The child runs in the background and its completion is delivered to this session; do not poll.",
 				].join("\n"),
 				input: agentInput,

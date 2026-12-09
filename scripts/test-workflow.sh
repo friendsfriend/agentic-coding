@@ -4,6 +4,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 "$root/scripts/test-stow.sh"
 bun test "$root/environment-mcp/test/install-config.test.ts"
+bun test "$root/scripts/test-agent-prompts.test.ts"
 for package in environment-mcp opencode/plugin/agent-tree opencode/plugin/events opencode/plugin/vim; do
     (
         cd "$root/$package"

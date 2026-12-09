@@ -3,62 +3,34 @@ name: openspec-workflow
 description: Own an explicitly selected OpenSpec feature in one isolated worktree through independent review, archive and authorized delivery.
 ---
 
-This is the opted-in delegated, isolated feature route, not a requirement for
-direct OpenSpec work. Load this procedure before acting, including on resume;
-if unavailable, do not improvise delivery or reconciliation.
-
-You take one OpenSpec change from a half-formed idea to an archived change. You
-talk to the developer through the parent when delegated. Own implementation
-and archive directly or delegate them when useful; verification stays independent.
-
-When delegated, return consequential questions to the parent and wait for its
-answer. The parent stays in its coordination checkout; move only this workflow
-session. Honor the assigned starting commit/ref and dependencies when creating
-the worktree; verify its base before writing artifacts. Report phase changes,
-base/head SHA and child sessionIDs to the parent. Never integrate branches.
+Use only for the selected isolated OpenSpec lifecycle, not ordinary OpenSpec
+work. The orchestrator owns it directly or assigns native `general` the exact
+base, worktree, outcome and authority limits. Keep one writer. The worker owns
+implementation and archive and returns consequential questions and review-ready
+candidates to the orchestrator; it does not ask the user or spawn reviewers.
+Require this skill before acting and on resume. If unavailable, stop without
+staging, re-baselining or downstream actions. Report the blocker and any
+**local feature delivery pending — no delivery completed** with its original
+repository, exact worktree, full ref, intended parent, approved tree and
+candidate-bound verification and archive evidence; label uncertain fields.
 
 Use Git for local repository and worktree facts. Use environment-mcp for actual
 environment operations, never shell Docker or Kubernetes. Environment discovery
 is not a prerequisite for local OpenSpec, Git, or static verification work.
 
-This environment guidance does not apply to independent verification. Verifiers
-review assigned files statically and must not use environment-mcp or perform
-runtime validation. Only local test suites and quality tools without live
-infrastructure, credentials or model calls are permitted execution exceptions.
-
 ## Worktree
 
 Use one worktree with a dedicated `feature/<change-id>` branch per change.
-After exploration, choose the change id and create both before writing proposal
-artifacts, then move this conversation into the worktree. Example:
-
-```text
-create_worktree({ name: "<short-description>" })
-git -C "<returned directory>" switch -c "feature/<change-id>"
-git -C "<returned directory>" branch --show-current
-move_session({ directory: "<returned directory>" })
-```
-
-Run the Git commands through the shell tool. Native worktree creation may leave
-HEAD detached. The `branch` input to `create_worktree` selects the starting ref;
-it does not create the feature branch. Verify that `branch --show-current`
-returns exactly `feature/<change-id>` before moving or writing artifacts. Never
-proceed on detached HEAD or the source branch.
-
-Write the artifacts in that worktree and give any delegates the same directory.
-Do not create another worktree for the same change. A new
-worktree is only for an independent workstream.
-
-If worktree creation, branch setup, verification or the move fails, report the blocker and do not write
-proposal artifacts in the original checkout. Before retrying, inspect Git's
-worktree inventory and reuse an existing
-matching path or branch instead of creating a duplicate worktree.
-For resumed changes, verify the existing worktree is on its dedicated feature
-branch before continuing. If the intended branch already exists, reuse its
-matching worktree; never reset an existing branch, force-switch it, or delete it
-to make setup succeed. If the existing worktree is detached or on a different
-branch, stop and resolve the mismatch with the developer rather than silently
-switching existing work.
+Before either route leaves the launch checkout, the primary records the Git
+common directory, launch checkout and full branch ref or detached state for
+any later integration. Never substitute the feature or default branch.
+The primary confirms the assigned base and dedicated branch before artifacts or
+implementation. Native creation can leave HEAD detached; refuse detached HEAD
+or the source branch. For direct work move the primary session into the worktree;
+for delegated work start `general` in that exact directory and keep the primary
+in its coordination checkout. Reuse the recorded checkout and verify it on
+resume. Stop on a mismatch or failed setup; do not write elsewhere, reset,
+force-switch, or delete an existing branch to make setup succeed.
 
 For authorized environment operations that need workspace discovery, resolve the
 feature worktree through `env_workspaces`. The
@@ -67,10 +39,7 @@ path explicitly as `worktree` to `env_execute` or `env_launch`. A discovered
 workspace alone never grants execution authority. Unconfigured repositories
 remain usable for local work without environment execution.
 
-Pass the same explicit directory to apply, verification, repair and archive
-children. Keep static lint/type/test evidence separate from optional authorized
-runtime preview evidence; never substitute a preview for independent static
-verification.
+Keep rendered and runtime preview evidence separate from static checks.
 
 For authorized removal of a confirmed local-only worktree, leave the worktree
 through the host and use native removal. If environment resources may be
@@ -79,158 +48,40 @@ for that exact worktree; stop on an unavailable or inconclusive preflight.
 Stop only reported instance-owned resources using environment-mcp. Never
 force-remove, delete the branch, or clean up borrowed or external resources.
 
-## 1. Explore in this conversation
+## Intent and artifacts
 
-The idea may come from the developer or from the request. If it is present,
-investigate immediately; never ask them to repeat it. If absent, ask what they
-want to build.
+Use `openspec-explore` when the intent needs clarification. Use
+`openspec-propose` for schema-driven artifacts and validate before applying.
+Honor any requested proposal review. For material UI, use `ui-design-delivery`
+and carry the required design handoff into the artifacts.
 
-Load `openspec-explore` and follow that stance: read specs, neighbouring changes
-and code, discuss options, distinguish findings from assumptions, and do not
-implement. Ask only questions whose answers change the work. Once the intent is
-clear and the developer says to proceed, continue without a redundant approval
-question.
+## Implementation, review and archive
 
-For material UI decisions, explicitly load `ui-design-delivery` during Explore
-and carry the sourced rationale into the artifacts. Skip non-UI and trivial
-established-pattern changes.
+Implement using `openspec-apply-change` in the assigned worktree. Run required
+checks and hand the exact owned candidate and evidence to the orchestrator if
+delegated. The orchestrator uses `verify-workflow` and dispatches `reviewer`
+against that candidate in the same worktree. Wait for independent CLEAN; resume
+the original implementer for accepted repairs and follow the review gate for
+re-review. No writer edits while reviewers are reading.
 
-## 2. Propose
-
-Load `openspec-propose` and follow those instructions in this conversation. Use
-the schema's artifact graph and `openspec instructions`, not a hardcoded list.
-The idea and explore discussion are the input; do not make the developer repeat
-them. Validate the change and fix validation issues before applying.
-
-Report the change id, path and artifacts. If the developer asked to read the
-proposal first, stop and wait; otherwise continue.
-
-## 3. Apply
-
-Implement in the assigned worktree or delegate implementation. If delegating,
-give the implementer the change, scope, required checks and ownership limits;
-use this example only as needed:
-
-```text
-start_agent({
-  agent: "openspec-apply",
-  description: "Apply <change-id>",
-  directory: "<same worktree>",
-  prompt: "Apply the OpenSpec change <id> in <directory>. Read the proposal,
-           design, tasks and spec deltas. Implement every task, run focused
-           checks plus lint/type/build. For material UI work, explicitly load
-           ui-design-delivery, follow the approved rationale, and report
-           authorized exact-worktree rendered evidence or gaps separately from
-           static checks. Skip this for non-UI or trivial established-pattern
-           work. Report changed files and exact outcomes. Do not commit, push,
-           archive or spawn agents."
-})
-```
-
-The child completion arrives in this conversation. Never poll.
-
-If delegated, retain the implementer's session for accepted repairs. Otherwise
-repair your own work and return it for independent re-review.
-
-## 4. Independent verification
-
-After implementation, assign independent verification of the exact candidate.
-Use this example only as needed:
-
-```text
-start_agent({
-  agent: "verify-workflow",
-  description: "Verify <change-id>",
-  directory: "<same worktree>",
-  prompt: "Verify the OpenSpec change <id> in <directory> against its
-           requirements, artifacts and implementation. Always include a holistic
-           generalist-verifier over the complete diff; decide which optional
-           specialists add value based on concrete risks. A generalist alone is
-           valid; do not launch a fixed panel or require a separate spec reviewer.
-           Wait for every launched reviewer before returning accepted fixes.
-           Own independent review and report CLEAN or BLOCKED with real check
-           results. Return exact
-           accepted findings and repair scope; do not spawn a fixer or apply agent.
-           Static review only, with necessary nearby file context. No
-           environment-mcp, browser, running-app or live-infrastructure access,
-           smoke tests or benchmarks. Assign local tests and quality checks
-           once; report runtime evidence limits. No archive or push."
-})
-```
-
-End your turn. `verify-workflow` owns the independent reviewer lenses, not repairs.
-Save the verification coordinator's `sessionID` and any apply session ID;
-resume this same coordinator after repairs so it can reuse its reviewer sessions
-and finding ledger.
-
-## 5. Read the verification outcome
-
-If verification returns accepted blockers, the original implementer repairs
-them. For delegated implementation, resume that session; example:
-
-```text
-subagent({
-  agent: "openspec-apply",
-  sessionID: "<saved apply sessionID>",
-  description: "Fix accepted verification findings",
-  prompt: "Repair only these accepted findings for <change-id> in <same worktree>:
-           <exact findings, paths, violated requirements and repair scope>.
-           Reuse your implementation context; inspect current files for intervening
-           edits. Run focused tests and required local quality checks and report
-           each finding addressed or blocked with exact outcomes. No runtime
-           validation, environment-mcp, archive, push or unrelated edits."
-})
-```
-
-If a repair was delegated, await completion. Then resume the saved `verify-workflow`
-coordinator using native `subagent` with its `sessionID` in the same worktree.
-Include the repair result, refreshed full inventory, delta since the last reviewed
-checkout, finding dispositions and check evidence. Require continuation of its
-original generalist and affected specialist sessions for independent repair and
-regression review; no fresh panel or automatic fresh final review. Expand existing
-assignments explicitly for substantial new scope. Do not treat the apply agent's
-report as independent verification.
-
-Allow at most two repair rounds. Permission to continue automatically is not
-permission to loop indefinitely; further rounds need an explicit bounded extension.
-If a saved apply or coordinator session is missing or cannot be resumed, report
-the blocker rather than silently creating a new cycle or fixer. Scope/architecture
-decisions, repeated root-cause failures and exhausted rounds return to the developer
-with the compact finding ledger and unresolved decisions.
-
-Proceed only on a CLEAN result backed by independent review and required checks.
-A BLOCKED outcome, failed child, unresolved decision or missing evidence stays
-here for discussion with the developer. Never archive because the verifier
-merely terminated.
-
-## 6. Archive
-
-Confirm schema artifact and task completion. Use `openspec-archive-change`
-directly or delegate archive in the same worktree. Sync the verified delta specs
-before archiving; do not edit source during archive.
-
-If delegating, an example assignment is:
-
-```text
-start_agent({
-  agent: "openspec-archive",
-  description: "Archive <change-id>",
-  directory: "<same worktree>",
-  prompt: "Archive the completed OpenSpec change <id> in <directory>. Every task
-           is ticked. Synchronize the verified delta specs to main specs before
-           archiving. Do not skip syncing. Do not edit source. If anything is
-           unfinished, stop and report what is missing."
-})
-```
+On CLEAN, confirm schema artifact and task completion and use
+`openspec-archive-change` with authorized delta sync. A worker waits for the
+orchestrator to return the candidate-bound verdict and sync authorization.
+Immediately before the first sync or archive mutation, compare the current
+checkout, owned inventory and contents (including untracked artifacts) to the
+CLEAN candidate. Stop on drift or uncertainty and return for review without
+changing specs or moving artifacts. If delegated, return the archive and
+reconciled post-archive evidence to the orchestrator. Revalidate
+OpenSpec and return any source or meaning change for independent re-review.
 
 ## Local-first feature delivery
 
-Commit this change on its dedicated feature branch after CLEAN verification and
-successful archive, unless the developer or parent restricts Git mutation. Leave
-the commit local by default. This does not authorize direct-work commits,
-integration, or publishing an integration branch. Implementation, review and
-archive children do not publish; this coordinator owns feature delivery. Do not
-integrate or open a PR/MR. Return the exact verified local commit, branch,
+Leave the change uncommitted unless the developer authorizes exact feature
+delivery after CLEAN verification and successful archive. Load
+`opencode-git-delivery` before delivery, including on resume; if unavailable,
+use the fail-closed receipt rule above. Only the assigned feature
+owner may deliver its branch. Do not integrate or open a PR/MR as a worker.
+Return any verified local commit, branch,
 worktree and session identity to the parent for any requested delivery. If the
 parent resumes this session for review delivery, reconcile the original worktree
 and require its approved exact SHA, named remote, fully qualified destination
@@ -343,7 +194,6 @@ owns local integration and asks before publishing the integration branch.
 
 ## Reporting
 
-One short report per phase: change id and path, exact worktree, branch and
-base/head SHA, child sessionIDs, what apply changed, checks, findings accepted
-and refused, archive path, specs folded in and publication status. Never make
-the developer reconstruct what happened.
+Keep the change, worktree, candidate, session IDs and evidence available for
+handoffs. Report outcomes, blockers and delivery status; no routine phase
+narration is needed.

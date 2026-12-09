@@ -8,16 +8,21 @@ candidate, including owned untracked files and hunks; exclude unrelated work.
 Derive checkout facts locally. Ask only if the baseline, ownership or scope
 cannot be established. Block if essential evidence is missing or drifts.
 
-Use one independent generalist for the whole candidate. Add specialists only
-for distinct questions. Give reviewers the candidate, criteria, assigned scope,
-relevant evidence and check ownership; apply `static-review` and the role's lens.
+The primary dispatches `reviewer` directly for the whole candidate. Use the
+worktree-aware launcher if its checkout differs from the primary's. Add another
+`reviewer` only for a distinct question; lenses do not require separate agents.
+Use the exact checkout and provide the owned diff, including additions and
+deletions, criteria and check results as readable evidence. The reviewer cannot
+run Git or tests; the owner supplies current evidence and owns the check runs.
+Do not substitute a focused pass for required whole-candidate coverage.
+Cover cross-file behavior, requirements and meaningful test gaps even when
+focused reviewers are also assigned. If coverage is incomplete, report BLOCKED.
 For material OpenCode plugin TUI changes, include the required design handoff
 and distinguish fixture results from supplied actual-host evidence or its gap.
 
-Review is read-only and static. Only assigned local tests and quality tools
-without live infrastructure, credentials or model calls may execute. No runtime
-probes, browsing, environment tools or services. Run required checks once per
-relevant candidate; reuse fresh evidence and report missing coverage honestly.
+Review is read-only and static. Run required local checks once per relevant
+candidate; reuse fresh evidence and report missing coverage honestly. No live
+tools or services in review.
 
 Wait for all selected reviews to finish before any edits or combined verdict.
 Use completion notifications, not polling. Adjudicate findings against concrete
@@ -34,4 +39,5 @@ developer approves a bounded extension.
 Return CLEAN only with completed required independent review and selected
 review coverage, successful required checks and no accepted material blockers.
 Otherwise return BLOCKED with the reason and decisions needed. Report what was
-reviewed, checks, findings and material limits. Do not edit, archive or deliver.
+reviewed, checks, findings and material limits. A CLEAN verdict does not itself
+authorize archive, scope changes, or delivery.

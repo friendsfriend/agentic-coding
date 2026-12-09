@@ -30,26 +30,30 @@ To link only the OpenCode assets, run `./scripts/stow.sh` from the repository
 root. This does not install dependencies, configure the bridge or load the TUI
 plugins.
 
-Add the orchestrator defaults and nested-verification limit to
+On OpenCode 2.4.5, stow also links the automatically loaded
+[`agent-prompts` server plugin](plugins/agent-prompts.ts). By default all agents
+shipped in `agent/` keep OpenCode's current built-in prompt for the selected
+model and add their agent instructions separately. Built-in agents and other
+agent IDs are unaffected. If the plugin cannot load, the original Markdown
+prompts still apply as replacements. For an existing installation, rerun
+`./scripts/stow.sh` to link the plugin and use `/reload` if needed.
+
+Add the orchestrator default to
 `~/.config/opencode/opencode.json` (also tracked as a reference snippet in
 `opencode/orchestrator.config.json`):
 
 ```json
 {
-  "default_agent": "orchestrator",
-  "agents": {
-    "build": { "disabled": true },
-    "plan": { "disabled": true }
-  },
-  "experimental": {
-    "subagent_depth": 3
-  }
+  "default_agent": "orchestrator"
 }
 ```
 
-The optional nested route needs `subagent_depth: 3`: `orchestrator` delegates to
-`openspec-workflow`, which delegates to `verify-workflow`, which spawns
-`generalist-verifier` and any risk-selected specialists.
+`orchestrator` is the default selection. OpenCode's built-in `build` and `plan`
+remain available as alternatives. If you copied an older snippet, remove its
+`disabled: true` setting from both agent entries, preserving any other settings.
+
+The shipped workflow doesn't need nested subagents. Remove the old
+`experimental.subagent_depth: 3` only if no other workflow needs it.
 
 ## Entry points
 
@@ -66,16 +70,14 @@ The optional nested route needs `subagent_depth: 3`: `orchestrator` delegates to
   the agent refuses to commit if it cannot isolate the owned payload safely.
   Local commits bind the approved tree and exact parent to a guarded update of
   the intended branch.
-- The explicitly selected `openspec-workflow` route supports up to two
-  independent delegated workflows in parallel by default. Each workflow owns
-  one isolated worktree and `feature/<change-id>`
-  branch from exploration through verification, archive and local feature commit.
-  The feature branch stays local unless you explicitly request publication and
-  approve the exact outgoing payload.
+- The orchestrator can run the explicitly selected `openspec-workflow` skill
+  itself or assign it to native `general`. One writer owns the isolated feature
+  worktree. The orchestrator dispatches independent review and handles user
+  decisions; the owner archives and leaves changes uncommitted by default.
 - If OpenSpec is selected but not initialized, get approval before initializing
   it. Size or uncertainty alone does not trigger setup.
-- The parent must load `opencode-git-delivery` before feature coordination or
-  delivery, and the opted-in feature agent must load `openspec-workflow` before
+- The parent must load `opencode-git-delivery` before delivery or assigning
+  delivery, and the opted-in feature owner must load `openspec-workflow` before
   acting. If a required procedure cannot be loaded, stop that path and report
   any pending delivery. Checks and review do not grant delivery authority.
 - The agent offers applicable Git actions when a decision would help. If you
@@ -98,27 +100,36 @@ The optional nested route needs `subagent_depth: 3`: `orchestrator` delegates to
   resolving the uncertainty. The update must enforce the approved old tip (or
   absence) and independently be proven fast-forward or a branch creation;
   a lease never authorizes rewriting history.
-- Existing `/opsx-*` commands, `/openspec` and the legacy `openspec` agent
-  (now `mode: subagent`) remain available.
+- OpenSpec operation skills remain available; commands supplied by OpenSpec
+  itself are not changed by this repo.
 
 ## Agents
 
 | Agent | Mode | Role |
 | --- | --- | --- |
 | `orchestrator` | primary | Owns work by default; selects specs, isolation, review and delivery independently |
-| `openspec-workflow` | subagent | Owns one OpenSpec change in a worktree from exploration through archive and local feature commit |
-| `openspec` | subagent | Legacy single-change OpenSpec orchestrator |
-| `openspec-apply` | subagent | Implement the change tasks |
-| `verify-workflow` | subagent | Independent review and accepted findings |
-| `generalist-verifier` | subagent | Mandatory holistic correctness, requirements, integration and tests |
-| `security-verifier` | subagent | Optional attack paths and trust boundaries |
-| `reliability-verifier` | subagent | Optional state, concurrency, ownership and failures |
-| `compatibility-verifier` | subagent | Optional supported contracts and existing data |
-| `performance-verifier` | subagent | Optional cost amplification and resource bounds |
-| `accessibility-verifier` | subagent | Optional static interaction/keyboard/focus/accessibility review |
-| `openspec-verifier`, `code-quality-verifier`, `migration-verifier`, `concurrency-verifier` | subagent | Legacy standalone reviewers; not the automatic roster |
-| `openspec-fixer` | subagent | Legacy standalone fixer; not used by the native workflow |
-| `openspec-archive` | subagent | Sync specs and archive |
+| `reviewer` | subagent | Independently reviews a whole candidate or answers a focused static question |
+| `general` (native) | subagent | Owns assigned work and loads task skills; sends decisions and review handoffs to the primary |
+| `explore` (native) | subagent | Optional codebase investigation |
+| `build`, `plan` (native) | primary | Selectable native alternatives; not part of the orchestrator's workflow |
+
+### Migrating older agent names
+
+Switch named `*-verifier` calls to `reviewer` with a review question and an
+optional lens. `verify-workflow`, `openspec-workflow` and OpenSpec phase
+operations are skills, not agent IDs. Replace `openspec`, `openspec-apply` and
+`openspec-archive` calls with direct skill use or a bounded `general` assignment;
+resume the original implementer instead of launching `openspec-fixer`.
+The old generalist and code-quality lenses are covered by whole-candidate
+review; use `reliability-verifier` for concurrency, `compatibility-verifier`
+for migrations, and `openspec-verify-change` for OpenSpec artifact review.
+
+Before switching an installation, finish active sessions on their original
+agents, especially any pending delivery. Rerun `./scripts/stow.sh` to link the
+new agent and remove stale repo-owned symlinks. Move any wanted model preferences
+to `reviewer` or `general` yourself, and remove retired agent entries from
+your OpenCode config: leftover config-only entries can recreate those IDs with
+no repo instructions. Stow does not edit user configuration.
 
 ### User-owned model preferences
 
@@ -131,7 +142,7 @@ For example, this optional preference applies to just these two agents:
   "$schema": "https://opencode.ai/config.json",
   "agents": {
     "orchestrator": { "model": "github-copilot/gpt-6.2-sol#low" },
-    "openspec-apply": { "model": "github-copilot/gpt-6.2-sol#low" }
+    "general": { "model": "github-copilot/gpt-6.2-sol#low" }
   }
 }
 ```
@@ -153,8 +164,10 @@ agent models without making a model call; config changes reload live. This
 precedence was checked with a disposable-home fixture, with and without a
 Markdown pin. It does not establish provider availability or model-call success.
 
-There are no custom permission blocks; the agents inherit OpenCode's default
-permissions.
+`reviewer` allows file inspection and skill loading, not shell, edits, live
+tools or delegation. User or session permission overrides can change the
+effective boundary; don't override it with broader grants. `orchestrator`
+inherits OpenCode's default permissions.
 
 ## Worktree and session bridge
 
@@ -182,9 +195,9 @@ before calling `move_session`. Native worktree creation may leave HEAD detached;
 the tool's `branch` option selects a starting ref, not a new branch name.
 Stop if branch setup or verification fails. Reuse an existing matching worktree
 when resuming; never reset an existing branch or silently switch existing work.
-The proposal, design, tasks and spec deltas live in that worktree. Pass the same
-`directory` to apply, verify, fix and archive. Create a new worktree only for an
-independent workstream.
+The artifacts live in that worktree. Use that same `directory` for the assigned
+worker and reviewer. Resume their sessions for continuation rather than opening
+another worktree.
 
 ## Skills
 
@@ -198,12 +211,9 @@ the static-review boundary below.
 
 ### Material UI design and delivery
 
-Explore and Apply explicitly load `ui-design-delivery` for material UI work.
-Use official product guidance first and official Google Material 3 guidance as
-the fallback for composition or adaptive interaction; existing components and
-tokens still control appearance. Record the sources, pattern fit, adaptations,
-relevant states and reasons for deviations in the change artifacts. Non-UI work
-and trivial established-pattern changes skip this process.
+For material UI work, load `ui-design-delivery`. Use existing product patterns
+and relevant official guidance; record material decisions in the brief or
+design artifacts. Skip it for non-UI and trivial established-pattern work.
 
 For substantial UI work, Apply reports authorized exact-worktree rendered
 evidence: Browse at wide and narrow sizes with a meaningful interaction for
@@ -214,61 +224,20 @@ independent static verification.
 
 ### Verification scope
 
-The primary agent reviews finished work against agreed scope and required
-checks. It may delegate focused review questions. Honor repository-mandated
-reviews. When explicitly using independent `verify-workflow`, it
-always includes `generalist-verifier` over that candidate (also after repairs), and
-chooses zero or more specialists for concrete risk questions. Generalist-only is
-valid. No fixed panel, no specialist quota, and no automatic OpenSpec reviewer:
-requirements, task truth and test adequacy remain with the generalist. Each
-selected specialist gets a reason, question and exact paths. All launched reviews
-must finish before consolidation or repair instructions; no streaming fixes.
-
-Reviewers load the shared `static-review` contract plus their role skill. Findings
-need a code-backed trigger, violated contract, impact and counterevidence check.
-Severity is not confidence; an empty review is valid. Leaf PASS/FINDINGS/BLOCKED
-results feed the coordinator's CLEAN/BLOCKED gate rather than self-certifying
-runtime correctness. The full prompt rationale, source links and role selection
-are in [Reviewer design and research](docs/reviewer-design.md).
-
-When updating an existing symlink installation, rerun the agent/skill install
-loops above so the new agents and `static-review`/role skills become available.
-The older standalone reviewer definitions are retained for explicit callers.
-
-Reviewers read assigned changes and only necessary nearby context. Candidate
-defects may block; adjacent debt is advisory, and consequential scope changes
-require developer agreement. Verification does not use environment-mcp,
-browsers, running apps, service logs/telemetry or live infrastructure, even for
-read-only investigation. Manual runtime validation, smoke tests, stress probes
-and benchmarks are out of scope.
-
-Local test suites and quality tools (lint, type-check, build, OpenSpec validation)
-are the only execution exceptions, and must not require live infrastructure,
-credentials or model calls. The coordinator assigns each check to one owner and
-reuses results for the same checkout instead of every reviewer repeating them;
-affected checks run again after fixes. Runtime-only requirements are reported as
-evidence limits or returned to the caller if they prevent a CLEAN verdict.
-
-This boundary is instruction-based; the agents still inherit default permissions,
-so this is not a tool-level sandbox. No live verification pilot was run for this
-policy change.
+The primary reviews finished work and can ask `reviewer` a focused question.
+For required or requested formal independent review, use the `verify-workflow`
+skill and dispatch `reviewer` directly over the whole candidate. Supply the
+exact scoped diff, criteria and check results; the reviewer cannot run shell.
+It uses `static-review` and may load relevant lenses. Add another reviewer only
+for a distinct question, not because there is another lens. The primary owns
+the gate verdict based on completed independent evidence. Adjacent debt is
+advisory; only the developer can approve a consequential scope change.
 
 ### Repair ownership
 
-Verification returns accepted blockers without spawning a fixer. The primary
-agent repairs its own work or resumes the original implementing child by saved
-`sessionID`, preserving implementation context. Reuse the verification coordinator,
-which continues its original generalist and affected specialist sessions with the
-repair delta, finding ledger and current checks. Initial full-change review plus
-incremental repair/regression review replaces fresh panels and automatic fresh
-final reviews. Scope expansion is explicit; failed/unavailable reviewers may be
-replaced with a recorded reason and preserved findings.
-There are at most two repair rounds; automatic continuation does not authorize an
-indefinite loop, and extensions must be explicitly bounded. Repeated root-cause
-failures and exhausted rounds return for a developer decision. Missing/unavailable sessions are reported,
-not silently replaced with a fresh fixer. The legacy `openspec-fixer` definition
-remains available for explicit standalone use. This continuation path has not
-been exercised in a live pilot.
+The original implementer repairs accepted blockers. Resume the original reviewer
+with the repair delta and refreshed checks. After two repair rounds, return any
+remaining blockers to the developer unless they approve a bounded extension.
 
 ## Historical runtime checks
 

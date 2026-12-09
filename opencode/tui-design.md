@@ -26,7 +26,7 @@ action/focus role; if no supported equivalent exists, record the adaptation.
   and a PTY plan or gap. `openspec-apply-change` follows the handoff and reports
   renderer and host evidence separately. `verify-workflow` assigns the
   generalist the terminal acceptance check (and considers the accessibility
-  lens for focus risk); `openspec-verifier` applies the same check when assigned.
+  lens for focus risk); an OpenSpec artifact review applies the same check when assigned.
   For direct work under `opencode/`, `AGENTS.md` links the same guidance and
   the direct review receives the same fields instead of OpenSpec artifacts.
 - **Unrelated material web UI:** Explore and Apply load the ordinary skill,

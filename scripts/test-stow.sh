@@ -6,13 +6,15 @@ trap 'rm -rf "$home"' EXIT
 
 # Fresh and repeat installation link only the remaining assets.
 HOME="$home" "$root/scripts/stow.sh"
-asset="$home/.config/opencode/agent/openspec.md"
-[[ "$(readlink "$asset")" == "$root/opencode/agent/openspec.md" ]]
+asset="$home/.config/opencode/agent/reviewer.md"
+[[ "$(readlink "$asset")" == "$root/opencode/agent/reviewer.md" ]]
+[[ "$home/.config/opencode/plugins/agent-prompts.ts" -ef "$root/opencode/plugins/agent-prompts.ts" ]]
 [[ "$home/.config/opencode/skills/ui-design-delivery/SKILL.md" -ef "$root/opencode/skills/ui-design-delivery/SKILL.md" ]]
 [[ ! -e "$home/.pi" && ! -e "$home/.config/agentic-coding" ]]
-config='{"agents":{"openspec-apply":{"model":"user-provider/user-model#user-variant"}},"compaction":{"buffer":750000}}'
+config='{"agents":{"reviewer":{"model":"user-provider/user-model#user-variant"}},"compaction":{"buffer":750000}}'
 printf '%s\n' "$config" > "$home/.config/opencode/opencode.json"
 ln -s "$root/opencode/deleted-asset.md" "$home/.config/opencode/deleted-asset.md"
+ln -s "$root/opencode/agent/openspec-apply.md" "$home/.config/opencode/agent/openspec-apply.md"
 ln -s "$home/user-missing.md" "$home/.config/opencode/user-link.md"
 HOME="$home" "$root/scripts/stow.sh"
 [[ "$(cat "$home/.config/opencode/opencode.json")" == "$config" ]]
@@ -24,6 +26,7 @@ for agent in "$home/.config/opencode/agent/"*.md; do
     fi
 done
 [[ ! -L "$home/.config/opencode/deleted-asset.md" ]]
+[[ ! -L "$home/.config/opencode/agent/openspec-apply.md" ]]
 [[ -L "$home/.config/opencode/user-link.md" ]]
 
 # Existing directory symlinks from the documented manual installation are valid.
