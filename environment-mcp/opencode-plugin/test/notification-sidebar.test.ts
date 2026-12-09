@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { readNoticeDetails } from "../src/environments/notification-details.ts";
+
 import {
 	type NotificationView,
 	watchNotifications,
@@ -245,4 +247,61 @@ test("notification watcher reconciles concurrent invalidation, expiry and worksp
 	} finally {
 		watch.dispose();
 	}
+});
+
+test("operation details do one authorized receipt read and discard unavailable or late results", async () => {
+	const id = crypto.randomUUID();
+	const row = {
+		id: "notification",
+		app: "worker",
+		outcome: "failed",
+		operationId: id,
+		acknowledgeable: true,
+		details: "available",
+	} as const;
+	const receipt = { id, state: "completed", result: '{"status":"failed"}' };
+	const calls: unknown[] = [];
+	const api = (read: () => Promise<Record<string, unknown>>) => ({
+		async invoke(name: string, input: unknown) {
+			calls.push([name, input]);
+			return read();
+		},
+	});
+	const accessible = api(async () => receipt);
+	const { signal } = new AbortController();
+	for (const details of ["private", "expired"] as const)
+		expect(
+			await readNoticeDetails(accessible, { ...row, details }, signal),
+		).toBeUndefined();
+	expect(await readNoticeDetails(accessible, row, signal)).toMatchObject({
+		operation: receipt,
+	});
+	expect(calls).toEqual([["env_operation", { operationId: id }]]);
+	expect(
+		await readNoticeDetails(
+			api(async () => ({ ...receipt, id: crypto.randomUUID() })),
+			row,
+			signal,
+		),
+	).toBeUndefined();
+	expect(
+		await readNoticeDetails(
+			api(async () => {
+				throw new Error("private refusal");
+			}),
+			row,
+			signal,
+		),
+	).toBeUndefined();
+	const deferred = Promise.withResolvers<typeof receipt>();
+	const close = new AbortController();
+	const pending = readNoticeDetails(
+		api(() => deferred.promise),
+		row,
+		close.signal,
+	);
+	close.abort();
+	deferred.resolve(receipt);
+	expect(await pending).toBeUndefined();
+	expect(calls).toHaveLength(4);
 });

@@ -2,16 +2,19 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import * as z from "zod/v4";
+import type { Diagnosis, FailedAction } from "../domain/failure-guidance.ts";
 import { OperationRefusal } from "../domain/operation.ts";
 import type { OperationEventRecord } from "../domain/operation-event.ts";
 import {
 	type NotificationSignal,
+	notificationDiagnosisFields,
 	notificationLifetime,
 	notificationLimit,
 	notificationSchema,
 } from "../domain/workspace-notification.ts";
 
 const stored = notificationSchema.extend({
+	...notificationDiagnosisFields,
 	workspace: z.string(),
 	owner: z.string(),
 	repository: z.string(),
@@ -183,7 +186,11 @@ export function openWorkspaceNotifications(
 		},
 		record(
 			event: OperationEventRecord,
-			source: { owner: string } & NotificationCheckout,
+			source: {
+				owner: string;
+				diagnosis?: Diagnosis;
+				action?: FailedAction;
+			} & NotificationCheckout,
 		) {
 			const exit = event.type === "environment.runtime.exited";
 			if (exit && event.data.requested !== false) return;
@@ -230,6 +237,8 @@ export function openWorkspaceNotifications(
 					...state.rows,
 					{
 						...notice.data,
+						...(source.diagnosis ? { diagnosis: source.diagnosis } : {}),
+						...(source.action ? { action: source.action } : {}),
 						workspace,
 						owner: source.owner,
 						repository: event.repository,
@@ -294,18 +303,24 @@ export function openWorkspaceNotifications(
 					return {
 						rows: rows.map((row) => {
 							const {
-								workspace: _workspace,
-								owner: _owner,
-								repository: _repository,
-								repositoryIdentity: _repositoryIdentity,
+								id,
+								app,
+								outcome,
+								expiresAt,
 								scope,
 								operation,
-								...notice
+								diagnosis,
+								action,
 							} = row;
 							const actionable = owns(row, authorized);
 							const retained = actionable && receipts?.get(operation) === scope;
 							return {
-								...notice,
+								id,
+								app,
+								outcome,
+								...(expiresAt !== undefined ? { expiresAt } : {}),
+								...(actionable && diagnosis ? { diagnosis } : {}),
+								...(actionable && action ? { action } : {}),
 								...(retained ? { operationId: operation } : {}),
 								acknowledgeable: actionable && !unavailable,
 								details: !actionable

@@ -108,6 +108,8 @@ test("session-owned completion routing handles fast events, duplicates and reloa
 	f.receipts.set(b, {
 		id: b,
 		scope: "scope-b",
+		kind: "executable",
+		subject: { app: "worker", action: "build" },
 		state: "completed",
 		result: JSON.stringify({
 			status: "failed",
@@ -128,6 +130,9 @@ test("session-owned completion routing handles fast events, duplicates and reloa
 		"task completed. Tool result: failed. Exit code: 2. Startup readiness: failed.",
 	);
 	expect(f.notices[1]?.text).toContain(`env_operation with operationId ${b}`);
+	expect(f.notices[1]?.text).toContain(
+		"Build failed. The command reported a nonzero exit. Inspect the operation receipt and available logs.",
+	);
 	expect(f.notices[1]?.text).not.toContain("injected");
 	expect(f.notices[1]?.text.length).toBeLessThan(400);
 	await restored.remove("session-b");
@@ -206,6 +211,9 @@ test("runtime exits wake only the originating session, suppress planned stops an
 	expect(f.notices[1]?.text).toContain("Do not restart");
 	expect(f.notices[1]?.text).toContain(
 		"Exit code: 2. Exit source: process-exit.",
+	);
+	expect(f.notices[1]?.text).toContain(
+		"The command reported a nonzero exit. Inspect the operation receipt and available logs.",
 	);
 	expect(f.notices[1]?.text).not.toContain("injected");
 	receipt.runtimeExits.push({

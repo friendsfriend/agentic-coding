@@ -1,6 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import {
+	failedAction,
+	failureDiagnosis,
+	receiptFailureDiagnosis,
+} from "../domain/failure-guidance.ts";
+import {
 	type OperationRecord,
 	OperationRefusal,
 	operationSubject,
@@ -254,7 +259,21 @@ export function openOperationJournal(
 				typeof checkout.repositoryIdentity !== "string"
 			)
 				return;
-			return { ...checkout, owner: scope.principal };
+			return {
+				...checkout,
+				owner: scope.principal,
+				action:
+					event.type === "environment.operation.settled" &&
+					event.data.outcome === "failed"
+						? failedAction(operation.kind, event.data.action)
+						: undefined,
+				diagnosis:
+					event.type === "environment.runtime.exited"
+						? failureDiagnosis({ exitCode: event.data.exitCode })
+						: event.data.outcome === "failed"
+							? receiptFailureDiagnosis(operation.result)
+							: undefined,
+			};
 		},
 		operationScope(id: string) {
 			if (!/^[0-9a-f-]{36}$/.test(id)) return undefined;

@@ -33,6 +33,7 @@ import {
 	launchIntentSchema,
 	type ProcessHandle,
 } from "../domain/execution.ts";
+import { isDiagnosticRefusal } from "../domain/failure-guidance.ts";
 import {
 	launchArtifact,
 	launchReceiptText,
@@ -1424,7 +1425,9 @@ export function createExecutionService(
 									network.labels["environment-mcp-target"] !==
 										composeExecutable.networkFrom.target
 								)
-									throw new Error("compose-network-prerequisite-unavailable");
+									throw new OperationRefusal(
+										"network-prerequisite-unavailable",
+									);
 								networkId = network.id;
 							} else {
 								const prerequisite = frozen.descriptor.prerequisites.find(
@@ -1433,7 +1436,9 @@ export function createExecutionService(
 										candidate.target === composeExecutable.networkFrom?.target,
 								);
 								if (prerequisite?.executable.kind !== "network-only")
-									throw new Error("compose-network-prerequisite-unavailable");
+									throw new OperationRefusal(
+										"network-prerequisite-unavailable",
+									);
 								const prerequisiteExecutable = prerequisite.executable;
 								effectState.dispatched = true;
 								const created = await executor.networkCreate({
@@ -1442,7 +1447,9 @@ export function createExecutionService(
 									redact,
 								});
 								if (!created.networkId)
-									throw new Error("compose-network-prerequisite-unavailable");
+									throw new OperationRefusal(
+										"network-prerequisite-unavailable",
+									);
 								try {
 									session.claimOwned(
 										permit,
@@ -1809,6 +1816,10 @@ export function createExecutionService(
 						session.complete(
 							permit,
 							JSON.stringify({
+								...(error instanceof OperationRefusal &&
+								isDiagnosticRefusal(error.code)
+									? { failureCode: error.code }
+									: {}),
 								error: retain
 									? "Execution became uncertain; inspect the original operation and any created resources. No automatic resend."
 									: "Execution failed before runtime effects; no cleanup is implied.",
@@ -1956,15 +1967,7 @@ export function createExecutionService(
 				const errorCode = (error: unknown) => {
 					if (signal.aborted) return "cancelled";
 					if (failureCode) return failureCode;
-					const candidate =
-						error && typeof error === "object" && "code" in error
-							? (error as { code?: unknown }).code
-							: undefined;
-					if (
-						typeof candidate === "string" &&
-						/^[a-z][a-z0-9-]{0,63}$/.test(candidate)
-					)
-						return candidate;
+					if (error instanceof OperationRefusal) return error.code;
 					if (error instanceof Error && error.name === "AbortError")
 						return "cancelled";
 					return "launch-failed";
@@ -2152,6 +2155,12 @@ export function createExecutionService(
 							step: failedStep,
 							code: errorCode(error),
 						},
+						...(!signal.aborted &&
+						!failureCode &&
+						error instanceof OperationRefusal &&
+						isDiagnosticRefusal(error.code)
+							? { failureCode: error.code }
+							: {}),
 						provenance: {
 							repositoryHead: frozen.repositoryHead,
 							sourceState: "head-recorded-dirty-source-unknown",

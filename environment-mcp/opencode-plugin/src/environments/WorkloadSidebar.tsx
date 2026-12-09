@@ -8,6 +8,11 @@ import {
 	onCleanup,
 	Show,
 } from "solid-js";
+import {
+	type FailedAction,
+	failureGuidance,
+	operationFailureLabel,
+} from "../../../src/domain/failure-guidance.ts";
 import type { WorkspaceNotice } from "../../../src/domain/workspace-notification.ts";
 import {
 	createEnvironmentApi,
@@ -17,10 +22,16 @@ import {
 import type { Context } from "../opencode-types.ts";
 import type { PushHealth } from "../push-health.ts";
 import {
+	canOpenNoticeDetails,
+	detailsUnavailable,
+	readNoticeDetails,
+} from "./notification-details.ts";
+import {
 	type NotificationView,
 	watchNotifications,
 } from "./notification-sidebar.ts";
 import { watchPushHealth } from "./push-health-client.ts";
+import { OperationView } from "./views.tsx";
 import {
 	type InventoryIssue,
 	inventoryGuidance,
@@ -29,8 +40,8 @@ import {
 	workloadPushIndicator,
 } from "./workload-sidebar.ts";
 
-const noticeLabel = (row: WorkspaceNotice) =>
-	`${row.app}: ${{ completed: "Completed", cancelled: "Cancelled", failed: "Operation failed", exited: "Exited unexpectedly" }[row.outcome]}`;
+const noticeLabel = (row: WorkspaceNotice & { action?: FailedAction }) =>
+	`${row.app}: ${{ completed: "Completed", cancelled: "Cancelled", failed: operationFailureLabel(row.action), exited: "Exited unexpectedly" }[row.outcome]}`;
 
 type SessionWorkspace = { id: string; directory: string };
 
@@ -256,6 +267,106 @@ export function WorkloadSidebar(props: {
 			? current.view
 			: undefined;
 	};
+	const [detail, setDetail] = createSignal<{
+		selection: SessionWorkspace;
+		request: AbortController;
+	}>();
+	const closeDetail = () => {
+		const current = detail();
+		if (!current) return;
+		current.request.abort();
+		setDetail(undefined);
+		context.ui.dialog.clear();
+	};
+	onCleanup(closeDetail);
+	createEffect(() => {
+		const current = detail();
+		if (
+			current &&
+			(current.selection !== session() ||
+				current.selection.id !== props.sessionID)
+		)
+			closeDetail();
+	});
+	const openDetails = (id: string) => {
+		const selection = session();
+		const row = visibleNotices()?.retained?.rows.find((item) => item.id === id);
+		if (detail() || !selection || !row || !canOpenNoticeDetails(row)) return;
+		const request = new AbortController();
+		const current = { request, selection };
+		setDetail(current);
+		const active = () =>
+			detail() === current &&
+			!request.signal.aborted &&
+			session() === selection &&
+			props.sessionID === selection.id;
+		const [result, setResult] = createSignal<Awaited<
+			ReturnType<typeof readNoticeDetails>
+		> | null>(null);
+		context.ui.dialog.set({ size: "large", centered: true });
+		context.ui.dialog.show(
+			() => (
+				<Show when={active()}>
+					<box flexDirection="column" padding={1} gap={1}>
+						<text fg={context.theme.text.base}>{noticeLabel(row)}</text>
+						<Show
+							when={result()}
+							keyed
+							fallback={
+								<text fg={context.theme.text.muted}>
+									{result() === null
+										? "Reading operation details…"
+										: detailsUnavailable}
+								</text>
+							}
+						>
+							{(value) => (
+								<>
+									<Show when={value.exits.length > 0}>
+										<scrollbox height={Math.min(value.exits.length, 4)}>
+											<For each={value.exits}>
+												{(exit) => (
+													<text fg={context.theme.text.muted}>{exit}</text>
+												)}
+											</For>
+										</scrollbox>
+									</Show>
+									<box height={16}>
+										<OperationView
+											theme={context.theme}
+											context={context}
+											active={active}
+											operation={value.operation}
+											receipt={null}
+											subject={value.operation.subject}
+											onRefresh={() => {}}
+										/>
+									</box>
+								</>
+							)}
+						</Show>
+					</box>
+				</Show>
+			),
+			() => {
+				request.abort();
+				if (detail() === current) setDetail(undefined);
+			},
+		);
+		if (!active()) return;
+		void (async () => {
+			try {
+				const value = await readNoticeDetails(
+					createEnvironmentApi(context.options),
+					row,
+					request.signal,
+				);
+				if (active()) setResult(value);
+			} catch {
+				if (active()) setResult(undefined);
+			}
+		})();
+	};
 	const acknowledge = (id: string) => {
 		if (
 			!visibleNotices()?.retained?.rows.some(
@@ -299,6 +410,15 @@ export function WorkloadSidebar(props: {
 					if (visibleNotices()) void notificationWatch()?.refresh();
 				},
 			},
+			...(visibleNotices()?.retained?.rows ?? [])
+				.filter(canOpenNoticeDetails)
+				.map((row) => ({
+					id: `environment.open-operation-${row.id}`,
+					title: `Open operation details: ${noticeLabel(row)}`,
+					group: "Environment",
+					palette: true as const,
+					run: () => openDetails(row.id),
+				})),
 			...(visibleNotices()?.retained?.rows ?? [])
 				.filter((row) => row.acknowledgeable)
 				.map((row) => ({
@@ -419,18 +539,36 @@ export function WorkloadSidebar(props: {
 										<text fg={context.theme.text.feedback.error.base}>
 											{noticeLabel(row)}
 										</text>
-										<Show when={row.details === "expired"}>
-											<text fg={context.theme.text.muted}>
-												Receipt details expired
-											</text>
+										<text fg={context.theme.text.muted}>
+											{failureGuidance(row.diagnosis)}
+										</text>
+										<Show
+											when={canOpenNoticeDetails(row)}
+											fallback={
+												<text fg={context.theme.text.muted}>
+													{detailsUnavailable}
+												</text>
+											}
+										>
+											<SidebarAction
+												context={context}
+												primary
+												onMouseUp={(event) => {
+													if (
+														event.button === MouseButton.LEFT &&
+														!event.isDragging
+													)
+														openDetails(row.id);
+												}}
+											>
+												Open operation details
+											</SidebarAction>
 										</Show>
 										<Show
 											when={row.acknowledgeable}
 											fallback={
 												<text fg={context.theme.text.muted}>
-													{row.details === "private"
-														? "Read-only · another client"
-														: "Read-only · acknowledgment unavailable"}
+													Read-only · acknowledgment unavailable
 												</text>
 											}
 										>

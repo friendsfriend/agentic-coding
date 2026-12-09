@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { serverManifestSchema } from "../src/configuration/server-manifest.ts";
 import type { ExecutionPort } from "../src/domain/execution.ts";
+import { receiptFailureDiagnosis } from "../src/domain/failure-guidance.ts";
 import { createExecutionService } from "../src/services/execution-service.ts";
 import { openOperationJournal } from "../src/services/operation-journal.ts";
 
@@ -120,6 +121,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 	let buildCount = 0;
 	let composeCount = 0;
 	let failBuild = false;
+	let adapterFailure = false;
 	let replicas = false;
 	let wrongReplica = false;
 	let lastServiceImages: Record<string, string> = {};
@@ -134,6 +136,10 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		async dockerBuild({
 			executable,
 		}: Parameters<ExecutionPort["dockerBuild"]>[0]) {
+			if (adapterFailure)
+				throw Object.assign(new Error("adapter unavailable"), {
+					code: "repository-unauthorized",
+				});
 			if (failBuild)
 				return {
 					exitCode: 1,
@@ -309,6 +315,17 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		expect(failed.receipt).toMatchObject({ status: "failed", kind: "launch" });
 		expect(composeCount).toBe(2);
 		failBuild = false;
+
+		adapterFailure = true;
+		const adapterFailed = await launch("launch-adapter-fail", linkedOne, true);
+		expect(adapterFailed.receipt).toMatchObject({
+			status: "failed",
+			failure: { step: "build", code: "launch-failed" },
+		});
+		expect(receiptFailureDiagnosis(JSON.stringify(adapterFailed.receipt))).toBe(
+			"unknown",
+		);
+		adapterFailure = false;
 
 		replicas = true;
 		wrongReplica = true;

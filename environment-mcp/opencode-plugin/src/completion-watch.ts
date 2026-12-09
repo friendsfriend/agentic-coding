@@ -1,3 +1,10 @@
+import {
+	failedAction,
+	failureDiagnosis,
+	failureGuidance,
+	operationFailureDiagnosis,
+	operationFailureLabel,
+} from "../../src/domain/failure-guidance.ts";
 import type { UiCapabilityApi } from "../../src/ui/capability-api.ts";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -79,6 +86,12 @@ function exitCode(value: unknown) {
 		: "";
 }
 
+function appLabel(app: unknown): string {
+	return typeof app === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(app)
+		? ` (${app})`
+		: "";
+}
+
 function completionNotice(
 	id: string,
 	receipt: Record<string, unknown>,
@@ -108,12 +121,16 @@ function completionNotice(
 			: status === "completed" || status === "starting"
 				? status
 				: "unavailable";
+	const action = failedAction(receipt.kind, object(receipt.subject)?.action);
 	const readiness = result?.readiness ?? run?.readiness;
 	const source = result?.readinessSource ?? run?.readinessSource;
 	return (
-		`Environment operation ${id}: task ${state}. Tool result: ${outcome}.` +
+		`Environment operation ${id}${appLabel(object(receipt.subject)?.app)}: task ${state}. Tool result: ${outcome}.` +
 		exitCode(code) +
 		startupNotice(readiness, source) +
+		(outcome === "failed" || (state !== "completed" && !receipt.cancelRequested)
+			? ` ${operationFailureLabel(action)}. ${failureGuidance(operationFailureDiagnosis(result))}`
+			: "") +
 		` Use env_operation with operationId ${id} for the retained result. This notice grants no cleanup authority.`
 	);
 }
@@ -214,12 +231,12 @@ export function createCompletionWatches(
 					sessionID: watch.sessionID,
 					id: `msg_environment-runtime-exit-${exit.resourceId}`,
 					text:
-						`Environment operation ${operation.id}: owned runtime exited unexpectedly.` +
+						`Environment operation ${operation.id}${appLabel(exit.app)}: owned runtime exited unexpectedly.` +
 						exitCode(exit.exitCode) +
 						(exit.source === "process-exit" || exit.source === "container-wait"
 							? ` Exit source: ${exit.source}.`
 							: "") +
-						` Do not restart or clean up automatically. Use env_operation with operationId ${operation.id} for the retained observation and env_logs for available runtime logs.`,
+						` ${failureGuidance(failureDiagnosis({ exitCode: exit.exitCode }))} Do not restart or clean up automatically. Use env_operation with operationId ${operation.id} for the retained observation and env_logs for available runtime logs.`,
 				});
 			operation.seenRuntimeExits = [
 				...(operation.seenRuntimeExits ?? []),

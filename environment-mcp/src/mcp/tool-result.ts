@@ -3,6 +3,7 @@ import {
 	ConfigurationBusyRefusal,
 } from "../domain/configuration-busy.ts";
 import { DependencyBindingRefusal } from "../domain/dependency-binding.ts";
+import { observationalRefusalGuidance } from "../domain/failure-guidance.ts";
 import { OperationRefusal } from "../domain/operation.ts";
 
 export type McpToolResult = {
@@ -26,6 +27,7 @@ const refusalGuidance: Record<
 	OperationRefusal["code"] | DependencyBindingRefusal["code"],
 	string
 > = {
+	...observationalRefusalGuidance,
 	"journal-unavailable":
 		"The controller cannot access its operation journal. Ask the operator to restore it and reconcile any earlier attempt before retrying.",
 	"notifications-unavailable":
@@ -40,10 +42,6 @@ const refusalGuidance: Record<
 		"The journal cannot accept more work. Inspect outstanding receipts and ask the operator to resolve the capacity issue; do not delete journal records to force a retry.",
 	"configuration-refresh-invalid":
 		"The reload did not apply. Have the operator validate and correct the local configuration before attempting another refresh.",
-	"repository-unauthorized":
-		"Check that the intended repository is already authorized for this client. If it is not, ask the operator; do not bypass repository authorization.",
-	"network-prerequisite-unavailable":
-		"Inspect the target's declared network prerequisite and verify its availability with its owner. Do not substitute an unrelated network.",
 	"worktree-unsupported":
 		"Check whether this action is supported from the selected worktree. Do not switch to another checkout without confirming that it is the intended target.",
 	"force-lease-missing":
@@ -136,8 +134,6 @@ const refusalGuidance: Record<
 		"Cleanup could not be confirmed. Check the operation receipt if available and inspect owned resources with env_status. Do not assume resources are gone or remove them outside the controller.",
 	"provider-head-changed":
 		"Read the current remote head and prepare a new proposal. Do not automatically retry against the new head; get fresh approval for the updated action.",
-	"secret-reference-unavailable":
-		"Ask the user to check that the target's named secret reference is configured in the controller. Do not ask for the secret value in chat.",
 	"target-is-default":
 		"Inspect the app's defaults with env_list and ask the user before changing the default to allow deletion.",
 	"target-referenced":

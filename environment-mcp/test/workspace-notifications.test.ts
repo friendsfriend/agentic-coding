@@ -160,7 +160,11 @@ test("workspace observers share durable errors but only original ownership can d
 			owner,
 		);
 		expect(signals).toHaveLength(1);
-		ledger.record(failed, owner);
+		ledger.record(failed, {
+			...owner,
+			diagnosis: "application",
+			action: "build",
+		});
 		ledger.record(settled("failed"), owner);
 		expect(signals.slice(1)).toEqual([
 			{ type: "changed" },
@@ -168,6 +172,8 @@ test("workspace observers share durable errors but only original ownership can d
 		]);
 		expect(original.list(repo).rows[0]).toMatchObject({
 			operationId: failed.operationId,
+			diagnosis: "application",
+			action: "build",
 			details: "available",
 			acknowledgeable: true,
 		});
@@ -211,6 +217,8 @@ test("workspace observers share durable errors but only original ownership can d
 			id: row.id,
 			app: "worker",
 			outcome: "failed",
+			diagnosis: "application",
+			action: "build",
 			details: "expired",
 			acknowledgeable: true,
 		});
