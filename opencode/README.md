@@ -1,5 +1,8 @@
 # OpenCode OpenSpec workflow
 
+For material plugin UI work, see [TUI design and evidence](tui-design.md) for
+the owned-surface audit and workflow walkthrough.
+
 ## Agent tree TUI plugin
 
 [`plugin/agent-tree/`](plugin/agent-tree/README.md) provides a compact, live agent

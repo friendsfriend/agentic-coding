@@ -82,6 +82,12 @@ add the relevant specialist with that exact scope against the same unchanged tre
 Do not delegate a new investigation for ordinary uncertainty already covered by
 the evidence limits. Keep all assigned reviews read-only until collection ends.
 
+For material OpenCode plugin TUI work (direct or OpenSpec), have the generalist
+read the terminal branch of `ui-design-delivery` and check the host pattern,
+supported roles/adaptations, fixture state and keyboard coverage at narrow and
+wide sizes, and separately supplied actual-host evidence or its named gap.
+Do not launch the host or count renderer evidence as host acceptance.
+
 Give each reviewer an explicit assignment: directory, base/head and working-tree
 scope, the exact changed-file list (old/new paths for renames and deletions),
 requirements/artifact paths, intended behavior, risk question and assigned checks.

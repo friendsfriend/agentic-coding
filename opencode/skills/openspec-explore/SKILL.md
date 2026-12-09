@@ -17,6 +17,8 @@ Enter explore mode. Think deeply. Visualize freely. Follow the conversation wher
 For material UI design decisions, explicitly load `ui-design-delivery` and use
 its sourcing and artifact guidance. Skip this for non-UI or trivial work that
 follows an established pattern.
+For material OpenCode plugin TUI work, follow the skill's terminal branch and
+carry its host pattern, roles, fixture and evidence plan into the artifacts.
 
 - **Curious, not prescriptive** - Ask questions that emerge naturally, don't follow a script
 - **Open threads, not interrogations** - Surface multiple interesting directions and let the user follow what resonates. Don't funnel them through a single path of questions.

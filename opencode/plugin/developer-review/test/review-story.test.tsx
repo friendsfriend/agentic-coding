@@ -12,7 +12,7 @@ import type { Anchor, Note, RangeNote, Review } from "../src/protocol";
 import plugin from "../src/tui";
 import { modalKeymap } from "./host-keymap";
 
-test("inline review keeps the composer visible and opens only the activated frozen file", async () => {
+test("developer review story: inline review, frozen diff, and feedback recovery", async () => {
 	const review: Review = {
 		id: "review",
 		scope: "Frozen checkout",
@@ -411,7 +411,10 @@ test("inline review keeps the composer visible and opens only the activated froz
 	await ui.waitForFrame(
 		(frame) => frame.includes("Draft") && frame.includes("Session prompt"),
 	);
+	// The narrow viewport keeps both the active draft and composer visible;
+	// Escape leaves review navigation and hands typing back to the prompt.
 	run("escape");
+	expect(ui.renderer.currentFocusedRenderable).toBe(prompt);
 	await ui.mockInput.typeText("x");
 	await ui.waitForFrame((frame) =>
 		frame.split("\n").some((line) => line.trim() === "x"),

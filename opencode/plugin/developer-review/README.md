@@ -83,6 +83,22 @@ concurrent capture changes fail the review. Pending state is in memory and
 bounded to one review per session and eight per plugin instance. It is not
 restored after server reload or shutdown.
 
+### Local TUI story
+
+From this package run `bun test test/review-story.test.tsx`. Each run starts a
+fresh fixture with the production composer slot, a frozen three-file review
+and in-memory RPC, prompt and dialog effects. The single scenario starts wide
+(100×36), then resizes in place rather than replaying the flow for every width.
+To follow or adapt it, look for `developer-review.open` (enter the review),
+arrows (fold/select), Tab/Shift+Tab (move between controls), Enter (activate),
+`c`/Enter (write a diff note), and Escape (return to the prompt or leave the
+diff). The narrow 19×8 step checks draft and prompt visibility before focus
+returns to the prompt; the 22→100 column transition checks draft reflow.
+The scenario also exercises deferred save and rejected-write recovery. Rerun
+the command to reset; no credentials, services or installed plugin changes
+are needed. Keymap and theme substitutes are fixture-only, not host evidence.
+See [the TUI design audit](../../tui-design.md) for role and evidence limits.
+
 Local checks: `bun run lint`, `bun run type-check`, `bun run compile:source`,
 and `bun run test`. The Git fixtures and local renderer checks do not prove live
 host routing, slot mounting, dialog/keymap behavior, or event delivery.

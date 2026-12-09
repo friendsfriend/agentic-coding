@@ -35,6 +35,12 @@ explicit assignment: base/head, changed-file list, requirements and concrete
 checks. Reviewers investigate, not edit. End your turn after spawning; their
 completion arrives here. Never poll.
 
+For material OpenCode plugin TUI work, include the `ui-design-delivery` terminal
+handoff in the generalist assignment: check host pattern, supported roles and
+adaptations, fixture states/keys and narrow/wide coverage, and distinguish supplied
+actual-host evidence from a named gap. Apply this acceptance check on direct
+and OpenSpec reviews without launching the host.
+
 For re-review use native `subagent` with saved reviewer `sessionID`s. Supply the
 repair delta, current checkout identity, stable finding IDs/dispositions, affected
 callers and fresh checks. Verify original findings and repair regressions without

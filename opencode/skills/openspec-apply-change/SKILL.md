@@ -69,6 +69,8 @@ expanding accepted repair scope or overriding preview restrictions.
    to direct Apply and resumed material UI work; on repair, stay within the
    accepted findings and preserve any preview restrictions. Skip non-UI and
    trivial established-pattern work.
+   For material OpenCode plugin TUI work, follow the skill's terminal handoff
+   and report fixture results separately from actual-host evidence or its gap.
 
 5. **Show current progress**
 
