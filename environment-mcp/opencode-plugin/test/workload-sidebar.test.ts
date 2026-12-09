@@ -54,6 +54,7 @@ test("workspace sidebar discards old scope, omits terminal rows and labels disco
 	const current = {
 		workloads: [
 			{ app: "other-session", state: "running" },
+			{ app: "other-session", service: "postgres", state: "running" },
 			{ app: "ended", state: "exited" },
 			{ app: "unverified", state: "unknown" },
 		],
@@ -115,7 +116,10 @@ test("workspace sidebar discards old scope, omits terminal rows and labels disco
 		await initial.promise;
 		expect(requests).toEqual(["/old", "/new"]);
 		expect(views.at(-1)).toMatchObject({
-			inventory: { rows: [{ name: "other-session" }], unknown: true },
+			inventory: {
+				rows: [{ name: "other-session" }, { name: "postgres" }],
+				unknown: true,
+			},
 			stale: true,
 		});
 		old.resolve({
@@ -131,14 +135,19 @@ test("workspace sidebar discards old scope, omits terminal rows and labels disco
 					(view) => view.inventory?.rows.map((row) => row.name) ?? [],
 				),
 			),
-		).toEqual(new Set(["other-session"]));
+		).toEqual(new Set(["other-session", "postgres"]));
 		expect(views.at(-1)).toMatchObject({
 			inventory: { unknown: true },
 			stale: false,
 		});
 		disconnect?.();
 		expect(views.at(-1)).toMatchObject({
-			inventory: { rows: [{ status: "Running" }] },
+			inventory: {
+				rows: [
+					{ name: "other-session", status: "Running" },
+					{ name: "postgres", status: "Running" },
+				],
+			},
 			stale: true,
 		});
 		await active.refresh();

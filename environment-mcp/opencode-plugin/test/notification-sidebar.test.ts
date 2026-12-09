@@ -103,11 +103,13 @@ test("an acknowledgment with a failed snapshot stays non-actionable until manual
 		);
 		await failed.promise;
 		expect(view?.retained?.rows[0]?.acknowledgeable).toBe(false);
+		expect(view?.observation).toBeUndefined();
 		await watch.acknowledge(row.id);
 		expect(writes).toBe(1);
 		await watch.refresh();
 		expect(view?.retained?.rows).toEqual([]);
 		expect(view?.failed).toBe(false);
+		expect(typeof view?.observation).toBe("symbol");
 	} finally {
 		watch.dispose();
 	}
@@ -118,6 +120,7 @@ test("notification actions require a snapshot accepted on the current connection
 	let emit: Parameters<Events["subscribe"]>[1] | undefined;
 	let disconnect: (() => void) | undefined;
 	let actionable = false;
+	let observation: symbol | undefined;
 	let activated = Promise.withResolvers<void>();
 	let read = Promise.withResolvers<Record<string, unknown>>();
 	const result = {
@@ -149,15 +152,19 @@ test("notification actions require a snapshot accepted on the current connection
 		},
 		show(view) {
 			actionable = view.retained?.rows[0]?.acknowledgeable === true;
+			observation = view.observation;
 			if (actionable) activated.resolve();
 		},
 	});
 	try {
 		read.resolve(result);
 		await activated.promise;
+		const initialObservation = observation;
+		expect(typeof initialObservation).toBe("symbol");
 		read = Promise.withResolvers();
 		emit?.({ type: "changed" });
 		expect(actionable).toBe(false);
+		expect(observation).toBeUndefined();
 		disconnect?.();
 		const stale = read;
 		read = Promise.withResolvers();
@@ -167,11 +174,15 @@ test("notification actions require a snapshot accepted on the current connection
 		stale.resolve(result);
 		await stale.promise;
 		expect(actionable).toBe(false);
+		expect(observation).toBeUndefined();
 		read.resolve(result);
 		await activated.promise;
 		expect(actionable).toBe(true);
+		expect(typeof observation).toBe("symbol");
+		expect(observation).not.toBe(initialObservation);
 		disconnect?.();
 		expect(actionable).toBe(false);
+		expect(observation).toBeUndefined();
 	} finally {
 		watch.dispose();
 	}

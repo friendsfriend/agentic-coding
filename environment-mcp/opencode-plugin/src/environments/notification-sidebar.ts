@@ -13,6 +13,7 @@ export type NotificationView = {
 	liveOverflow: boolean;
 	offline: boolean;
 	failed: boolean;
+	observation?: symbol;
 };
 
 export function watchNotifications(input: {
@@ -34,12 +35,12 @@ export function watchNotifications(input: {
 	let dirty = false;
 	let reading = false;
 	let generation = 0;
-	let current = false;
+	let observation: symbol | undefined;
 	const acknowledging = new Set<string>();
 	const awaitingSnapshot = new Set<string>();
 	const canAcknowledge = (id: string) =>
 		!offline &&
-		current &&
+		observation !== undefined &&
 		!failed &&
 		!acknowledging.has(id) &&
 		!awaitingSnapshot.has(id) &&
@@ -68,12 +69,13 @@ export function watchNotifications(input: {
 			liveOverflow,
 			offline,
 			failed,
+			observation,
 		});
 	};
 	async function refresh() {
 		if (signal.aborted) return;
 		dirty = true;
-		current = false;
+		observation = undefined;
 		show();
 		if (reading) return;
 		reading = true;
@@ -91,7 +93,7 @@ export function watchNotifications(input: {
 					);
 					if (!dirty && !signal.aborted && requested === generation) {
 						retained = value;
-						current = !offline;
+						observation = offline ? undefined : Symbol();
 						awaitingSnapshot.clear();
 						failed = false;
 					}
@@ -107,7 +109,7 @@ export function watchNotifications(input: {
 	}
 	const disconnect = () => {
 		offline = true;
-		current = false;
+		observation = undefined;
 		generation += 1;
 		show();
 	};

@@ -631,9 +631,11 @@ export type ExecutionPort = {
 		provider?: "docker" | "podman";
 		containers: string[];
 		requireHealth?: boolean;
+		includeService?: boolean;
 		signal: AbortSignal;
 	}): Promise<{
 		readiness: "ready" | "waiting" | "unknown";
+		service?: string;
 		source:
 			| "docker-health"
 			| "docker-running"

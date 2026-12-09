@@ -1,5 +1,7 @@
 # Configuration and validation
 
+<!-- Temporary developer-review fixture: first hunk, near the start of the file. -->
+
 ## Preview, digest and confirm
 
 The configuration tools are intentionally two-step. For every mutation:
@@ -56,6 +58,8 @@ unsupported target descriptor stays visible with a sanitized `executionIssue`
 rather than being treated as executable.
 
 ## Dependencies and service bindings
+
+<!-- Temporary developer-review fixture: second hunk, far enough down to test paging. -->
 
 A target may declare `requires` entries such as:
 

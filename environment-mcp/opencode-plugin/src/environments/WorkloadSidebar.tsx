@@ -268,7 +268,7 @@ export function WorkloadSidebar(props: {
 			: undefined;
 	};
 	const [detail, setDetail] = createSignal<{
-		selection: SessionWorkspace;
+		observation: symbol;
 		request: AbortController;
 	}>();
 	const closeDetail = () => {
@@ -281,25 +281,21 @@ export function WorkloadSidebar(props: {
 	onCleanup(closeDetail);
 	createEffect(() => {
 		const current = detail();
-		if (
-			current &&
-			(current.selection !== session() ||
-				current.selection.id !== props.sessionID)
-		)
+		if (current && current.observation !== visibleNotices()?.observation)
 			closeDetail();
 	});
-	const openDetails = (id: string) => {
-		const selection = session();
-		const row = visibleNotices()?.retained?.rows.find((item) => item.id === id);
-		if (detail() || !selection || !row || !canOpenNoticeDetails(row)) return;
+	const openDetails = (id: string, observation: symbol) => {
+		const view = visibleNotices();
+		if (detail() || view?.observation !== observation) return;
+		const row = view.retained?.rows.find((item) => item.id === id);
+		if (!row || !canOpenNoticeDetails(row)) return;
 		const request = new AbortController();
-		const current = { request, selection };
+		const current = { request, observation };
 		setDetail(current);
 		const active = () =>
 			detail() === current &&
 			!request.signal.aborted &&
-			session() === selection &&
-			props.sessionID === selection.id;
+			visibleNotices()?.observation === observation;
 		const [result, setResult] = createSignal<Awaited<
 			ReturnType<typeof readNoticeDetails>
 		> | null>(null);
@@ -382,54 +378,60 @@ export function WorkloadSidebar(props: {
 				});
 		});
 	};
-	context.keymap.layer(() => ({
-		mode: "global",
-		commands: [
-			{
-				id: "environment.show-push-status",
-				title: "Show Environment push status",
-				group: "Environment",
-				palette: true,
-				run: () => context.ui.toast.show({ message: pushIndicator().label }),
-			},
-			{
-				id: "environment.refresh-workloads",
-				title: "Refresh Environment apps",
-				group: "Environment",
-				palette: true,
-				enabled: canRefresh,
-				run: requestRefresh,
-			},
-			{
-				id: "environment.refresh-notifications",
-				title: "Refresh Environment notifications",
-				group: "Environment",
-				palette: true,
-				enabled: () => Boolean(visibleNotices()),
-				run: () => {
-					if (visibleNotices()) void notificationWatch()?.refresh();
+	context.keymap.layer(() => {
+		const view = visibleNotices();
+		const observation = view?.observation;
+		return {
+			mode: "global",
+			commands: [
+				{
+					id: "environment.show-push-status",
+					title: "Show Environment push status",
+					group: "Environment",
+					palette: true,
+					run: () => context.ui.toast.show({ message: pushIndicator().label }),
 				},
-			},
-			...(visibleNotices()?.retained?.rows ?? [])
-				.filter(canOpenNoticeDetails)
-				.map((row) => ({
-					id: `environment.open-operation-${row.id}`,
-					title: `Open operation details: ${noticeLabel(row)}`,
+				{
+					id: "environment.refresh-workloads",
+					title: "Refresh Environment apps",
 					group: "Environment",
-					palette: true as const,
-					run: () => openDetails(row.id),
-				})),
-			...(visibleNotices()?.retained?.rows ?? [])
-				.filter((row) => row.acknowledgeable)
-				.map((row) => ({
-					id: `environment.acknowledge-${row.id}`,
-					title: `Acknowledge ${noticeLabel(row)}`,
+					palette: true,
+					enabled: canRefresh,
+					run: requestRefresh,
+				},
+				{
+					id: "environment.refresh-notifications",
+					title: "Refresh Environment notifications",
 					group: "Environment",
-					palette: true as const,
-					run: () => acknowledge(row.id),
-				})),
-		],
-	}));
+					palette: true,
+					enabled: () => Boolean(visibleNotices()),
+					run: () => {
+						if (visibleNotices()) void notificationWatch()?.refresh();
+					},
+				},
+				...(observation ? (view?.retained?.rows ?? []) : [])
+					.filter(canOpenNoticeDetails)
+					.map((row) => ({
+						id: `environment.open-operation-${row.id}`,
+						title: `Open operation details: ${noticeLabel(row)}`,
+						group: "Environment",
+						palette: true as const,
+						run: () => {
+							if (observation) openDetails(row.id, observation);
+						},
+					})),
+				...(visibleNotices()?.retained?.rows ?? [])
+					.filter((row) => row.acknowledgeable)
+					.map((row) => ({
+						id: `environment.acknowledge-${row.id}`,
+						title: `Acknowledge ${noticeLabel(row)}`,
+						group: "Environment",
+						palette: true as const,
+						run: () => acknowledge(row.id),
+					})),
+			],
+		};
+	});
 	return (
 		<box flexDirection="column">
 			<box flexDirection="row" justifyContent="space-between">
@@ -543,26 +545,29 @@ export function WorkloadSidebar(props: {
 											{failureGuidance(row.diagnosis)}
 										</text>
 										<Show
-											when={canOpenNoticeDetails(row)}
+											when={canOpenNoticeDetails(row) && view().observation}
+											keyed
 											fallback={
 												<text fg={context.theme.text.muted}>
 													{detailsUnavailable}
 												</text>
 											}
 										>
-											<SidebarAction
-												context={context}
-												primary
-												onMouseUp={(event) => {
-													if (
-														event.button === MouseButton.LEFT &&
-														!event.isDragging
-													)
-														openDetails(row.id);
-												}}
-											>
-												Open operation details
-											</SidebarAction>
+											{(observation) => (
+												<SidebarAction
+													context={context}
+													primary
+													onMouseUp={(event) => {
+														if (
+															event.button === MouseButton.LEFT &&
+															!event.isDragging
+														)
+															openDetails(row.id, observation);
+													}}
+												>
+													Open operation details
+												</SidebarAction>
+											)}
 										</Show>
 										<Show
 											when={row.acknowledgeable}

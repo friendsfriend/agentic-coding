@@ -16,6 +16,17 @@ test("container inspection requires a complete running and health row", () => {
 	expect(parseContainerInspection("true\thealthy\n", 1)).toEqual([
 		{ running: true, health: "healthy" },
 	]);
+	expect(
+		parseContainerInspection(
+			`true\thealthy\t"postgres"\ntrue\tnone\t""\ntrue\thealthy\t"${"a".repeat(129)}"\n`,
+			3,
+			true,
+		),
+	).toEqual([
+		{ running: true, health: "healthy", service: "postgres" },
+		{ running: true, health: "none" },
+		{ running: true, health: "healthy" },
+	]);
 	for (const malformed of ["false\n", "true\tunsupported\n", "false\tnone\t\n"])
 		expect(() => parseContainerInspection(malformed, 1)).toThrow(
 			"inspect-unavailable",

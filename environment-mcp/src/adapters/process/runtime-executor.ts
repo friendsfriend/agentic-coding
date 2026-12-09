@@ -56,16 +56,20 @@ const object = (value: unknown): Record<string, unknown> =>
 		? (value as Record<string, unknown>)
 		: {};
 
-/** Parse the exact two-field format emitted by the container inspect template. */
-export function parseContainerInspection(output: string, count: number) {
+/** Parse the inspect format, with an optional quoted Compose service label. */
+export function parseContainerInspection(
+	output: string,
+	count: number,
+	includeService = false,
+) {
 	// Remove only the transport newline, not field whitespace or extra rows.
 	const lines = output.replace(/\r?\n$/, "").split(/\r?\n/);
 	if (lines.length !== count) throw new Error("inspect-unavailable");
 	return lines.map((line) => {
 		const fields = line.split("\t");
-		const [running, health] = fields;
+		const [running, health, label] = fields;
 		if (
-			fields.length !== 2 ||
+			fields.length !== (includeService ? 3 : 2) ||
 			(running !== "true" && running !== "false") ||
 			(health !== "none" &&
 				health !== "healthy" &&
@@ -73,7 +77,14 @@ export function parseContainerInspection(output: string, count: number) {
 				health !== "starting")
 		)
 			throw new Error("inspect-unavailable");
-		return { running: running === "true", health };
+		const service = label?.match(
+			/^"([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})"$/,
+		)?.[1];
+		return {
+			running: running === "true",
+			health,
+			...(service ? { service } : {}),
+		};
 	});
 }
 
@@ -884,6 +895,7 @@ export function createRuntimeExecutor(
 		socket: string,
 		ids: string[],
 		signal: AbortSignal,
+		includeService: boolean,
 	) => {
 		const command = engine(provider);
 		if (!command) throw new Error(`${provider}-unavailable`);
@@ -893,7 +905,10 @@ export function createRuntimeExecutor(
 				...enginePrefix(provider, socket),
 				"inspect",
 				"--format",
-				"{{.State.Running}}\t{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",
+				"{{.State.Running}}\t{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}" +
+					(includeService
+						? '\t{{$service := index .Config.Labels "com.docker.compose.service"}}{{if and $service (le (len $service) 128)}}{{printf "%q" $service}}{{else}}""{{end}}'
+						: ""),
 				...ids,
 			],
 			{
@@ -905,7 +920,7 @@ export function createRuntimeExecutor(
 		);
 		if (result.exitCode !== 0 || result.truncated)
 			throw new Error("inspect-unavailable");
-		return parseContainerInspection(result.output, ids.length);
+		return parseContainerInspection(result.output, ids.length, includeService);
 	};
 	return {
 		processStart: startProcess,
@@ -1789,6 +1804,7 @@ export function createRuntimeExecutor(
 			provider = "docker",
 			containers,
 			requireHealth = false,
+			includeService = false,
 			signal,
 		}) => {
 			if (!containers.length)
@@ -1797,7 +1813,15 @@ export function createRuntimeExecutor(
 					source: `${provider}-running` as const,
 				};
 			try {
-				const states = await inspect(provider, socket, containers, signal);
+				const states = await inspect(
+					provider,
+					socket,
+					containers,
+					signal,
+					includeService,
+				);
+				const service = states.length === 1 ? states[0]?.service : undefined;
+				const metadata = service ? { service } : {};
 				if (states.some((state) => !state.running))
 					return {
 						readiness: "waiting" as const,
@@ -1812,6 +1836,7 @@ export function createRuntimeExecutor(
 					return {
 						readiness: "ready" as const,
 						source: `${provider}-running` as const,
+						...metadata,
 					};
 				}
 				return {
@@ -1819,6 +1844,7 @@ export function createRuntimeExecutor(
 						? ("waiting" as const)
 						: ("ready" as const),
 					source: `${provider}-health` as const,
+					...metadata,
 				};
 			} catch {
 				return {

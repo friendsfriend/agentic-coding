@@ -1,5 +1,8 @@
 import * as z from "zod/v4";
-import { ownedWorkloadLimit } from "../../../src/domain/owned-workload.ts";
+import {
+	ownedWorkloadLimit,
+	workloadServiceName,
+} from "../../../src/domain/owned-workload.ts";
 import type { UiCapabilityApi } from "../../../src/ui/capability-api.ts";
 import { UiCapabilityError } from "../../../src/ui/http-capability-api.ts";
 import type { createEnvironmentEvents } from "../client.ts";
@@ -40,6 +43,7 @@ const inventorySchema = z.object({
 		.array(
 			z.object({
 				app: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+				service: z.string().regex(workloadServiceName).optional(),
 				state: z.enum(["running", "exited", "unknown"]),
 				source: z
 					.enum([
@@ -143,7 +147,7 @@ export function watchWorkloads(input: {
 									? []
 									: [
 											{
-												name: row.app,
+												name: row.service ?? row.app,
 												status:
 													row.source !== "docker-health" &&
 													row.source !== "podman-health"

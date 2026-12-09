@@ -51,6 +51,7 @@ import {
 	type OwnedWorkload,
 	type OwnedWorkloads,
 	ownedWorkloadLimit,
+	workloadServiceName,
 } from "../domain/owned-workload.ts";
 import type { SharedService } from "../domain/shared-service.ts";
 import { createTelemetryReceiver } from "../telemetry/receiver.ts";
@@ -2811,12 +2812,16 @@ export function createExecutionService(
 								)
 									return row;
 								const provider = providerOf(item);
-								const { readiness, source } = await executor.containersReady({
-									containers: [item.runtimeId],
-									provider,
-									socket: socketOf(item),
-									signal,
-								});
+								const { readiness, source, service } =
+									await executor.containersReady({
+										containers: [item.runtimeId],
+										includeService: true,
+										provider,
+										socket: socketOf(item),
+										signal,
+									});
+								if (service && workloadServiceName.test(service))
+									row.service = service;
 								if (
 									source === `${provider}-health` &&
 									(readiness === "ready" || readiness === "waiting")
