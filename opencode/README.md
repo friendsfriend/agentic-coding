@@ -164,7 +164,8 @@ agent models without making a model call; config changes reload live. This
 precedence was checked with a disposable-home fixture, with and without a
 Markdown pin. It does not establish provider availability or model-call success.
 
-`reviewer` allows file inspection and skill loading, not shell, edits, live
+`reviewer` allows file inspection, skill loading and read-only Git status, log
+and diff through `review_git`, not shell, edits, live
 tools or delegation. User or session permission overrides can change the
 effective boundary; don't override it with broader grants. `orchestrator`
 inherits OpenCode's default permissions.
@@ -227,7 +228,8 @@ independent static verification.
 The primary reviews finished work and can ask `reviewer` a focused question.
 For required or requested formal independent review, use the `verify-workflow`
 skill and dispatch `reviewer` directly over the whole candidate. Supply the
-exact scoped diff, criteria and check results; the reviewer cannot run shell.
+base, owned scope, criteria and check results. The reviewer can inspect the local
+diff directly; supply a scoped patch if Git cannot isolate the exact candidate.
 It uses `static-review` and may load relevant lenses. Add another reviewer only
 for a distinct question, not because there is another lens. The primary owns
 the gate verdict based on completed independent evidence. Adjacent debt is

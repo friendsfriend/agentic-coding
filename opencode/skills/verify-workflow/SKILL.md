@@ -11,9 +11,12 @@ cannot be established. Block if essential evidence is missing or drifts.
 The primary dispatches `reviewer` directly for the whole candidate. Use the
 worktree-aware launcher if its checkout differs from the primary's. Add another
 `reviewer` only for a distinct question; lenses do not require separate agents.
-Use the exact checkout and provide the owned diff, including additions and
-deletions, criteria and check results as readable evidence. The reviewer cannot
-run Git or tests; the owner supplies current evidence and owns the check runs.
+Use the exact checkout and give the reviewer the base, owned scope, criteria
+and check results. The reviewer can inspect Git directly with `review_git`;
+confirm the checkout it reports is the assigned checkout.
+Supply the scoped patch if the local diff doesn't isolate the owned hunks or
+the tool cannot show the exact candidate. Identify owned untracked files
+explicitly. The owner runs checks; the reviewer has no shell.
 Do not substitute a focused pass for required whole-candidate coverage.
 Cover cross-file behavior, requirements and meaningful test gaps even when
 focused reviewers are also assigned. If coverage is incomplete, report BLOCKED.

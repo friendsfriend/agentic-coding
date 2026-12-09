@@ -9,6 +9,7 @@ HOME="$home" "$root/scripts/stow.sh"
 asset="$home/.config/opencode/agent/reviewer.md"
 [[ "$(readlink "$asset")" == "$root/opencode/agent/reviewer.md" ]]
 [[ "$home/.config/opencode/plugins/agent-prompts.ts" -ef "$root/opencode/plugins/agent-prompts.ts" ]]
+[[ "$home/.config/opencode/plugins/review-git.ts" -ef "$root/opencode/plugins/review-git.ts" ]]
 [[ "$home/.config/opencode/skills/ui-design-delivery/SKILL.md" -ef "$root/opencode/skills/ui-design-delivery/SKILL.md" ]]
 [[ ! -e "$home/.pi" && ! -e "$home/.config/agentic-coding" ]]
 config='{"agents":{"reviewer":{"model":"user-provider/user-model#user-variant"}},"compaction":{"buffer":750000}}'

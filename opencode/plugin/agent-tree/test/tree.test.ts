@@ -18,7 +18,13 @@ const sessions: AgentSession[] = [
 		title: "Build the agent tree",
 		time: { created: 0 },
 	},
-	{ id: "research", parentID: "main", agent: "explore", time: { created: 1 } },
+	{
+		id: "research",
+		parentID: "main",
+		agent: "explore",
+		title: "Child session - 2026-12-09T00:00:00.000Z",
+		time: { created: 1 },
+	},
 	{ id: "implement", parentID: "main", agent: "general", time: { created: 2 } },
 	{
 		id: "review",
@@ -145,8 +151,12 @@ describe("agent tree", () => {
 			["implement", 1, "working"],
 			["review", 2, "completed"],
 		]);
-		expect(rows[3].label).toBe("reviewer");
-		expect(rows[0].label).toBe("build");
+		expect(rows.map(({ label }) => label)).toEqual([
+			"build",
+			"explore",
+			"general",
+			"Check the change · reviewer",
+		]);
 		expect(rows.map((row) => stateGlyph(row.status, "⠋"))).toEqual([
 			"○",
 			"⠋",

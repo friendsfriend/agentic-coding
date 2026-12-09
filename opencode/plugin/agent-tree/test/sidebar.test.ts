@@ -32,6 +32,7 @@ test("Agents preserves row interaction and returns owned focus before folding", 
 		child: {
 			id: "child",
 			agent: "Worker",
+			title: "Audit config for legacy records",
 			parentID: "root",
 			model,
 			time: { created: 1 },
@@ -156,7 +157,14 @@ test("Agents preserves row interaction and returns owned focus before folding", 
 	});
 	await ui.flush();
 	expect(style("▼ Agents")?.attributes).toBe(TextAttributes.BOLD);
-	expect(locate("worker-model")[0]).toBe(locate("Worker")[0]);
+	locate("Audit config for legacy records · Worker");
+	expect(locate("worker-model")[0]).toBe(locate("Audit config")[0]);
+	ui.resize(30, 25);
+	await ui.flush();
+	const [, narrowRow] = locate("Audit config");
+	expect(ui.captureCharFrame().split("\n")[narrowRow]).not.toContain("Worker");
+	ui.resize(46, 25);
+	await ui.flush();
 	const metricLine = ui.captureCharFrame().split("\n")[
 		locate("worker-model")[1]
 	];

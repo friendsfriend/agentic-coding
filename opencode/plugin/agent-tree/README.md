@@ -11,15 +11,17 @@ Agents · Active [All]
 obs 12s · latest 28.1t/s · Model A
   ⠋ explore        thinking
 obs 3s · latest —t/s · Model B
-  ⠋ general          shell
+  ⠋ Audit config · general
 obs 8s · latest —t/s · Model A
     ✓ reviewer
 obs 5s · latest 31.0t/s · Model A
 ```
 
-- Shows the root session and its descendants in two lines each, using only the
-  agent type (no session titles). The open agent uses bold accent text; keyboard
-  selection uses a background highlight. The background matches the sidebar.
+- Shows the root session and its descendants in two lines each. Child rows show
+  the task title before the agent type, so the title stays visible first when
+  space is tight. Untitled children show their agent type. The open agent uses
+  bold accent text; keyboard selection uses a background highlight. The
+  background matches the sidebar.
 - State glyphs: spinner = working, `○` = idle, `!` = attention required,
   `✓` = completed, `✗` = failed, `■` = interrupted. Glyphs communicate state
   without relying on color or full text labels.
@@ -68,7 +70,7 @@ obs 5s · latest 31.0t/s · Model A
   drive it, with a fallback to already-cached running tools/reasoning. It clears
   when execution finishes; waiting/idle agents do not show stale activity.
   Tool arguments, output, and reasoning/answer contents are never displayed.
-  If the current action is unknown or would crowd the type, only the spinner is
+  If the current action is unknown or would crowd the label, only the spinner is
   shown. No extra transcript downloads or polling are added.
 - **Ctrl+A** focuses the tree (overriding the prompt's usual Ctrl+A action in
   session views while the sidebar section is mounted). **↑/↓** or **k/j** select an agent; **Enter** opens its session.

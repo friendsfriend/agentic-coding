@@ -22,6 +22,9 @@ export interface AgentRow {
 	status: Status;
 }
 
+const fallbackTitle =
+	/^(?:New|Child) session(?: - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)?$/;
+
 export function stateGlyph(status: Status, spinner: string): string {
 	switch (status) {
 		case "working":
@@ -158,11 +161,17 @@ export function agentTree(
 		if (!next || seen.has(next.session.id)) continue;
 		const { session, depth } = next;
 		seen.add(session.id);
-		const name = session.agent || (depth === 0 ? "main agent" : "subagent");
+		const name =
+			session.agent?.replace(/\s+/g, " ").trim() ||
+			(depth === 0 ? "main agent" : "subagent");
+		const title = session.title?.replace(/[\s\p{Cc}]+/gu, " ").trim();
 		rows.push({
 			id: session.id,
 			depth,
-			label: name.replace(/\s+/g, " ").trim(),
+			label:
+				depth > 0 && title && title !== name && !fallbackTitle.test(title)
+					? `${title} · ${name}`
+					: name,
 			status: needsAttention(session.id)
 				? "attention"
 				: agentStatus(session, isRunning(session.id)),
