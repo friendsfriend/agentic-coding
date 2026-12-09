@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { transportCode } from "../../src/proxy/transport-failure.ts";
 import { loopbackBaseUrl } from "../../src/ui/http-capability-api.ts";
 import type { StreamHealth } from "./push-health.ts";
 
@@ -30,7 +31,13 @@ export function createMcpEventWatch(input: {
 	};
 	function report(update: Partial<StreamHealth>) {
 		const next = { ...health, ...update };
-		if (next.lifecycle === health.lifecycle && next.replay === health.replay)
+		if (
+			next.lifecycle === health.lifecycle &&
+			next.replay === health.replay &&
+			next.failure?.stage === health.failure?.stage &&
+			next.failure?.code === health.failure?.code &&
+			next.failure?.status === health.failure?.status
+		)
 			return;
 		health = next;
 		if (stop.signal.aborted) return;
@@ -49,16 +56,20 @@ export function createMcpEventWatch(input: {
 			typeof persisted === "string" ? persisted : null;
 		let consumerFailed = false;
 		let retryEvent = false;
+		let failure: StreamHealth["failure"];
 		async function consume(
 			event?: Record<string, unknown>,
 			nextCursor?: unknown,
 		) {
 			try {
+				failure = { stage: "consumer" };
 				if (event) await input.onEvent(event);
+				failure = { stage: "cursor-write" };
 				if (!stop.signal.aborted && typeof nextCursor === "string") {
 					await input.storage.set(key, nextCursor);
 					cursor = nextCursor;
 				}
+				failure = { stage: "protocol" };
 			} catch (error) {
 				consumerFailed = true;
 				if (event && !event.truncated) retryEvent = true;
@@ -72,6 +83,7 @@ export function createMcpEventWatch(input: {
 			stop.signal.addEventListener("abort", abort, { once: true });
 			const timer = setTimeout(() => request.abort(), 10_000);
 			try {
+				failure = undefined;
 				const response = await fetch(url, {
 					method: "POST",
 					redirect: "error",
@@ -105,6 +117,9 @@ export function createMcpEventWatch(input: {
 					}),
 				});
 				if (!response.ok || !response.body) {
+					failure = response.ok
+						? { stage: "protocol" }
+						: { stage: "http", status: response.status };
 					await response.body?.cancel();
 					throw new Error("MCP event subscription unavailable");
 				}
@@ -112,8 +127,10 @@ export function createMcpEventWatch(input: {
 				const decoder = new TextDecoder();
 				let buffer = "";
 				while (!stop.signal.aborted) {
+					failure = undefined;
 					const next = await reader.read();
 					if (stop.signal.aborted) break;
+					failure = { stage: next.done ? "stream-closed" : "protocol" };
 					if (next.done) throw new Error("MCP event stream closed");
 					buffer += decoder.decode(next.value, { stream: true });
 					while (!stop.signal.aborted) {
@@ -150,6 +167,7 @@ export function createMcpEventWatch(input: {
 							consumerFailed = retryEvent;
 							report({
 								lifecycle: retryEvent ? "failed" : "connected",
+								...(!retryEvent ? { failure: undefined } : {}),
 								...(gap ? { replay: "reconciled" } : {}),
 							});
 							backoff = 250;
@@ -160,7 +178,7 @@ export function createMcpEventWatch(input: {
 							await consume(params, params.cursor);
 							if (retryEvent) {
 								retryEvent = consumerFailed = false;
-								report({ lifecycle: "connected" });
+								report({ lifecycle: "connected", failure: undefined });
 								boundary.resolve();
 							}
 						} else if (
@@ -175,9 +193,16 @@ export function createMcpEventWatch(input: {
 					if (buffer.length > 65_536)
 						throw new Error("MCP event frame too large");
 				}
-			} catch {
+			} catch (error) {
 				active = false;
-				report({ lifecycle: consumerFailed ? "failed" : "reconnecting" });
+				report({
+					lifecycle: consumerFailed ? "failed" : "reconnecting",
+					failure:
+						failure ??
+						(request.signal.aborted
+							? { stage: "deadline" }
+							: { stage: "transport", code: transportCode(error) }),
+				});
 				boundary.reject(
 					new Error(
 						"Environment MCP push watch unavailable; execution refused",
@@ -208,7 +233,7 @@ export function createMcpEventWatch(input: {
 		}
 	})();
 	void running.catch(() => {
-		report({ lifecycle: "failed" });
+		report({ lifecycle: "failed", failure: { stage: "cursor-read" } });
 		boundary.reject(new Error("Environment MCP event watch failed"));
 	});
 	return {

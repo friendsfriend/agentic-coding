@@ -5,7 +5,11 @@ import {
 	createCompletionWatches,
 } from "./src/completion-watch.ts";
 import { createMcpEventWatch } from "./src/mcp-events.ts";
-import { type PushHealth, pushHealthRpc } from "./src/push-health.ts";
+import {
+	type PushHealthDiagnostics,
+	pushHealthRpc,
+	type StreamHealth,
+} from "./src/push-health.ts";
 
 type Result = {
 	output?: unknown;
@@ -128,13 +132,21 @@ export default {
 		);
 		// Load routing before resuming push streams. Reconcile retained receipts
 		// once; never reconstruct runtime/process control authority.
-		const health: PushHealth = {
+		const health: PushHealthDiagnostics = {
 			completion: { lifecycle: "reconnecting", replay: "no-gap-observed" },
 			runtimeExit: { lifecycle: "reconnecting", replay: "no-gap-observed" },
 		};
+		const summary = ({ lifecycle, replay }: StreamHealth) => ({
+			lifecycle,
+			replay,
+		});
 		const rpc = await context.rpc
 			?.register(pushHealthRpc, {
-				snapshot: async () => ({ ...health }),
+				snapshot: async () => ({
+					completion: summary(health.completion),
+					runtimeExit: summary(health.runtimeExit),
+				}),
+				diagnostics: async () => ({ ...health }),
 			})
 			.catch(() => undefined);
 		let disposed = false;
@@ -161,17 +173,29 @@ export default {
 			});
 		}
 		let failure = false;
-		function fail() {
+		function updateHealth(
+			stream: "completion" | "runtimeExit",
+			state: StreamHealth,
+		) {
+			const previous = health[stream];
+			health[stream] = state;
+			if (
+				state.lifecycle !== previous.lifecycle ||
+				state.replay !== previous.replay
+			)
+				changed();
+		}
+		function fail(stage?: PushHealthDiagnostics["trackingFailure"]) {
 			if (failure) return;
 			failure = true;
-			health.completion = { ...health.completion, lifecycle: "failed" };
-			health.runtimeExit = { ...health.runtimeExit, lifecycle: "failed" };
-			changed();
+			if (stage) health.trackingFailure = stage;
+			for (const stream of ["completion", "runtimeExit"] as const)
+				updateHealth(stream, { ...health[stream], lifecycle: "failed" });
 		}
 		try {
 			await manager.recover();
 		} catch {
-			fail();
+			fail("recovery");
 		}
 		const sources: ReturnType<typeof createMcpEventWatch>[] = [];
 		try {
@@ -187,15 +211,20 @@ export default {
 						storage: context.storage,
 						onEvent: (event) => manager.event(event),
 						onHealth: (state) => {
-							health[stream] = failure
-								? { ...state, lifecycle: "failed" }
-								: state;
-							changed();
+							updateHealth(
+								stream,
+								failure ? { ...state, lifecycle: "failed" } : state,
+							);
 						},
 					}),
 				);
 		} catch {
 			fail();
+			for (const stream of ["completion", "runtimeExit"] as const)
+				health[stream] = {
+					...health[stream],
+					failure: { stage: "connection" },
+				};
 		}
 		const abort = new AbortController();
 		const events = (async () => {
@@ -210,7 +239,7 @@ export default {
 				throw new Error("Session lifecycle listener closed");
 		})();
 		void events.catch(() => {
-			if (!abort.signal.aborted) fail();
+			if (!abort.signal.aborted) fail("session-lifecycle");
 		});
 		let registration: { dispose(): Promise<void> };
 		try {
@@ -245,7 +274,7 @@ export default {
 									completionToolOutput(result),
 								);
 							} catch {
-								fail();
+								fail("admission");
 								const warning =
 									"Completion tracking failed after admission. Keep this operation handle and inspect it; do not re-dispatch. Reload the host integration.";
 								return {

@@ -865,6 +865,15 @@ runtime adapters or an approval surface.
 Use the [repository installer](#install-build-and-run) or follow the
 [manual `cli.json` setup](opencode-plugin/README.md#install).
 
+For push troubleshooting, the location-scoped OpenCode plugin RPC
+`environment-push-v1.diagnostics` accepts `{}` and reports connection and replay
+state, the latest failure stage for each stream, and any sticky tracking failure.
+Stream failure detail clears when that stream recovers. The stdio bridge's
+`Bridge request failed` errors include an HTTP status, invalid-response category,
+or allowlisted transport code when available. These diagnostics omit credentials,
+response bodies, and raw error text. Inspect durable receipts before retrying an
+operation after a bridge failure.
+
 Open with `/environment` or `<leader>v` (default `ctrl+x v`). Override
 `ENVIRONMENT_MCP_URL`/`ENVIRONMENT_MCP_TOKEN_FILE` or pass `url`/`tokenFile`
 plugin options. The plugin package has its own type-check/test dependencies;

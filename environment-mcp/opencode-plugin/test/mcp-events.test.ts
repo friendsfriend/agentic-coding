@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createMcpEventWatch } from "../src/mcp-events.ts";
 import type { StreamHealth } from "../src/push-health.ts";
 
@@ -98,13 +98,47 @@ test("adapter push subscriptions establish an active boundary, deliver live even
 		expect([...saved.values()]).toEqual(["5"]);
 		expect(health).toEqual([
 			{ lifecycle: "connected", replay: "no-gap-observed" },
-			{ lifecycle: "reconnecting", replay: "no-gap-observed" },
-			{ lifecycle: "reconnecting", replay: "gap" },
-			{ lifecycle: "failed", replay: "gap" },
+			{
+				lifecycle: "reconnecting",
+				replay: "no-gap-observed",
+				failure: { stage: "stream-closed" },
+			},
+			{
+				lifecycle: "reconnecting",
+				replay: "gap",
+				failure: { stage: "stream-closed" },
+			},
+			{ lifecycle: "failed", replay: "gap", failure: { stage: "consumer" } },
 			{ lifecycle: "connected", replay: "reconciled" },
 		]);
 	} finally {
 		await source.close();
 		await server.stop(true);
+	}
+});
+
+test("watch reports a bounded HTTP failure before any subscription becomes active", async () => {
+	const fetch = spyOn(globalThis, "fetch").mockResolvedValueOnce(
+		new Response("private body", { status: 503 }),
+	);
+	const failed = Promise.withResolvers<StreamHealth>();
+	const source = createMcpEventWatch({
+		url: "http://127.0.0.1:1",
+		token: "fixture-token",
+		name: "environment.runtime.exited",
+		storage: { async get() {}, async set() {} },
+		async onEvent() {},
+		onHealth: failed.resolve,
+	});
+	try {
+		await expect(source.ready()).rejects.toThrow("execution refused");
+		expect(await failed.promise).toEqual({
+			lifecycle: "reconnecting",
+			replay: "no-gap-observed",
+			failure: { stage: "http", status: 503 },
+		});
+	} finally {
+		await source.close();
+		fetch.mockRestore();
 	}
 });

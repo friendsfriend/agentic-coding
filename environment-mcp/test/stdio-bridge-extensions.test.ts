@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { transportCode } from "../src/proxy/transport-failure.ts";
 
 const version = "2026-07-28";
 const tasks = "io.modelcontextprotocol/tasks";
@@ -19,6 +20,19 @@ function envelope() {
 
 test("the stateless bridge forwards task results and event notifications without leaking its token", async () => {
 	const token = "q".repeat(64);
+	const pending = Promise.withResolvers<void>();
+	const finishPending = Promise.withResolvers<void>();
+	const nullIdError = {
+		jsonrpc: "2.0",
+		id: null,
+		error: { code: -32700, message: "Parse error" },
+	};
+	const upstreamNotice = { jsonrpc: "2.0", method: "notifications/fixture" };
+	const eventStream = (...frames: unknown[]) =>
+		new Response(
+			frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""),
+			{ headers: { "content-type": "text/event-stream" } },
+		);
 	const seen: {
 		method: string;
 		headers: Headers;
@@ -34,6 +48,56 @@ test("the stateless bridge forwards task results and event notifications without
 				method = typeof body.method === "string" ? body.method : "";
 			seen.push({ method, headers: request.headers, body });
 			const id = body.id ?? null;
+			if (method === "fixture/pending") {
+				pending.resolve();
+				await finishPending.promise;
+				return Response.json({ jsonrpc: "2.0", id, result: "real reply" });
+			}
+			if (method === "notifications/fixture")
+				return eventStream(
+					{ jsonrpc: "2.0", id: "pending", result: token },
+					upstreamNotice,
+				);
+			if (method === "fixture/http-null-error")
+				return Response.json(nullIdError, { status: 400 });
+			if (method === "fixture/stream-null-error")
+				return eventStream(
+					{ jsonrpc: "2.0", id: null, result: token },
+					nullIdError,
+				);
+			if (method === "fixture/http-error" || method === "fixture/invalid-json")
+				return new Response(token, {
+					status: method === "fixture/http-error" ? 401 : 200,
+				});
+			if (
+				method === "fixture/invalid-envelope" ||
+				method === "fixture/http-invalid-envelope"
+			)
+				return Response.json(
+					{ jsonrpc: "2.0", id, private: token },
+					{
+						status: method === "fixture/http-invalid-envelope" ? 503 : 200,
+					},
+				);
+			if (method === "fixture/rpc-error")
+				return Response.json(
+					{
+						jsonrpc: "2.0",
+						id,
+						error: { code: -32602, message: "Invalid params" },
+					},
+					{ status: 400 },
+				);
+			if (
+				method === "fixture/stream-eof" ||
+				method === "fixture/stream-oversize"
+			)
+				return new Response(
+					method === "fixture/stream-eof"
+						? `data: ${JSON.stringify({ jsonrpc: "2.0", id: "unrelated", result: token })}\n\n`
+						: `data: ${token.repeat(17_000)}\n\n`,
+					{ headers: { "content-type": "text/event-stream" } },
+				);
 			if (method === "events/stream") {
 				const params = body.params as Record<string, unknown>,
 					meta = {
@@ -212,13 +276,69 @@ test("the stateless bridge forwards task results and event notifications without
 		expect(seen[2]?.headers.get("mcp-name")).toBe(
 			"environment.operation.settled",
 		);
+		for (const [method, category] of [
+			["fixture/http-error", "HTTP 401"],
+			["fixture/invalid-json", "invalid response"],
+			["fixture/invalid-envelope", "invalid response"],
+			["fixture/http-invalid-envelope", "HTTP 503"],
+			["fixture/stream-eof", "stream ended without a valid reply"],
+			["fixture/stream-oversize", "response exceeded its bound"],
+		]) {
+			await send({ jsonrpc: "2.0", id: method, method });
+			expect(await next()).toEqual({
+				jsonrpc: "2.0",
+				id: method,
+				error: {
+					code: -32603,
+					message: `Bridge request failed (${category}); inspect durable receipts before retrying`,
+				},
+			});
+		}
+		await send({
+			jsonrpc: "2.0",
+			id: "fixture/rpc-error",
+			method: "fixture/rpc-error",
+		});
+		expect(await next()).toEqual({
+			jsonrpc: "2.0",
+			id: "fixture/rpc-error",
+			error: { code: -32602, message: "Invalid params" },
+		});
+		for (const method of [
+			"fixture/http-null-error",
+			"fixture/stream-null-error",
+		]) {
+			await send({ jsonrpc: "2.0", id: method, method });
+			expect(await next()).toEqual(nullIdError);
+		}
+		await send({ jsonrpc: "2.0", id: "pending", method: "fixture/pending" });
+		await pending.promise;
+		await send({ jsonrpc: "2.0", method: "notifications/fixture" });
+		expect(await next()).toEqual(upstreamNotice);
+		finishPending.resolve();
+		expect(await next()).toEqual({
+			jsonrpc: "2.0",
+			id: "pending",
+			result: "real reply",
+		});
 		child.stdin.end();
 		expect(await child.exited).toBe(0);
 		const stderr = await new Response(child.stderr).text();
 		expect(stderr).not.toContain(token);
 	} finally {
+		finishPending.resolve();
 		if (child.exitCode === null) child.kill("SIGTERM");
 		await child.exited;
 		server.stop(true);
 	}
+});
+
+test("transport diagnostics only retain allowlisted codes", () => {
+	const privateText = "private URL or token";
+	expect(
+		transportCode(new Error(privateText, { cause: { code: "ECONNREFUSED" } })),
+	).toBe("ECONNREFUSED");
+	expect(
+		transportCode(new Error("ECONNREFUSED", { cause: { code: privateText } })),
+	).toBe("unknown");
 });

@@ -1,8 +1,10 @@
 import { createInterface } from "node:readline";
+import { transportCode } from "./transport-failure.ts";
 
 const maxInputBytes = 65536;
 const maxFrameBytes = 1_048_576;
 const maxNameLength = 4096;
+const frameTooLarge = Symbol("bridge-frame-too-large");
 
 type JsonRpcMessage = Record<string, unknown> & {
 	jsonrpc?: unknown;
@@ -10,7 +12,6 @@ type JsonRpcMessage = Record<string, unknown> & {
 	method?: unknown;
 	params?: unknown;
 };
-type Frame = Record<string, unknown>;
 
 function record(value: unknown): Record<string, unknown> | undefined {
 	return value && typeof value === "object" && !Array.isArray(value)
@@ -22,6 +23,32 @@ function requestId(value: unknown): string | number | undefined {
 	return typeof value === "string" || typeof value === "number"
 		? value
 		: undefined;
+}
+
+function responseKind(value: unknown, id: string | number | undefined) {
+	const frame = record(value);
+	if (frame?.jsonrpc !== "2.0") return;
+	const hasResult = "result" in frame;
+	const hasError = "error" in frame;
+	if (typeof frame.method === "string" && !hasResult && !hasError) {
+		if ("id" in frame && requestId(frame.id) === undefined) return;
+		if (
+			"params" in frame &&
+			!record(frame.params) &&
+			!Array.isArray(frame.params)
+		)
+			return;
+		return "message";
+	}
+	if ("method" in frame || hasResult === hasError) return;
+	if (id === undefined || (frame.id !== id && !(hasError && frame.id === null)))
+		return;
+	if (hasError) {
+		const error = record(frame.error);
+		if (!Number.isInteger(error?.code) || typeof error?.message !== "string")
+			return;
+	}
+	return "reply";
 }
 
 const headerNameMethods = new Set([
@@ -105,6 +132,8 @@ export async function runStdioBridge(options: {
 		const id = requestId(message.id),
 			controller = new AbortController();
 		if (id !== undefined) controllers.set(id, controller);
+		let failure: string | undefined;
+		let replied = false;
 		try {
 			const response = await fetch(options.url, {
 				method: "POST",
@@ -112,19 +141,19 @@ export async function runStdioBridge(options: {
 				body: JSON.stringify(message),
 				signal: controller.signal,
 			});
+			if (!response.ok) failure = `HTTP ${response.status}`;
 			const contentType = response.headers.get("content-type") ?? "";
 			if (contentType.includes("text/event-stream") && response.body) {
 				const reader = response.body.getReader(),
 					decoder = new TextDecoder();
 				let buffer = "";
-				let finished = false;
-				while (!finished) {
+				while (!replied) {
 					const { done, value } = await reader.read();
 					if (done) break;
 					buffer += decoder.decode(value, { stream: true });
 					if (Buffer.byteLength(buffer) > maxFrameBytes) {
 						await reader.cancel().catch(() => {});
-						throw new Error("bridge-frame-too-large");
+						throw frameTooLarge;
 					}
 					for (;;) {
 						const boundary = buffer.search(/\r?\n\r?\n/);
@@ -139,24 +168,21 @@ export async function runStdioBridge(options: {
 							.map((line) => line.slice(5).trimStart())
 							.join("\n");
 						if (!data) continue;
-						for (const line of data.split("\n")) {
-							let parsed: Frame;
-							try {
-								const value = JSON.parse(line) as unknown;
-								const object = record(value);
-								if (!object) continue;
-								parsed = object;
-							} catch {
-								continue;
-							}
-							await write(parsed);
-							if (
-								parsed.id !== undefined &&
-								("result" in parsed || "error" in parsed)
-							)
-								finished = true;
+						let parsed: unknown;
+						try {
+							parsed = JSON.parse(data);
+						} catch {
+							continue;
 						}
+						const kind = responseKind(parsed, id);
+						if (!kind || (kind === "reply" && replied)) continue;
+						await write(parsed);
+						if (kind === "reply") replied = true;
 					}
+				}
+				if (id !== undefined && !replied) {
+					failure ??= "stream ended without a valid reply";
+					throw new Error("bridge-incomplete-response");
 				}
 				return;
 			}
@@ -164,26 +190,21 @@ export async function runStdioBridge(options: {
 			let parsed: unknown;
 			try {
 				parsed = JSON.parse(text);
+				const kind = responseKind(parsed, id);
+				if (!kind || (id !== undefined && kind !== "reply"))
+					throw new Error("bridge-invalid-response");
 			} catch {
+				failure ??= "invalid response";
 				throw new Error("bridge-invalid-response");
-			}
-			if (!response.ok) {
-				const body = record(parsed);
-				if (body && (body.jsonrpc !== undefined || body.id !== undefined)) {
-					await write(body);
-					return;
-				}
-				throw new Error("bridge-request-failed");
 			}
 			await write(parsed);
 		} catch (error) {
-			if (controller.signal.aborted) return;
+			if (controller.signal.aborted || replied) return;
+			if (error === frameTooLarge) failure = "response exceeded its bound";
 			if (id !== undefined)
 				await errorFor(
 					id,
-					error instanceof Error && error.message === "bridge-frame-too-large"
-						? "Bridge response exceeded its bound"
-						: "Bridge request failed; inspect durable receipts before retrying",
+					`Bridge request failed (${failure ?? `transport: ${transportCode(error)}`}); inspect durable receipts before retrying`,
 				);
 		} finally {
 			if (id !== undefined) controllers.delete(id);
