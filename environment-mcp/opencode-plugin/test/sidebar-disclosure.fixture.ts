@@ -38,69 +38,73 @@ async function checkDisclosure() {
 				},
 			},
 		} as unknown as Context;
-		await using ui = await testRender(
+		const ui = await testRender(
 			() => createComponent(WorkloadSidebar, { context, sessionID: "fixture" }),
 			{ width: 72, height: 14 },
 		);
-		await ui.flush();
-		const locate = (label: string) => {
-			const lines = ui.captureCharFrame().split("\n");
-			const y = lines.findIndex((line) => line.includes(label));
-			if (y < 0) throw new Error(`Missing ${label}: ${lines.join("\n")}`);
-			return [lines[y].indexOf(label), y] as const;
-		};
-		const style = (y: number) => ui.captureSpans().lines[y].spans[0];
-		const toggle = async (label: string) => {
-			await ui.mockMouse.click(...locate(label));
+		try {
 			await ui.flush();
-		};
-		assert.equal(style(0)?.attributes, TextAttributes.BOLD);
-		const normal = style(0)?.fg.toString();
-		await ui.mockMouse.moveTo(...locate("▼ Environment"));
-		await ui.flush();
-		assert.notEqual(style(0)?.fg.toString(), normal);
-		await ui.mockMouse.moveTo(0, 12);
-		await ui.flush();
-		assert.equal(style(0)?.fg.toString(), normal);
-		const [environmentX, environmentY] = locate("▼ Environment");
-		const [notificationsX, notificationsY] = locate("▼ Notifications");
-		await ui.mockMouse.drag(
-			environmentX,
-			environmentY,
-			environmentX + 3,
-			environmentY,
-		);
-		await ui.flush();
-		assert.match(ui.captureCharFrame(), /▼ Environment/);
-		await ui.mockMouse.drag(
-			environmentX,
-			environmentY,
-			notificationsX,
-			notificationsY,
-		);
-		await ui.flush();
-		assert.match(ui.captureCharFrame(), /▼ Environment/);
-		assert.match(ui.captureCharFrame(), /▼ Notifications/);
-		await toggle("▼ Environment");
-		assert.equal(locate("▼ Notifications")[1], 1);
-		assert.match(ui.captureCharFrame(), /Notifications unavailable/);
-		assert.doesNotMatch(ui.captureCharFrame(), /Can’t check apps/);
-		await toggle("▼ Notifications");
-		assert.equal(locate("▶ Notifications")[1], 1);
-		assert.equal(style(1)?.attributes, TextAttributes.BOLD);
-		assert.doesNotMatch(ui.captureCharFrame(), /Notifications unavailable/);
-		await layer?.()
-			.commands?.find(
-				(command) =>
-					command.id === "environment.show-push-status" && command.palette,
-			)
-			?.run();
-		assert.equal(toasts.length, 1);
-		await toggle("▶ Environment");
-		assert.match(ui.captureCharFrame(), /Can’t check apps/);
-		assert.doesNotMatch(ui.captureCharFrame(), /Notifications unavailable/);
-		await toggle("▶ Notifications");
-		assert.match(ui.captureCharFrame(), /Notifications unavailable/);
+			const locate = (label: string) => {
+				const lines = ui.captureCharFrame().split("\n");
+				const y = lines.findIndex((line) => line.includes(label));
+				if (y < 0) throw new Error(`Missing ${label}: ${lines.join("\n")}`);
+				return [lines[y].indexOf(label), y] as const;
+			};
+			const style = (y: number) => ui.captureSpans().lines[y].spans[0];
+			const toggle = async (label: string) => {
+				await ui.mockMouse.click(...locate(label));
+				await ui.flush();
+			};
+			assert.equal(style(0)?.attributes, TextAttributes.BOLD);
+			const normal = style(0)?.fg.toString();
+			await ui.mockMouse.moveTo(...locate("▼ Environment"));
+			await ui.flush();
+			assert.equal(style(0)?.fg.toString(), normal);
+			await ui.mockMouse.moveTo(0, 12);
+			await ui.flush();
+			assert.equal(style(0)?.fg.toString(), normal);
+			const [environmentX, environmentY] = locate("▼ Environment");
+			const [notificationsX, notificationsY] = locate("▼ Notifications");
+			await ui.mockMouse.drag(
+				environmentX,
+				environmentY,
+				environmentX + 3,
+				environmentY,
+			);
+			await ui.flush();
+			assert.match(ui.captureCharFrame(), /▼ Environment/);
+			await ui.mockMouse.drag(
+				environmentX,
+				environmentY,
+				notificationsX,
+				notificationsY,
+			);
+			await ui.flush();
+			assert.match(ui.captureCharFrame(), /▼ Environment/);
+			assert.match(ui.captureCharFrame(), /▼ Notifications/);
+			await toggle("▼ Environment");
+			assert.equal(locate("▼ Notifications")[1], 1);
+			assert.match(ui.captureCharFrame(), /Notifications unavailable/);
+			assert.doesNotMatch(ui.captureCharFrame(), /Can’t check apps/);
+			await toggle("▼ Notifications");
+			assert.equal(locate("▶ Notifications")[1], 1);
+			assert.equal(style(1)?.attributes, TextAttributes.BOLD);
+			assert.doesNotMatch(ui.captureCharFrame(), /Notifications unavailable/);
+			await layer?.()
+				.commands?.find(
+					(command) =>
+						command.id === "environment.show-push-status" && command.palette,
+				)
+				?.run();
+			assert.equal(toasts.length, 1);
+			await toggle("▶ Environment");
+			assert.match(ui.captureCharFrame(), /Can’t check apps/);
+			assert.doesNotMatch(ui.captureCharFrame(), /Notifications unavailable/);
+			await toggle("▶ Notifications");
+			assert.match(ui.captureCharFrame(), /Notifications unavailable/);
+		} finally {
+			ui.renderer.destroy();
+		}
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}

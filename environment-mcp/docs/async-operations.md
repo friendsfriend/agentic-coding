@@ -412,6 +412,35 @@ workload views in both fixture worktrees. Private TUIs, host and controller were
 closed, and the exact fixture and source snapshot were removed. Existing sessions,
 shared configuration, services, and repository files were not changed by the run.
 
+#### Actionable failure native-UI acceptance (2026-12-09)
+
+The private Environment controller and both plugin entrypoints used feature
+commit `e95111ba3472f0694d7cf8eaf6f70fbe7c4d938e`, tree
+`e07c8765e8d860e3035632b5545bb7acbe292262`, with parent
+`0273b0d6c3b136fac62c58a039ed1aa5d561b747`. All 2,327 tracked blobs and modes
+matched the pinned snapshot before and after acceptance. Native hosts ran
+OpenCode **2.4.5** with zero credentials and zero available providers; no model
+calls occurred. This evidence applies to the pinned feature, not automatically
+to subsequent UI changes.
+
+| Check | Observed result |
+| --- | --- |
+| Evidence-based failure guidance | The native sidebar showed `acceptance-app: Test failed`, the structured nonzero exit, and guidance to inspect the receipt and available logs. Fixture output saying `authentication failed` was neither echoed nor used to diagnose an authorization failure. |
+| One on-demand receipt read | **Open operation details** displayed receipt `076e3a1c-252f-4790-b256-65632db7b9b1`, target `fail-test`, action `test`, and its output. Controller diagnostics recorded exactly one `env_operation` call across opening, viewing and closing, and zero acknowledgment calls. The error remained visible after closing. |
+| Explicit acknowledgment | The native **Acknowledge** command removed the row from origin and observer sidebars. The receipt remained readable at revision 3 with a failed result and exit code 23. |
+| Foreign-client privacy | The observer sidebar showed a generic failure, unknown cause and a neutral details-unavailable label, without receipt-derived diagnosis, payload or open/acknowledge controls. Its authenticated MCP receipt read returned `operation-unavailable`. |
+| Linked-worktree isolation | The linked worktree showed no notification; an acknowledgment attempt there returned `operation-unavailable`. |
+
+**Not exercised:** receipt expiry or access disappearing after the Open action
+was rendered. The foreign observer verified the unavailable native state, not a
+late refused read from an already-rendered action. These cases remain unverified
+by this live run.
+
+Authenticated Environment MCP confirmed zero owned resources for both clients
+and empty workload views in both worktrees. Private TUIs, hosts and controller
+were closed, and the exact temporary root was removed. No production files,
+Git refs or shared services were changed during acceptance.
+
 #### Session-bound planned-stop acceptance (2026-12-08)
 
 A separately authorized private OpenCode **2.4.5** host used the explicitly
