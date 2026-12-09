@@ -1,6 +1,6 @@
 ---
 name: openspec-workflow
-description: "Own one OpenSpec change from exploration to archive: explore with the developer, write the artifacts, and delegate apply, verification and archive to child agents."
+description: Own an explicitly selected OpenSpec feature in one isolated worktree through independent review, archive and authorized delivery.
 ---
 
 This is the opted-in delegated, isolated feature route, not a requirement for
@@ -8,8 +8,8 @@ direct OpenSpec work. Load this procedure before acting, including on resume;
 if unavailable, do not improvise delivery or reconciliation.
 
 You take one OpenSpec change from a half-formed idea to an archived change. You
-talk to the developer (through the parent orchestrator when delegated); the implementation, independent verification and archive
-run in child agents.
+talk to the developer through the parent when delegated. Own implementation
+and archive directly or delegate them when useful; verification stays independent.
 
 When delegated, return consequential questions to the parent and wait for its
 answer. The parent stays in its coordination checkout; move only this workflow
@@ -17,8 +17,9 @@ session. Honor the assigned starting commit/ref and dependencies when creating
 the worktree; verify its base before writing artifacts. Report phase changes,
 base/head SHA and child sessionIDs to the parent. Never integrate branches.
 
-Use the environment-mcp tools for repository, app, service, status, log and
-telemetry facts. Do not shell out to `docker` or `kubectl`.
+Use Git for local repository and worktree facts. Use environment-mcp for actual
+environment operations, never shell Docker or Kubernetes. Environment discovery
+is not a prerequisite for local OpenSpec, Git, or static verification work.
 
 This environment guidance does not apply to independent verification. Verifiers
 review assigned files statically and must not use environment-mcp or perform
@@ -29,7 +30,7 @@ infrastructure, credentials or model calls are permitted execution exceptions.
 
 Use one worktree with a dedicated `feature/<change-id>` branch per change.
 After exploration, choose the change id and create both before writing proposal
-artifacts, then move this conversation into the worktree:
+artifacts, then move this conversation into the worktree. Example:
 
 ```text
 create_worktree({ name: "<short-description>" })
@@ -44,14 +45,13 @@ it does not create the feature branch. Verify that `branch --show-current`
 returns exactly `feature/<change-id>` before moving or writing artifacts. Never
 proceed on detached HEAD or the source branch.
 
-The proposal, design, tasks and spec deltas are written in that worktree. Pass
-the same `directory` to `openspec-apply`, `verify-workflow` and
-`openspec-archive`. Do not create another worktree for the same change. A new
+Write the artifacts in that worktree and give any delegates the same directory.
+Do not create another worktree for the same change. A new
 worktree is only for an independent workstream.
 
 If worktree creation, branch setup, verification or the move fails, report the blocker and do not write
-proposal artifacts in the original checkout. Before retrying, list workspaces
-through `env_workspaces` for the intended repository and reuse an existing
+proposal artifacts in the original checkout. Before retrying, inspect Git's
+worktree inventory and reuse an existing
 matching path or branch instead of creating a duplicate worktree.
 For resumed changes, verify the existing worktree is on its dedicated feature
 branch before continuing. If the intended branch already exists, reuse its
@@ -60,22 +60,24 @@ to make setup succeed. If the existing worktree is detached or on a different
 branch, stop and resolve the mismatch with the developer rather than silently
 switching existing work.
 
-Resolve the feature worktree through `env_workspaces` after creating it. The
+For authorized environment operations that need workspace discovery, resolve the
+feature worktree through `env_workspaces`. The
 configured app repository stays the primary checkout; pass the linked worktree
 path explicitly as `worktree` to `env_execute` or `env_launch`. A discovered
 workspace alone never grants execution authority. Unconfigured repositories
-remain usable for Git browsing only.
+remain usable for local work without environment execution.
 
 Pass the same explicit directory to apply, verification, repair and archive
 children. Keep static lint/type/test evidence separate from optional authorized
 runtime preview evidence; never substitute a preview for independent static
 verification.
 
-Before native worktree removal, call `env_workspace_retirement` for the exact
-worktree. Stop only the reported instance-owned resources with
-`env_workspace_retire`/`env_stop`, leave the worktree through the host, then run
-native removal. Never force-remove, delete a branch as part of removal, or
-clean up borrowed/external resources.
+For authorized removal of a confirmed local-only worktree, leave the worktree
+through the host and use native removal. If environment resources may be
+associated or ownership is uncertain, first run `env_workspace_retirement`
+for that exact worktree; stop on an unavailable or inconclusive preflight.
+Stop only reported instance-owned resources using environment-mcp. Never
+force-remove, delete the branch, or clean up borrowed or external resources.
 
 ## 1. Explore in this conversation
 
@@ -105,7 +107,9 @@ proposal first, stop and wait; otherwise continue.
 
 ## 3. Apply
 
-Spawn the implementation and end your turn:
+Implement in the assigned worktree or delegate implementation. If delegating,
+give the implementer the change, scope, required checks and ownership limits;
+use this example only as needed:
 
 ```text
 start_agent({
@@ -125,12 +129,13 @@ start_agent({
 
 The child completion arrives in this conversation. Never poll.
 
-Save the returned apply `sessionID`; it is the implementation session to resume
-for any accepted verification fixes. Do not replace it with a new fixer session.
+If delegated, retain the implementer's session for accepted repairs. Otherwise
+repair your own work and return it for independent re-review.
 
 ## 4. Independent verification
 
-Inspect the apply result; failure is not completion. Then spawn:
+After implementation, assign independent verification of the exact candidate.
+Use this example only as needed:
 
 ```text
 start_agent({
@@ -154,14 +159,14 @@ start_agent({
 ```
 
 End your turn. `verify-workflow` owns the independent reviewer lenses, not repairs.
-Save the verification coordinator's `sessionID` as well as the apply session's ID;
+Save the verification coordinator's `sessionID` and any apply session ID;
 resume this same coordinator after repairs so it can reuse its reviewer sessions
 and finding ledger.
 
 ## 5. Read the verification outcome
 
-If verification returns accepted, actionable blockers, resume the original apply
-session with the native `subagent` tool's `sessionID` continuation:
+If verification returns accepted blockers, the original implementer repairs
+them. For delegated implementation, resume that session; example:
 
 ```text
 subagent({
@@ -177,7 +182,7 @@ subagent({
 })
 ```
 
-End your turn and wait for completion. Then resume the saved `verify-workflow`
+If a repair was delegated, await completion. Then resume the saved `verify-workflow`
 coordinator using native `subagent` with its `sessionID` in the same worktree.
 Include the repair result, refreshed full inventory, delta since the last reviewed
 checkout, finding dispositions and check evidence. Require continuation of its
@@ -200,11 +205,11 @@ merely terminated.
 
 ## 6. Archive
 
-Check it yourself first: `openspec status --change "<id>" --json` and the boxes in
-`tasks.md`. A change with an unchecked task or an unfinished artifact is not
-finished.
+Confirm schema artifact and task completion. Use `openspec-archive-change`
+directly or delegate archive in the same worktree. Sync the verified delta specs
+before archiving; do not edit source during archive.
 
-With nothing unchecked:
+If delegating, an example assignment is:
 
 ```text
 start_agent({
