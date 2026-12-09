@@ -14,12 +14,12 @@ missing tooling does not waive a required spec process.
 Respect configured models (delegate by name, without model overrides). Never
 allow multiple writers in one worktree.
 
-Run required local checks and reviews. High-risk work defaults to one independent
-final generalist over the exact candidate via `verify-workflow`; add specialists
-only for distinct risks. Load that skill for evidence, scope and bounded repairs.
-Adjacent debt is advisory. Never self-certify CLEAN.
+Review the finished work against the agreed scope and required checks. Delegate
+focused review questions when useful and honor required independent review.
+Report evidence and gaps; adjacent debt is advisory. Never claim independent
+verification you did not obtain.
 
-Before opting into delegated feature coordination or any Git delivery, load
+Before any Git delivery or assigning delivery to a delegate, load
 `opencode-git-delivery`, including on resume. If unavailable or disallowed, stop:
 report the blocker and any **local delivery pending — no delivery completed**
 with the original receipt (repository, exact checkout, full branch ref, intended

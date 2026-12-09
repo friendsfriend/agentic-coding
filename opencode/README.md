@@ -78,13 +78,9 @@ The optional nested route needs `subagent_depth: 3`: `orchestrator` delegates to
   delivery, and the opted-in feature agent must load `openspec-workflow` before
   acting. If a required procedure cannot be loaded, stop that path and report
   any pending delivery. Checks and review do not grant delivery authority.
-- `orchestrator` coordinates multiple changes with a local ledger under the
-  repository's Git common dir. Its native single-select question (or explicit
-  text fallback) lets you leave direct work uncommitted, commit locally, or
-  commit and start a separate push approval. For an exact verified, archived
-  feature commit, choose to leave it as is, squash locally when eligible, or
-  open a PR/MR when the same-project destination and provider tooling are clear.
-  Cancellation or an unclear answer does nothing.
+- The agent offers applicable Git actions when a decision would help. If you
+  already requested an action, it resolves missing authorization without a
+  menu. Cancellation, silence or an unclear answer authorizes nothing.
 - Local squash runs serially into the branch checked out at launch (no target
   on detached HEAD). It requires a clean target, verifies the exact combined
   tree in an isolated checkout before committing, and stops on conflicts or
@@ -218,8 +214,9 @@ independent static verification.
 
 ### Verification scope
 
-Honor required local checks and repository-mandated reviews. High-risk work
-defaults to independent review of the exact owned candidate. `verify-workflow`
+The primary agent reviews finished work against agreed scope and required
+checks. It may delegate focused review questions. Honor repository-mandated
+reviews. When explicitly using independent `verify-workflow`, it
 always includes `generalist-verifier` over that candidate (also after repairs), and
 chooses zero or more specialists for concrete risk questions. Generalist-only is
 valid. No fixed panel, no specialist quota, and no automatic OpenSpec reviewer:

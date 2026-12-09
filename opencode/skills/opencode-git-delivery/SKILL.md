@@ -14,15 +14,14 @@ and take no downstream action. The opted-in feature workflow uses its own
 Require successful applicable local checks and any required independent review
 of the exact owned candidate before offering direct delivery.
 
-After checks, use the native delivery selector below to offer three choices:
-leave changes uncommitted (default, no Git mutation), commit locally, or
-commit and push. A commit option authorizes only
-task-owned hunks. Recheck the checkout and index against the inventory, refuse
+Offer applicable Git actions when a decision would help. Otherwise, address the
+requested action and resolve any missing authorization. No authorization means
+no mutation. Recheck the checkout and index against the inventory, refuse
 if pre-existing staging is present or ownership cannot be separated safely,
 and stage only owned hunks, including in shared files. Review the entire staged
 payload before committing; stop if it differs from the intended diff or user
-edits/staging cannot be preserved. The push choice starts the separate consent
-process below; it does not itself approve an undisclosed payload. Finalize any
+edits/staging cannot be preserved. Publication requires separate exact-payload
+consent. Finalize any
 local commit using the guarded procedure below.
 
 ## Guarded local commits
@@ -88,27 +87,20 @@ does not approve integration, publication or review-request creation.
 
 ## Opted-in isolated feature coordination
 
-Only when this route is selected, use the `openspec-workflow` subagent by name
-without a model override. This is not required for direct OpenSpec use or
-isolation. One workflow owns one change from exploration through archive and
-local feature-branch commit. Keep the parent in the coordination checkout; the
-workflow moves only its own session into its feature worktree.
+Ordinary delegation does not require this delivery route. When explicitly
+assigning feature delivery, give the delegate the outcome, scope, acceptance
+criteria, exact base, worktree ownership and delivery limits. Use configured
+models. The existing `openspec-workflow` entry point is for the explicitly
+selected OpenSpec lifecycle, not a prerequisite for delegated implementation.
 
 Before delegating, record the repository identity (canonical Git common
 directory), launch checkout, and its checked-out branch ref or detached state.
 This launch snapshot determines the only candidate for local integration; do
 not replace it with a later current or default branch.
 
-Launch with `start_agent({ agent: "openspec-workflow", directory: <repository>,
-description: <change>, prompt: <assignment> })`. Supply the user's intent,
-decisions, acceptance criteria, repository, explicit starting ref/commit,
-dependencies, existing change/worktree if resuming, publishing policy and scope
-boundaries. Forward unresolved workflow questions to the user and resume that
-same child with the answer; do not guess on their behalf. Do not redundantly
-require proposal approval unless requested. Workflows commit to their dedicated
-feature branch and leave it local unless the developer explicitly requests
-feature publication and approves its exact payload. They never integrate or
-publish the integration branch.
+Only the assigned delegate owns feature delivery; it never integrates or
+publishes the integration branch. Feature publication requires separate
+exact-payload consent. Escalate consequential decisions to the developer.
 
 If the feature coordinator reports a manual handoff, record it as pending,
 not as a verified local commit. Route a developer-reported SHA back to that
@@ -117,14 +109,9 @@ confirmed exact commit and verify the same checkout, direct branch tip and
 verified identity before offering feature delivery choices. If the coordinator,
 receipt or matching state is unavailable, keep delivery pending.
 
-Track at most two independent active workflows by default. Dependencies and
-overlapping contracts/specs require serialization or explicit coordination, not
-optimistic concurrent writes. Start dependent work from the verified, integrated
-dependency; if local integration is declined or blocked, ask how to proceed
-rather than integrating it implicitly. Never let multiple agents mutate one
-worktree. Save child sessionIDs, end the turn when waiting, and consume
-completion notifications; never poll.
-Resume existing sessions/worktrees rather than creating duplicate changes.
+Never let multiple agents mutate one worktree. Coordinate overlapping work and
+don't implicitly integrate dependencies. Resume the assigned session and
+worktree rather than duplicating work; use completion notifications, not polling.
 
 ## Coordination ledger
 
@@ -196,24 +183,11 @@ Do not remove worktrees/branches automatically; follow the workflow retirement
 safety contract if cleanup is requested. Report local integration and remote
 publication separately, and keep partial failures visible.
 
-## Native delivery selector
-
-For a CLEAN, archived feature, confirm the exact verified local commit before
-offering **Leave as is** (recommended, no mutation), **Squash locally** (only
-into the eligible launch branch), and **Open PR** or **Open MR** (only with a
-supported, unambiguous review destination). Direct work uses the three direct
-work choices above, not the feature choices. Offer one decision at a time.
-
-Use the built-in `question` tool with one entry in `questions`, `header: "Git delivery"`,
-`multiple: false`, the question text in `question`, and `options` consisting of
-`{ label, description }` pairs that explain the effects and consent boundaries.
-Put the no-mutation option first and mark it recommended, not pre-approved.
-Do not add a custom free-form option; the host supplies it. If the tool cannot
-be presented, list the same applicable choices in text and wait. Cancellation,
-silence or any response that does not unambiguously choose one offered strategy
-means no action; never treat it as approval or silently switch strategies.
-
 ## Open a remote review request
+
+For the explicitly selected OpenSpec feature delivery route, confirm the
+exact source commit is the independently verified CLEAN, archived feature
+commit before proceeding, even if the source is already published.
 
 The parent alone owns request creation. Before offering this choice, identify
 one existing remote and an explicit, distinct source and base branch in the

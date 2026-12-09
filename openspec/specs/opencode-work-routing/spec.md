@@ -18,7 +18,7 @@ Shipped OpenCode policy SHALL allow the primary agent to own clear or uncertain 
 - **THEN** the primary agent may perform the OpenSpec work without handing implementation to a child unless applicable rules require delegation
 
 ### Requirement: Proportionate scoped evidence
-Required local checks and repository-mandated reviews SHALL remain in force. High-risk work SHALL default to one independent final reviewer of the exact candidate against agreed scope, without a fixed specialist panel. Out-of-scope findings SHALL be advisory; consequential scope changes SHALL require developer decision.
+The primary agent SHALL review the finished candidate against agreed scope and required checks. It MAY delegate focused review questions. Repository-mandated reviews, including independence when required, SHALL remain in force. Out-of-scope findings SHALL be advisory; consequential scope changes SHALL require developer decision.
 
 #### Scenario: Independent review discovers adjacent debt
 - **WHEN** the reviewer identifies an unrelated improvement alongside a candidate defect

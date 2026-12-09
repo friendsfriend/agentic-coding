@@ -25,7 +25,7 @@ The parent SHALL offer optional local squash integration to the branch captured 
 - **THEN** the parent does not guess a branch or finalize the integration, reports any pending state, and does not discard unrelated work.
 
 ### Requirement: Direct-work delivery choices
-After appropriate checks, the parent SHALL offer leaving changes uncommitted, committing locally or committing and pushing. It SHALL not commit automatically and SHALL commit only task-owned hunks without altering unrelated user work.
+After appropriate checks, the parent MAY offer applicable actions when a decision would help. It SHALL not commit automatically and SHALL commit only task-owned hunks without altering unrelated user work.
 
 #### Scenario: A direct task shares files with user edits
 - **WHEN** checks pass and the developer selects a commit option
@@ -38,18 +38,16 @@ Before pushing any branch, the responsible agent SHALL disclose the branch, remo
 - **WHEN** a requested push would include commits predating the authorized delivery
 - **THEN** the agent identifies those commits separately in the full outgoing range and does not publish them without explicit consent for that exact payload.
 
-### Requirement: Native Git strategy selection
-The parent SHALL present the Git delivery choices through a single-select built-in OpenCode question where available, with an explicit text fallback when unavailable. The parent SHALL not act on a canceled, absent, or ambiguous response. The selector SHALL preserve the direct-work choices of leaving changes uncommitted, committing locally, and committing and pushing under existing consent rules.
+### Requirement: Unambiguous Git authorization
+The parent SHALL not treat a canceled, absent, or ambiguous response as authorization. No interaction format or fixed menu is required.
 
-#### Scenario: Verified local feature becomes eligible for delivery
-- **WHEN** a CLEAN and archived feature has an exact verified local commit
-- **THEN** the parent offers leaving it as is, local squash into the launch branch when eligible, and opening a PR/MR only when supported and unambiguous, with no mutation by default.
-
-#### Scenario: Native question unavailable
-- **WHEN** the current client cannot present the native selector
-- **THEN** the parent lists the applicable choices in text and waits for unambiguous explicit selection before any mutation.
+#### Scenario: Developer requests a specific action
+- **WHEN** the developer requests an applicable action
+- **THEN** the parent may address that action directly without a menu, subject to all applicable authorization and exact-payload guards.
 
 ### Requirement: Opt-in remote review request
+For explicitly selected OpenSpec feature delivery, the parent SHALL confirm the exact source commit is the independently verified CLEAN, archived feature commit, including when no push is needed.
+
 The parent SHALL disclose the source branch and exact head, destination repository and base branch, remote, and existing-request handling before explicit authorization to open a PR/MR. It SHALL preserve the workflow's sole ownership of any feature push and the separate exact outgoing push consent. It SHALL use only existing authorized provider tooling, without implicit pushes, forks, permission changes, remote merges, auto-merge, or fallback writes.
 
 #### Scenario: Developer opts into remote review
