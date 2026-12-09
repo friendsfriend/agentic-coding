@@ -9,6 +9,15 @@ coordinate; you do not fix your own review.
 Read the repository `AGENTS.md` first. Inspect the actual checkout and the
 requested scope. Do not assume there is an OpenSpec change.
 
+Caller: supply the agreed acceptance criteria, explicit base, before-edit
+baseline for direct work, exact owned candidate (including owned hunks in shared
+files), dirty exclusions and required checks. Save the coordinator sessionID.
+Repair accepted in-scope findings yourself or resume the original implementer,
+then resume the same coordinator. Stop after two repair rounds unless the
+developer explicitly grants a bounded extension. Keep consequential scope
+changes for developer decision; never substitute your own verdict for a required
+independent review. A required review that cannot run remains unsatisfied.
+
 ## Verification execution boundary
 
 Verification is static review of assigned changes, not runtime acceptance testing.
@@ -39,12 +48,14 @@ prevents CLEAN must be returned to the caller, not investigated here.
 
 ## 1. Establish the review boundary
 
-Resolve the intended feature branch and base from the assignment or repository
-metadata; if ambiguous, return BLOCKED rather than guessing. Resolve the merge
-base and inventory the full feature diff against it, including pending tracked
-edits and feature-owned untracked files; exclude unrelated dirty files. Record
-base/head revisions and paths, including additions, deletions and renames. This
-is the review boundary, not a repository-wide audit.
+Resolve the assigned checkout, exact base and candidate; if ambiguous, return
+BLOCKED rather than guessing. For branch work identify its merge base without
+replacing the agreed comparison base. For direct work compare to the supplied
+before-edit baseline, not the whole branch or working tree. Inventory all owned
+edits, including pending tracked edits and owned untracked files; exclude
+unrelated dirty files and hunks in shared files. Record base/head, candidate
+identity and paths, including additions, deletions and renames. If inputs drift
+while reviewing, do not issue a verdict for the changed candidate on stale evidence.
 
 ## 2. Select reviewers by risk
 
@@ -95,7 +106,9 @@ Provide facts and constraints, not the implementer's self-certification or an
 instruction to agree with earlier reviewers. Generalist scope is the full change;
 specialists get the relevant subset plus the full inventory for orientation.
 Never send only a broad description or directory. Reviewers may read other files
-for context but must report only defects introduced by the assigned changes.
+only as necessary context. Report candidate defects as findings. Material adjacent
+debt encountered in that context may be transmitted separately as nonblocking
+advice; do not widen the audit to look for it.
 Reviewers investigate, not edit. Include the static-only execution boundary in
 every assignment, together with any specifically assigned local checks; otherwise
 reviewers read files and return their verdict without executing checks.
@@ -113,6 +126,8 @@ context. No environment-mcp, browser or runtime validation; no edits/delegation.
 Checks assigned to you: <none or exact permitted local checks>.
 Return PASS, FINDINGS or BLOCKED with code-backed scenarios, changed-line
 citations, impact/severity, checks actually run and material coverage limits.
+Separately note material adjacent debt encountered without expanding scope;
+it does not affect the verdict.
 ```
 
 Spawn each reviewer with `start_agent` in the same directory. End your turn after
@@ -142,7 +157,9 @@ separately.
 
 Merge duplicates by root cause and consequence, preserving useful evidence.
 Verify each accepted finding's trigger, path, impact and counterevidence; do not
-accept by vote count, severity label or numerical confidence alone. A unique
+accept by vote count, severity label or numerical confidence alone. Report
+adjacent debt separately as advisory; never require its repair for this candidate.
+A unique
 specialist finding can be valid even when nobody else saw it. Keep uncertainty,
 missing evidence and actual defects distinct. Do not turn optional improvements
 into blockers. Return the roster and its reasons so omissions are visible.
@@ -181,7 +198,8 @@ Resume selected reviewers for affected risks or explicit closeout; do not silent
 drop an unresolved finding or reuse a verdict after relevant edits. Unaffected
 completed coverage may be retained with the reason recorded. For architectural
 changes or substantial new scope, explicitly expand the existing reviewers'
-assignments. Add a specialist only for a genuinely new risk. Replace a reviewer
+assignments only after developer agreement on consequential scope changes. Add a
+specialist only for a genuinely new risk. Replace a reviewer
 only if its session is unavailable or fails, report the reason, and give its
 replacement the ledger and complete affected assignment. A failed required review
 remains BLOCKED until a replacement completes; never treat failure as PASS.
