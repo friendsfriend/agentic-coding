@@ -207,21 +207,16 @@ When no Environment MCP configuration exists, the installer SHALL create `config
 - **WHEN** an Environment MCP `config.json` already exists
 - **THEN** the installer SHALL leave its contents unchanged, including when `--repository` options are supplied
 
-### Requirement: Generated application targets
-When no Environment MCP environments file exists, the installer SHALL create `environments.json` with one application for the checkout repository and a shell target for each of `build`, `test`, `lint`, and `type-check` that exists as a package script, with `build` and `test` selected as defaults.
+### Requirement: Explicit application targets only
+The installer SHALL NOT infer application targets or action defaults from package scripts or other repository metadata. Targets for new configurations SHALL only be added through explicit configuration.
 
-#### Scenario: Package scripts become targets
-- **WHEN** no `environments.json` exists and the Environment MCP package defines build, test, lint, and type-check scripts
-- **THEN** the created application SHALL expose those four targets
-- **AND** each target command SHALL run the corresponding package script from the checkout root
+#### Scenario: Fresh install registers the checkout without targets
+- **WHEN** no Environment MCP `environments.json` exists, even if the package defines build, test, lint, and type-check scripts
+- **THEN** the installer SHALL create `environments.json` with one application for the checkout repository, `targets: []`, and `defaults: {}`
 
-#### Scenario: Missing package script
-- **WHEN** the package does not define one of the candidate scripts
-- **THEN** the installer SHALL omit that target and still create a valid environments file
-
-#### Scenario: Existing environments file
+#### Scenario: Existing environments file is preserved
 - **WHEN** an Environment MCP `environments.json` already exists
-- **THEN** the installer SHALL leave its contents unchanged
+- **THEN** the installer SHALL preserve its bytes unchanged, including any previously generated targets and defaults
 
 ### Requirement: Private client credentials
 When creating fresh Environment MCP client configuration, the installer SHALL create the configuration directory with owner-only access, generate distinct cryptographically random credentials for the OpenCode agent bridge and the human UI, store each in an owner-only token file, and register both clients for every authorized repository.

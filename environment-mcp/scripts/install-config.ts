@@ -621,22 +621,6 @@ function install() {
 			`Warning: ${configPath} does not authorize ${checkout}; update it manually.`,
 		);
 
-	const scripts = object(
-		parse(
-			readFileSync(join(checkout, "environment-mcp/package.json"), "utf8"),
-			"package.json",
-		).scripts,
-		"package scripts",
-	);
-	const targets = ["build", "test", "lint", "type-check"]
-		.filter((id) => typeof scripts[id] === "string")
-		.map((id) => ({
-			id,
-			action: id === "build" ? "build" : "test",
-			runtime: "shell",
-			command: `bun run --cwd environment-mcp ${id}`,
-			timeoutMs: 300_000,
-		}));
 	const clientsPath = join(config, "clients.json");
 	const previousClients = existing(clientsPath);
 	const defaults = [
@@ -729,12 +713,8 @@ function install() {
 					{
 						id: "agentic-coding",
 						repository: checkout,
-						defaults: Object.fromEntries(
-							targets
-								.filter(({ id }) => id === "build" || id === "test")
-								.map(({ id }) => [id, id]),
-						),
-						targets,
+						defaults: {},
+						targets: [],
 					},
 				],
 			}),

@@ -14,7 +14,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { readV2Configuration } from "../src/configuration/v2-configuration.ts";
 
 const checkout = realpathSync(join(import.meta.dir, "../.."));
 const helper = join(checkout, "environment-mcp/scripts/install-config.ts");
@@ -51,7 +50,7 @@ function install(home: string, ...args: string[]) {
 const service = (home: string) =>
 	join(home, ".config/systemd/user/environment-mcp.service");
 
-test("fresh installation generates private credentials, valid targets, and idempotent OpenCode and service files", () =>
+test("fresh installation registers the checkout without targets and creates private credentials and idempotent integration files", () =>
 	fixture((home) => {
 		const config = join(home, ".config/environment-mcp");
 		const code = join(home, ".config/opencode");
@@ -75,23 +74,17 @@ test("fresh installation generates private credentials, valid targets, and idemp
 		expect(json(join(config, "config.json")).repositories).toEqual(
 			repositories,
 		);
-		const app = readV2Configuration(config).apps[0];
-		expect(app.defaults).toEqual({ build: "build", test: "test" });
-		const scripts = json(
-			join(checkout, "environment-mcp/package.json"),
-		).scripts;
-		const expected = ["build", "test", "lint", "type-check"].filter(
-			(id) => typeof scripts[id] === "string",
-		);
-		expect(app.targets.map(({ id }) => id)).toEqual(expected);
-		for (const target of app.targets) {
-			expect(target.executable).toMatchObject({
-				kind: "command",
-				args: expect.arrayContaining([
-					`bun run --cwd environment-mcp ${target.id}`,
-				]),
-			});
-		}
+		expect(json(join(config, "environments.json"))).toEqual({
+			version: 1,
+			projects: [
+				{
+					id: "agentic-coding",
+					repository: checkout,
+					defaults: {},
+					targets: [],
+				},
+			],
+		});
 		const agent = join(config, "agent-token");
 		const client = join(config, "client-token");
 		expect(read(agent).trim()).toMatch(/^[a-zA-Z0-9_-]{43}$/);
@@ -154,7 +147,10 @@ test("adopts existing entries and backs up only changed OpenCode and compatible 
 		mkdirSync(config);
 		const old = new Map([
 			[join(config, "config.json"), JSON.stringify({ repositories: [home] })],
-			[join(config, "environments.json"), '{"version":1,"projects":[]}'],
+			[
+				join(config, "environments.json"),
+				`{"version":1,"projects":[{"id":"agentic-coding","repository":${JSON.stringify(checkout)},"defaults":{"build":"build"},"targets":[{"id":"build","action":"build","runtime":"shell","command":"bun run --cwd environment-mcp build","timeoutMs":300000}]}]}\n`,
+			],
 			[
 				join(config, "clients.json"),
 				JSON.stringify({

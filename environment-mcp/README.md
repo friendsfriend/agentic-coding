@@ -90,9 +90,10 @@ For the complete local setup, run from the repository root:
 ```
 
 `--repository` is optional and repeatable. A fresh setup authorizes this
-checkout and the additional repositories, generates build/test/lint/type-check
-targets, creates private agent and UI token files and client bindings under
-`~/.config/environment-mcp`, and creates `~/.local/state/environment-mcp`.
+checkout and the additional repositories, registers the checkout with no targets
+or action defaults, creates private agent and UI token files and client bindings
+under `~/.config/environment-mcp`, and creates `~/.local/state/environment-mcp`.
+Add any targets and action defaults you need explicitly in `environments.json`.
 The installer merges the OpenCode bridge and TUI plugin settings and backs up
 changed OpenCode configs and compatible units to `.bak` or numbered backups. It
 preserves existing Environment MCP config and token contents, and reuses
