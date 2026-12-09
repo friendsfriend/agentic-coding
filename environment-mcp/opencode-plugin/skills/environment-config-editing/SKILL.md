@@ -8,8 +8,8 @@ field, or when several targets must change together.
 
 ## Files
 
-The configuration root is `$ENVIRONMENT_CONFIG_DIR` or the server's
-`--config-dir` (commonly `~/.config/agentic-coding-v2`).
+The configuration root is the server's `--config-dir` (commonly
+`~/.config/environment-mcp`).
 
 - `config.json` — authorized repositories.
 - `environments.json` — projects, kinds, defaults and targets.
