@@ -10,6 +10,7 @@ import {
 import { operationEventSchema } from "../domain/operation-event.ts";
 import { ownedResourceSchema } from "../domain/owned-resource.ts";
 import { sharedServiceSchema } from "../domain/shared-service.ts";
+import { acquireJournalLock, JournalLockRefusal } from "./journal-lock.ts";
 
 // `decisions` and `acknowledgements` remain readable legacy fields; direct
 // execution never writes them.
@@ -64,18 +65,18 @@ export function openJournalStore(
 	repositories: readonly string[],
 ) {
 	let db: Database | undefined;
-	let release: (() => void) | undefined;
+	let lock: ReturnType<typeof acquireJournalLock> | undefined;
 	try {
-		const root = fs.lstatSync(directory);
+		const root = fs.lstatSync(directory, { throwIfNoEntry: false });
 		if (
 			process.platform === "win32" ||
 			!path.isAbsolute(directory) ||
+			!root?.isDirectory() ||
 			fs.realpathSync(directory) !== directory ||
-			!root.isDirectory() ||
 			(root.mode & 0o077) !== 0 ||
 			root.uid !== process.getuid?.()
 		)
-			throw unavailable();
+			throw new JournalLockRefusal("invalid");
 		if (!repositories.length || repositories.length > 64) throw unavailable();
 		for (const repository of repositories) {
 			const relative = path.relative(fs.realpathSync(repository), directory);
@@ -87,19 +88,20 @@ export function openJournalStore(
 			)
 				throw unavailable();
 		}
-		const lock = path.join(directory, "controller.lock");
-		fs.mkdirSync(lock, { mode: 0o700 });
-		const held = fs.lstatSync(lock);
-		release = () => {
-			const current = fs.lstatSync(lock);
+		const assertDirectory = () => {
+			const current = fs.lstatSync(directory);
 			if (
+				fs.realpathSync(directory) !== directory ||
 				!current.isDirectory() ||
-				current.dev !== held.dev ||
-				current.ino !== held.ino
+				current.dev !== root.dev ||
+				current.ino !== root.ino ||
+				(current.mode & 0o077) !== 0 ||
+				current.uid !== root.uid
 			)
-				throw unavailable();
-			fs.rmdirSync(lock);
+				throw new JournalLockRefusal("invalid");
 		};
+		lock = acquireJournalLock(directory, root.uid, assertDirectory);
+		lock.assertCurrent();
 		const file = path.join(directory, "environment.sqlite");
 		let created = false;
 		try {
@@ -144,28 +146,19 @@ export function openJournalStore(
 			throw error;
 		}
 		const database = db;
-		const releaseLock = release;
+		const heldLock = lock;
 		let closed = false;
 		const assertCurrent = () => {
 			if (closed) throw unavailable();
-			const current = fs.lstatSync(directory),
-				currentFile = fs.lstatSync(file),
-				currentLock = fs.lstatSync(lock);
+			heldLock.assertCurrent();
+			const currentFile = fs.lstatSync(file);
 			if (
-				fs.realpathSync(directory) !== directory ||
-				current.dev !== root.dev ||
-				current.ino !== root.ino ||
-				(current.mode & 0o077) !== 0 ||
-				current.uid !== root.uid ||
 				!currentFile.isFile() ||
 				currentFile.nlink !== 1 ||
 				currentFile.dev !== before.dev ||
 				currentFile.ino !== before.ino ||
 				(currentFile.mode & 0o077) !== 0 ||
-				currentFile.uid !== root.uid ||
-				!currentLock.isDirectory() ||
-				currentLock.dev !== held.dev ||
-				currentLock.ino !== held.ino
+				currentFile.uid !== root.uid
 			)
 				throw unavailable();
 		};
@@ -203,10 +196,10 @@ export function openJournalStore(
 				if (closed) return;
 				closed = true;
 				database.close(true);
-				releaseLock();
+				heldLock.release();
 			},
 		};
-	} catch {
+	} catch (error) {
 		let settled = true;
 		try {
 			db?.close(true);
@@ -214,11 +207,11 @@ export function openJournalStore(
 			settled = false;
 		}
 		try {
-			if (settled) release?.();
+			if (settled) lock?.release();
 		} catch {
 			/* Retain uncertain or replaced lock for inspection. */
 		}
-		throw unavailable();
+		throw error instanceof JournalLockRefusal ? error : unavailable();
 	}
 }
 

@@ -13,6 +13,7 @@ import { loadSecretSource } from "./configuration/secrets.ts";
 import { readV2Configuration } from "./configuration/v2-configuration.ts";
 import { createCapabilities } from "./interface/capabilities.ts";
 import { createMcpServer } from "./mcp/create-server.ts";
+import { JournalLockRefusal } from "./persistence/journal-lock.ts";
 import { createCatalogService } from "./services/catalog-service.ts";
 import { createGitActionService } from "./services/git-action-service.ts";
 import { createGitStatusService } from "./services/git-status-service.ts";
@@ -42,9 +43,11 @@ if (process.argv.slice(2).length === 1 && process.argv[2] === "--help") {
 			process.removeListener("SIGTERM", stop);
 			await shared.stop();
 		}
-	} catch {
+	} catch (error) {
 		process.stderr.write(
-			"Shared environment MCP failed; verify explicit configuration, private state and credential references. Details withheld.\n",
+			error instanceof JournalLockRefusal
+				? `Shared environment MCP failed: ${error.guidance}\n`
+				: "Shared environment MCP failed; verify explicit configuration, private state and credential references. Details withheld.\n",
 		);
 		process.exitCode = 1;
 	}

@@ -1047,6 +1047,24 @@ never an HTTP surface and never contains plans, arguments or credentials.
 
 ### Storage, restart and shutdown
 
+Use a canonical, user-owned private state directory on a local Unix filesystem
+that supports normal SQLite locking. Network/shared state is unsupported. The
+controller holds a SQLite lock on `controller.guard.sqlite` for its lifetime;
+the persistent file itself does not indicate ownership. Do not open, replace or
+remove it or manipulate `controller.lock` while a controller might be running.
+A suspended controller still owns the state. After abrupt exit, start the new
+controller normally: it can reuse its marker without manual clearance. This
+does not confer ownership of saved runtime processes or repair damaged data.
+
+Stop legacy controllers cleanly before upgrading. If a legacy `controller.lock`
+directory remains, the new controller leaves it untouched, even if empty. Only
+quarantine that exact directory offline after independently ruling out all
+controller ownership and preventing concurrent starts. If unsure, leave it
+untouched. Unknown artifacts also require offline inspection. To roll back after
+an abrupt exit, start the new version and stop it cleanly before starting the
+old version: clean shutdown removes the marker, but an abrupt exit deliberately
+leaves it in place to block legacy startup.
+
 `env_refresh({})` reloads the v2 environment definitions for future executions
 without restarting the shared HTTP server or discarding receipts and retained
 logs. It is also available through the registry-derived UI capability transport.
