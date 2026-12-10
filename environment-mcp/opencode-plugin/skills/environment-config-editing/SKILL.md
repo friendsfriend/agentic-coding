@@ -85,5 +85,6 @@ named targets, and writes atomically. Verify afterwards:
 
 For supported fields prefer the panel or `env_app_*` / `env_target_*`
 capabilities; they validate, back up and refresh. After a manual file edit, run
-`env_refresh` through environment-mcp or restart the service. If execution or
-owned resources are active, `env_refresh` refuses; finish or stop them first.
+`env_refresh` through environment-mcp or restart the service. If execution is in
+flight or operations are open, `env_refresh` refuses; finish or stop them first.
+An unrelated running owned workload does not block refresh.

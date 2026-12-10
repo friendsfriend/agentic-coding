@@ -5,9 +5,10 @@ import {
 	ConfigurationBusyRefusal,
 	configurationExecutionBlockers,
 } from "../domain/configuration-busy.ts";
-import type {
-	ConfigurationMutation,
-	ConfigurationMutationResult,
+import {
+	type ConfigurationMutation,
+	type ConfigurationMutationResult,
+	configurationMutationApps,
 } from "../domain/configuration-write.ts";
 import type { ControllerSafetyInventory } from "../domain/controller-safety.ts";
 import {
@@ -1113,12 +1114,20 @@ export function createCapabilities(deps: {
 	const configProfile = z.string().trim().min(1).max(64);
 	const configText = z.string().min(1).max(65536);
 	const configStrings = z.record(z.string(), z.string().max(16000));
-	const guardConfigWrite = () => {
+	const guardConfigWrite = (mutation: ConfigurationMutation) => {
 		const execution = deps.execution;
 		if (!execution) return;
+		const apps = configurationMutationApps(mutation);
+		if (!apps.length) return;
 		const blockers = configurationExecutionBlockers([
-			["active-work", () => execution.isBusy()],
-			["owned-workloads", () => execution.status().owned.length > 0],
+			["active-work", () => apps.some((app) => execution.isBusy({ app }))],
+			[
+				"owned-workloads",
+				() =>
+					execution
+						.status()
+						.owned.some((workload) => apps.includes(workload.app)),
+			],
 		]);
 		if (blockers.length) throw new ConfigurationBusyRefusal(blockers);
 	};
@@ -1132,7 +1141,7 @@ export function createCapabilities(deps: {
 		if (!config) throw new OperationRefusal("config-write-unavailable");
 		try {
 			if (!expectedDigest || !confirm) return config.preview(mutation);
-			guardConfigWrite();
+			guardConfigWrite(mutation);
 			const result: ConfigurationMutationResult = await config.apply(
 				mutation,
 				expectedDigest,
@@ -2128,7 +2137,10 @@ export function createCapabilities(deps: {
 				async (input, { signal }) => {
 					if (!input.session && !deps.repositories.includes(input.repository))
 						throw new OperationRefusal("repository-unauthorized");
-					if (input.action !== "fetch" && deps.execution?.isBusy())
+					if (
+						input.action !== "fetch" &&
+						deps.execution?.isBusy({ repository: input.repository })
+					)
 						return {
 							repository: input.repository,
 							action: input.action,
@@ -2387,7 +2399,7 @@ export function createCapabilities(deps: {
 				async (input, { signal }) => {
 					if (!input.session && !deps.repositories.includes(input.repository))
 						throw new OperationRefusal("repository-unauthorized");
-					if (deps.execution?.isBusy())
+					if (deps.execution?.isBusy({ repository: input.repository }))
 						throw new OperationRefusal("operation-in-progress");
 					const {
 						repository,
@@ -2412,7 +2424,7 @@ export function createCapabilities(deps: {
 			capability(
 				"env_refresh",
 				"Refresh configuration",
-				"Reload validated environment definitions for future execution without restarting the server. Refuses while any client has active work or owned resources. Repository authorization, client credentials and secret values are not reloaded; changing them requires a restart. Invalid configuration leaves execution unchanged.",
+				"Reload validated environment definitions for future execution without restarting the server. Refuses while any client has in-flight work or open operations; unrelated owned workloads do not block. Repository authorization, client credentials and secret values are not reloaded; changing them requires a restart. Invalid configuration leaves execution unchanged.",
 				z.strictObject({}),
 				{ readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 				async () => refresh(),
@@ -2495,6 +2507,28 @@ export function createCapabilities(deps: {
 					execution.read(operationId, progressOffset),
 			),
 			capability(
+				"env_inspection_resolve",
+				"Resolve inspection hold",
+				"Preview or resolve one interrupted operation's inspection hold. Without confirm, return the exact confirmation digest and blocker counts. With the current digest, clear inspection only when no owned resource and no unreleased shared service remains. The interruption, receipt and terminal history remain; no execution or cleanup authority is restored.",
+				z.strictObject({
+					operationId: z.uuid(),
+					confirm: z
+						.string()
+						.regex(/^[a-f0-9]{64}$/)
+						.optional(),
+				}),
+				{
+					readOnlyHint: false,
+					destructiveHint: false,
+					idempotentHint: true,
+					openWorldHint: false,
+				},
+				async ({ operationId, confirm }) =>
+					confirm
+						? execution.resolveInspection(operationId, confirm)
+						: execution.inspectInspection(operationId),
+			),
+			capability(
 				"env_execute",
 				"Execute target",
 				"Execute one configured build, test or run target. Establish a host watch for environment.operation.settled before dispatch; this returns an asynchronous handle immediately. On the event, retrieve the authoritative result with env_operation or tasks/get. Do not poll for completion. Admission and dispatch are one step; missing declared secret references refuse before dispatch. Nonzero exits are failures. Borrowed dependencies are revalidated before dispatch and never enter cleanup. Pass worktree to run shell/process commands, Docker builds, Compose, container-run or Helm targets from a linked worktree; Compose files and Helm charts must be repository-local, and network-only targets refuse. Targets with declared image/service bindings require env_launch instead.",
@@ -2543,8 +2577,27 @@ export function createCapabilities(deps: {
 				async ({ repository, workspace }, { signal }) => {
 					if (!workspace) return execution.status(repository);
 					const family = await deps.gitActions.family(workspace, signal);
-					if (family.note) throw new OperationRefusal("worktree-unsupported");
-					return execution.workloads(family.root, signal);
+					if (family.note)
+						return {
+							workloads: [],
+							truncated: false,
+							note: "workspace-not-managed",
+						};
+					try {
+						return await execution.workloads(family.root, signal);
+					} catch (error) {
+						if (
+							error instanceof OperationRefusal &&
+							(error.code === "repository-unauthorized" ||
+								error.code === "worktree-unsupported")
+						)
+							return {
+								workloads: [],
+								truncated: false,
+								note: "workspace-not-managed",
+							};
+						throw error;
+					}
 				},
 			),
 			capability(

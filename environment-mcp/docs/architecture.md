@@ -28,7 +28,7 @@ src/services/dependency-operation-service.ts
                                  exact dependency review over original bindings
 src/services/multi-repository-session.ts
                                  client-level routing over partitioned scopes
-src/operator/                    separate authenticated human inspection/decision
+src/interface/capabilities.ts    single capability registry for MCP and UI
 src/transports/http/             bounded body and bearer verification helpers
 src/services/shared-server.ts    shared-mode composition and private access file
 ```
@@ -231,10 +231,8 @@ probed, readiness is `unknown` rather than a running-only success. Docker-build
 secrets resolve v2 template, absolute file and declared environment modes at
 dispatch only; values never enter the plan or receipt and are redacted from output.
 
-Operator approval is deliberately a separate capability set: it is human-only,
-not an MCP tool, and is served by the authenticated operator API. `src/operator/`
-adds an operator OpenTUI client/controller/view over that interface: exact-plan
-approve/reject decisions plus inspection-required acknowledgement. It is built as
-`environment-mcp/operator-ui`, never enters the agent registry and is never
-importable from `src/ui/` by the architecture test. The agent MCP/UI parity rule
-applies only to agent capabilities.
+Execution is direct: there is no approval listener, access file or separate
+operator API. Inspection acknowledgement is an authenticated capability
+(`env_inspection_resolve`) constrained to exact ownership proof; it preserves the
+interrupted record and grants no execution or cleanup authority. The agent MCP/UI
+parity rule applies to every registry action.

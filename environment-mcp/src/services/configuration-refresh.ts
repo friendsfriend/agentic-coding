@@ -11,19 +11,18 @@ import { OperationRefusal } from "../domain/operation.ts";
 export function sharedConfigurationBlockers(
 	bindings: Iterable<{
 		scopeId: string;
-		execution: { isBusy(): boolean; status(): { owned: readonly unknown[] } };
+		execution: { isBusy(): boolean };
 	}>,
 	scopeHasOpenWork: (scopeId: string) => boolean,
 ) {
 	function* checks() {
 		for (const binding of bindings) {
+			// Owned workloads no longer block a manifest swap: running plans are
+			// frozen and their receipts are authoritative. Open or in-flight work
+			// remains fenced because it may still depend on the current manifest.
 			yield [
 				"active-work",
 				() => scopeHasOpenWork(binding.scopeId) || binding.execution.isBusy(),
-			] as const;
-			yield [
-				"owned-workloads",
-				() => binding.execution.status().owned.length !== 0,
 			] as const;
 		}
 	}

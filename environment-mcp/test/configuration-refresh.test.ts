@@ -32,7 +32,10 @@ test("MCP HTTP explains only the blockers at the rejecting configuration gate", 
 		JSON.stringify({ repositories }),
 	);
 	const definitions = path.join(root, "environments.json");
-	const original = JSON.stringify({ version: 1, projects: [] });
+	const original = JSON.stringify({
+		version: 1,
+		projects: [{ id: "fixture-app", repository, targets: [] }],
+	});
 	fs.writeFileSync(definitions, original);
 	const token = "fixture".repeat(8);
 	const state = path.join(root, "state");
@@ -56,9 +59,11 @@ test("MCP HTTP explains only the blockers at the rejecting configuration gate", 
 		}),
 		"executable",
 	);
-	let owned: { id: string }[] = [];
+	let owned: { id: string; app?: string }[] = [];
+	const busyApps = new Set<string>();
 	const execution = {
-		isBusy: () => false,
+		isBusy: (filter?: { app?: string }) =>
+			filter?.app === undefined ? busyApps.size > 0 : busyApps.has(filter.app),
 		status: () => ({ owned }),
 	} as ExecutionSession;
 	const refresh = createConfigurationRefresh({
@@ -69,7 +74,7 @@ test("MCP HTTP explains only the blockers at the rejecting configuration gate", 
 				[
 					{
 						scopeId: scope.id,
-						execution: { isBusy: () => false, status: () => ({ owned: [] }) },
+						execution: { isBusy: () => false },
 					},
 				],
 				journal.scopeHasOpenWork,
@@ -121,19 +126,59 @@ test("MCP HTTP explains only the blockers at the rejecting configuration gate", 
 			refusal("configuration-busy", activeGuidance),
 		);
 
-		const args = { id: "fixture-app", kind: "app" as const, repository };
-		const mutation = { operation: "app-create" as const, app: args };
+		const args = { id: "fixture-app", kind: "app" as const };
+		const mutation = { operation: "app-update" as const, ...args };
 		const { expectedDigest, confirm } = config.preview(mutation);
 		const write = () =>
 			client.callTool({
-				name: "env_app_create",
+				name: "env_app_update",
 				arguments: { ...args, expectedDigest, confirm },
 			});
-		owned = [{ id: "visible-workload" }];
+		owned = [];
+		busyApps.add("fixture-app");
+		expect(await write()).toMatchObject(
+			refusal("configuration-busy", activeGuidance),
+		);
+		busyApps.clear();
+		busyApps.add("unrelated-app");
+		expect(await write()).toMatchObject(
+			refusal(
+				"configuration-refresh-invalid",
+				`The write was rolled back because configuration refresh was busy. ${activeGuidance}`,
+			),
+		);
+		busyApps.clear();
+		owned = [{ id: "visible-workload", app: "fixture-app" }];
 		expect(await write()).toMatchObject(
 			refusal(
 				"configuration-busy",
 				"Owned workloads are present. Use env_status to inspect workloads in your own scope; coordinate with the controller operator if the blocker is outside your scope.",
+			),
+		);
+		expect(fs.readFileSync(definitions, "utf8")).toBe(original);
+		const createArgs = {
+			id: "created-app",
+			kind: "app" as const,
+			repository,
+		};
+		const createMutation = {
+			operation: "app-create" as const,
+			app: createArgs,
+		};
+		const createPreview = config.preview(createMutation);
+		expect(
+			await client.callTool({
+				name: "env_app_create",
+				arguments: {
+					...createArgs,
+					expectedDigest: createPreview.expectedDigest,
+					confirm: createPreview.confirm,
+				},
+			}),
+		).toMatchObject(
+			refusal(
+				"configuration-refresh-invalid",
+				`The write was rolled back because configuration refresh was busy. ${activeGuidance}`,
 			),
 		);
 		expect(fs.readFileSync(definitions, "utf8")).toBe(original);
@@ -183,30 +228,31 @@ test("MCP HTTP explains only the blockers at the rejecting configuration gate", 
 	}
 });
 
-test("shared refresh reports both execution blocker categories without replacing an established refusal", () => {
+test("shared refresh reports active execution without replacing an established refusal", () => {
 	const unavailable = new Error("Unavailable fixture observation");
 	const unreadable = {
 		scopeId: "unreadable",
 		execution: {
-			isBusy: () => false,
-			status: () => {
+			isBusy: () => {
 				throw unavailable;
 			},
 		},
 	};
-	const owned = {
-		scopeId: "owned",
-		execution: { isBusy: () => false, status: () => ({ owned: [{}] }) },
+	const busy = {
+		scopeId: "busy",
+		execution: {
+			isBusy: () => true,
+		},
 	};
 	expect(() =>
-		sharedConfigurationBlockers([unreadable, owned], () => false),
+		sharedConfigurationBlockers([unreadable, busy], () => false),
 	).toThrow(unavailable);
 	expect(
 		sharedConfigurationBlockers(
-			[unreadable, owned],
+			[unreadable, busy],
 			(id) => id === "unreadable",
 		),
-	).toEqual(["active-work", "owned-workloads"]);
+	).toEqual(["active-work"]);
 });
 
 test("refresh publishes complete definitions only when idle and authorization is unchanged", () => {

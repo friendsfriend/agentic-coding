@@ -5,6 +5,7 @@ import {
 	ownedWorkloadLimit,
 } from "../domain/owned-workload.ts";
 import {
+	type ExecutionBusyFilter,
 	type ExecutionSession,
 	resolveWorktreeContext,
 } from "./execution-service.ts";
@@ -268,8 +269,31 @@ export function createMultiRepositoryExecutionSession(
 		sharedService(service: string) {
 			return primary().current.execution.sharedService(service);
 		},
-		isBusy() {
-			return runtimes.some((runtime) => runtime.current.execution.isBusy());
+		inspectInspection(id: string) {
+			return primary().current.execution.inspectInspection(id);
+		},
+		resolveInspection(id: string, confirm: string) {
+			return primary().current.execution.resolveInspection(id, confirm);
+		},
+		isBusy(filter?: ExecutionBusyFilter) {
+			if (filter?.repository) {
+				const repository = filter.repository;
+				const selected =
+					runtimes.find((runtime) => runtime.repository === repository) ??
+					runtimes.find((runtime) => {
+						try {
+							resolveWorktreeContext(runtime.repository, repository);
+							return true;
+						} catch {
+							return false;
+						}
+					});
+				if (selected)
+					return selected.current.execution.isBusy({ app: filter.app });
+			}
+			return runtimes.some((runtime) =>
+				runtime.current.execution.isBusy({ app: filter?.app }),
+			);
 		},
 		status(repository?: string) {
 			if (repository) {

@@ -17,9 +17,11 @@ The configuration tools are intentionally two-step. For every mutation:
 If the revision changed between preview and confirmation, stop and preview
 again. Do not guess a digest or retry with a stale one.
 
-Configuration writes are refused while execution is busy or owned resources
-exist. `env_refresh` reloads validated environment definitions for future work;
-it refuses while a client has active work or owned resources. Repository
+Configuration writes are refused while in-flight work or an owned workload for
+the affected app could be changed. Creating an app or target has no affected
+owned workload. `env_refresh` reloads validated environment definitions for
+future work; it refuses while a client has in-flight work or open operations,
+but an unrelated running owned workload does not block it. Repository
 authorization, client credentials and secret values require a server restart to
 change. Invalid configuration leaves the current execution setup unchanged.
 

@@ -72,6 +72,13 @@ type FrozenDependency = {
 	cleanup: "never";
 };
 
+/** Narrow a mutation gate to the repository/worktree and app it protects.
+ * Omitted fields retain the controller-wide behavior. */
+export type ExecutionBusyFilter = {
+	repository?: string;
+	app?: string;
+};
+
 async function gitHead(directory: string) {
 	const child = Bun.spawn(["git", "-C", directory, "rev-parse", "HEAD"], {
 		stdin: "ignore",
@@ -610,7 +617,11 @@ export function createExecutionService(
 				);
 			const runs = new Map<
 				string,
-				{ controller: AbortController; promise: Promise<unknown> }
+				{
+					controller: AbortController;
+					promise: Promise<unknown>;
+					app: string;
+				}
 			>();
 			const liveOutputLimit = 4 * 1024 * 1024;
 			const liveOutput = new Map<
@@ -885,7 +896,30 @@ export function createExecutionService(
 					let executable = frozen.descriptor.executable;
 					if (executable.kind === "compose" && executable.provider === "podman")
 						throw new ComposeStartupRefusal();
-					if (sharedServiceIds.length)
+					if (sharedServiceIds.length) {
+						for (const service of session.sharedServices()) {
+							if (
+								service.state !== "uncertain" ||
+								service.leases.length > 0 ||
+								service.containers.length === 0
+							)
+								continue;
+							try {
+								const observed = await executor.containersReady({
+									containers: service.containers,
+									socket: service.socket,
+									provider: service.provider,
+									signal,
+								});
+								if (observed.readiness === "ready")
+									journal.markSharedServiceReady(
+										service.service,
+										service.containers,
+									);
+							} catch {
+								/* Exact observation unavailable; keep the hold. */
+							}
+						}
 						session.acquireSharedLeases(
 							sharedServiceIds,
 							frozen.intent.app,
@@ -893,6 +927,7 @@ export function createExecutionService(
 							cwd,
 							permit.id,
 						);
+					}
 					let receipt: ExecutionReceipt;
 					if (executable.kind === "process") {
 						if (!executor.processStart)
@@ -2386,21 +2421,8 @@ export function createExecutionService(
 						const target = app?.targets.find(
 							(target) => target.id === intent.target,
 						);
-						if (!app || !target?.executable) {
-							console.error(
-								"DEBUG target",
-								JSON.stringify({
-									intent,
-									directory: scope.workspace.directory,
-									apps: manifest.apps.map((entry) => [
-										entry.id,
-										entry.repository,
-									]),
-									targets: app?.targets.map((entry) => entry.id),
-								}),
-							);
+						if (!app || !target?.executable)
 							throw new OperationRefusal("operation-unavailable");
-						}
 						const prerequisites = target.prerequisites.map((prerequisite) => {
 							const prerequisiteApp = manifest.apps.find(
 								(app) => app.id === prerequisite.app,
@@ -2662,11 +2684,31 @@ export function createExecutionService(
 				sharedService(service: string) {
 					return session.sharedService(service);
 				},
-				isBusy() {
+				inspectInspection(id: string) {
+					return journal.inspectInspection(principal, id);
+				},
+				resolveInspection(id: string, confirm: string) {
+					return journal.resolveInspection(principal, id, confirm);
+				},
+				isBusy(filter?: ExecutionBusyFilter) {
+					if (filter?.repository) {
+						const repository = session.scope().workspace.directory;
+						if (filter.repository !== repository) {
+							try {
+								resolveWorktreeContext(repository, filter.repository);
+							} catch {
+								return false;
+							}
+						}
+					}
 					return (
-						runs.size > 0 ||
-						[...instanceTransitions.values()].some(
-							(transition) => transition.scope === scopeId,
+						[...runs.values()].some(
+							(run) => filter?.app === undefined || run.app === filter.app,
+						) ||
+						[...instanceTransitions.entries()].some(
+							([key, transition]) =>
+								transition.scope === scopeId &&
+								(filter?.app === undefined || key.endsWith(`\0${filter.app}`)),
 						)
 					);
 				},
@@ -3059,7 +3101,7 @@ export function createExecutionService(
 						options.onEvent?.({ type: "git", repository });
 						options.onEvent?.({ type: "services", repository });
 					});
-					runs.set(id, { controller, promise });
+					runs.set(id, { controller, promise, app: frozen.intent.app });
 					return {
 						operation: operationView(issued.operation, journal.host),
 						receipt: null,
@@ -3223,7 +3265,7 @@ export function createExecutionService(
 						options.onEvent?.({ type: "git", repository });
 						options.onEvent?.({ type: "services", repository });
 					});
-					runs.set(id, { controller, promise });
+					runs.set(id, { controller, promise, app: stored.intent.app });
 					return {
 						operation: operationView(issued.operation, journal.host),
 						receipt: null,

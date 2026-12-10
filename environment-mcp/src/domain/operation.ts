@@ -62,6 +62,10 @@ export const operationRecordSchema = z.strictObject({
 	 * interrupted/unknown operation. */
 	cancelRequested: z.boolean().optional(),
 	inspectionRequired: z.boolean(),
+	/** Set only by the explicit, resource-proven inspection resolution path.
+	 * The interrupted state and terminal history remain authoritative. */
+	inspectionResolvedAt: z.number().int().optional(),
+	inspectionResolution: z.enum(["explicit"]).optional(),
 	result: z.string().optional(),
 	/** Later runtime observations do not rewrite the immutable startup result. */
 	runtimeExits: z.array(runtimeExitSchema).max(32).optional(),

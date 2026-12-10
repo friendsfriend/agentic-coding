@@ -10,7 +10,7 @@ Read-only stdio advertises `env_workspaces`, `env_workspace_retirement`,
 `env_list`, `env_git`, `env_git_changes`,
 `env_git_diff`, `env_git_branches`, `env_git_worktrees`, `env_git_remotes`,
 `env_git_log`, `env_git_commit`, `env_git_tags` and `env_git_stashes`. Shared HTTP mode additionally advertises `env_git_action`,
-`env_git_write`, `env_execute`, `env_launch`, `env_workspace_retire`, `env_operation`, `env_status`, `env_stop`,
+`env_git_write`, `env_execute`, `env_launch`, `env_workspace_retire`, `env_operation`, `env_inspection_resolve`, `env_status`, `env_stop`,
 `env_refresh`, `env_telemetry`, `env_logs`, `env_container_stats`, `env_clusters`,
 `env_cluster_resources`, `env_cluster_namespaces`, `env_cluster_events`,
 `env_cluster_describe` and `env_pod_logs`, backed by private state, plus the read-only
@@ -353,9 +353,13 @@ A service binding may declare `start: {app, target}`. When the service is absent
 start that configured infrastructure target through the normal direct
 `env_execute` path. Once its container identity matches the
 binding, the controller records a controller-wide shared service. Dependent run
-operations acquire leases at dispatch. `env_stop` on the service owner refuses
-while any lease exists; releasing the last dependent lease stops the exact started containers and
-marks the shared service released.
+operations acquire leases at dispatch. After a controller restart an interrupted
+shared service is quarantined, but a dependent dispatch may return it to `ready`
+only after every exact recorded container identity is observed running; a
+missing, stopped or unobservable identity keeps the hold. Adoption by name is
+never allowed. `env_stop` on the service owner refuses while any lease exists;
+releasing the last dependent lease stops the exact started containers and marks
+the shared service released.
 
 Compose service `x-secret-refs` and target `secretRefs` are merged into declared
 execution references; conflicting references refuse the target. The dependency
@@ -624,7 +628,10 @@ read-only inventory across authenticated scopes: another client's ordinary live
 resources, leases, pending admissions/runtime transitions, active operations or
 unresolved inspection records block removal but never become cleanup authority.
 An operation that requires inspection because effects may remain blocks removal
-until explicitly reconciled; the safety inventory reads the complete bounded
+until explicitly reconciled; use `env_inspection_resolve` to preview and confirm
+the exact operation. Resolution is refused while any owned resource or
+unreleased shared service remains, preserves the interrupted receipt, and never
+restores cleanup authority. The safety inventory reads the complete bounded
 journal directly.
 `env_workspace_retire` stops only exact
 instance-owned resources/leases and re-runs the preflight; it never removes the
@@ -1050,8 +1057,16 @@ as a shared-controller manifest. No application starts automatically.
   clean worktree and refuse the current branch. `commit` keeps the current
   index; `commit-all` stages every change first. Replay protection is
   process-local; git itself is the durable record of the result.
-- `env_status({})` reads scope state and owned container IDs. Borrowed services
-  never appear and are never stoppable through this surface.
+- `env_status({repository?, workspace?})` reads scope state and owned container IDs. Borrowed
+  services never appear and are never stoppable through this surface. A
+  workspace outside the authorized repository family returns an empty bounded
+  observation rather than an authorization refusal; pass `repository` to select
+  an explicit authorized scope.
+- `env_inspection_resolve({operationId, confirm?})` previews or resolves one
+  interrupted operation's inspection hold. The preview returns the exact
+  confirmation digest and blocker counts. Apply refuses while any owned resource
+  or unreleased shared service remains, preserves the operation and terminal
+  history, and grants no execution or cleanup authority.
 - `env_stop({app})` removes only containers or stops only shell-process groups
   recorded as created for that app in this scope. Partial cleanup leaves the
   remainder recorded, not forgotten.
@@ -1115,13 +1130,16 @@ or recreate it as a backup.
 `env_refresh({})` reloads the v2 environment definitions for future executions
 without restarting the shared HTTP server or discarding receipts and retained
 logs. It is also available through the registry-derived UI capability transport.
-Refresh refuses with `configuration-busy` if **any client** has owned resources,
-open or uncertain execution work, or another capability request in progress.
-The MCP error explains which categories blocked the request at the rejecting
-gate, without exposing identities, paths, secrets, or counts. Use `env_status`
+Refresh refuses with `configuration-busy` if **any client** has in-flight
+admission or unresolved execution work, or another capability request is in
+progress. A confirmed configuration write evaluates owned workloads only for the
+app whose definition it changes or deletes; creating an app or target, or editing
+an unrelated app, is not blocked by another app's running workload. The MCP error
+explains which categories blocked the request at the rejecting gate, without
+exposing identities, paths, secrets, or counts. Use `env_status`
 and operation receipts you are already authorized to see. Wait for active work
-or other requests to settle, and coordinate with the controller operator if a
-blocker is outside your scope. Refresh never stops resources itself.
+or other requests to settle, and resolve inspection-required operations with
+`env_inspection_resolve` before retrying. Refresh never stops resources itself.
 
 A confirmed configuration write blocked by its execution guard also returns
 `configuration-busy`. If it instead reaches shared refresh and that gate is

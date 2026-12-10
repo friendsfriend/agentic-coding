@@ -45,6 +45,7 @@ test("one client routes unambiguous apps across repository scopes and refuses am
 	} as unknown as ServerManifest;
 	const journal = openOperationJournal(state, [first, second]);
 	const calls: string[] = [];
+	const busyRepositories = new Set<string>();
 	const makeBinding = (
 		repository: string,
 		owned: string[],
@@ -75,7 +76,7 @@ test("one client routes unambiguous apps across repository scopes and refuses am
 			sharedServices: () => [],
 			sharedService: () => null,
 			hasInstance: (app: string) => owned.includes(app),
-			isBusy: () => false,
+			isBusy: () => busyRepositories.has(repository),
 			status() {
 				return {
 					scope: { id: scope.id, state: "active", revision: 1 },
@@ -124,6 +125,12 @@ test("one client routes unambiguous apps across repository scopes and refuses am
 		),
 	);
 	const signal = new AbortController().signal;
+	busyRepositories.add(first);
+	expect(session.isBusy()).toBe(true);
+	expect(session.isBusy({ repository: first })).toBe(true);
+	expect(session.isBusy({ repository: second })).toBe(false);
+	busyRepositories.clear();
+	expect(session.isBusy({ repository: second })).toBe(false);
 	try {
 		expect(
 			await session.admit("one", { app: "alpha", target: "run" }, signal),

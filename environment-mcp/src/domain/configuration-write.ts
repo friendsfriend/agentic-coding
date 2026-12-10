@@ -64,6 +64,23 @@ export type ConfigurationMutation =
 	  }
 	| { operation: "target-delete"; app: string; id: string };
 
+/** App definitions a mutation can change or delete. Creation is deliberately
+ * absent: it cannot affect an owned workload. */
+export function configurationMutationApps(
+	mutation: ConfigurationMutation,
+): readonly string[] {
+	switch (mutation.operation) {
+		case "app-update":
+		case "app-delete":
+			return [mutation.id];
+		case "target-update":
+		case "target-delete":
+			return [mutation.app];
+		default:
+			return [];
+	}
+}
+
 export type ConfigurationRevision = {
 	digest: string;
 	apps: number;

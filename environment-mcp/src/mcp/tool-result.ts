@@ -135,7 +135,7 @@ const refusalGuidance: Record<
 	"launch-replace-required":
 		"Inspect the existing instance with env_status and ask the user before replacing it. Replacement can interrupt a running target.",
 	"cleanup-unavailable":
-		"Cleanup could not be confirmed. Check the operation receipt if available and inspect owned resources with env_status. Do not assume resources are gone or remove them outside the controller.",
+		"Cleanup could not be confirmed. Check the operation receipt if available and inspect owned resources with env_status. Do not assume resources are gone or remove them outside the controller. If the receipt is interrupted and no owned resource remains, preview env_inspection_resolve and apply only its exact confirmation digest.",
 	"provider-head-changed":
 		"Read the current remote head and prepare a new proposal. Do not automatically retry against the new head; get fresh approval for the updated action.",
 	"target-is-default":

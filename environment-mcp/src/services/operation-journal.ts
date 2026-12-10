@@ -27,6 +27,17 @@ import type { NotificationCheckout } from "./workspace-notifications.ts";
 
 const digest = (value: string) =>
 	createHash("sha256").update(value).digest("hex");
+const inspectionConfirmation = (operation: OperationRecord) =>
+	digest(
+		JSON.stringify({
+			kind: "inspection-resolution",
+			id: operation.id,
+			scope: operation.scope,
+			state: operation.state,
+			revision: operation.revision,
+			inspectionRequired: operation.inspectionRequired,
+		}),
+	);
 const key = (values: string[]) => digest(JSON.stringify(values));
 const validRequest = (value: string) =>
 	typeof value === "string" && value.trim().length > 0 && value.length <= 256;
@@ -185,8 +196,12 @@ export function openOperationJournal(
 				}
 			}
 			for (const service of Object.values(document.sharedServices)) {
-				service.state = "uncertain";
 				service.leases = [];
+				// A cleanly released service has no containers left to observe.
+				// Re-quarantining it would create an uncertain record that exact
+				// reconciliation can never resolve.
+				if (service.state === "released") continue;
+				service.state = "uncertain";
 			}
 		});
 	} catch (error) {
@@ -352,6 +367,108 @@ export function openOperationJournal(
 				inspectionRequired: operation.inspectionRequired,
 				subject: operationSubject(operation),
 			}));
+		},
+		/** Preview an explicit inspection resolution. No mutation and no
+		 * authority transfer: the caller receives only the exact confirmation
+		 * digest and the blockers attributed to this operation. */
+		inspectInspection(principal: string, id: string) {
+			const document = store.read();
+			const operation = document.operations[id];
+			const scope = operation ? document.scopes[operation.scope] : undefined;
+			if (!operation || !scope || scope.principal !== principal)
+				throw new OperationRefusal("operation-unavailable");
+			const ownedResources = Object.values(document.owned).filter(
+				(item) => item.operation === id,
+			).length;
+			const unreleasedSharedServices = Object.values(
+				document.sharedServices,
+			).filter(
+				(service) =>
+					service.state !== "released" &&
+					(service.operation === id ||
+						service.leases.some((lease) => lease.operation === id)),
+			).length;
+			return {
+				status: operation.inspectionRequired
+					? ownedResources > 0 || unreleasedSharedServices > 0
+						? ("blocked" as const)
+						: ("confirmation-required" as const)
+					: ("not-required" as const),
+				operation: operationView(operation, host),
+				...(operation.inspectionRequired
+					? { confirm: inspectionConfirmation(operation) }
+					: {}),
+				ownedResources,
+				unreleasedSharedServices,
+			};
+		},
+		/** Resolve only an already-interrupted, resource-proven inspection hold.
+		 * The operation remains interrupted and is never made retryable. */
+		resolveInspection(principal: string, id: string, confirm: string) {
+			return store.transaction((document) => {
+				const operation = document.operations[id];
+				const scope = operation ? document.scopes[operation.scope] : undefined;
+				if (!operation || !scope || scope.principal !== principal)
+					throw new OperationRefusal("operation-unavailable");
+				const ownedResources = Object.values(document.owned).filter(
+					(item) => item.operation === id,
+				).length;
+				const unreleasedSharedServices = Object.values(
+					document.sharedServices,
+				).filter(
+					(service) =>
+						service.state !== "released" &&
+						(service.operation === id ||
+							service.leases.some((lease) => lease.operation === id)),
+				).length;
+				if (!operation.inspectionRequired)
+					return {
+						status: "not-required" as const,
+						operation: operationView(operation, host),
+						ownedResources,
+						unreleasedSharedServices,
+					};
+				if (ownedResources > 0 || unreleasedSharedServices > 0)
+					return {
+						status: "blocked" as const,
+						operation: operationView(operation, host),
+						ownedResources,
+						unreleasedSharedServices,
+					};
+				if (confirm !== inspectionConfirmation(operation))
+					throw new OperationRefusal("request-conflict");
+				operation.inspectionRequired = false;
+				operation.inspectionResolvedAt = Date.now();
+				operation.inspectionResolution = "explicit";
+				operation.updatedAt = operation.inspectionResolvedAt;
+				operation.revision++;
+				return {
+					status: "resolved" as const,
+					operation: operationView(operation, host),
+					ownedResources: 0,
+					unreleasedSharedServices: 0,
+				};
+			});
+		},
+		/** Narrow restart recovery: only an uncertain record whose exact
+		 * recorded containers are all running may become ready again. It does
+		 * not adopt by name and grants no operation or cleanup authority. */
+		markSharedServiceReady(service: string, containers: readonly string[]) {
+			return store.transaction((document) => {
+				const record = document.sharedServices[service];
+				if (record?.state !== "uncertain" || record.leases.length > 0)
+					return record;
+				const expected = [...new Set(record.containers)].sort();
+				const observed = [...new Set(containers)].sort();
+				if (
+					expected.length === 0 ||
+					expected.length !== observed.length ||
+					expected.some((id, index) => id !== observed[index])
+				)
+					throw new OperationRefusal("cleanup-unavailable");
+				record.state = "ready";
+				return record;
+			});
 		},
 		scopeHasOpenWork(scopeId: string) {
 			return Object.values(store.read().operations).some(
