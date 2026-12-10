@@ -74,10 +74,24 @@ changing specs or moving artifacts. If delegated, return the archive and
 reconciled post-archive evidence to the orchestrator. Revalidate
 OpenSpec and return any source or meaning change for independent re-review.
 
+After CLEAN and archive, the orchestrator asks the developer for the human review
+route: local developer review followed by local merge, or a remote review
+request (PR/MR). Recommend remote for shared repositories and local for small
+developer tools. The worker does not ask or select the route. The local route
+uses `opencode-git-delivery` and `developer_review` against the recorded
+branch-off OID and must run in the candidate worktree/session; the tool captures
+that directory and has no directory argument. The route choice is the conditional
+authorization; an accepted verdict is the review gate for the exact recorded
+tree, never publication. A `failed` review with findings returns them to the
+implementer; a cancellation, capture error, invalid request or unavailable tool
+stops and is reported, not treated as findings.
+
 ## Local-first feature delivery
 
 Leave the change uncommitted unless the developer authorizes exact feature
-delivery after CLEAN verification and successful archive. Load
+delivery after CLEAN verification and successful archive. The human review route
+decision selects local merge or remote review request; it does not authorize a
+changed candidate. Load
 `opencode-git-delivery` before delivery, including on resume; if unavailable,
 use the fail-closed receipt rule above. Only the assigned feature
 owner may deliver its branch. Do not integrate or open a PR/MR as a worker.

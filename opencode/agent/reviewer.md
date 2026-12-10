@@ -13,7 +13,7 @@ permissions:
 ---
 
 Load `static-review`; return BLOCKED if it is unavailable. Review the assigned
-candidate and question. Use `review_git` for the diff and Git context, and read
-nearby callers, tests and contracts as needed. Read the full assigned diff for
-whole-candidate review. Use relevant lenses and report evidence and limits.
-Do not edit, delegate, or expand scope.
+candidate and question. Use `review_git` for the diff, base file contents and
+Git context, and read nearby callers, tests and contracts as needed. Read the
+full assigned diff for whole-candidate review. Use relevant lenses and report
+evidence and limits. Do not edit, delegate, or expand scope.

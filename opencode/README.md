@@ -70,6 +70,17 @@ The shipped workflow doesn't need nested subagents. Remove the old
   the agent refuses to commit if it cannot isolate the owned payload safely.
   Local commits bind the approved tree and exact parent to a guarded update of
   the intended branch.
+- After required checks and any independent review, ask for the human review
+  route: local developer review followed by local merge, or a remote review
+  request (PR/MR). Recommend remote for shared repositories and local for small
+  developer tools. The local route runs in the candidate worktree, freezes the
+  exact tree, calls `developer_review` (opt-in plugin), and merges only the tree
+  the developer accepts; the route choice is the authorization and the verdict
+  is the review gate. It never pushes or opens a PR/MR. If the plugin is
+  unavailable, the local route is blocked.
+- `REVIEW.md` defines repository-specific review criteria. Reviewers read it from
+  the comparison base, and `review_git show` exposes base file contents so a
+  change cannot weaken its own review rules.
 - The orchestrator can run the explicitly selected `openspec-workflow` skill
   itself or assign it to native `general`. One writer owns the isolated feature
   worktree. The orchestrator dispatches independent review and handles user

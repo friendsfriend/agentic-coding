@@ -12,7 +12,8 @@ and take no downstream action. The opted-in feature workflow uses its own
 ## Direct delivery
 
 Require successful applicable local checks and any required independent review
-of the exact owned candidate before offering direct delivery.
+of the exact owned candidate before offering direct delivery. Select the human
+review route below before any commit or merge.
 
 Offer applicable Git actions when a decision would help. Otherwise, address the
 requested action and resolve any missing authorization. No authorization means
@@ -23,6 +24,72 @@ payload before committing; stop if it differs from the intended diff or user
 edits/staging cannot be preserved. Publication requires separate exact-payload
 consent. Finalize any
 local commit using the guarded procedure below.
+
+## Human review route
+
+After checks and required independent review, ask the developer which human
+review route to use: local developer review followed by local merge, or a remote
+review request (PR/MR). Recommend the remote route for shared repositories and
+the local route for small developer tools. Ask explicitly; do not infer the
+route from repository size or earlier wording.
+
+The answer authorizes only the selected route and only the exact candidate that
+passes it. It does not authorize a changed candidate, a push, a PR/MR, or a
+merge of a candidate that did not pass the selected human review route.
+
+### Local developer review and local merge
+
+Run the review in the candidate worktree. The tool captures the session's
+working directory and has no directory argument; never call it from a
+coordination checkout. If the current session is not in the candidate worktree,
+move it there first, or stop and ask the developer to open that checkout.
+Verify the reported checkout, base and candidate identity before accepting.
+
+Freeze the exact candidate before review. For a committed feature branch with a
+clean worktree, use `developer_review` with `mode: "feature"` and the full
+original branch-off commit OID, never a moving ref; record the feature SHA and
+tree OID. For a feature with uncommitted work or a direct checkout, stage only
+the owned candidate, confirm the worktree matches the index for owned paths, and
+use `mode: "direct"` (or `feature` for the feature worktree); record the full
+index tree OID including untracked files. Pass a short single-line summary. Add
+annotations only with exact captured old/new line coordinates; never guess them.
+Do not review a dirty checkout whose content is not represented by a recorded
+tree OID.
+
+The route choice is the developer's conditional authorization to merge the exact
+tree they accept. The verdict is review evidence, not authority by itself; it
+does not authorize a different candidate, a push, a PR/MR or publication.
+
+- `accepted`: the developer reviewed the frozen candidate with no findings.
+  Require the recorded candidate tree OID and checkout/base identity unchanged,
+  then use the guarded local commit or selected local integration for that same
+  tree. Do not ask again for that exact accepted tree; ask again if the candidate
+  or target changes.
+- `failed` with developer findings: return them to the implementer, fix within
+  scope, rerun checks and independent review as needed, then run
+  `developer_review` again on the new candidate. A repair is a new candidate and
+  needs the human review gate again.
+- `failed` without developer findings, `null`, cancellation, an invalid request,
+  a capture error or an unavailable tool: stop. Do not invent findings, merge or
+  claim the developer reviewed the change. Report the instruction and fix the
+  review setup or offer the remote route/manual review.
+
+Use the guarded local commit procedure for a direct candidate, or the selected
+local integration procedure for a feature candidate. Keep the reviewed feature
+identity (branch-off OID, feature SHA/tree) separate from the integration
+receipt (target ref, original target SHA, verified squash tree). Require the
+reviewed feature identity unchanged and the integration receipt to match the
+separately recorded target and squash tree. If the target advanced after the
+recorded original target SHA, stop and rerun the local integration procedure;
+state whether that needs a fresh review. Report the local result separately from
+any remote publication.
+
+### Remote review request
+
+Follow the existing feature-delivery publication and review-request procedure.
+If this is direct work without an isolated feature candidate, stop and ask the
+developer whether to isolate it; do not push from the default branch or from an
+uncommitted checkout.
 
 ## Guarded local commits
 

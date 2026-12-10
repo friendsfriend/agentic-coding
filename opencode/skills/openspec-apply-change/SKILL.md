@@ -163,6 +163,9 @@ What would you like to do?
 - Update task checkbox immediately after completing each task
 - Stop on errors, blockers, or unclear requirements - don't guess
 - Use contextFiles from CLI output, don't assume specific file names
+- Before reporting completion, run the repository's `verify` skill when present,
+  or the closest end-to-end check, and report the command and what it exercised.
+  If a check still fails after three attempts, stop and report the attempts.
 
 **Fluid Workflow Integration**
 

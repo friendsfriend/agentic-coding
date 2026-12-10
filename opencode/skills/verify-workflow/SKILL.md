@@ -34,13 +34,28 @@ consequential scope change. Return accepted blockers to the original implementer
 
 Retain candidate identity, reviewer sessions, finding dispositions and check
 evidence for continuation. After repairs, resume the original reviewers with
-the delta and affected coverage; refresh stale checks. Retain unaffected
-coverage only when justified. If a reviewer is unavailable, record the gap and
-replace the affected review if needed. Stop after two repair rounds unless the
-developer approves a bounded extension.
+the delta and affected coverage only; do not reopen settled findings or repeat
+unchanged ones. Refresh stale checks; retain unaffected coverage only when
+justified. If the same class of finding recurs, return it once as a class and
+fix the rule, skill, lint or check that produced it, not each instance. If a
+reviewer is unavailable, record the gap and replace the affected review if
+needed. Stop after two repair rounds unless the developer approves a bounded
+extension. After the second round, stop patching and reassess the approach; a
+third round needs a changed approach, not another fix. Record rounds-to-CLEAN;
+a high count is evidence about the approach or the review criteria.
+
+Record each finding's disposition (fixed, rejected as wrong, intentional, not
+worth fixing) and any defect that escaped CLEAN. Promote a lesson to `REVIEW.md`,
+a lens or a check only when it recurs (at least two changes) or caused real
+impact; the developer approves the rule. Delete rules that no longer fire or are
+covered elsewhere. Run a new lens, rule or check in observe mode first: record
+what it would have flagged without changing CLEAN/BLOCKED, review the false
+positives, then make it blocking.
 
 Return CLEAN only with completed required independent review and selected
 review coverage, successful required checks and no accepted material blockers.
 Otherwise return BLOCKED with the reason and decisions needed. Report what was
 reviewed, checks, findings and material limits. A CLEAN verdict does not itself
-authorize archive, scope changes, or delivery.
+authorize archive, scope changes, or delivery. It also does not select the human
+review route or replace a required developer decision; the primary asks for the
+route separately.

@@ -14,6 +14,26 @@ type Tool = {
 	): Promise<{ content: string }>;
 };
 
+const reviewPath = (value: string) => {
+	if (
+		!value ||
+		value.length > 1024 ||
+		value.startsWith("/") ||
+		value.startsWith("-") ||
+		value.includes(":") ||
+		/[\0\n\r]/.test(value)
+	)
+		return false;
+	const parts = value.split("/");
+	if (parts.some((part) => !part || part === "." || part === ".."))
+		return false;
+	if (parts.includes(".git")) return false;
+	return !parts.some(
+		(part) =>
+			part === ".env" || part.endsWith(".env") || part.includes(".env."),
+	);
+};
+
 export default {
 	id: "agentic-coding.review-git",
 	async setup(ctx: {
@@ -28,27 +48,39 @@ export default {
 			editor.add({
 				name: "review_git",
 				description:
-					"Inspect Git status, recent commits, or the candidate diff in this OpenCode checkout. For diff, optionally supply the exact base commit OID; without it compare tracked work against HEAD. Untracked files must be read separately.",
+					"Inspect Git status, recent commits, the candidate diff, or a file at the exact base commit in this OpenCode checkout. For diff, optionally supply the exact base commit OID; without it compare tracked work against HEAD. Show requires the full base commit OID and a repo-relative path. Untracked files must be read separately.",
 				input: {
 					type: "object",
 					properties: {
-						operation: { type: "string", enum: ["status", "log", "diff"] },
+						operation: {
+							type: "string",
+							enum: ["status", "log", "diff", "show"],
+						},
 						base: {
 							type: "string",
-							description: "Full base commit OID for diff",
+							description: "Full base commit OID for diff or show",
+						},
+						path: {
+							type: "string",
+							description: "Repo-relative path for show",
 						},
 					},
 					required: ["operation"],
 					additionalProperties: false,
 				},
-				async execute({ operation, base }, { signal }) {
+				async execute({ operation, base, path }, { signal }) {
 					if (
 						base !== undefined &&
-						(operation !== "diff" ||
-							typeof base !== "string" ||
-							!oid.test(base))
+						(operation !== "diff" && operation !== "show")
 					)
-						throw new Error("Only diff supports an exact base commit OID");
+						throw new Error("Only diff and show support an exact base OID");
+					if (
+						base !== undefined &&
+						(typeof base !== "string" || !oid.test(base))
+					)
+						throw new Error("Base must be a full commit OID");
+					if (path !== undefined && operation !== "show")
+						throw new Error("Only show supports a path");
 
 					const env = Object.fromEntries(
 						Object.entries(process.env).filter(
@@ -78,6 +110,30 @@ export default {
 								maxBuffer: 2 * 1024 * 1024,
 							},
 						);
+
+					if (operation === "show") {
+						if (
+							typeof base !== "string" ||
+							typeof path !== "string" ||
+							!reviewPath(path)
+						)
+							throw new Error(
+								"Show requires a full base commit OID and safe repo-relative path",
+							);
+						const { stdout: kind } = await run(["cat-file", "-t", base]);
+						if (kind.trim() !== "commit")
+							throw new Error("Base must identify a commit");
+						const { stdout } = await run([
+							"cat-file",
+							"blob",
+							`${base}:${path}`,
+						]);
+						if (stdout.includes("\0"))
+							throw new Error("Refusing to show binary base content");
+						return {
+							content: `Checkout: ${cwd}\nBase: ${base}\nPath: ${path}\n\n${stdout}`,
+						};
+					}
 
 					let args: string[];
 					if (operation === "status")

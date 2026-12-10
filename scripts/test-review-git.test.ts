@@ -15,7 +15,8 @@ test("review Git reads a candidate and refuses commands and environment-file con
 		git("init", "-q");
 		writeFileSync(join(directory, "code.txt"), "before\n");
 		writeFileSync(join(directory, ".env"), "placeholder\n");
-		git("add", "--", "code.txt", ".env");
+		writeFileSync(join(directory, "bin.dat"), Buffer.from([0, 1, 2]));
+		git("add", "--", "code.txt", ".env", "bin.dat");
 		git(
 			"-c",
 			"user.name=Test",
@@ -49,6 +50,65 @@ test("review Git reads a candidate and refuses commands and environment-file con
 		});
 		if (!tool) throw new Error("review_git was not registered");
 		const context = { signal: new AbortController().signal };
+		const show = await tool.execute(
+			{ operation: "show", base, path: "code.txt" },
+			context,
+		);
+		expect(show.content).toContain("before");
+		expect(show.content).not.toContain("after");
+		expect(show.content).toContain(`Base: ${base}`);
+		const tree = git("rev-parse", "HEAD^{tree}");
+		await expect(
+			tool.execute({ operation: "show", base, path: ".env" }, context),
+		).rejects.toThrow();
+		await expect(
+			tool.execute(
+				{ operation: "show", base, path: "config/prod.env" },
+				context,
+			),
+		).rejects.toThrow();
+		await expect(
+			tool.execute(
+				{ operation: "show", base, path: "config/prod.env.local" },
+				context,
+			),
+		).rejects.toThrow();
+		await expect(
+			tool.execute({ operation: "show", base, path: ".env/config" }, context),
+		).rejects.toThrow();
+		await expect(
+			tool.execute({ operation: "show", base, path: "../code.txt" }, context),
+		).rejects.toThrow();
+		await expect(
+			tool.execute({ operation: "show", base, path: "/code.txt" }, context),
+		).rejects.toThrow();
+		await expect(
+			tool.execute({ operation: "show", base, path: "-code.txt" }, context),
+		).rejects.toThrow();
+		await expect(
+			tool.execute({ operation: "show", base, path: ".git/config" }, context),
+		).rejects.toThrow();
+		await expect(
+			tool.execute({ operation: "show", base, path: "missing.txt" }, context),
+		).rejects.toThrow();
+		await expect(
+			tool.execute({ operation: "show", base, path: "bin.dat" }, context),
+		).rejects.toThrow(/binary/);
+		await expect(
+			tool.execute({ operation: "show", base: tree, path: "code.txt" }, context),
+		).rejects.toThrow(/commit/);
+		await expect(
+			tool.execute(
+				{ operation: "show", base: base.slice(0, 12), path: "code.txt" },
+				context,
+			),
+		).rejects.toThrow();
+		await expect(
+			tool.execute({ operation: "diff", base, path: "code.txt" }, context),
+		).rejects.toThrow();
+		await expect(
+			tool.execute({ operation: "status", base }, context),
+		).rejects.toThrow();
 		const diff = await tool.execute({ operation: "diff", base }, context);
 		expect(diff.content).toContain("+after");
 		expect(diff.content).not.toContain("not-for-output");
