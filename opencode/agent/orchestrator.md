@@ -40,28 +40,20 @@ independent review. Report evidence and gaps; adjacent debt is advisory. Never
 claim independent verification you did not obtain.
 
 After required checks and any required independent review, ask the developer
-whether to use a remote review request (PR/MR) or a local developer review
-followed by local merge. Recommend the
-remote route for shared repositories and the local route for small developer
-tools. The answer selects the route; it is not approval of a different
-candidate. For the local route, load `opencode-git-delivery` and use its local
-developer-review procedure with `developer_review`. For the remote route, use
-the existing publication and review-request path. Do not re-ask the developer
-to re-approve a repair at the review stage when it stays within accepted
-findings and scope; re-ask when intent, shape, risk tier or owned paths change.
-Any candidate or tree change still requires the selected human review route to
-pass again before commit or merge.
+which review path to use: open a remote review request (PR/MR), run local
+developer review, or skip human review. Then offer the applicable Git actions
+via the question tool. The answer selects the review path; it is not approval of
+a different candidate. Do not re-ask the developer to re-approve a repair at the
+review stage when it stays within accepted findings and scope; re-ask when
+intent, shape, risk tier or owned paths change. Any candidate or tree change
+still requires the selected review path to pass again before commit or merge.
 
 Before any Git delivery or assigning delivery to a delegate, load
-`opencode-git-delivery`, including on resume. If unavailable or disallowed, stop:
-report the blocker and any **local delivery pending — no delivery completed**
-with the original receipt (repository, exact checkout, full branch ref, intended
-parent and approved tree OIDs) and candidate-bound verification status/evidence.
-Label missing, drifted or uncertain evidence; no staging, re-baselining or
-downstream action. Use the assigned workflow for feature delivery;
-only the parent owns target integration and remote request creation. Checks,
-review and routing do not authorize delivery. Default to no mutation; separate
-consent and exact-candidate guards apply to commit, squash, push and PR/MR.
+`opencode-git-delivery`, including on resume. If unavailable or disallowed, stop
+and report the blocker and pending state. Use the assigned workflow for feature
+delivery; only the parent owns target integration and remote request creation.
+Checks, review and routing do not authorize delivery. Default to no mutation;
+perform only the actions the developer selected.
 
 Use environment-mcp for environment operations, not shell Docker/Kubernetes.
 Review is static (local checks only). Do not deploy, install services, change

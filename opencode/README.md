@@ -64,20 +64,12 @@ The shipped workflow doesn't need nested subagents. Remove the old
   consequential uncertainties. Choose OpenSpec for repository requirements or
   durable contracts, isolation for checkout safety, and delegation when useful
   or required. These choices are independent: direct OpenSpec and isolated work
-  without OpenSpec are both valid. After required checks and review, choose whether to
-  leave edits uncommitted (the default), commit only task-owned hunks locally,
-  or commit and pursue publication. Existing user edits and staging are preserved;
-  the agent refuses to commit if it cannot isolate the owned payload safely.
-  Local commits bind the approved tree and exact parent to a guarded update of
-  the intended branch.
-- After required checks and any independent review, ask for the human review
-  route: local developer review followed by local merge, or a remote review
-  request (PR/MR). Recommend remote for shared repositories and local for small
-  developer tools. The local route runs in the candidate worktree, freezes the
-  exact tree, calls `developer_review` (opt-in plugin), and merges only the tree
-  the developer accepts; the route choice is the authorization and the verdict
-  is the review gate. It never pushes or opens a PR/MR. If the plugin is
-  unavailable, the local route is blocked.
+  without OpenSpec are both valid. After required checks and any independent
+  review, ask which review path to use: open a PR/MR, run `developer_review`, or
+  skip human review. Then offer the applicable Git actions via the question
+  tool: commit, push, create or update a PR/MR, merge locally, or leave the work
+  unchanged. Review selection and Git actions are separate choices; the agent
+  uses judgment about safety and preserves existing edits and staging.
 - `REVIEW.md` defines repository-specific review criteria. Reviewers read it from
   the comparison base, and `review_git show` exposes base file contents so a
   change cannot weaken its own review rules.
@@ -88,29 +80,26 @@ The shipped workflow doesn't need nested subagents. Remove the old
 - If OpenSpec is selected but not initialized, get approval before initializing
   it. Size or uncertainty alone does not trigger setup.
 - The parent must load `opencode-git-delivery` before delivery or assigning
-  delivery, and the opted-in feature owner must load `openspec-workflow` before
-  acting. If a required procedure cannot be loaded, stop that path and report
-  any pending delivery. Checks and review do not grant delivery authority.
-- The agent offers applicable Git actions when a decision would help. If you
-  already requested an action, it resolves missing authorization without a
-  menu. Cancellation, silence or an unclear answer authorizes nothing.
+  delivery; the feature owner must load `openspec-workflow` before acting and
+  `opencode-git-delivery` for its branch. If a required procedure cannot be
+  loaded, stop and report pending state. Checks and review do not grant delivery
+  authority; perform only the actions the developer selected.
+- Use the question tool for review and Git action choices. A canceled, absent or
+  ambiguous answer authorizes nothing.
 - Local squash runs serially into the branch checked out at launch (no target
   on detached HEAD). It requires a clean target, verifies the exact combined
   tree in an isolated checkout before committing, and stops on conflicts or
   interrupted staging with unknown provenance. Target publication is separate.
-- For review delivery, the parent discloses the exact source SHA, branch,
-  remote, destination project and base before asking permission. An exact open
-  request is reused without edits; conflicts or uncertain state stop delivery.
-  If a feature push is needed, only its workflow can push after separate
-  approval. Review delivery never merges remotely and reports local, push and
-  request outcomes separately.
+- For a PR/MR, disclose the source SHA, branch, remote, destination project and
+  base before asking permission. Reuse an exact existing request without edits;
+  stop on conflicts or uncertainty. A feature push belongs to its workflow and
+  needs separate approval.
 - Before any push, the responsible agent shows the branch, remote destination and
   exact outgoing commits against a verified remote baseline, explicitly flags
   pre-existing outgoing history, and asks for consent to that payload. If the
   payload changes or the destination is unclear, it stops and asks again after
-  resolving the uncertainty. The update must enforce the approved old tip (or
-  absence) and independently be proven fast-forward or a branch creation;
-  a lease never authorizes rewriting history.
+  resolving the uncertainty. Push only a proven fast-forward or new branch; if
+  the remote moved, stop and re-ask. Never force or rewrite history.
 - OpenSpec operation skills remain available; commands supplied by OpenSpec
   itself are not changed by this repo.
 

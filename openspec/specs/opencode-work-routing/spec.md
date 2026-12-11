@@ -3,9 +3,7 @@
 ## Purpose
 
 Define how shipped OpenCode policy routes work, scopes evidence and review, and keeps Git delivery separately authorized.
-
 ## Requirements
-
 ### Requirement: Independent work routing decisions
 Shipped OpenCode policy SHALL allow the primary agent to own clear or uncertain substantial work end to end without delegation or OpenSpec unless applicable instructions require otherwise. It SHALL use a short acceptance brief when useful, resolve consequential uncertainty with the developer, and treat OpenSpec, isolation and useful delegation as independent choices.
 
@@ -29,7 +27,7 @@ The primary agent SHALL review the finished candidate against agreed scope and r
 - **THEN** review assesses the candidate defect against scope and reports the unrelated improvement separately without requiring its repair
 
 ### Requirement: Separate Git delivery
-Routing, implementation and review SHALL NOT grant Git delivery authority or weaken existing ownership, provenance, authorization, guarded finalization or pending-handoff requirements.
+Routing, implementation and review SHALL NOT grant Git delivery authority or weaken existing ownership, provenance, authorization, fail-closed Git actions or pending-handoff requirements.
 
 #### Scenario: A verified candidate lacks delivery authorization
 - **WHEN** local checks and independent review are complete but required delivery authority or guards are missing

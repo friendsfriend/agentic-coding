@@ -3,9 +3,7 @@
 ## Purpose
 
 Define how OpenCode delivers verified changes locally and obtains consent before publishing them.
-
 ## Requirements
-
 ### Requirement: Local-first OpenSpec feature delivery
 The assigned owner SHALL commit a CLEAN, archived change on its dedicated feature branch only with developer authorization for the exact candidate. It SHALL leave the commit local unless the developer separately authorizes publication.
 
@@ -52,27 +50,25 @@ The parent SHALL not treat a canceled, absent, or ambiguous response as authoriz
 ### Requirement: Opt-in remote review request
 For explicitly selected OpenSpec feature delivery, the parent SHALL confirm the exact source commit is the independently verified CLEAN, archived feature commit, including when no push is needed.
 
-The parent SHALL disclose the source branch and exact head, destination repository and base branch, remote, and existing-request handling before explicit authorization to open a PR/MR. It SHALL preserve the workflow's sole ownership of any feature push and the separate exact outgoing push consent. It SHALL use only existing authorized provider tooling, without implicit pushes, forks, permission changes, remote merges, auto-merge, or fallback writes.
+The parent SHALL disclose the source branch and exact head, destination repository and base branch, remote, and existing-request handling before explicit authorization to open a PR/MR. It SHALL preserve the workflow's sole ownership of any feature push and the separate exact outgoing push consent. Selecting a review path SHALL NOT itself authorize a push, request creation or feature-branch publication. It SHALL use only existing authorized provider tooling, without implicit pushes, forks, permission changes, remote merges, auto-merge, or fallback writes.
 
 #### Scenario: Developer opts into remote review
 - **WHEN** the developer authorizes the disclosed request and the remote source matches the verified local commit with the destination and request state revalidated
-- **THEN** the parent reports the URL of an exact existing open request without editing it, or creates one request and reports its URL.
+- **THEN** the parent reports the URL of an exact existing open request without editing it, or creates one request and reports its URL
 
 #### Scenario: Review delivery cannot safely complete
 - **WHEN** the remote state or tooling is ambiguous, required authorization is missing, or a push or create fails or has uncertain results
-- **THEN** the parent does not guess, retry automatically, or switch strategy, and reports what remains local, what was confirmed pushed, and whether a request URL is known.
+- **THEN** the parent does not guess, retry automatically, or switch strategy, and reports what remains local, what was confirmed pushed, and whether a request URL is known
 
-### Requirement: Fail-closed guarded commit handoff
-For direct work, verified feature delivery and local squash integration, when automated guarded finalization is unavailable or cannot safely proceed, the workflow SHALL stop without committing, retrying against another parent, or taking downstream delivery actions. It SHALL preserve pending changes and SHALL NOT stage anything that existing authorization, ownership and safety rules prohibit.
+### Requirement: Fail-closed Git actions
+When a requested Git action cannot be completed safely, the workflow SHALL stop,
+preserve the existing state, and report what remains. It SHALL NOT commit, push,
+merge or claim delivery from an unsafe or ambiguous state.
 
-#### Scenario: Guarded finalization cannot proceed
-- **WHEN** a guard cannot be established or guarded finalization fails
-- **THEN** the workflow reports the blocker, exact repository checkout and fully qualified branch, intended parent, exact staged tree when safely known, verification status bound to the verified candidate, and that no delivery was completed; missing, drifted or uncertain information is explicitly labeled. Any manual commit is a separate developer action, not an automated fallback or implied approval.
+#### Scenario: Unsafe or ambiguous action
+- **WHEN** the candidate, destination or repository state is unsafe or ambiguous
+- **THEN** the workflow stops and reports the blocker without performing the action or claiming delivery
 
-#### Scenario: Developer reports a matching manual commit
-- **WHEN** the developer reports a manual commit and the original approved snapshot, verification evidence and checkout identity can be reconciled
-- **THEN** the workflow verifies the exact commit SHA, full tree and sole parent, the intended direct ref and checkout identity, and the applicable cleanliness, ownership and repository policy before recognizing local delivery or offering next steps, without granting integration or publication consent.
-
-#### Scenario: Manual result cannot be reconciled
-- **WHEN** evidence is missing or the manual commit, ref, checkout or applicable index or worktree state differs from the approved handoff
-- **THEN** the workflow reports the mismatch and does not adopt it, repair the developer’s state, or offer downstream delivery based on it.
+#### Scenario: Review selection is not delivery authorization
+- **WHEN** the developer selects a review path
+- **THEN** commit, push, request creation and feature-branch publication each remain separate actions that require their own selection and consent
