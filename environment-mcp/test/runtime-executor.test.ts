@@ -335,7 +335,19 @@ exit 1
 			JSON.stringify({ ...compose, "x-large-fixture": "x".repeat(80_000) }),
 		);
 		fs.writeFileSync(network, JSON.stringify(bridge));
-		expect(await executor.composeUp(input)).toMatchObject({ exitCode: 0 });
+		const timings: Record<string, number> = {};
+		expect(
+			await executor.composeUp({
+				...input,
+				onTiming: (phase, durationMs) => {
+					timings[phase] = durationMs;
+				},
+			}),
+		).toMatchObject({ exitCode: 0 });
+		expect(timings).toEqual({
+			preflight: expect.any(Number),
+			up: expect.any(Number),
+		});
 		expect(JSON.parse(fs.readFileSync(launched, "utf8"))).toMatchObject({
 			networks: {
 				default: { name: "environment-mcp_default", external: true },

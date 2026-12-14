@@ -584,6 +584,15 @@ service labels, missing replicas or any mismatched identity fail with a bounded
 receipt and never fall back to the original image. Source Compose files, shared
 image tags and unrelated images are unchanged.
 
+Launch receipts expose elapsed milliseconds in `steps[].durationMs` for
+recorded prepare, build, and run steps. Preparation includes the whole prepare
+command, not just Maven; concurrent build durations can overlap. Compose launches
+also report `composeTimingsMs` for the initial container check, preflight,
+`up`, ownership and image verification, and readiness observation. These are
+subphases of the run step, not additional time. A missing measurement means the
+phase was not recorded, not that it took zero time. Readiness observation
+may finish while the app is still waiting for health checks.
+
 `env_launch` is content-bound and replay-safe for its request ID. Reusing a
 request returns the same operation; an existing app instance in the same
 workspace requires `replace: true`, and replacement proceeds only after cleanup

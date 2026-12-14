@@ -23,6 +23,7 @@ import {
 	matchBorrowedContainer,
 } from "../domain/dependency-binding.ts";
 import {
+	type ComposeLaunchTimingsMs,
 	type Executable,
 	type ExecutionPort,
 	type ExecutionReceipt,
@@ -883,6 +884,7 @@ export function createExecutionService(
 					imageOverride?: string;
 					privateBuild?: boolean;
 					buildOutput?: string;
+					composeTimingsMs?: ComposeLaunchTimingsMs;
 				},
 			): Promise<ExecutionReceipt | undefined> => {
 				const sharedServiceIds =
@@ -1583,6 +1585,8 @@ export function createExecutionService(
 								},
 							];
 						}
+						const composeTimings = dispatchOptions?.composeTimingsMs;
+						const existingStarted = performance.now();
 						let beforeIds: string[] | undefined;
 						try {
 							const observed = await executor.composeContainers({
@@ -1595,6 +1599,11 @@ export function createExecutionService(
 							if (Array.isArray(observed)) beforeIds = observed;
 						} catch {
 							/* Absence remains unknown; never adopt unverified workload IDs. */
+						} finally {
+							if (composeTimings)
+								composeTimings.existingContainers = Math.round(
+									performance.now() - existingStarted,
+								);
 						}
 						if (beforeIds === undefined) {
 							receiver?.close();
@@ -1620,6 +1629,13 @@ export function createExecutionService(
 									? { serviceImages: dispatchOptions.serviceImages }
 									: {}),
 								...(dispatchOptions?.serviceImages ? { noBuild: true } : {}),
+								...(composeTimings
+									? {
+											onTiming: (phase, durationMs) => {
+												composeTimings[phase] = durationMs;
+											},
+										}
+									: {}),
 								redact,
 								signal,
 							});
@@ -1636,6 +1652,7 @@ export function createExecutionService(
 								truncated: false,
 							};
 						}
+						const ownershipStarted = performance.now();
 						let createdIds: string[] = [];
 						let uncertain =
 							result.exitCode === null || result.timedOut || signal.aborted;
@@ -1658,6 +1675,10 @@ export function createExecutionService(
 							uncertain = true;
 						}
 						if (result.exitCode !== 0 || uncertain || !createdIds.length) {
+							if (composeTimings)
+								composeTimings.ownership = Math.round(
+									performance.now() - ownershipStarted,
+								);
 							receiver?.close();
 							uncertain ||= result.exitCode === 0 && !createdIds.length;
 							if (createdIds.length)
@@ -1727,6 +1748,10 @@ export function createExecutionService(
 								dispatchOptions.serviceImages,
 							);
 						}
+						if (composeTimings)
+							composeTimings.ownership = Math.round(
+								performance.now() - ownershipStarted,
+							);
 						if (networkId) {
 							if (!executor.networkConnect)
 								throw new Error("network-runtime-unavailable");
@@ -1758,6 +1783,7 @@ export function createExecutionService(
 							| "docker-running"
 							| "podman-health"
 							| "podman-running" = "docker-running";
+						const readinessStarted = performance.now();
 						const deadline = Math.min(
 							Date.now() + composeExecutable.timeoutSec * 1000,
 							Date.now() + 60_000,
@@ -1800,6 +1826,10 @@ export function createExecutionService(
 							if (readiness !== "waiting" || Date.now() >= deadline) break;
 							await Bun.sleep(250);
 						}
+						if (composeTimings)
+							composeTimings.readiness = Math.round(
+								performance.now() - readinessStarted,
+							);
 						if (readiness === "ready") {
 							for (const service of manifest.services) {
 								const start = service.binding?.start;
@@ -1947,9 +1977,11 @@ export function createExecutionService(
 			const launchStep = (
 				step: LaunchStepReceipt["step"],
 				receipt: ExecutionReceipt,
+				started: number,
 				outputName?: string,
 			): LaunchStepReceipt => ({
 				step,
+				durationMs: Math.round(performance.now() - started),
 				status: receipt.status,
 				kind: receipt.kind,
 				output: truncate(receipt.output),
@@ -1981,6 +2013,7 @@ export function createExecutionService(
 					status: receipt.status,
 					kind: "launch",
 					steps: [],
+					composeTimingsMs: receipt.composeTimingsMs,
 					artifacts: receipt.artifacts,
 					provenance: receipt.provenance,
 					isolation: receipt.isolation,
@@ -2009,6 +2042,7 @@ export function createExecutionService(
 			) => {
 				const cwd = frozen.executionWorkspace;
 				const steps: LaunchStepReceipt[] = [];
+				const composeTimingsMs: ComposeLaunchTimingsMs = {};
 				const artifacts: {
 					output: string;
 					image: string;
@@ -2036,6 +2070,7 @@ export function createExecutionService(
 					if (frozen.launch.prepare) {
 						failedStep = "prepare";
 						const prepare = frozen.launch.prepare;
+						const started = performance.now();
 						const result = await dispatch(
 							permit,
 							{
@@ -2048,7 +2083,7 @@ export function createExecutionService(
 							{ deferCompletion: true, privateBuild: true },
 						);
 						if (!result) throw new OperationRefusal("launch-unavailable");
-						steps.push(launchStep("prepare", result));
+						steps.push(launchStep("prepare", result, started));
 						if (result.status === "failed") await fail("prepare-failed");
 					}
 					failedStep = "build";
@@ -2067,6 +2102,7 @@ export function createExecutionService(
 							const outcome: (typeof outcomes)[number] = {};
 							let code: string | undefined;
 							outcomes[index] = outcome;
+							const started = performance.now();
 							try {
 								const result = await dispatch(
 									permit,
@@ -2084,7 +2120,12 @@ export function createExecutionService(
 									},
 								);
 								if (!result) throw new OperationRefusal("launch-unavailable");
-								outcome.step = launchStep("build", result, build.output);
+								outcome.step = launchStep(
+									"build",
+									result,
+									started,
+									build.output,
+								);
 								if (result.status === "failed") {
 									code = "build-failed";
 									throw new OperationRefusal("artifact-unavailable");
@@ -2137,6 +2178,7 @@ export function createExecutionService(
 					failedStep = "run";
 					signal.throwIfAborted();
 					enteredRun = true;
+					const started = performance.now();
 					const runReceipt = await dispatch(
 						permit,
 						{
@@ -2148,16 +2190,20 @@ export function createExecutionService(
 						signal,
 						{
 							deferCompletion: true,
+							composeTimingsMs,
 							...(Object.keys(serviceImages).length ? { serviceImages } : {}),
 							...(imageOverride ? { imageOverride } : {}),
 						},
 					);
 					if (!runReceipt) throw new OperationRefusal("launch-unavailable");
-					steps.push(launchStep("run", runReceipt));
+					steps.push(launchStep("run", runReceipt, started));
 					const receipt: LaunchReceipt = {
 						status: runReceipt.status === "failed" ? "failed" : "completed",
 						kind: "launch",
 						steps,
+						...(Object.keys(composeTimingsMs).length
+							? { composeTimingsMs }
+							: {}),
 						artifacts,
 						run: runReceipt,
 						...("readiness" in runReceipt
@@ -2246,6 +2292,9 @@ export function createExecutionService(
 						status: "failed",
 						kind: "launch",
 						steps,
+						...(Object.keys(composeTimingsMs).length
+							? { composeTimingsMs }
+							: {}),
 						artifacts,
 						failure: {
 							step: failedStep,

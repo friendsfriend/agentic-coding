@@ -1133,7 +1133,9 @@ export function createRuntimeExecutor(
 			startupId,
 			redact,
 			signal,
+			onTiming,
 		}) => {
+			const preflightStarted = performance.now();
 			const { provider, socket, project } = executable;
 			const command = composeProgram(provider);
 			if (
@@ -1201,12 +1203,22 @@ export function createRuntimeExecutor(
 					} catch (error) {
 						if (error instanceof ComposeStartupRefusal) throw error;
 						throw new ComposeStartupRefusal();
+					} finally {
+						onTiming?.(
+							"preflight",
+							Math.round(performance.now() - preflightStarted),
+						);
 					}
-					return run(command, args, {
-						...options,
-						timeoutSec: executable.timeoutSec,
-						redact,
-					});
+					const upStarted = performance.now();
+					try {
+						return await run(command, args, {
+							...options,
+							timeoutSec: executable.timeoutSec,
+							redact,
+						});
+					} finally {
+						onTiming?.("up", Math.round(performance.now() - upStarted));
+					}
 				},
 				serviceImages,
 				attribution,

@@ -403,7 +403,15 @@ export type ExecutionReceipt =
 			truncated: boolean;
 	  };
 
+export type ComposeLaunchTimingsMs = Partial<
+	Record<
+		"existingContainers" | "preflight" | "up" | "ownership" | "readiness",
+		number
+	>
+>;
+
 export type LaunchStepReceipt = {
+	durationMs?: number;
 	step: "prepare" | "build" | "run";
 	status: "completed" | "failed" | "starting";
 	kind: string;
@@ -422,6 +430,7 @@ export type LaunchReceipt = {
 	status: "completed" | "failed";
 	kind: "launch";
 	steps: readonly LaunchStepReceipt[];
+	composeTimingsMs?: ComposeLaunchTimingsMs;
 	artifacts: readonly {
 		output: string;
 		image: string;
@@ -537,6 +546,7 @@ export type ExecutionPort = {
 		/** Operation-specific label used to verify post-start identity. */
 		startupId?: string;
 		signal: AbortSignal;
+		onTiming?: (phase: "preflight" | "up", durationMs: number) => void;
 	}): Promise<{
 		exitCode: number | null;
 		timedOut: boolean;

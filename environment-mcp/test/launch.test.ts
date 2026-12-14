@@ -277,6 +277,16 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		expect(first.receipt).toMatchObject({
 			status: "completed",
 			kind: "launch",
+			steps: [
+				{ step: "build", durationMs: expect.any(Number) },
+				{ step: "build", durationMs: expect.any(Number) },
+				{ step: "run", durationMs: expect.any(Number) },
+			],
+			composeTimingsMs: {
+				existingContainers: expect.any(Number),
+				ownership: expect.any(Number),
+				readiness: expect.any(Number),
+			},
 			artifacts: [
 				{
 					output: "api-image",
