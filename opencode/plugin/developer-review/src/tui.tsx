@@ -816,85 +816,90 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 			dir === directory() &&
 			workspace() === workspaceID;
 		const current = () => sameScope() && diff() === token;
+		const renderDiff = () => (
+			<Show
+				when={current()}
+				fallback={<text>This review is no longer pending.</text>}
+			>
+				<FileDiff
+					context={context}
+					file={file}
+					annotations={target.annotations}
+					comments={review()?.comments ?? target.comments}
+					current={current}
+					rejected={recovery.map((entry) => entry.draft)}
+					onRecover={(draft) => {
+						if (current())
+							setRejected((entries) =>
+								entries.filter((entry) => entry.draft !== draft),
+							);
+					}}
+					comment={async (comment) => {
+						if (!current() || busy())
+							throw new Error("Review is no longer available for editing.");
+						const before = review()?.comments ?? [];
+						const identity = { sessionID, reviewID: target.id };
+						const options = { location: location() };
+						const owner = Symbol();
+						setActionOwner(owner);
+						try {
+							const reply =
+								"range" in comment
+									? await client.commentRange({ ...identity, comment }, options)
+									: await client.comment({ ...identity, comment }, options);
+							if (reply.error) throw new Error(reply.error);
+							if (!current()) return;
+							const same = (note: Note | RangeNote) =>
+								note.text === comment.text &&
+								("range" in comment
+									? "range" in note &&
+										anchorKey(note.range.start) ===
+											anchorKey(comment.range.start) &&
+										anchorKey(note.range.end) === anchorKey(comment.range.end)
+									: !("range" in note) &&
+										!!note.anchor &&
+										!!comment.anchor &&
+										anchorKey(note.anchor) === anchorKey(comment.anchor));
+							setReview((pending) =>
+								pending?.id === target.id &&
+								pending.comments.filter(same).length <=
+									before.filter(same).length
+									? { ...pending, comments: [...pending.comments, comment] }
+									: pending,
+							);
+							void read();
+						} catch (failure) {
+							if (sameScope() && !current()) {
+								const draft: RejectedComment = {
+									target:
+										"range" in comment
+											? { range: comment.range }
+											: { anchor: comment.anchor },
+									text: comment.text,
+									error:
+										failure instanceof Error
+											? failure.message
+											: "Unable to save feedback.",
+								};
+								setRejected((entries) => [...entries, { file, draft }]);
+							}
+							throw failure;
+						} finally {
+							if (mounted && actionOwner() === owner) setActionOwner(undefined);
+						}
+					}}
+				/>
+			</Show>
+		);
 		dialog.show(
 			() => (
-				<Show
-					when={current()}
-					fallback={<text>This review is no longer pending.</text>}
+				<box
+					alignSelf="center"
+					width={Math.max(1, Math.floor(dimensions().width * 0.9))}
+					backgroundColor={context.theme.surface("dialog").background.base}
 				>
-					<FileDiff
-						context={context}
-						file={file}
-						annotations={target.annotations}
-						comments={review()?.comments ?? target.comments}
-						current={current}
-						rejected={recovery.map((entry) => entry.draft)}
-						onRecover={(draft) => {
-							if (current())
-								setRejected((entries) =>
-									entries.filter((entry) => entry.draft !== draft),
-								);
-						}}
-						comment={async (comment) => {
-							if (!current() || busy())
-								throw new Error("Review is no longer available for editing.");
-							const before = review()?.comments ?? [];
-							const identity = { sessionID, reviewID: target.id };
-							const options = { location: location() };
-							const owner = Symbol();
-							setActionOwner(owner);
-							try {
-								const reply =
-									"range" in comment
-										? await client.commentRange(
-												{ ...identity, comment },
-												options,
-											)
-										: await client.comment({ ...identity, comment }, options);
-								if (reply.error) throw new Error(reply.error);
-								if (!current()) return;
-								const same = (note: Note | RangeNote) =>
-									note.text === comment.text &&
-									("range" in comment
-										? "range" in note &&
-											anchorKey(note.range.start) ===
-												anchorKey(comment.range.start) &&
-											anchorKey(note.range.end) === anchorKey(comment.range.end)
-										: !("range" in note) &&
-											!!note.anchor &&
-											!!comment.anchor &&
-											anchorKey(note.anchor) === anchorKey(comment.anchor));
-								setReview((pending) =>
-									pending?.id === target.id &&
-									pending.comments.filter(same).length <=
-										before.filter(same).length
-										? { ...pending, comments: [...pending.comments, comment] }
-										: pending,
-								);
-								void read();
-							} catch (failure) {
-								if (sameScope() && !current()) {
-									const draft: RejectedComment = {
-										target:
-											"range" in comment
-												? { range: comment.range }
-												: { anchor: comment.anchor },
-										text: comment.text,
-										error:
-											failure instanceof Error
-												? failure.message
-												: "Unable to save feedback.",
-									};
-									setRejected((entries) => [...entries, { file, draft }]);
-								}
-								throw failure;
-							} finally {
-								if (mounted && actionOwner() === owner)
-									setActionOwner(undefined);
-							}
-						}}
-					/>
-				</Show>
+					{renderDiff()}
+				</box>
 			),
 			() => {
 				if (diff() !== token) return;
@@ -903,8 +908,9 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 				if (restore && !busy()) focusReview?.("tree");
 			},
 		);
-		// The host's default quarter-screen top inset can clip our footer.
-		dialog.set({ size: "xlarge", centered: true });
+		// Keep the host backdrop and Escape handling. The centered child can
+		// extend past the host shell, which only offers fixed-width presets.
+		dialog.set({ size: "medium", centered: true });
 	};
 	context.keymap.layer(() => ({
 		commands: [

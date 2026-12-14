@@ -78,6 +78,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 		location: { directory: "/fixture" },
 		data: { session: { get: () => undefined }, listen: () => () => {} },
 		theme: {
+			surface: () => ({ background: { base: "black" } }),
 			background: {
 				raised: { base: "black", high: "#202020", max: "#404040" },
 			},
@@ -220,9 +221,12 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 							top={0}
 							left={0}
 							right={0}
+							alignItems="center"
 							backgroundColor="black"
 						>
-							{render()()}
+							<box width={60} maxWidth="100%">
+								{render()()}
+							</box>
 						</box>
 					)}
 				</Show>
@@ -512,7 +516,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	await ui.waitForFrame(
 		(frame) =>
 			frame.includes("deleted file mode 100644") &&
-			/^ {2}src\/type\.txt .*H1 -1 *$/m.test(frame) &&
+			/^ +src\/type\.txt .*H1 -1 *$/m.test(frame) &&
 			frame.includes("1 - FIRST BLOCK 1") &&
 			!frame.includes("SECOND BLOCK"),
 	);
@@ -523,7 +527,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	await ui.waitForFrame(
 		(frame) =>
 			frame.includes("new file mode 120000") &&
-			/^ {2}src\/type\.txt .*H1 -1 *$/m.test(frame) &&
+			/^ +src\/type\.txt .*H1 -1 *$/m.test(frame) &&
 			!frame.includes("1 - FIRST BLOCK 1") &&
 			frame.includes("SECOND BLOCK") &&
 			frame.includes("Check symlink"),
@@ -538,6 +542,16 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	await ui.waitForFrame(
 		(frame) => frame.includes("1 + hi") && !frame.includes("FIRST BLOCK"),
 	);
+	for (const [columns, width, left] of [
+		[180, 162, 9],
+		[60, 54, 3],
+	]) {
+		ui.resize(columns, 22);
+		await ui.flush();
+		const panel = ui.renderer.currentFocusedRenderable;
+		expect(panel?.width).toBe(width);
+		expect(panel?.x).toBe(left);
+	}
 	ui.mockInput.pressArrow("down");
 	ui.mockInput.pressArrow("down");
 	ui.mockInput.pressEnter();
@@ -634,13 +648,13 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	await ui.waitForFrame(
 		(frame) =>
 			frame.includes("c recovers draft · Range rejected") &&
-			/^ {2}.*file\.txt .*H1 L2 *$/m.test(frame),
+			/^ +.*file\.txt .*H1 L2 *$/m.test(frame),
 	);
 	ui.mockInput.pressKey("c");
 	await ui.waitForFrame(
 		(frame) =>
 			frame.includes("Range submitted before leaving") &&
-			/^ {2}.*file\.txt .*?-1→\+1 *$/m.test(frame) &&
+			/^ +.*file\.txt .*?-1→\+1 *$/m.test(frame) &&
 			frame.includes("Enter saves"),
 	);
 	ui.mockInput.pressEnter();
@@ -693,7 +707,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	run("developer-review.open");
 	await ui.waitForFrame((frame) => frame.includes("> file.txt"));
 	ui.mockInput.pressEnter();
-	ui.resize(92, 36);
+	ui.resize(104, 36);
 	await ui.waitForFrame((frame) => frame.includes("c recovers draft"));
 	ui.mockInput.pressKey("c");
 	await ui.waitForFrame(
@@ -703,6 +717,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	);
 	expect(lineComments).toHaveLength(4);
 	expect(lineComments[3]?.anchor).toEqual({ path: filePath, newLine: 1 });
+	ui.resize(92, 36);
 	readFails = false;
 	await run("developer-review.refresh");
 	ui.mockInput.pressEscape();
