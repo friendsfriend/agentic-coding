@@ -33,6 +33,43 @@ test("container inspection requires a complete running and health row", () => {
 		);
 });
 
+test("mixed Compose readiness waits only for healthchecks that exist", async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-mixed-health-"));
+	const docker = path.join(root, "docker");
+	const inspectOutput = path.join(root, "inspect.tsv");
+	fs.writeFileSync(docker, `#!/bin/sh\nexec cat "\${0%/*}/inspect.tsv"\n`, {
+		mode: 0o700,
+	});
+	const executor = createRuntimeExecutor({ docker });
+	const options = {
+		socket: path.join(root, "docker.sock"),
+		containers: ["a".repeat(64), "b".repeat(64)],
+		signal: new AbortController().signal,
+	};
+	try {
+		fs.writeFileSync(inspectOutput, "true\tstarting\ntrue\tnone\n");
+		expect(await executor.containersReady(options)).toEqual({
+			readiness: "waiting",
+			source: "docker-health",
+		});
+		fs.writeFileSync(inspectOutput, "true\thealthy\ntrue\tnone\n");
+		expect(await executor.containersReady(options)).toEqual({
+			readiness: "ready",
+			source: "docker-health",
+		});
+		expect(
+			await executor.containersReady({ ...options, requireHealth: true }),
+		).toEqual({ readiness: "waiting", source: "docker-health" });
+		fs.writeFileSync(inspectOutput, "true\thealthy\nfalse\tnone\n");
+		expect(await executor.containersReady(options)).toEqual({
+			readiness: "waiting",
+			source: "docker-running",
+		});
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("application endpoint readiness requires an HTTP success response", async () => {
 	const server = Bun.serve({
 		hostname: "127.0.0.1",

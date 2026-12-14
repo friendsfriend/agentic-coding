@@ -1924,7 +1924,11 @@ export function createRuntimeExecutor(
 					};
 				}
 				return {
-					readiness: states.some((state) => state.health !== "healthy")
+					readiness: states.some(
+						(state) =>
+							state.health !== "healthy" &&
+							(requireHealth || state.health !== "none"),
+					)
 						? ("waiting" as const)
 						: ("ready" as const),
 					source: `${provider}-health` as const,
