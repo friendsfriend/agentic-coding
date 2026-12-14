@@ -584,6 +584,38 @@ service labels, missing replicas or any mismatched identity fail with a bounded
 receipt and never fall back to the original image. Source Compose files, shared
 image tags and unrelated images are unchanged.
 
+An operator can opt a Docker Compose or Docker container-run target into local
+image reuse with `"reuse": {"program": "/absolute/path/to/launch-key"}` inside
+`launch`. The Docker builds and runner must use the same socket. Compose needs
+an explicit `serviceImages` consumer for every tracked build output and no
+configured Compose-process interpolation references. Selected services such
+as upstream sidecars may be unbound; they keep the ordinary Compose image and
+pull behavior. Container-run
+needs an explicit `imageOutput` and no configured environment values or
+references. Optional preparation must be a command without secret references,
+and builds with declared Docker secrets are ineligible. A duplicated target
+needs its own operator opt-in.
+
+The trusted program runs in the selected workspace without arguments or
+inherited environment and has three seconds to emit a single lowercase
+`sha256:` digest on stdout, optionally followed by a newline. It must be
+read-only and cover every effective preparation and build input, including
+dirty files, untracked files, external inputs, tools and base image identities.
+Git HEAD alone does not establish equivalence. Enable reuse only for builds
+without implicit secret dependencies and when skipped preparation has no other
+required effects. Inputs must stay stable during launch; sampling before and
+after a build cannot detect a change reverted between samples.
+
+The controller retains proofs for up to 30 minutes in memory and clears them
+on configuration refresh or restart. A verified hit skips prepare and build,
+binds the exact local image without pulling, and marks `artifacts[].reused`.
+Compose still performs its normal startup checks and verifies the image IDs of
+all containers for bound services. Unbound service images are neither verified
+against a reuse proof nor cached. Per-service environment references are resolved
+normally and never enter the key producer or proof cache.
+Missing, expired, changed, or unverifiable proofs take the ordinary path. Pass
+`rebuild: true` on a new request to force preparation and builds.
+
 Launch receipts expose elapsed milliseconds in `steps[].durationMs` for
 recorded prepare, build, and run steps. Preparation includes the whole prepare
 command, not just Maven; concurrent build durations can overlap. Compose launches

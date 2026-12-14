@@ -36,6 +36,7 @@ import {
 } from "../domain/execution.ts";
 import { isDiagnosticRefusal } from "../domain/failure-guidance.ts";
 import {
+	isLaunchDigest,
 	launchArtifact,
 	launchReceiptText,
 	receiptOutputLimit,
@@ -62,6 +63,7 @@ import type { OperationJournal } from "./operation-journal.ts";
 import {
 	captureNotificationCheckout,
 	currentNotificationCheckout,
+	type NotificationCheckout,
 } from "./workspace-notifications.ts";
 
 type FrozenDependency = {
@@ -334,6 +336,11 @@ export function createExecutionService(
 	} = {},
 ) {
 	let configurationRevision = 0;
+	let launchReuseEpoch = randomUUID();
+	const launchImageProofs = new Map<
+		string,
+		{ key: string; imageIds: readonly string[]; expiresAt: number }
+	>();
 	const ensureSecrets = (executable: Executable) => {
 		const refs: string[] = [];
 		const add = (values: Record<string, string>) => {
@@ -561,6 +568,8 @@ export function createExecutionService(
 		refresh(next: ServerManifest) {
 			Object.assign(manifest, next);
 			configurationRevision++;
+			launchReuseEpoch = randomUUID();
+			launchImageProofs.clear();
 		},
 		bind(principal: string, scopeId: string) {
 			const session = journal.bind(principal, scopeId);
@@ -882,6 +891,7 @@ export function createExecutionService(
 					deferCompletion?: boolean;
 					serviceImages?: Record<string, string>;
 					imageOverride?: string;
+					noPull?: true;
 					privateBuild?: boolean;
 					buildOutput?: string;
 					composeTimingsMs?: ComposeLaunchTimingsMs;
@@ -1155,6 +1165,7 @@ export function createExecutionService(
 								executable,
 								cwd,
 								env,
+								...(dispatchOptions?.noPull ? { noPull: true } : {}),
 								...(receiver
 									? {
 											telemetry: {
@@ -1921,11 +1932,15 @@ export function createExecutionService(
 					repository?: string;
 					worktree?: string;
 					replace?: boolean;
+					rebuild?: true;
 				};
+				workspace: { directory: string };
+				notificationCheckout: NotificationCheckout | null;
 				executionWorkspace: string;
 				repositoryHead: string;
 				dependencies: { dependencies: FrozenDependency[] } | null;
 				launch: {
+					reuse?: { program: string; epoch: string };
 					prepare?: {
 						target: string;
 						descriptor: {
@@ -2033,6 +2048,105 @@ export function createExecutionService(
 				}
 				return false;
 			};
+			const launchReuse = (frozen: FrozenLaunch, signal: AbortSignal) => {
+				const { reuse, prepare, builds, run, imageOutput, serviceImages } =
+					frozen.launch;
+				const runtime = run.descriptor.executable;
+				const checkout = frozen.notificationCheckout;
+				const readKey = executor.launchEquivalenceKey;
+				const inspectImage = executor.dockerImageId;
+				const preparation = prepare?.descriptor.executable;
+				if (
+					!reuse ||
+					reuse.epoch !== launchReuseEpoch ||
+					!checkout ||
+					!readKey ||
+					!inspectImage ||
+					!executor.containerIdentities ||
+					(runtime.kind !== "container-run" && runtime.kind !== "compose") ||
+					runtime.provider !== "docker" ||
+					Object.keys(runtime.envRefs).length ||
+					(preparation &&
+						(preparation.kind !== "command" ||
+							Object.keys(preparation.envRefs).length > 0))
+				)
+					return;
+				if (runtime.kind === "compose") {
+					const boundOutputs = new Set(Object.values(serviceImages));
+					if (
+						!boundOutputs.size ||
+						!builds.every((build) => boundOutputs.has(build.output))
+					)
+						return;
+				} else if (!imageOutput || Object.keys(runtime.env).length) {
+					return;
+				}
+				const executables = builds.flatMap(({ descriptor }) => {
+					const build = descriptor.executable;
+					return build.kind === "docker-build" &&
+						build.provider === "docker" &&
+						build.socket === runtime.socket &&
+						build.secrets.length === 0
+						? [build]
+						: [];
+				});
+				if (executables.length !== builds.length) return;
+				const isCurrent = () =>
+					reuse.epoch === launchReuseEpoch && !signal.aborted;
+				return {
+					slot: JSON.stringify([
+						principal,
+						scopeId,
+						frozen.intent.app,
+						frozen.intent.target,
+						checkout.workspace,
+						checkout.repositoryIdentity,
+						frozen.executionWorkspace,
+						runtime.kind,
+						runtime.socket,
+					]),
+					executables,
+					isCurrent,
+					async key() {
+						if (
+							!isCurrent() ||
+							!currentNotificationCheckout(frozen.workspace.directory, checkout)
+						)
+							return null;
+						try {
+							const key = await readKey({
+								program: reuse.program,
+								cwd: frozen.executionWorkspace,
+								signal,
+							});
+							return isCurrent() && key && isLaunchDigest(key) ? key : null;
+						} catch {
+							return null;
+						}
+					},
+					async verify(imageIds: readonly string[]) {
+						if (
+							!isCurrent() ||
+							imageIds.length !== builds.length ||
+							!imageIds.every(isLaunchDigest)
+						)
+							return false;
+						try {
+							const actual = await Promise.all(
+								imageIds.map((imageId) =>
+									inspectImage({ socket: runtime.socket, imageId, signal }),
+								),
+							);
+							return (
+								isCurrent() &&
+								actual.every((id, index) => id === imageIds[index])
+							);
+						} catch {
+							return false;
+						}
+					},
+				};
+			};
 			const dispatchLaunch = async (
 				permit: NonNullable<
 					Awaited<ReturnType<typeof session.issue>>["permit"]
@@ -2043,13 +2157,10 @@ export function createExecutionService(
 				const cwd = frozen.executionWorkspace;
 				const steps: LaunchStepReceipt[] = [];
 				const composeTimingsMs: ComposeLaunchTimingsMs = {};
-				const artifacts: {
-					output: string;
-					image: string;
-					imageId: string;
-				}[] = [];
+				const artifacts: LaunchReceipt["artifacts"][number][] = [];
 				const artifactByOutput = new Map<string, string>();
 				let enteredRun = false;
+				let buildEvidenceCertain = true;
 				let failedStep: "prepare" | "build" | "run" = "run";
 				let failureCode: string | undefined;
 				const errorCode = (error: unknown) => {
@@ -2066,7 +2177,7 @@ export function createExecutionService(
 						? codeOrError
 						: new OperationRefusal("artifact-unavailable");
 				};
-				try {
+				const buildArtifacts = async () => {
 					if (frozen.launch.prepare) {
 						failedStep = "prepare";
 						const prepare = frozen.launch.prepare;
@@ -2083,6 +2194,8 @@ export function createExecutionService(
 							{ deferCompletion: true, privateBuild: true },
 						);
 						if (!result) throw new OperationRefusal("launch-unavailable");
+						if ("timedOut" in result && result.timedOut)
+							buildEvidenceCertain = false;
 						steps.push(launchStep("prepare", result, started));
 						if (result.status === "failed") await fail("prepare-failed");
 					}
@@ -2120,6 +2233,8 @@ export function createExecutionService(
 									},
 								);
 								if (!result) throw new OperationRefusal("launch-unavailable");
+								if ("timedOut" in result && result.timedOut)
+									buildEvidenceCertain = false;
 								outcome.step = launchStep(
 									"build",
 									result,
@@ -2159,6 +2274,54 @@ export function createExecutionService(
 						failureCode = buildFailure.code;
 						throw buildFailure.error;
 					}
+				};
+				try {
+					const reuse = launchReuse(frozen, signal);
+					const key = await reuse?.key();
+					signal.throwIfAborted();
+					const proof = reuse && launchImageProofs.get(reuse.slot);
+					const hit =
+						reuse &&
+						key &&
+						!frozen.intent.rebuild &&
+						proof?.key === key &&
+						proof.expiresAt > performance.now() &&
+						(await reuse.verify(proof.imageIds)) &&
+						key === (await reuse.key()) &&
+						reuse.isCurrent() &&
+						launchImageProofs.get(reuse.slot) === proof &&
+						proof.expiresAt > performance.now()
+							? proof
+							: undefined;
+					signal.throwIfAborted();
+					let provenIds: string[] | undefined;
+					if (hit && reuse) {
+						for (const [index, build] of frozen.launch.builds.entries()) {
+							const imageId = hit.imageIds[index];
+							const buildExecutable = reuse.executables[index];
+							if (!imageId || !buildExecutable)
+								throw new OperationRefusal("artifact-unavailable");
+							artifacts.push({
+								output: build.output,
+								image: buildExecutable.image,
+								imageId,
+								reused: true,
+							});
+							artifactByOutput.set(build.output, imageId);
+						}
+					} else {
+						if (
+							reuse?.isCurrent() &&
+							launchImageProofs.get(reuse.slot) === proof
+						)
+							launchImageProofs.delete(reuse.slot);
+						await buildArtifacts();
+						if (reuse && key && buildEvidenceCertain && !signal.aborted) {
+							const ids = artifacts.map((artifact) => artifact.imageId);
+							if ((await reuse.verify(ids)) && key === (await reuse.key()))
+								provenIds = ids;
+						}
+					}
 					signal.throwIfAborted();
 					const serviceImages = Object.fromEntries(
 						Object.entries(frozen.launch.serviceImages).map(
@@ -2193,6 +2356,7 @@ export function createExecutionService(
 							composeTimingsMs,
 							...(Object.keys(serviceImages).length ? { serviceImages } : {}),
 							...(imageOverride ? { imageOverride } : {}),
+							...(hit && imageOverride ? { noPull: true } : {}),
 						},
 					);
 					if (!runReceipt) throw new OperationRefusal("launch-unavailable");
@@ -2267,7 +2431,24 @@ export function createExecutionService(
 						completeLaunch(permit, receipt, terminalUncertain);
 						return;
 					}
-					completeLaunch(permit, receipt, false);
+					if (
+						completeLaunch(permit, receipt, false) &&
+						reuse &&
+						key &&
+						provenIds &&
+						reuse.isCurrent() &&
+						!launchImageProofs.has(reuse.slot)
+					) {
+						launchImageProofs.set(reuse.slot, {
+							key,
+							imageIds: provenIds,
+							expiresAt: performance.now() + 30 * 60_000,
+						});
+						if (launchImageProofs.size > 64) {
+							const oldest = launchImageProofs.keys().next().value;
+							if (oldest !== undefined) launchImageProofs.delete(oldest);
+						}
+					}
 				} catch (error) {
 					const effects = operationEffects.get(permit.id);
 					const unresolved =
@@ -3440,8 +3621,12 @@ export function createExecutionService(
 					if (shuttingDown) throw new OperationRefusal("operation-unavailable");
 					const admissionDone = trackAdmission();
 					try {
-						const intent = launchIntentSchema.parse(rawIntent);
-						const identity = JSON.stringify({ kind: "launch", ...intent });
+						const { rebuild, ...intent } = launchIntentSchema.parse(rawIntent);
+						const identity = JSON.stringify({
+							kind: "launch",
+							...intent,
+							...(rebuild ? { rebuild } : {}),
+						});
 						const previous = session.find(requestId, identity);
 						if (previous) {
 							if (
@@ -3477,6 +3662,10 @@ export function createExecutionService(
 							!target.launch
 						)
 							throw new OperationRefusal("launch-unavailable");
+						const reuse = target.launch.reuse && {
+							...target.launch.reuse,
+							epoch: launchReuseEpoch,
+						};
 						const worktree = intent.worktree
 							? resolveWorktreeContext(app.repository, intent.worktree)
 							: undefined;
@@ -3673,8 +3862,10 @@ export function createExecutionService(
 										? { repository: intent.repository }
 										: {}),
 									replace: intent.replace,
+									...(rebuild ? { rebuild } : {}),
 								},
 								launch: {
+									...(reuse?.epoch === launchReuseEpoch ? { reuse } : {}),
 									...(prepare ? { prepare } : {}),
 									parallelBuilds: target.launch.parallelBuilds,
 									builds,
@@ -3687,7 +3878,7 @@ export function createExecutionService(
 								dependencies,
 								repositoryHead: head,
 								authority:
-									"Execute exactly these configured prepare, build and run steps. Only recorded build identities may feed declared services; no pull, rebuild or shared-tag substitution is allowed. Only resources created by this issuance may enter cleanup.",
+									"Execute the configured launch steps, or omit prepare and build only with verified local image reuse. Only recorded build identities may feed declared run bindings; no shared-tag substitution is allowed. Only resources created by this issuance may enter cleanup.",
 							});
 							if (shuttingDown)
 								throw new OperationRefusal("operation-unavailable");

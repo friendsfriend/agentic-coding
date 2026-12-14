@@ -2,6 +2,13 @@ import type { ExecutionReceipt, LaunchReceipt } from "./execution.ts";
 import { OperationRefusal } from "./operation.ts";
 
 export const receiptOutputLimit = 24 * 1024;
+export const isLaunchDigest = (value: string) =>
+	value.length === 71 && /^sha256:[a-f0-9]{64}$/.test(value);
+
+export function parseLaunchDigest(stdout: string) {
+	const value = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
+	return isLaunchDigest(value) ? value : null;
+}
 export const truncateReceiptOutput = (value: string) =>
 	value.length > receiptOutputLimit
 		? `[truncated]\n${value.slice(value.length - receiptOutputLimit)}`

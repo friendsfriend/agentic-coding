@@ -32,14 +32,18 @@ export function containerRunArgs(
 	executable: Extract<Executable, { kind: "container-run" }>,
 	env: Record<string, string>,
 	telemetry?: { certificate: string },
+	noPull?: true,
 ) {
 	if (Object.keys(executable.env).some((key) => Object.hasOwn(env, key)))
 		throw new Error("container-environment-conflict");
 	const values = { ...executable.env, ...env };
 	const args = [
-		...enginePrefix(executable.provider ?? "docker", executable.socket),
+		...(noPull && executable.provider === "docker"
+			? ["--host", `unix://${executable.socket}`]
+			: enginePrefix(executable.provider ?? "docker", executable.socket)),
 		"run",
 		"-d",
+		...(noPull ? ["--pull=never"] : []),
 		"--name",
 		executable.name,
 	];

@@ -13,6 +13,7 @@ import { action, identifier, runtime } from "./primitives.ts";
 import { readConfigurationJson } from "./read-json.ts";
 import { repositoryReferences } from "./repository-reference.ts";
 import {
+	launchReuseSchema,
 	type ServerManifest,
 	serverManifestSchema,
 } from "./server-manifest.ts";
@@ -196,6 +197,7 @@ function normalizeTarget(
 							prepare: launchRef.optional(),
 							build: z.array(launchRef).max(8).default([]),
 							parallelBuilds: z.boolean().default(true),
+							reuse: launchReuseSchema.optional(),
 						})
 						.parse(raw.launch);
 					return {
@@ -211,6 +213,7 @@ function normalizeTarget(
 							app: ref.app ?? appId,
 							target: ref.target,
 						})),
+						...(value.reuse ? { reuse: value.reuse } : {}),
 					};
 				})();
 	const buildOutput =

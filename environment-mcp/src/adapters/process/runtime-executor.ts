@@ -13,6 +13,7 @@ import {
 	verifyDockerResourceReuse,
 } from "../../domain/compose-workload.ts";
 import type { Executable, ExecutionPort } from "../../domain/execution.ts";
+import { parseLaunchDigest } from "../../domain/launch-rules.ts";
 import {
 	buildArgs,
 	containerRunArgs,
@@ -208,6 +209,7 @@ export function createRuntimeExecutor(
 			onOutput?: (chunk: string) => void;
 			stdoutOnly?: boolean;
 			captureLimit?: number;
+			isolated?: true;
 		},
 	): Promise<RunResult> => {
 		const timeout = AbortSignal.timeout(options.timeoutSec * 1000);
@@ -215,19 +217,28 @@ export function createRuntimeExecutor(
 		signal.throwIfAborted();
 		const child = Bun.spawn([program, ...args], {
 			cwd: options.cwd,
-			env: {
-				...Object.fromEntries(
-					inherited.flatMap((key) =>
-						process.env[key] ? [[key, process.env[key] as string]] : [],
-					),
-				),
-				...options.env,
-			},
+			detached: options.isolated === true,
+			env: options.isolated
+				? {}
+				: {
+						...Object.fromEntries(
+							inherited.flatMap((key) =>
+								process.env[key] ? [[key, process.env[key] as string]] : [],
+							),
+						),
+						...options.env,
+					},
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
 		});
 		const stop = () => {
+			if (options.isolated)
+				try {
+					process.kill(-child.pid, "SIGKILL");
+				} catch {
+					// The child may already have exited.
+				}
 			child.kill("SIGKILL");
 		};
 		signal.addEventListener("abort", stop, { once: true });
@@ -240,14 +251,26 @@ export function createRuntimeExecutor(
 			include = true,
 		) => {
 			const decoder = new TextDecoder();
-			for await (const chunk of stream) {
-				if (!include) continue;
-				buffer = Buffer.concat([buffer, chunk]);
-				if (buffer.length > captureLimit) {
-					buffer = buffer.subarray(buffer.length - captureLimit);
-					truncated = true;
+			const reader = stream.getReader();
+			const cancel = () => void reader.cancel().catch(() => undefined);
+			if (options.isolated)
+				signal.addEventListener("abort", cancel, { once: true });
+			if (options.isolated && signal.aborted) cancel();
+			try {
+				for (;;) {
+					const { done, value: chunk } = await reader.read();
+					if (done) break;
+					if (!include) continue;
+					buffer = Buffer.concat([buffer, chunk]);
+					if (buffer.length > captureLimit) {
+						buffer = buffer.subarray(buffer.length - captureLimit);
+						truncated = true;
+					}
+					options.onOutput?.(decoder.decode(chunk, { stream: true }));
 				}
-				options.onOutput?.(decoder.decode(chunk, { stream: true }));
+			} finally {
+				signal.removeEventListener("abort", cancel);
+				reader.releaseLock();
 			}
 			const tail = decoder.decode();
 			if (tail) options.onOutput?.(tail);
@@ -1008,11 +1031,59 @@ export function createRuntimeExecutor(
 					];
 				});
 		},
+		launchEquivalenceKey: async ({ program, cwd, signal }) => {
+			const result = await run(program, [], {
+				cwd,
+				env: {},
+				isolated: true,
+				timeoutSec: 3,
+				signal,
+				redact: (value) => value,
+				stdoutOnly: true,
+				captureLimit: 72,
+			});
+			return result.exitCode === 0 &&
+				!result.timedOut &&
+				!result.truncated &&
+				!signal.aborted
+				? parseLaunchDigest(result.output)
+				: null;
+		},
+		dockerImageId: async ({ socket, imageId, signal }) => {
+			if (!docker) return null;
+			const result = await run(
+				docker,
+				[
+					"--host",
+					`unix://${socket}`,
+					"image",
+					"inspect",
+					"--format",
+					"{{.Id}}",
+					imageId,
+				],
+				{
+					env: {},
+					timeoutSec: 3,
+					signal,
+					redact: (value) => value,
+					stdoutOnly: true,
+					captureLimit: 72,
+				},
+			);
+			return result.exitCode === 0 &&
+				!result.timedOut &&
+				!result.truncated &&
+				!signal.aborted
+				? parseLaunchDigest(result.output)
+				: null;
+		},
 		containerRun: async ({
 			executable,
 			cwd,
 			env,
 			telemetry,
+			noPull,
 			signal,
 			redact,
 		}) => {
@@ -1029,6 +1100,7 @@ export function createRuntimeExecutor(
 				executable,
 				env,
 				telemetry,
+				noPull,
 			);
 			const result = await run(command, args, {
 				cwd,

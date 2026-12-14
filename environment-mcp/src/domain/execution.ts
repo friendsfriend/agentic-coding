@@ -288,6 +288,8 @@ export type ExecutionIntent = z.output<typeof executionIntentSchema>;
 export const launchIntentSchema = executionIntentSchema.extend({
 	/** Restarting an existing instance requires explicit replacement intent. */
 	replace: z.boolean().default(false),
+	/** Force the ordinary build path for this launch. */
+	rebuild: z.boolean().optional(),
 });
 export type LaunchIntent = z.output<typeof launchIntentSchema>;
 
@@ -435,6 +437,7 @@ export type LaunchReceipt = {
 		output: string;
 		image: string;
 		imageId: string;
+		reused?: true;
 	}[];
 	run?: ExecutionReceipt;
 	readiness?: "ready" | "waiting" | "unknown";
@@ -471,6 +474,16 @@ export type ProcessHandle = {
 	stop(): Promise<boolean>;
 };
 export type ExecutionPort = {
+	launchEquivalenceKey?(input: {
+		program: string;
+		cwd: string;
+		signal: AbortSignal;
+	}): Promise<string | null>;
+	dockerImageId?(input: {
+		socket: string;
+		imageId: string;
+		signal: AbortSignal;
+	}): Promise<string | null>;
 	/** Read-only wait for the exact created immutable container ID. Null means
 	 * observation unavailable/cancelled, never proof of application failure. */
 	waitContainerExit?(input: {
@@ -484,6 +497,7 @@ export type ExecutionPort = {
 		cwd: string;
 		env: Record<string, string>;
 		telemetry?: { certificate: string };
+		noPull?: true;
 		signal: AbortSignal;
 		redact: (value: string) => string;
 	}): Promise<{

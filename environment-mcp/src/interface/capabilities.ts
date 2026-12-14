@@ -1263,7 +1263,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_target_create",
 					"Create target",
-					"Preview or create a target. Duplicate mode clones an existing target and only changes identity/profile; shell mode creates a shell build/test/run target. Profiles are optional labels. Omit or mismatch confirm to receive the intent digest without a write.",
+					"Preview or create a target. Duplicate mode clones an existing target with a new identity/profile and omits operator-only launch reuse; shell mode creates a shell build/test/run target. Profiles are optional labels. Omit or mismatch confirm to receive the intent digest without a write.",
 					z.discriminatedUnion("mode", [
 						z.strictObject({
 							mode: z.literal("duplicate"),
@@ -2547,7 +2547,7 @@ export function createCapabilities(deps: {
 			capability(
 				"env_launch",
 				"Launch configured environment",
-				"Run one configured prepare/build/run launch relationship. Establish a host watch for environment.operation.settled before dispatch; this returns an asynchronous handle immediately. On the event, retrieve the authoritative result with env_operation or tasks/get. Do not poll for completion. Only recorded build image identities feed declared Compose services or container-run images; pull, rebuild and shared-tag substitution are disabled. A failed or unverifiable build prevents the run. Replaying the same request returns the same operation. Pass replace: true to restart an existing instance in the same workspace.",
+				"Run one configured prepare/build/run launch relationship. Establish a host watch for environment.operation.settled before dispatch; this returns an asynchronous handle immediately. On the event, retrieve the authoritative result with env_operation or tasks/get. Do not poll for completion. Only recorded build image identities feed declared Compose services or container-run images. Eligible launches can reuse verified local images when configured; pass rebuild: true to force prepare and build. A failed or unverifiable build prevents the run. Replaying the same request returns the same operation. Pass replace: true to restart an existing instance in the same workspace.",
 				launchIntentSchema.extend({
 					requestId: z.string().trim().min(1).max(256),
 				}),

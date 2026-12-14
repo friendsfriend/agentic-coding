@@ -33,6 +33,10 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		"services:",
 		"  api:",
 		"    image: fixture:latest",
+		"  frontend:",
+		"    image: fixture:latest",
+		"  sidecar:",
+		"    image: postgres:16",
 		"",
 	].join("\n");
 	fs.writeFileSync(path.join(repository, "compose.yaml"), composeSource);
@@ -88,6 +92,12 @@ test("two linked worktrees launch their own immutable builds without mutating so
 				repository,
 				targets: [
 					{
+						id: "prepare",
+						action: "build",
+						runtime: "shell",
+						executable: { kind: "command", program: "/bin/true" },
+					},
+					{
 						id: "image",
 						action: "build",
 						runtime: "docker",
@@ -118,18 +128,20 @@ test("two linked worktrees launch their own immutable builds without mutating so
 						action: "run",
 						runtime: "compose",
 						launch: {
+							prepare: { app: "api", target: "prepare" },
+							reuse: { program: "/fixture/launch-key" },
 							build: [
 								{ app: "api", target: "image" },
 								{ app: "api", target: "frontend" },
 							],
 						},
-						serviceImages: { api: "api-image" },
+						serviceImages: { api: "api-image", frontend: "frontend-image" },
 						executable: {
 							kind: "compose",
 							socket: "/fixture/docker.sock",
 							file: path.join(repository, "compose.yaml"),
 							project: "fixture",
-							services: ["api"],
+							services: ["api", "frontend", "sidecar"],
 						},
 					},
 				],
@@ -137,6 +149,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		],
 	});
 	let buildCount = 0;
+	let prepareCount = 0;
 	const secondBuildStarted = Promise.withResolvers<void>();
 	let composeCount = 0;
 	let failBuild = false;
@@ -146,12 +159,32 @@ test("two linked worktrees launch their own immutable builds without mutating so
 	let lastServiceImages: Record<string, string> = {};
 	const builds: { context: string; image: string }[] = [];
 	const stoppedContainers: string[][] = [];
+	const localImageChecks: string[] = [];
+	let containerIdentityChecks = 0;
 	const composeCalls: {
 		cwd: string;
 		serviceImages?: Record<string, string>;
 		noBuild?: boolean;
 	}[] = [];
 	const executor = {
+		async command() {
+			prepareCount++;
+			return { exitCode: 0, timedOut: false, output: "", truncated: false };
+		},
+		async launchEquivalenceKey({
+			cwd,
+		}: Parameters<NonNullable<ExecutionPort["launchEquivalenceKey"]>>[0]) {
+			expect([mappedOne, mappedTwo]).toContain(cwd);
+			return `sha256:${"a".repeat(64)}`;
+		},
+		async dockerImageId({
+			socket,
+			imageId,
+		}: Parameters<NonNullable<ExecutionPort["dockerImageId"]>>[0]) {
+			expect(socket).toBe("/fixture/docker.sock");
+			localImageChecks.push(imageId);
+			return imageId;
+		},
 		async dockerBuild({
 			executable,
 		}: Parameters<ExecutionPort["dockerBuild"]>[0]) {
@@ -180,10 +213,13 @@ test("two linked worktrees launch their own immutable builds without mutating so
 			};
 		},
 		async composeUp({
+			executable,
 			cwd,
 			serviceImages,
 			noBuild,
 		}: Parameters<NonNullable<ExecutionPort["composeUp"]>>[0]) {
+			expect(executable.socket).toBe("/fixture/docker.sock");
+			expect(executable.services).toEqual(["api", "frontend", "sidecar"]);
 			composeCount++;
 			lastServiceImages = serviceImages ?? {};
 			composeCalls.push({
@@ -198,23 +234,34 @@ test("two linked worktrees launch their own immutable builds without mutating so
 			startupId,
 		}: Parameters<NonNullable<ExecutionPort["composeContainers"]>>[0]) {
 			if (!startupId) return [];
-			if (replicas) return ["c".repeat(64), "d".repeat(64)];
-			return [
-				Bun.hash(executable.project)
+			const ids = executable.services.map((service) =>
+				Bun.hash(`${executable.project}/${service}`)
 					.toString(16)
 					.padStart(12, "0")
 					.padEnd(64, "0"),
-			];
+			);
+			return replicas ? ["c".repeat(64), "d".repeat(64), ...ids.slice(1)] : ids;
 		},
-		async containerIdentities({ containers }: { containers: string[] }) {
-			return containers.map((container, index) => ({
-				container,
-				imageId:
-					wrongReplica && index === 1
-						? `sha256:${"f".repeat(64)}`
-						: (lastServiceImages.api ?? ""),
-				service: "api",
-			}));
+		async containerIdentities({
+			containers,
+			socket,
+		}: Parameters<NonNullable<ExecutionPort["containerIdentities"]>>[0]) {
+			expect(socket).toBe("/fixture/docker.sock");
+			containerIdentityChecks++;
+			const services = replicas
+				? ["api", "api", "frontend", "sidecar"]
+				: ["api", "frontend", "sidecar"];
+			return containers.map((container, index) => {
+				const service = services[index] ?? "unexpected";
+				return {
+					container,
+					service,
+					imageId:
+						wrongReplica && index === 1
+							? `sha256:${"f".repeat(64)}`
+							: (lastServiceImages[service] ?? `sha256:${"e".repeat(64)}`),
+				};
+			});
 		},
 		async containersReady() {
 			return { readiness: "ready" as const, source: "docker-running" as const };
@@ -243,6 +290,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		requestId: string,
 		worktree: string,
 		replace = false,
+		rebuild = false,
 	) => {
 		const operation = await agent.launch(
 			requestId,
@@ -251,6 +299,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 				target: "app",
 				worktree,
 				...(replace ? { replace: true } : {}),
+				...(rebuild ? { rebuild: true } : {}),
 			},
 			signal,
 		);
@@ -278,6 +327,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 			status: "completed",
 			kind: "launch",
 			steps: [
+				{ step: "prepare", durationMs: expect.any(Number) },
 				{ step: "build", durationMs: expect.any(Number) },
 				{ step: "build", durationMs: expect.any(Number) },
 				{ step: "run", durationMs: expect.any(Number) },
@@ -327,7 +377,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 			]),
 		);
 		expect((await agent.workloads(linkedTwo, signal)).workloads).toHaveLength(
-			1,
+			3,
 		);
 		// A checkout without the configured app directory is still in this Git family.
 		const savedApp = path.join(root, "saved-app");
@@ -344,9 +394,11 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		expect(composeCalls[1]?.noBuild).toBe(true);
 		expect(composeCalls[0]?.serviceImages).toEqual({
 			api: `sha256:${(1).toString(16).padStart(64, "0")}`,
+			frontend: `sha256:${(2).toString(16).padStart(64, "0")}`,
 		});
 		expect(composeCalls[1]?.serviceImages).toEqual({
 			api: `sha256:${(3).toString(16).padStart(64, "0")}`,
+			frontend: `sha256:${(4).toString(16).padStart(64, "0")}`,
 		});
 		expect(builds[0]?.image).toMatch(/^environment-mcp-build:/);
 		expect(builds[1]?.image).toMatch(/^environment-mcp-build:/);
@@ -370,10 +422,33 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		expect(replay.operation.id).toBe(first.operation.operation.id);
 		expect(composeCount).toBe(2);
 
+		localImageChecks.length = 0;
+		const warm = await launch("launch-one-warm", linkedOne, true);
+		const apiId = `sha256:${"1".padStart(64, "0")}`;
+		const frontendId = `sha256:${"2".padStart(64, "0")}`;
+		expect(warm.receipt).toMatchObject({
+			status: "completed",
+			run: { kind: "compose", services: ["api", "frontend", "sidecar"] },
+			steps: [{ step: "run", durationMs: expect.any(Number) }],
+			artifacts: [
+				{ output: "api-image", imageId: apiId, reused: true },
+				{ output: "frontend-image", imageId: frontendId, reused: true },
+			],
+		});
+		expect([prepareCount, buildCount]).toEqual([2, 4]);
+		expect(localImageChecks).toEqual([apiId, frontendId]);
+		expect(composeCalls[2]).toEqual({
+			cwd: mappedOne,
+			serviceImages: { api: apiId, frontend: frontendId },
+			noBuild: true,
+		});
+		expect(containerIdentityChecks).toBe(3);
+		expect(composeCount).toBe(3);
+
 		failBuild = true;
-		const failed = await launch("launch-build-fail", linkedOne, true);
+		const failed = await launch("launch-build-fail", linkedOne, true, true);
 		expect(failed.receipt).toMatchObject({ status: "failed", kind: "launch" });
-		expect(composeCount).toBe(2);
+		expect(composeCount).toBe(3);
 		failBuild = false;
 
 		adapterFailure = true;

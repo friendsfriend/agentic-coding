@@ -44,6 +44,12 @@ const launchRef = z.strictObject({
 	app: identifier,
 	target: identifier,
 });
+export const launchReuseSchema = z.strictObject({
+	program: z
+		.string()
+		.max(4096)
+		.regex(/^\/[^\0\r\n]+$/),
+});
 const target = z.strictObject({
 	id: identifier,
 	action,
@@ -60,6 +66,7 @@ const target = z.strictObject({
 			prepare: launchRef.optional(),
 			build: z.array(launchRef).max(8).default([]),
 			parallelBuilds: z.boolean().default(true),
+			reuse: launchReuseSchema.optional(),
 		})
 		.optional(),
 	/** Explicit Compose service -> named build output binding. Never inferred

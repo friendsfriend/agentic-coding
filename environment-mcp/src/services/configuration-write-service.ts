@@ -352,6 +352,8 @@ function applyMutation(
 			if (!sourceProject) throw new OperationRefusal("app-not-found");
 			const source = targetOf(sourceProject, mutation.sourceTarget);
 			const duplicate = structuredClone(source) as RawTarget;
+			// The operator's equivalence claim is specific to the original target.
+			delete object(duplicate.launch).reuse;
 			duplicate.id = mutation.id;
 			if (mutation.profile !== undefined) {
 				validateProfile(mutation.profile);
