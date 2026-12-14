@@ -14,7 +14,7 @@ await import("@opentui/solid/runtime-plugin-support");
 const { TextAttributes } = await import("@opentui/core");
 const { testRender } = await import("@opentui/solid");
 const { createComponent } = await import("solid-js");
-const { WorkloadSidebar } = await import(
+const { WorkloadSidebar, WorktreeGroups } = await import(
 	"../src/environments/WorkloadSidebar.tsx"
 );
 
@@ -111,3 +111,34 @@ async function checkDisclosure() {
 }
 
 await checkDisclosure();
+
+for (const width of [24, 72]) {
+	const ui = await testRender(
+		() =>
+			createComponent(WorktreeGroups, {
+				context: {
+					theme: { text: { base: "white", muted: "gray" } },
+				} as Context,
+				groups: [
+					{
+						label: "Main checkout",
+						rows: [{ name: "backend", status: "Engine healthy" }],
+					},
+					{
+						label: "zut-537-request-checks",
+						rows: [{ name: "postgres", status: "Running" }],
+					},
+				],
+			}),
+		{ width, height: 12 },
+	);
+	try {
+		await ui.flush();
+		assert.match(
+			ui.captureCharFrame(),
+			/Main checkout.*backend.*Engine healthy.*zut-537-request-checks.*postgres.*Running/s,
+		);
+	} finally {
+		ui.renderer.destroy();
+	}
+}

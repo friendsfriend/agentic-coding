@@ -84,8 +84,13 @@ gate, and it has no plugin-local action table.
 The **Environment push** section reports the direct subscription and replay
 state, separately from application health and generic **Events** automations.
 **Environment workloads** in the native session sidebar reports verified
-running controller-owned workloads in the open session's worktree, excludes
-shared/borrowed services, and labels unavailable or stale observations.
+running controller-owned workloads for the configured apps in the open
+session's Git repository family, grouped by the worktree that launched them.
+The session's directory identifies the app context, not which worktree groups
+are visible. Session and agent identity do not filter observations within the
+client's authorized scopes. Shared/borrowed services are excluded; unavailable,
+stale and unconfigured observations have separate labels. The existing sidebar
+disclosure and refresh controls apply to all groups.
 The sidebar's **Notifications** section shows live outcomes and retained errors
 for that worktree. Live notices expire after ten seconds and are not replayed.
 Use a row's **Acknowledge** action or its command palette entry to dismiss an

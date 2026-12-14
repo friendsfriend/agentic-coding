@@ -219,6 +219,22 @@ test("restart preserves owner task/event retrieval without restoring execution a
 		expect(await other.invoke("env_status", { workspace: repository })).toEqual(
 			{ workloads: [], truncated: false },
 		);
+		expect(
+			await owner.invoke("env_status", {
+				workspace: repository,
+				appFamily: true,
+			}),
+		).toMatchObject({
+			workloads: [
+				{ app: "api", worktree: { directory: repository, main: true } },
+			],
+		});
+		expect(
+			await other.invoke("env_status", {
+				workspace: repository,
+				appFamily: true,
+			}),
+		).toEqual({ workloads: [], truncated: false });
 		const completed = await owner.invoke("env_operation", {
 			operationId: completedId,
 		});

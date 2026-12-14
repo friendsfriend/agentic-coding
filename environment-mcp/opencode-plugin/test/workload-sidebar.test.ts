@@ -51,12 +51,19 @@ test("workspace sidebar discards old scope, omits terminal rows and labels disco
 		| Parameters<ReturnType<typeof createEnvironmentEvents>["subscribe"]>[1]
 		| undefined;
 	let disconnect: (() => void) | undefined;
+	const worktree = { directory: "/repo", main: true };
+	const linked = { directory: "/worktrees/feature", main: false };
 	const current = {
 		workloads: [
-			{ app: "other-session", state: "running" },
-			{ app: "other-session", service: "postgres", state: "running" },
-			{ app: "ended", state: "exited" },
-			{ app: "unverified", state: "unknown" },
+			{ app: "other-session", worktree, state: "running" },
+			{
+				app: "other-session",
+				service: "postgres",
+				worktree: linked,
+				state: "running",
+			},
+			{ app: "ended", worktree, state: "exited" },
+			{ app: "unverified", worktree, state: "unknown" },
 		],
 		truncated: false,
 	};
@@ -74,7 +81,7 @@ test("workspace sidebar discards old scope, omits terminal rows and labels disco
 			if (requests.length === 3)
 				return {
 					...current,
-					workloads: [{ app: "obsolete", state: "running" }],
+					workloads: [{ app: "obsolete", worktree, state: "running" }],
 				};
 			if (workspace === "/old") {
 				oldSignal = options?.signal;
@@ -117,13 +124,16 @@ test("workspace sidebar discards old scope, omits terminal rows and labels disco
 		expect(requests).toEqual(["/old", "/new"]);
 		expect(views.at(-1)).toMatchObject({
 			inventory: {
-				rows: [{ name: "other-session" }, { name: "postgres" }],
+				groups: [
+					{ label: "Main checkout", rows: [{ name: "other-session" }] },
+					{ label: "feature", rows: [{ name: "postgres" }] },
+				],
 				unknown: true,
 			},
 			stale: true,
 		});
 		old.resolve({
-			workloads: [{ app: "wrong-workspace", state: "running" }],
+			workloads: [{ app: "wrong-workspace", worktree, state: "running" }],
 			truncated: false,
 		});
 		receive?.({ type: "snapshot", seq: 1, at: 1 });
@@ -132,7 +142,10 @@ test("workspace sidebar discards old scope, omits terminal rows and labels disco
 		expect(
 			new Set(
 				views.flatMap(
-					(view) => view.inventory?.rows.map((row) => row.name) ?? [],
+					(view) =>
+						view.inventory?.groups.flatMap((group) =>
+							group.rows.map((row) => row.name),
+						) ?? [],
 				),
 			),
 		).toEqual(new Set(["other-session", "postgres"]));
@@ -143,9 +156,12 @@ test("workspace sidebar discards old scope, omits terminal rows and labels disco
 		disconnect?.();
 		expect(views.at(-1)).toMatchObject({
 			inventory: {
-				rows: [
-					{ name: "other-session", status: "Running" },
-					{ name: "postgres", status: "Running" },
+				groups: [
+					{
+						label: "Main checkout",
+						rows: [{ name: "other-session", status: "Running" }],
+					},
+					{ label: "feature", rows: [{ name: "postgres", status: "Running" }] },
 				],
 			},
 			stale: true,
@@ -199,13 +215,19 @@ test("workspace observation masks HTTP failures and recovers independently of pu
 		reply = () =>
 			Response.json({
 				result: {
-					workloads: [{ app: "example", state: "unknown" }],
+					workloads: [
+						{
+							app: "example",
+							worktree: { directory: "/workspace", main: true },
+							state: "unknown",
+						},
+					],
 					truncated: false,
 				},
 			});
 		await watch.refresh();
 		expect(view).toMatchObject({
-			inventory: { rows: [], unknown: true },
+			inventory: { groups: [], unknown: true },
 			issue: undefined,
 			stale: true,
 		});

@@ -2563,18 +2563,23 @@ export function createCapabilities(deps: {
 			capability(
 				"env_status",
 				"Show scope status",
-				"Read the client scope state, owned resource identities and current revision. When one client is authorized for several repositories, pass repository to select one. Alternatively pass workspace (a session directory within an authorized Git worktree) to observe bounded owned workloads there; running is not application health, and unknown does not mean exited. Borrowed and shared workloads are excluded from workspace observations.",
+				"Read the client scope state, owned resource identities and current revision. When one client is authorized for several repositories, pass repository to select one. Alternatively pass workspace (a session directory within an authorized Git worktree) to observe bounded owned workloads there; set appFamily to include all recorded launch worktrees for configured apps in that Git family. Running is not application health, and unknown does not mean exited. Borrowed and shared workloads are excluded from workspace observations.",
 				z
 					.strictObject({
 						repository: z.string().min(1).max(4096).optional(),
 						workspace: z.string().min(1).max(4096).optional(),
+						appFamily: z.boolean().optional(),
 					})
+					.refine(
+						(value) => !value.appFamily || value.workspace,
+						"appFamily requires workspace",
+					)
 					.refine(
 						(value) => !(value.repository && value.workspace),
 						"Select repository or workspace, not both",
 					),
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-				async ({ repository, workspace }, { signal }) => {
+				async ({ repository, workspace, appFamily }, { signal }) => {
 					if (!workspace) return execution.status(repository);
 					const family = await deps.gitActions.family(workspace, signal);
 					if (family.note)
@@ -2584,7 +2589,7 @@ export function createCapabilities(deps: {
 							note: "workspace-not-managed",
 						};
 					try {
-						return await execution.workloads(family.root, signal);
+						return await execution.workloads(family.root, signal, appFamily);
 					} catch (error) {
 						if (
 							error instanceof OperationRefusal &&

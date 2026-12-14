@@ -43,6 +43,7 @@ const inventorySchema = z.object({
 		.array(
 			z.object({
 				app: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+				worktree: z.object({ directory: z.string().min(1), main: z.boolean() }),
 				service: z.string().regex(workloadServiceName).optional(),
 				state: z.enum(["running", "exited", "unknown"]),
 				source: z
@@ -60,19 +61,23 @@ const inventorySchema = z.object({
 		)
 		.max(ownedWorkloadLimit),
 	truncated: z.boolean(),
+	note: z.literal("workspace-not-managed").optional(),
 });
 
+type WorkloadRow = {
+	name: string;
+	status: "Running" | "Engine healthy" | "Engine not ready";
+};
+
 export type SidebarInventory = {
-	rows: {
-		name: string;
-		status: "Running" | "Engine healthy" | "Engine not ready";
-	}[];
+	groups: { label: string; rows: WorkloadRow[] }[];
 	unknown: boolean;
 	truncated: boolean;
 };
 
 export const inventoryGuidance = {
 	update: "Update the Environment controller to check apps.",
+	unmanaged: "No configured app for this repository.",
 	unauthorized: "Use an authorized workspace to check apps.",
 	unavailable:
 		"Can’t check apps. Check the Environment controller connection and refresh.",
@@ -134,32 +139,47 @@ export function watchWorkloads(input: {
 					const parsed = inventorySchema.safeParse(
 						await input.api.invoke(
 							"env_status",
-							{ workspace: input.workspace },
+							{ workspace: input.workspace, appFamily: true },
 							{ signal },
 						),
 					);
 					if (!parsed.success) failure = "update";
+					else if (parsed.data.note) failure = "unmanaged";
 					else {
 						const observation = parsed.data;
+						const groups = new Map<
+							string,
+							{ label: string; rows: WorkloadRow[] }
+						>();
+						for (const row of observation.workloads) {
+							if (row.state !== "running") continue;
+							const { directory, main } = row.worktree;
+							const group = groups.get(directory) ?? {
+								label: main
+									? "Main checkout"
+									: directory.split(/[\\/]/).at(-1) || directory,
+								rows: [],
+							};
+							group.rows.push({
+								name: row.service ?? row.app,
+								status:
+									row.engineHealth === "ready"
+										? "Engine healthy"
+										: row.engineHealth === "waiting"
+											? "Engine not ready"
+											: "Running",
+							});
+							groups.set(directory, group);
+						}
+						const labelCounts = new Map<string, number>();
+						for (const { label } of groups.values())
+							labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
 						next = {
-							rows: observation.workloads.flatMap((row) =>
-								row.state !== "running"
-									? []
-									: [
-											{
-												name: row.service ?? row.app,
-												status:
-													row.source !== "docker-health" &&
-													row.source !== "podman-health"
-														? "Running"
-														: row.engineHealth === "ready"
-															? "Engine healthy"
-															: row.engineHealth === "waiting"
-																? "Engine not ready"
-																: "Running",
-											},
-										],
-							),
+							groups: [...groups].map(([directory, group]) => ({
+								...group,
+								label:
+									labelCounts.get(group.label) === 1 ? group.label : directory,
+							})),
 							unknown: observation.workloads.some(
 								(row) => row.state === "unknown",
 							),

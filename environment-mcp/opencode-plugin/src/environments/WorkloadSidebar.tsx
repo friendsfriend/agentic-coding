@@ -40,6 +40,33 @@ import {
 	workloadPushIndicator,
 } from "./workload-sidebar.ts";
 
+export function WorktreeGroups(props: {
+	groups: SidebarInventory["groups"];
+	context: Context;
+}) {
+	return (
+		<For each={props.groups}>
+			{(group) => (
+				<box flexDirection="column">
+					<text fg={props.context.theme.text.muted} wrapMode="word">
+						{group.label}
+					</text>
+					<For each={group.rows}>
+						{(row) => (
+							<box flexDirection="column" paddingLeft={1}>
+								<text fg={props.context.theme.text.base} wrapMode="word">
+									{row.name}
+								</text>
+								<text fg={props.context.theme.text.muted}>● {row.status}</text>
+							</box>
+						)}
+					</For>
+				</box>
+			)}
+		</For>
+	);
+}
+
 const noticeLabel = (row: WorkspaceNotice & { action?: FailedAction }) =>
 	`${row.app}: ${{ completed: "Completed", cancelled: "Cancelled", failed: operationFailureLabel(row.action), exited: "Exited unexpectedly" }[row.outcome]}`;
 
@@ -476,17 +503,8 @@ export function WorkloadSidebar(props: {
 									Updates offline · last observation
 								</text>
 							</Show>
-							<For each={data().rows}>
-								{(row) => (
-									<box flexDirection="column">
-										<text fg={context.theme.text.base} wrapMode="none">
-											{row.name}
-										</text>
-										<text fg={context.theme.text.muted}>● {row.status}</text>
-									</box>
-								)}
-							</For>
-							<Show when={!data().rows.length}>
+							<WorktreeGroups groups={data().groups} context={context} />
+							<Show when={!data().groups.length}>
 								<text fg={context.theme.text.muted}>
 									{data().unknown || data().truncated || stale()
 										? "No verified running apps"

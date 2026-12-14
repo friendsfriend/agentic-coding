@@ -106,7 +106,11 @@ function gitOutput(directory: string, args: readonly string[]) {
 
 /** A linked worktree is valid only when it shares the configured repository's
  * git common directory. The app may be a subdirectory of the worktree root. */
-export function resolveWorktreeContext(repository: string, worktree: string) {
+export function resolveWorktreeContext(
+	repository: string,
+	worktree: string,
+	{ requireAppDirectory = true } = {},
+) {
 	if (!path.isAbsolute(worktree))
 		throw new OperationRefusal("worktree-unsupported");
 	let root: string;
@@ -145,11 +149,13 @@ export function resolveWorktreeContext(repository: string, worktree: string) {
 	if (!configuredContext || configuredContext.common !== worktreeContext.common)
 		throw new OperationRefusal("worktree-unsupported");
 	const directory = path.resolve(root, configuredContext.prefix);
-	try {
-		if (!fs.lstatSync(directory).isDirectory())
+	if (requireAppDirectory) {
+		try {
+			if (!fs.lstatSync(directory).isDirectory())
+				throw new OperationRefusal("worktree-unsupported");
+		} catch {
 			throw new OperationRefusal("worktree-unsupported");
-	} catch {
-		throw new OperationRefusal("worktree-unsupported");
+		}
 	}
 	const relative = path.relative(root, directory);
 	if (relative.startsWith("..") || path.isAbsolute(relative))
@@ -2812,14 +2818,24 @@ export function createExecutionService(
 				async workloads(
 					workspace: string,
 					signal: AbortSignal,
+					appFamily = false,
 				): Promise<OwnedWorkloads> {
-					return (await this.stageWorkloads(workspace, signal)).snapshot();
+					return (
+						await this.stageWorkloads(
+							workspace,
+							signal,
+							ownedWorkloadLimit,
+							undefined,
+							appFamily,
+						)
+					).snapshot();
 				},
 				async stageWorkloads(
 					workspace: string,
 					signal: AbortSignal,
 					limit = ownedWorkloadLimit,
 					resolvedDirectory?: string,
+					appFamily = false,
 				): Promise<{
 					count: number;
 					truncated: boolean;
@@ -2831,16 +2847,45 @@ export function createExecutionService(
 					// once and reuses that exact directory across its retained scopes.
 					const directory =
 						resolvedDirectory ??
-						resolveWorktreeContext(repository, workspace).directory;
-					const owned = session
-						.owned()
-						.filter(
-							(item): item is OwnedResource & { kind: OwnedWorkload["kind"] } =>
-								item.workspace === directory &&
-								(item.kind === "process" ||
-									item.kind === "container" ||
-									item.kind === "helm-release"),
-						);
+						resolveWorktreeContext(repository, workspace, {
+							requireAppDirectory: !appFamily,
+						}).directory;
+					const worktreePrefix = appFamily
+						? path.relative(workspace, directory)
+						: "";
+					const worktreeParents = worktreePrefix
+						? worktreePrefix.split(path.sep).map(() => "..")
+						: [];
+					const apps = appFamily
+						? new Set(
+								manifest.apps
+									.filter((app) => app.repository === repository)
+									.map((app) => app.id),
+							)
+						: undefined;
+					if (apps?.size === 0)
+						return {
+							count: 0,
+							truncated: false,
+							snapshot: () => ({
+								workloads: [],
+								truncated: false,
+								note: "workspace-not-managed",
+							}),
+						};
+					const owned = session.owned().filter(
+						(
+							item,
+						): item is OwnedResource & {
+							kind: OwnedWorkload["kind"];
+							workspace: string;
+						} =>
+							typeof item.workspace === "string" &&
+							(apps ? apps.has(item.app) : item.workspace === directory) &&
+							(item.kind === "process" ||
+								item.kind === "container" ||
+								item.kind === "helm-release"),
+					);
 					const shared = new Set(
 						session
 							.sharedServiceOwners(owned.map((item) => item.operation))
@@ -2879,6 +2924,17 @@ export function createExecutionService(
 							const row: OwnedWorkload = {
 								app: item.app,
 								operationId: item.operation,
+								...(appFamily
+									? {
+											worktree: {
+												directory: path.resolve(
+													item.workspace,
+													...worktreeParents,
+												),
+												main: item.workspace === repository,
+											},
+										}
+									: {}),
 								kind: item.kind,
 								state: "unknown",
 							};
@@ -2971,6 +3027,7 @@ export function createExecutionService(
 											return [
 												{
 													app: row.app,
+													...(row.worktree ? { worktree: row.worktree } : {}),
 													operationId: row.operationId,
 													kind: row.kind,
 													state: "exited",
@@ -2982,6 +3039,7 @@ export function createExecutionService(
 										return [
 											{
 												app: row.app,
+												...(row.worktree ? { worktree: row.worktree } : {}),
 												operationId: row.operationId,
 												kind: row.kind,
 												state: "unknown",

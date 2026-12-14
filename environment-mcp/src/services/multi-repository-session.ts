@@ -327,29 +327,37 @@ export function createMultiRepositoryExecutionSession(
 		async workloads(
 			workspace: string,
 			signal: AbortSignal,
+			appFamily = false,
 		): Promise<OwnedWorkloads> {
 			const staged: Awaited<ReturnType<ExecutionSession["stageWorkloads"]>>[] =
 				[];
 			let remaining = ownedWorkloadLimit;
 			let authorized = false;
+			let configured = false;
 			workspaces: for (const runtime of runtimes) {
 				signal.throwIfAborted();
 				let directory: string;
 				try {
-					directory = resolveWorktreeContext(
-						runtime.repository,
-						workspace,
-					).directory;
+					directory = resolveWorktreeContext(runtime.repository, workspace, {
+						requireAppDirectory: !appFamily,
+					}).directory;
 				} catch {
 					continue;
 				}
 				authorized = true;
+				if (
+					appFamily &&
+					!manifest.apps.some((app) => app.repository === runtime.repository)
+				)
+					continue;
+				configured = true;
 				for (const binding of runtime.all()) {
 					const page = await binding.execution.stageWorkloads(
 						workspace,
 						signal,
 						remaining,
 						directory,
+						appFamily,
 					);
 					staged.push(page);
 					remaining -= page.count;
@@ -362,6 +370,7 @@ export function createMultiRepositoryExecutionSession(
 			return {
 				workloads: staged.flatMap((page) => page.snapshot().workloads),
 				truncated: staged.some((page) => page.truncated),
+				...(!configured ? { note: "workspace-not-managed" as const } : {}),
 			};
 		},
 		async execute(id: string, signal: AbortSignal) {

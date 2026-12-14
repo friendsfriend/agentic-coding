@@ -203,7 +203,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 				Bun.hash(executable.project)
 					.toString(16)
 					.padStart(12, "0")
-					.slice(0, 12),
+					.padEnd(64, "0"),
 			];
 		},
 		async containerIdentities({ containers }: { containers: string[] }) {
@@ -303,6 +303,31 @@ test("two linked worktrees launch their own immutable builds without mutating so
 			second.operation.operation.id,
 		);
 		expect(notices).toEqual([linkedOne, linkedTwo]);
+		const grouped = await agent.workloads(linkedTwo, signal, true);
+		expect(grouped.workloads).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					state: "running",
+					worktree: { directory: linkedOne, main: false },
+				}),
+				expect.objectContaining({
+					state: "running",
+					worktree: { directory: linkedTwo, main: false },
+				}),
+			]),
+		);
+		expect((await agent.workloads(linkedTwo, signal)).workloads).toHaveLength(
+			1,
+		);
+		// A checkout without the configured app directory is still in this Git family.
+		const savedApp = path.join(root, "saved-app");
+		fs.renameSync(mappedTwo, savedApp);
+		try {
+			expect(await agent.workloads(linkedTwo, signal, true)).toEqual(grouped);
+		} finally {
+			fs.renameSync(savedApp, mappedTwo);
+		}
+
 		expect(composeCalls[0]?.cwd).toBe(mappedOne);
 		expect(composeCalls[1]?.cwd).toBe(mappedTwo);
 		expect(composeCalls[0]?.noBuild).toBe(true);

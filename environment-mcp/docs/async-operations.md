@@ -318,11 +318,13 @@ the host/UI could not obtain the read-only snapshot. None of these states
 describes application health or the independent **Events** automation list.
 
 The native session sidebar's **Environment workloads** section reads
-`env_status` with `{ workspace: <session directory> }`. The existing capability
-canonicalizes the Git worktree and selects only scopes already authorized for
-the caller in that repository family. The projection is limited to eight
-exact owned resources, including workloads admitted by another host session in
-the same workspace and authorization boundary. Shared and borrowed resources
+`env_status` with `{ workspace: <session directory>, appFamily: true }`. The
+controller resolves the Git family to configured apps and selects only scopes
+already authorized for the caller. It returns up to eight exact owned
+resources across launch worktrees, including resources admitted by another
+session or subagent within that authorization boundary. Each row identifies
+its recorded launch worktree for grouping. Omitting `appFamily` preserves the
+workspace-only observation and does not return worktree labels. Shared and borrowed resources
 are excluded. A live process handle or an exact recorded container inspection
 can establish running; engine health is not endpoint/application health. An
 exit observation supersedes startup evidence. Unsupported or unavailable
