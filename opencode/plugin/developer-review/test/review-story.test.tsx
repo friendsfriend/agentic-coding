@@ -78,11 +78,15 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 		location: { directory: "/fixture" },
 		data: { session: { get: () => undefined }, listen: () => () => {} },
 		theme: {
-			surface: () => ({ background: { base: "black" } }),
+			surface: () => ({ background: { base: "#202030" } }),
 			background: {
 				raised: { base: "black", high: "#202020", max: "#404040" },
 			},
-			diff: { text: { added: "green", removed: "red" } },
+			diff: {
+				text: { added: "green", removed: "red" },
+				background: { added: "#203020", removed: "#302020" },
+				highlight: { added: "#304030", removed: "#403030" },
+			},
 			text: {
 				base: "white",
 				muted: "gray",
@@ -224,7 +228,12 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 							alignItems="center"
 							backgroundColor="black"
 						>
-							<box width={60} maxWidth="100%">
+							<box
+								width={60}
+								maxWidth="100%"
+								paddingTop={1}
+								backgroundColor="#202030"
+							>
 								{render()()}
 							</box>
 						</box>
@@ -551,6 +560,25 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 		const panel = ui.renderer.currentFocusedRenderable;
 		expect(panel?.width).toBe(width);
 		expect(panel?.x).toBe(left);
+		if (columns === 180) {
+			expect(cellStyle(left, 0)?.bg.toString()).toBe(
+				cellStyle(90, 0)?.bg.toString(),
+			);
+			expect(cellStyle(left - 1, 0)?.bg.toString()).not.toBe(
+				cellStyle(left, 0)?.bg.toString(),
+			);
+			const old = locate("1 - hello");
+			const next = locate("1 + hi");
+			expect(next[1]).toBe(old[1]);
+			expect(old[0]).toBeLessThan(90);
+			expect(next[0]).toBeGreaterThanOrEqual(90);
+			await ui.mockMouse.click(...next);
+			await ui.waitForFrame((frame) => /H1 \+1 *$/m.test(frame));
+			await ui.mockMouse.click(...old);
+			await ui.waitForFrame((frame) => /H1 -1 *$/m.test(frame));
+		} else {
+			expect(locate("1 - hello")[1]).toBeLessThan(locate("1 + hi")[1]);
+		}
 	}
 	ui.mockInput.pressArrow("down");
 	ui.mockInput.pressArrow("down");
@@ -606,6 +634,12 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	);
 	expect(renderDialog()).toBe(originalDiff);
 	expect(ui.renderer.currentFocusedRenderable).toBe(diffFocus);
+	ui.resize(180, 16);
+	await ui.waitForFrame((frame) =>
+		frame
+			.split("\n")
+			.some((line) => line.includes("hello") && line.includes("1 + hi")),
+	);
 	await ui.mockMouse.drag(...locate("hello"), ...locate("1 + hi"), 0, {
 		delayMs: 0,
 	});
@@ -614,6 +648,7 @@ test("developer review story: inline review, frozen diff, and feedback recovery"
 	await ui.waitForFrame(
 		(frame) => frame.includes("→") && frame.includes("Enter saves"),
 	);
+	ui.resize(92, 16);
 	await ui.mockInput.typeText("Range submitted before leaving");
 	ui.mockInput.pressEnter();
 	await ui.waitFor(() => rangeComments.length === 1);

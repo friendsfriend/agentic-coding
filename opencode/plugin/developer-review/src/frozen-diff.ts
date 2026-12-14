@@ -58,6 +58,30 @@ export type Segment = {
 };
 type Part = Segment | { kind: "landmark"; text: string };
 
+export function pairSourceRows(rows: readonly Source[]) {
+	const pairs: [Source | undefined, Source | undefined][] = [];
+	for (let i = 0; i < rows.length; ) {
+		const row = rows[i];
+		if (row.anchor.oldLine !== undefined && row.anchor.newLine !== undefined) {
+			pairs.push([row, row]);
+			i++;
+			continue;
+		}
+		const removed: Source[] = [];
+		const added: Source[] = [];
+		while (i < rows.length && rows[i].hunk === row.hunk) {
+			const next = rows[i];
+			if (next.anchor.oldLine === undefined) added.push(next);
+			else if (next.anchor.newLine === undefined) removed.push(next);
+			else break;
+			i++;
+		}
+		for (let j = 0; j < Math.max(removed.length, added.length); j++)
+			pairs.push([removed[j], added[j]]);
+	}
+	return pairs;
+}
+
 export function prepareDiff(
 	file: Pick<ReviewFile, "path" | "patch">,
 	review: Pick<Review, "annotations" | "comments">,

@@ -22,6 +22,7 @@ import {
 import { EditorChrome, editorViewport } from "./editor-chrome";
 import {
 	describeAnchor,
+	pairSourceRows,
 	prepareDiff,
 	type ReviewFile,
 	type Segment,
@@ -30,6 +31,7 @@ import { type Anchor, anchorKey, type Range, type Review } from "./protocol";
 
 type MountedSegment = {
 	body?: DiffRenderable;
+	cells: Map<number, BoxRenderable>;
 	notes?: BoxRenderable;
 	latestDeveloperNote?: BoxRenderable;
 	editor?: BoxRenderable;
@@ -82,6 +84,8 @@ export function FileDiff(props: {
 	onRecover?: (draft: RejectedComment) => void;
 }) {
 	const dimensions = useTerminalDimensions();
+	// Leave roughly 70 columns per pane inside the 90%-width dialog.
+	const split = () => dimensions().width >= 160;
 	const renderer = useRenderer();
 	const theme = props.context.theme;
 	const [selected, select] = createSignal(0);
@@ -160,6 +164,18 @@ export function FileDiff(props: {
 				: undefined);
 		if (note && !note.isDestroyed)
 			return { top: note.y, bottom: note.y + note.height };
+		if (split()) {
+			const index = target.segment.rows[target.line].index * 2;
+			const cell = entry?.cells.get(index) ?? entry?.cells.get(index + 1);
+			if (!cell) return;
+			return {
+				top: cell.y,
+				bottom:
+					entry?.notes && target.line === target.segment.rows.length - 1
+						? entry.notes.y + entry.notes.height
+						: cell.y + cell.height,
+			};
+		}
 		const node = entry?.body;
 		const offsets = node?.getHunkRowOffsets();
 		const offset = offsets?.[target.line];
@@ -211,9 +227,21 @@ export function FileDiff(props: {
 			y >= view.y + view.height
 		)
 			return;
-		for (const [key, { body }] of mounted) {
+		for (const [key, { body, cells }] of mounted) {
 			const segment = parts().get(key);
 			if (segment?.kind !== "source") continue;
+			if (split()) {
+				for (const [index, cell] of cells) {
+					if (
+						x >= cell.x &&
+						x < cell.x + cell.width &&
+						y >= cell.y &&
+						y < cell.y + cell.height
+					)
+						return Math.floor(index / 2);
+				}
+				continue;
+			}
 			if (
 				!body ||
 				x < body.x ||
@@ -544,7 +572,7 @@ export function FileDiff(props: {
 									{part.text || " "}
 								</text>
 							);
-						const entry: MountedSegment = {};
+						const entry: MountedSegment = { cells: new Map() };
 						mounted.set(key, entry);
 						onCleanup(() => mounted.delete(key));
 						const notes = () => {
@@ -560,6 +588,7 @@ export function FileDiff(props: {
 							return line >= 0 && line < part.rows.length ? line : -1;
 						});
 						createEffect((last: Set<number> | undefined) => {
+							if (split()) return undefined;
 							const active = activeLine();
 							const priority = notes().some((note) => note.agent)
 								? part.rows.length - 1
@@ -609,25 +638,132 @@ export function FileDiff(props: {
 							for (const line of painted) paint(line);
 							return painted;
 						});
+						const lastIndex = part.rows[part.rows.length - 1].index;
+						const paired = createMemo(() => {
+							if (!split()) return [];
+							return pairSourceRows(part.rows);
+						});
+						const anchorPair = () =>
+							paired().findIndex((pair) =>
+								pair.some((row) => row?.index === lastIndex),
+							);
+						const renderPairs = (
+							rows: () => ReturnType<typeof pairSourceRows>,
+						) => (
+							<For each={rows()}>
+								{(pair) => (
+									<box
+										flexDirection="row"
+										flexShrink={0}
+										gap={1}
+										alignItems="stretch"
+									>
+										<For each={pair}>
+											{(row, side) => {
+												const gutter = () => {
+													const number =
+														side() === 0
+															? row?.anchor.oldLine
+															: row?.anchor.newLine;
+													return `${String(number ?? "").padStart(model().digits)} ${row?.text[0] ?? " "} `;
+												};
+												const marked = () => {
+													const bounds = range();
+													return (
+														row &&
+														(row.index === selected() ||
+															(bounds &&
+																row.index >= bounds.start &&
+																row.index <= bounds.end))
+													);
+												};
+												const change =
+													row?.text[0] === "+"
+														? "added"
+														: row?.text[0] === "-"
+															? "removed"
+															: undefined;
+												return (
+													<box
+														flexBasis={0}
+														flexGrow={1}
+														minWidth={0}
+														flexDirection="row"
+														backgroundColor={
+															marked()
+																? change
+																	? theme.diff.highlight[change]
+																	: theme.background.raised.high
+																: change
+																	? theme.diff.background[change]
+																	: undefined
+														}
+														ref={(node) => {
+															if (!row) return;
+															const key = row.index * 2 + side();
+															entry.cells.set(key, node);
+															onCleanup(() => entry.cells.delete(key));
+														}}
+														onSizeChange={reveal}
+													>
+														<text
+															flexShrink={0}
+															bg={
+																row?.index === lastIndex &&
+																notes().some((note) => note.agent)
+																	? theme.background.raised.max
+																	: undefined
+															}
+															fg={
+																change
+																	? theme.diff.text[change]
+																	: theme.text.muted
+															}
+														>
+															{gutter()}
+														</text>
+														<text
+															flexGrow={1}
+															minWidth={0}
+															wrapMode="char"
+															fg={theme.text.base}
+														>
+															{row?.text.slice(1) || " "}
+														</text>
+													</box>
+												);
+											}}
+										</For>
+									</box>
+								)}
+							</For>
+						);
 						return (
 							<box flexDirection="column" flexShrink={0}>
-								<diff
-									ref={(node: DiffRenderable) => {
-										entry.body = node;
-									}}
-									diff={part.patch}
-									view="unified"
-									showLineNumbers
-									gutter={{ minDigits: model().digits }}
-									wrapMode="char"
-									width="100%"
-									flexShrink={0}
-									fg={theme.text.base}
-									lineNumberFg={theme.text.base}
-									addedSignColor={theme.diff.text.added}
-									removedSignColor={theme.diff.text.removed}
-									onSizeChange={reveal}
-								/>
+								<Show
+									when={split()}
+									fallback={
+										<diff
+											ref={(node: DiffRenderable) => {
+												entry.body = node;
+											}}
+											diff={part.patch}
+											view="unified"
+											showLineNumbers
+											gutter={{ minDigits: model().digits }}
+											wrapMode="char"
+											width="100%"
+											flexShrink={0}
+											fg={theme.text.base}
+											lineNumberFg={theme.text.base}
+											addedSignColor={theme.diff.text.added}
+											removedSignColor={theme.diff.text.removed}
+											onSizeChange={reveal}
+										/>
+									}
+								>
+									{renderPairs(() => paired().slice(0, anchorPair() + 1))}
+								</Show>
 								<Show when={notes().length || part.trailing.length}>
 									<box
 										ref={(node) => {
@@ -749,6 +885,10 @@ export function FileDiff(props: {
 											</EditorChrome>
 										);
 									}}
+								</Show>
+								{/* An unequal replacement can leave old-only rows below the note anchor. */}
+								<Show when={split()}>
+									{renderPairs(() => paired().slice(anchorPair() + 1))}
 								</Show>
 							</box>
 						);

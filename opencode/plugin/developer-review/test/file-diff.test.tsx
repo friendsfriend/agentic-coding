@@ -20,7 +20,11 @@ const context = {
 				success: { base: "green" },
 			},
 		},
-		diff: { text: { added: "green", removed: "red" } },
+		diff: {
+			text: { added: "green", removed: "red" },
+			background: { added: "#203020", removed: "#302020" },
+			highlight: { added: "#304030", removed: "#403030" },
+		},
 	},
 } as unknown as Context;
 
@@ -68,6 +72,60 @@ const review: Review = {
 		{ text: "Overall only" },
 	],
 };
+
+test("wide diff keeps a note at its paired line in an uneven replacement", async () => {
+	const annotations = [
+		{ anchor: { path, newLine: 1 }, text: "Review this replacement" },
+	];
+	const [file] = reviewFiles({
+		...review,
+		annotations,
+		files: [
+			{
+				path,
+				patch: [
+					"--- a/src/frozen.txt",
+					"+++ b/src/frozen.txt",
+					"@@ -1,24 +1 @@",
+					...Array.from({ length: 24 }, (_, i) => `-removed ${i + 1}`),
+					"+replacement",
+					"",
+				].join("\n"),
+			},
+		],
+	});
+	const keymap = modalKeymap(
+		() => true,
+		() => {},
+	);
+	await using ui = await testRender(
+		() => (
+			<FileDiff
+				context={{ ...context, keymap: keymap as unknown as Context["keymap"] }}
+				file={file}
+				annotations={annotations}
+				comments={[]}
+				current={() => true}
+				comment={async () => {}}
+			/>
+		),
+		{ width: 180, height: 22 },
+	);
+	const frame = await ui.waitForFrame((frame) =>
+		frame.includes("Review this replacement"),
+	);
+	const rows = frame.split("\n");
+	const pair = rows.findIndex((line) => line.includes("1 + replacement"));
+	expect(pair).toBeGreaterThanOrEqual(0);
+	expect(rows[pair]).toContain("1 - removed 1");
+	expect(rows[pair + 2]).toContain("◆ Agent: Review this replacement");
+	expect(rows[pair + 4]).toContain("2 - removed 2");
+	await ui.mockMouse.click(rows[pair].indexOf("1 + replacement"), pair);
+	await ui.waitForFrame(
+		(frame) =>
+			/H1 \+1 *$/m.test(frame) && frame.includes("Review this replacement"),
+	);
+});
 
 test("the native wrapped drag composes mixed rows, refuses cross-hunk selection, and reveals a retry in place", async () => {
 	const [file] = reviewFiles(review);

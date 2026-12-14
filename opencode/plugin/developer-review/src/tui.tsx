@@ -895,6 +895,9 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 			() => (
 				<box
 					alignSelf="center"
+					// Paint the host's one-row top inset at the full diff width.
+					marginTop={-1}
+					paddingTop={1}
 					width={Math.max(1, Math.floor(dimensions().width * 0.9))}
 					backgroundColor={context.theme.surface("dialog").background.base}
 				>
