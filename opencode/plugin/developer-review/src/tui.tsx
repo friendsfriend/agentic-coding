@@ -904,7 +904,7 @@ function ComposerReview(props: { context: Context; sessionID: string }) {
 			},
 		);
 		// The host's default quarter-screen top inset can clip our footer.
-		dialog.set({ size: "large", centered: true });
+		dialog.set({ size: "xlarge", centered: true });
 	};
 	context.keymap.layer(() => ({
 		commands: [
