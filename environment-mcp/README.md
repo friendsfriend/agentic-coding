@@ -571,8 +571,11 @@ A launch is an explicitly configured relationship over existing app targets:
 `imageOutput` is the equivalent explicit binding for a container-run target.
 Both require the build target to be listed in `launch.build` and to declare
 `buildOutput`; matching image strings are never inferred. The launch operation
-runs optional preparation, then every build, then the run step. A failed or
-unverifiable build prevents the run. Each build records the concrete engine
+runs optional preparation, then builds up to two images concurrently by default,
+then runs the app. Set `"parallelBuilds": false` inside the `launch` object to
+run builds in the declared order if they depend on one another or compete for
+local resources. A failed or unverifiable build prevents the run; builds already
+started are allowed to settle before the receipt is finalized. Each build records the concrete engine
 image ID; launch generates a private Compose override for only the declared
 services, disables pull/rebuild substitution (`--no-build`, `pull_policy:
 never`) and verifies the image identity of every created container, including

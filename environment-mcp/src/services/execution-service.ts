@@ -172,9 +172,13 @@ function suffixedName(name: string, suffix: string, limit: number) {
 /** Private, invocation-scoped build reference. The configured image remains a
  * logical output name and is never published by a linked-worktree or launch
  * build. */
-function privateBuildRef(operationId: string, image: string) {
+function privateBuildRef(operationId: string, image: string, output?: string) {
 	const digest = createHash("sha256")
-		.update(`${operationId}\0${image}`)
+		.update(
+			output === undefined
+				? `${operationId}\0${image}`
+				: `${operationId}\0${image}\0${output}`,
+		)
 		.digest("hex")
 		.slice(0, 24);
 	return `environment-mcp-build:${digest}`;
@@ -872,6 +876,7 @@ export function createExecutionService(
 					serviceImages?: Record<string, string>;
 					imageOverride?: string;
 					privateBuild?: boolean;
+					buildOutput?: string;
 				},
 			): Promise<ExecutionReceipt | undefined> => {
 				const sharedServiceIds =
@@ -890,7 +895,9 @@ export function createExecutionService(
 						).inspectionRequired = true;
 					return value;
 				};
-				const effectState = { dispatched: false, uncertain: false };
+				const effectState = (dispatchOptions?.buildOutput
+					? operationEffects.get(permit.id)
+					: undefined) ?? { dispatched: false, uncertain: false };
 				operationEffects.set(permit.id, effectState);
 				try {
 					let executable = frozen.descriptor.executable;
@@ -1072,7 +1079,11 @@ export function createExecutionService(
 						);
 						const logicalImage = executable.image;
 						const imageRef = dispatchOptions?.privateBuild
-							? privateBuildRef(permit.id, logicalImage)
+							? privateBuildRef(
+									permit.id,
+									logicalImage,
+									dispatchOptions.buildOutput,
+								)
 							: undefined;
 						const buildExecutable = imageRef
 							? { ...executable, image: imageRef }
@@ -1893,6 +1904,7 @@ export function createExecutionService(
 							endpointServices: Record<string, string>;
 						};
 					};
+					parallelBuilds: boolean;
 					builds: {
 						output: string;
 						target: string;
@@ -2033,32 +2045,74 @@ export function createExecutionService(
 						steps.push(launchStep("prepare", result));
 						if (result.status === "failed") await fail("prepare-failed");
 					}
-					for (const build of frozen.launch.builds) {
-						failedStep = "build";
-						const result = await dispatch(
-							permit,
-							{
-								intent: frozen.intent,
-								descriptor: build.descriptor,
-								dependencies: null,
-							},
-							cwd,
-							signal,
-							{ deferCompletion: true, privateBuild: true },
-						);
-						if (!result) throw new OperationRefusal("launch-unavailable");
-						steps.push(launchStep("build", result, build.output));
-						if (result.status === "failed") {
-							failureCode = "build-failed";
-							throw new OperationRefusal("artifact-unavailable");
+					failedStep = "build";
+					const builds = frozen.launch.builds;
+					const outcomes: {
+						step?: LaunchStepReceipt;
+						artifact?: ReturnType<typeof launchArtifact>;
+					}[] = [];
+					let nextBuild = 0;
+					let buildFailure: { error: unknown; code?: string } | undefined;
+					const worker = async () => {
+						while (!buildFailure && !signal.aborted) {
+							const index = nextBuild++;
+							const build = builds[index];
+							if (!build) return;
+							const outcome: (typeof outcomes)[number] = {};
+							let code: string | undefined;
+							outcomes[index] = outcome;
+							try {
+								const result = await dispatch(
+									permit,
+									{
+										intent: frozen.intent,
+										descriptor: build.descriptor,
+										dependencies: null,
+									},
+									cwd,
+									signal,
+									{
+										deferCompletion: true,
+										privateBuild: true,
+										buildOutput: build.output,
+									},
+								);
+								if (!result) throw new OperationRefusal("launch-unavailable");
+								outcome.step = launchStep("build", result, build.output);
+								if (result.status === "failed") {
+									code = "build-failed";
+									throw new OperationRefusal("artifact-unavailable");
+								}
+								outcome.artifact = launchArtifact(result);
+							} catch (error) {
+								buildFailure ??= { error, ...(code ? { code } : {}) };
+							}
 						}
-						const artifact = launchArtifact(result);
-						artifacts.push({
-							output: build.output,
-							...artifact,
-						});
-						artifactByOutput.set(build.output, artifact.imageId);
+					};
+					await Promise.all(
+						Array.from(
+							{
+								length: Math.min(
+									builds.length,
+									frozen.launch.parallelBuilds ? 2 : 1,
+								),
+							},
+							worker,
+						),
+					);
+					for (const [index, outcome] of outcomes.entries()) {
+						if (outcome.step) steps.push(outcome.step);
+						const build = builds[index];
+						if (build && outcome.artifact) {
+							artifacts.push({ output: build.output, ...outcome.artifact });
+							artifactByOutput.set(build.output, outcome.artifact.imageId);
+						}
 					}
+					if (buildFailure) {
+						failureCode = buildFailure.code;
+						throw buildFailure.error;
+					}
+					signal.throwIfAborted();
 					const serviceImages = Object.fromEntries(
 						Object.entries(frozen.launch.serviceImages).map(
 							([service, output]) => {
@@ -3515,6 +3569,7 @@ export function createExecutionService(
 								},
 								launch: {
 									...(prepare ? { prepare } : {}),
+									parallelBuilds: target.launch.parallelBuilds,
 									builds,
 									run: { target: target.id, descriptor: runDescriptor },
 									serviceImages: target.serviceImages,

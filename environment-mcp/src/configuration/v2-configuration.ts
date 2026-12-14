@@ -195,6 +195,7 @@ function normalizeTarget(
 						.strictObject({
 							prepare: launchRef.optional(),
 							build: z.array(launchRef).max(8).default([]),
+							parallelBuilds: z.boolean().default(true),
 						})
 						.parse(raw.launch);
 					return {

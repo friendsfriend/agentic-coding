@@ -59,6 +59,7 @@ const target = z.strictObject({
 		.strictObject({
 			prepare: launchRef.optional(),
 			build: z.array(launchRef).max(8).default([]),
+			parallelBuilds: z.boolean().default(true),
 		})
 		.optional(),
 	/** Explicit Compose service -> named build output binding. Never inferred

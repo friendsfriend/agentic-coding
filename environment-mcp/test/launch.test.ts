@@ -101,10 +101,28 @@ test("two linked worktrees launch their own immutable builds without mutating so
 						},
 					},
 					{
+						id: "frontend",
+						action: "build",
+						runtime: "docker",
+						buildOutput: "frontend-image",
+						executable: {
+							kind: "docker-build",
+							socket: "/fixture/docker.sock",
+							context: repository,
+							dockerfileSource: "FROM scratch\n",
+							image: "fixture:latest",
+						},
+					},
+					{
 						id: "app",
 						action: "run",
 						runtime: "compose",
-						launch: { build: [{ app: "api", target: "image" }] },
+						launch: {
+							build: [
+								{ app: "api", target: "image" },
+								{ app: "api", target: "frontend" },
+							],
+						},
 						serviceImages: { api: "api-image" },
 						executable: {
 							kind: "compose",
@@ -119,6 +137,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 		],
 	});
 	let buildCount = 0;
+	const secondBuildStarted = Promise.withResolvers<void>();
 	let composeCount = 0;
 	let failBuild = false;
 	let adapterFailure = false;
@@ -148,7 +167,10 @@ test("two linked worktrees launch their own immutable builds without mutating so
 					truncated: false,
 				};
 			builds.push({ context: executable.context, image: executable.image });
-			const imageId = `sha256:${(++buildCount).toString(16).padStart(64, "0")}`;
+			const number = ++buildCount;
+			if (number === 1) await secondBuildStarted.promise;
+			if (number === 2) secondBuildStarted.resolve();
+			const imageId = `sha256:${number.toString(16).padStart(64, "0")}`;
 			return {
 				exitCode: 0,
 				timedOut: false,
@@ -261,6 +283,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 					image: "fixture:latest",
 					imageId: `sha256:${(1).toString(16).padStart(64, "0")}`,
 				},
+				{ output: "frontend-image" },
 			],
 		});
 		const second = await launch("launch-two", linkedTwo);
@@ -271,8 +294,9 @@ test("two linked worktrees launch their own immutable builds without mutating so
 				{
 					output: "api-image",
 					image: "fixture:latest",
-					imageId: `sha256:${(2).toString(16).padStart(64, "0")}`,
+					imageId: `sha256:${(3).toString(16).padStart(64, "0")}`,
 				},
+				{ output: "frontend-image" },
 			],
 		});
 		expect(first.operation.operation.id).not.toBe(
@@ -287,14 +311,15 @@ test("two linked worktrees launch their own immutable builds without mutating so
 			api: `sha256:${(1).toString(16).padStart(64, "0")}`,
 		});
 		expect(composeCalls[1]?.serviceImages).toEqual({
-			api: `sha256:${(2).toString(16).padStart(64, "0")}`,
+			api: `sha256:${(3).toString(16).padStart(64, "0")}`,
 		});
 		expect(builds[0]?.image).toMatch(/^environment-mcp-build:/);
 		expect(builds[1]?.image).toMatch(/^environment-mcp-build:/);
 		expect(builds[0]?.image).not.toBe(builds[1]?.image);
 		expect(builds[0]?.image).not.toBe("fixture:latest");
 		expect(builds[0]?.context).toBe(mappedOne);
-		expect(builds[1]?.context).toBe(mappedTwo);
+		expect(builds[1]?.context).toBe(mappedOne);
+		expect(builds[2]?.context).toBe(mappedTwo);
 		expect(fs.readFileSync(path.join(mappedOne, "compose.yaml"), "utf8")).toBe(
 			originalOne,
 		);
@@ -341,6 +366,7 @@ test("two linked worktrees launch their own immutable builds without mutating so
 			expect.arrayContaining(["c".repeat(64), "d".repeat(64)]),
 		);
 	} finally {
+		secondBuildStarted.resolve();
 		journal.close();
 		fs.rmSync(root, { recursive: true, force: true });
 	}
