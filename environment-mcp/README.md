@@ -653,11 +653,18 @@ replay is refused or coalesced; a reservation is never cleared by a non-owning
 invocation. Live runtime identity includes the engine/provider and socket
 namespace. Another client's live preview cannot be replaced, stopped or adopted;
 claiming an already-live identity refuses rather than acquiring cleanup
-authority. Compose runtime namespaces are additionally arbitrated by canonical
-provider/socket/project across apps and scopes, from before pre-observation
-until dispatch ownership cleanup; only exact verified workload IDs bearing the
-operation-specific startup label are claimed. These are live in-memory ownership facts, never restored persisted
-handles.
+authority. Independent launches can prepare and build concurrently. Compose
+starts from `env_launch` and `env_execute` queue by canonical
+provider/socket/project across apps and scopes. Startup safety checks run after
+the reservation is granted, and the next start waits for ownership attribution
+and startup cleanup to settle. Cancellation while queued skips startup. An
+owned Compose replacement reserves the project before stopping its workload
+and holds it through build and startup settlement, so no other controller start
+can take the vacated slot. Only exact verified workload IDs bearing the
+operation-specific startup label are claimed. Avoid independent Docker/Compose
+mutations of the project until a controller start settles; the queue cannot
+fence external callers. These are live in-memory ownership facts, never restored
+persisted handles.
 
 ### Conservative workspace retirement
 

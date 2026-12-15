@@ -15,7 +15,7 @@ function git(cwd: string, ...args: string[]) {
 	if (child.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`);
 }
 
-test("disjoint workloads share a Compose project without sharing lifecycle authority", async () => {
+test("shared Compose launches build concurrently and start in isolation", async () => {
 	const root = fs.realpathSync(
 		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-compose-project-")),
 	);
@@ -29,11 +29,11 @@ test("disjoint workloads share a Compose project without sharing lifecycle autho
 	git(repository, "config", "user.email", "fixture@example.invalid");
 	git(repository, "add", ".");
 	git(repository, "commit", "--quiet", "-m", "fixture");
-	const target = (id: string, project: string, service: string) => ({
-		id,
+	const target = (project: string, service: string, app?: string) => ({
+		id: "app",
 		action: "run" as const,
 		runtime: "compose" as const,
-		launch: { build: [] },
+		launch: { build: app ? [{ app, target: "image" }] : [] },
 		executable: {
 			kind: "compose" as const,
 			socket: "/fixture/docker.sock",
@@ -42,51 +42,97 @@ test("disjoint workloads share a Compose project without sharing lifecycle autho
 			services: [service],
 		},
 	});
+	const buildingApp = (id: string, workload: string) => ({
+		id,
+		repository,
+		targets: [
+			{
+				id: "image",
+				action: "build",
+				runtime: "docker",
+				buildOutput: workload,
+				executable: {
+					kind: "docker-build",
+					socket: "/fixture/docker.sock",
+					context: repository,
+					dockerfileSource: `FROM scratch\n# ${workload}\n`,
+					image: `fixture-${workload}:latest`,
+				},
+			},
+			target("shared", workload, id),
+		],
+	});
 	const manifest = serverManifestSchema.parse({
 		version: 1,
 		repositories: [repository],
 		services: [],
 		apps: [
-			{ id: "one", repository, targets: [target("app", "shared", "api")] },
-			{ id: "two", repository, targets: [target("app", "shared", "web")] },
-			{ id: "three", repository, targets: [target("app", "other", "api")] },
-			{ id: "overlap", repository, targets: [target("app", "shared", "api")] },
+			buildingApp("one", "api"),
+			buildingApp("two", "web"),
+			{ id: "three", repository, targets: [target("other", "api")] },
+			{
+				id: "overlap",
+				repository,
+				targets: [
+					target("shared", "api"),
+					{ ...target("shared", "web"), id: "web" },
+				],
+			},
 		],
 	});
-	let releaseShared: (() => void) | undefined;
-	let sharedStarted: (() => void) | undefined;
-	const started = new Promise<void>((resolve) => {
-		sharedStarted = resolve;
-	});
-	const gate = new Promise<void>((resolve) => {
-		releaseShared = resolve;
-	});
-	let gateSharedOnce = true;
+	const apiBuilding = Promise.withResolvers<void>();
+	const webBuilding = Promise.withResolvers<void>();
+	const releaseApiBuild = Promise.withResolvers<void>();
+	const releaseWebBuild = Promise.withResolvers<void>();
+	const replacingWeb = Promise.withResolvers<void>();
+	const releaseReplacement = Promise.withResolvers<void>();
+	const sharedStarted = Promise.withResolvers<void>();
+	const releaseShared = Promise.withResolvers<void>();
 	let failWeb = false;
+	let gateReplacement = false;
 	let throwAfterCreate = false;
 	let count = 0;
 	const live = new Map<string, string>();
 	const stopped: string[] = [];
 	const ready: string[][] = [];
+	const observations: string[] = [];
 	const key = (executable: { project: string; services: string[] }) =>
 		`${executable.project}/${executable.services[0]}`;
 	const executor = {
+		async dockerBuild({
+			executable,
+		}: Parameters<ExecutionPort["dockerBuild"]>[0]) {
+			const api = executable.dockerfileSource?.includes("# api");
+			(api ? apiBuilding : webBuilding).resolve();
+			await (api ? releaseApiBuild : releaseWebBuild).promise;
+			if (!api && gateReplacement) {
+				replacingWeb.resolve();
+				await releaseReplacement.promise;
+			}
+			return {
+				exitCode: 0,
+				timedOut: false,
+				output: "",
+				truncated: false,
+				imageId: `sha256:${(api ? "a" : "b").repeat(64)}`,
+			};
+		},
 		async composeContainers({
 			executable,
 		}: Parameters<ExecutionPort["composeContainers"]>[0]) {
-			if (executable.project === "shared" && gateSharedOnce) {
-				gateSharedOnce = false;
-				sharedStarted?.();
-				await gate;
-			}
+			observations.push(key(executable));
 			const id = live.get(key(executable));
 			return id ? [id] : [];
 		},
 		async composeUp({ executable }: Parameters<ExecutionPort["composeUp"]>[0]) {
+			if (key(executable) === "shared/api") {
+				sharedStarted.resolve();
+				await releaseShared.promise;
+			}
 			live.set(key(executable), (++count).toString(16).padStart(64, "0"));
 			if (throwAfterCreate) throw new Error("post-create observation failed");
 			return {
-				exitCode: failWeb ? 1 : 0,
+				exitCode: failWeb && key(executable) === "shared/web" ? 1 : 0,
 				timedOut: false,
 				output: "",
 				truncated: false,
@@ -124,11 +170,34 @@ test("disjoint workloads share a Compose project without sharing lifecycle autho
 	const agentB = service.bind("client-b", scopeB.id);
 	const signal = AbortSignal.timeout(20_000);
 	try {
-		const first = agentA.launch("one", { app: "one", target: "app" }, signal);
-		await started;
-		await expect(
-			agentB.launch("two", { app: "two", target: "app" }, signal),
-		).rejects.toThrow("operation-in-progress");
+		const first = await agentA.launch(
+			"one",
+			{ app: "one", target: "app" },
+			signal,
+		);
+		await apiBuilding.promise;
+		const second = await agentB.launch(
+			"two",
+			{ app: "two", target: "app" },
+			signal,
+		);
+		await webBuilding.promise;
+		expect(observations).toEqual([]);
+		releaseApiBuild.resolve();
+		await sharedStarted.promise;
+		const direct = await agentB.executeIntent(
+			"direct",
+			{ app: "overlap", target: "app" },
+			signal,
+		);
+		agentB.cancelTask(direct.operation.id);
+		expect(
+			(await agentB.wait(direct.operation.id, 5, signal)).operation,
+		).toMatchObject({
+			state: "completed",
+			inspectionRequired: false,
+		});
+		releaseWebBuild.resolve();
 		expect(agentB.status().owned).toEqual([]);
 		const other = await agentB.launch(
 			"three",
@@ -139,10 +208,21 @@ test("disjoint workloads share a Compose project without sharing lifecycle autho
 			(await agentB.wait(other.operation.id, 5, signal)).receipt,
 		).toMatchObject({ status: "completed", kind: "launch" });
 		expect(agentB.status().owned).toHaveLength(1);
-		releaseShared?.();
-		const launched = await first;
+		expect(observations.filter((item) => item.startsWith("shared/"))).toEqual([
+			"shared/api",
+		]);
+		const replay = await agentB.launch(
+			"two",
+			{ app: "two", target: "app" },
+			signal,
+		);
+		expect(replay.operation.id).toBe(second.operation.id);
+		releaseShared.resolve();
 		expect(
-			(await agentA.wait(launched.operation.id, 5, signal)).receipt,
+			(await agentA.wait(first.operation.id, 5, signal)).receipt,
+		).toMatchObject({ status: "completed", kind: "launch" });
+		expect(
+			(await agentB.wait(second.operation.id, 5, signal)).receipt,
 		).toMatchObject({ status: "completed", kind: "launch" });
 		const api = live.get("shared/api");
 		if (!api) throw new Error("missing api fixture identity");
@@ -160,31 +240,50 @@ test("disjoint workloads share a Compose project without sharing lifecycle autho
 			status: "failed",
 			failure: { step: "run", code: "operation-in-progress" },
 		});
-		expect(count).toBe(2);
-		failWeb = true;
-		const partialId = "3".padStart(64, "0");
-		expect(await launch("partial", "two")).toMatchObject({
-			status: "failed",
-			run: { kind: "compose", containers: [partialId] },
-		});
-		expect(stopped).toEqual([partialId]);
-		failWeb = false;
-		expect(await launch("web", "two")).toMatchObject({ status: "completed" });
+		expect(count).toBe(3);
 		const web = live.get("shared/web");
 		if (!web) throw new Error("missing web fixture identity");
 		expect(ready.at(-1)).toEqual([web]);
-		expect(await launch("replace-web", "two", true)).toMatchObject({
+		gateReplacement = true;
+		const replacing = await agentB.launch(
+			"replace-web",
+			{ app: "two", target: "app", replace: true },
+			signal,
+		);
+		await replacingWeb.promise;
+		expect(live.has("shared/web")).toBe(false);
+		const observationCount = observations.length;
+		const competing = await agentA.executeIntent(
+			"take-vacant-web",
+			{ app: "overlap", target: "web" },
+			signal,
+		);
+		expect(observations).toHaveLength(observationCount);
+		releaseReplacement.resolve();
+		expect(
+			(await agentB.wait(replacing.operation.id, 5, signal)).receipt,
+		).toMatchObject({
 			status: "completed",
 			replaced: true,
 		});
+		expect(
+			(await agentA.wait(competing.operation.id, 5, signal)).operation.state,
+		).toBe("completed");
+		expect(count).toBe(4);
 		const replacement = live.get("shared/web");
 		if (!replacement) throw new Error("missing replacement fixture identity");
 		expect(replacement).not.toBe(web);
 		await agentB.stop("two", signal);
-		expect(stopped).toEqual([partialId, web, replacement]);
+		expect(stopped).toEqual([web, replacement]);
 		expect(live.get("shared/api")).toBe(api);
 		expect(agentA.status().owned.map((item) => item.runtimeId)).toEqual([api]);
 		failWeb = true;
+		const partialId = "5".padStart(64, "0");
+		expect(await launch("partial", "two")).toMatchObject({
+			status: "failed",
+			run: { kind: "compose", containers: [partialId] },
+		});
+		expect(stopped).toEqual([web, replacement, partialId]);
 		throwAfterCreate = true;
 		const last = "6".padStart(64, "0");
 		expect(await launch("unsettled", "two")).toMatchObject({
@@ -192,9 +291,14 @@ test("disjoint workloads share a Compose project without sharing lifecycle autho
 			inspectionRequired: true,
 			run: { containers: [last] },
 		});
-		expect(stopped).toEqual([partialId, web, replacement, last]);
+		expect(stopped).toEqual([web, replacement, partialId, last]);
 		expect(live.get("shared/api")).toBe(api);
 	} finally {
+		releaseApiBuild.resolve();
+		releaseWebBuild.resolve();
+		releaseReplacement.resolve();
+		releaseShared.resolve();
+		await Promise.allSettled([agentA.shutdown(), agentB.shutdown()]);
 		journal.close();
 		fs.rmSync(root, { recursive: true, force: true });
 	}

@@ -45,10 +45,21 @@ The controller SHALL attribute successful and partially failed starts only to ve
 - **THEN** only that instance's owned containers are stopped
 - **AND** the sibling remains owned and running
 
-#### Scenario: Competing project mutations remain fenced
-- **WHEN** another MCP operation holds the same provider/socket/project transition
-- **THEN** a competing mutation refuses as busy without dispatch
-- **AND** after release, an independent workload is not blocked by the first workload's existing containers
+#### Scenario: Independent Compose starts share one startup queue
+- **WHEN** independent apps launch in the same provider/socket/project namespace
+- **THEN** their preparation and builds can overlap
+- **AND** ready-to-start operations, including direct execution, queue in arrival order before fresh startup safety checks and startup dispatch
+- **AND** existing same-instance and foreign workload conflicts still refuse
+
+#### Scenario: An owned Compose replacement keeps the vacated workload fenced
+- **WHEN** an owned Compose replacement takes the project reservation and stops its previous workload
+- **THEN** it retains that reservation until startup and cleanup settle or the replacement exits early
+- **AND** other controller operations may prepare and build but cannot start in that project while the replacement holds the reservation
+
+#### Scenario: A queued start is cancelled
+- **WHEN** an issued operation is cancelled or its scope shuts down while waiting for the project reservation
+- **THEN** it leaves the queue without invoking Compose startup
+- **AND** later operations can proceed when the active reservation is released
 
 ### Requirement: Provider-consistent service attribution
 Docker and Podman observations SHALL honor the same workload service boundary, including stopped containers. A provider that cannot verify identities SHALL refuse safely instead of treating all project containers as the workload.

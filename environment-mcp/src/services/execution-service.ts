@@ -496,14 +496,7 @@ export function createExecutionService(
 	 * Compose projects. The same provider/socket/project cannot be started by
 	 * two apps or scopes concurrently, before either observes pre-existing
 	 * containers. */
-	type ProjectTransition = {
-		operationId: string;
-		invocation: string;
-		app: string;
-		workspace?: string;
-		scope: string;
-	};
-	const projectTransitions = new Map<string, ProjectTransition>();
+	const projectQueues = new Map<string, Set<() => void>>();
 	/** Per-issuance side-effect certainty, shared by dispatch, launch cleanup and
 	 * shutdown. A dispatched runtime start without confirmed exact cleanup must
 	 * retain shared leases even if its owned ledger is empty. */
@@ -522,28 +515,28 @@ export function createExecutionService(
 		}
 		return `${provider}\0${socket}\0${executable.project}`;
 	};
-	const acquireProject = (
-		key: string,
-		operationId: string,
-		meta: { app: string; workspace?: string; scope: string },
-	) => {
-		if (projectTransitions.has(key))
-			throw new OperationRefusal("operation-in-progress");
-		const invocation = randomUUID();
-		projectTransitions.set(key, { operationId, invocation, ...meta });
-		return invocation;
-	};
-	const releaseProject = (
-		key: string,
-		operationId: string,
-		invocation: string,
-	) => {
-		const current = projectTransitions.get(key);
-		if (
-			current?.operationId === operationId &&
-			current.invocation === invocation
-		)
-			projectTransitions.delete(key);
+	const reserveProject = (key: string, signal: AbortSignal) => {
+		signal.throwIfAborted();
+		const queue = projectQueues.get(key) ?? new Set<() => void>();
+		projectQueues.set(key, queue);
+		return new Promise<() => void>((resolve, reject) => {
+			const abort = () => {
+				queue.delete(grant);
+				reject(signal.reason);
+			};
+			const grant = () => {
+				signal.removeEventListener("abort", abort);
+				resolve(() => {
+					if (!queue.delete(grant)) return;
+					const next = queue.values().next().value;
+					if (next) next();
+					else projectQueues.delete(key);
+				});
+			};
+			queue.add(grant);
+			signal.addEventListener("abort", abort, { once: true });
+			if (queue.size === 1) grant();
+		});
 	};
 	return {
 		/** Controller-wide, read-only safety facts for retirement/conflict checks.
@@ -574,6 +567,8 @@ export function createExecutionService(
 		bind(principal: string, scopeId: string) {
 			const session = journal.bind(principal, scopeId);
 			let shuttingDown = false;
+			const scopeClosing = new AbortController();
+			const launchAdmissions = new Map<string, AbortController>();
 			let pendingAdmissions = 0;
 			const admissionWaiters: (() => void)[] = [];
 			const trackAdmission = () => {
@@ -895,6 +890,7 @@ export function createExecutionService(
 					privateBuild?: boolean;
 					buildOutput?: string;
 					composeTimingsMs?: ComposeLaunchTimingsMs;
+					projectReserved?: true;
 				},
 			): Promise<ExecutionReceipt | undefined> => {
 				const sharedServiceIds =
@@ -917,10 +913,22 @@ export function createExecutionService(
 					? operationEffects.get(permit.id)
 					: undefined) ?? { dispatched: false, uncertain: false };
 				operationEffects.set(permit.id, effectState);
+				let releaseProject: (() => void) | undefined;
 				try {
 					let executable = frozen.descriptor.executable;
 					if (executable.kind === "compose" && executable.provider === "podman")
 						throw new ComposeStartupRefusal();
+					const namespace = projectNamespaceKey(executable);
+					if (namespace && !dispatchOptions?.projectReserved)
+						releaseProject = await reserveProject(namespace, signal);
+					if (namespace && frozen.dependencies)
+						await revalidateFrozen(
+							manifest,
+							frozen.dependencies.dependencies,
+							containers,
+							signal,
+						);
+					signal.throwIfAborted();
 					if (sharedServiceIds.length) {
 						for (const service of session.sharedServices()) {
 							if (
@@ -1627,6 +1635,10 @@ export function createExecutionService(
 						const startupId = crypto.randomUUID();
 						const priorDispatch = effectState.dispatched;
 						let result: Awaited<ReturnType<ExecutionPort["composeUp"]>>;
+						if (signal.aborted) {
+							receiver?.close();
+							signal.throwIfAborted();
+						}
 						try {
 							effectState.dispatched = true;
 							result = await executor.composeUp({
@@ -1923,6 +1935,8 @@ export function createExecutionService(
 					} catch {
 						/* Retain the interrupted issuance for inspection. */
 					}
+				} finally {
+					releaseProject?.();
 				}
 			};
 			type FrozenLaunch = {
@@ -2153,6 +2167,7 @@ export function createExecutionService(
 				>,
 				frozen: FrozenLaunch,
 				signal: AbortSignal,
+				releaseProject?: () => void,
 			) => {
 				const cwd = frozen.executionWorkspace;
 				const steps: LaunchStepReceipt[] = [];
@@ -2339,6 +2354,11 @@ export function createExecutionService(
 					if (frozen.launch.imageOutput && !imageOverride)
 						throw new OperationRefusal("artifact-unavailable");
 					failedStep = "run";
+					const namespace = projectNamespaceKey(
+						frozen.launch.run.descriptor.executable,
+					);
+					if (namespace && !releaseProject)
+						releaseProject = await reserveProject(namespace, signal);
 					signal.throwIfAborted();
 					enteredRun = true;
 					const started = performance.now();
@@ -2354,6 +2374,7 @@ export function createExecutionService(
 						{
 							deferCompletion: true,
 							composeTimingsMs,
+							...(releaseProject ? { projectReserved: true } : {}),
 							...(Object.keys(serviceImages).length ? { serviceImages } : {}),
 							...(imageOverride ? { imageOverride } : {}),
 							...(hit && imageOverride ? { noPull: true } : {}),
@@ -2503,6 +2524,8 @@ export function createExecutionService(
 					};
 					completeLaunch(permit, receipt, interrupted);
 					return;
+				} finally {
+					releaseProject?.();
 				}
 			};
 			const operationDescriptor = (owned: OwnedResource) => {
@@ -3369,26 +3392,7 @@ export function createExecutionService(
 								scope: scopeId,
 							})
 						: undefined;
-					const namespace = projectNamespaceKey(frozen.descriptor.executable);
-					let namespaceInvocation: string | undefined;
-					if (namespace)
-						try {
-							namespaceInvocation = acquireProject(namespace, id, {
-								app: stored.intent.app,
-								workspace: normalizeInstance(
-									stored.intent.app,
-									executionWorkspace,
-								),
-								scope: scopeId,
-							});
-						} catch (error) {
-							if (arbiterKey && invocation)
-								releaseInvocation(arbiterKey, id, invocation);
-							throw error;
-						}
 					if (shuttingDown) {
-						if (namespace && namespaceInvocation)
-							releaseProject(namespace, id, namespaceInvocation);
 						if (arbiterKey && invocation)
 							releaseInvocation(arbiterKey, id, invocation);
 						throw new OperationRefusal("operation-unavailable");
@@ -3397,16 +3401,12 @@ export function createExecutionService(
 					try {
 						issued = session.issue(id, operation);
 					} catch (error) {
-						if (namespace && namespaceInvocation)
-							releaseProject(namespace, id, namespaceInvocation);
 						if (arbiterKey && invocation)
 							releaseInvocation(arbiterKey, id, invocation);
 						throw error;
 					}
 					const permit = issued.permit;
 					if (!permit) {
-						if (namespace && namespaceInvocation)
-							releaseProject(namespace, id, namespaceInvocation);
 						if (arbiterKey && invocation)
 							releaseInvocation(arbiterKey, id, invocation);
 						throw new OperationRefusal("operation-unavailable");
@@ -3427,8 +3427,6 @@ export function createExecutionService(
 							privateBuild: executionWorkspace !== repository,
 						},
 					).finally(() => {
-						if (namespace && namespaceInvocation)
-							releaseProject(namespace, id, namespaceInvocation);
 						if (arbiterKey && invocation)
 							releaseInvocation(arbiterKey, id, invocation);
 						operationEffects.delete(id);
@@ -3491,33 +3489,24 @@ export function createExecutionService(
 						releaseTransition();
 						throw new OperationRefusal("repository-unauthorized");
 					}
-					const namespace = projectNamespaceKey(
-						stored.launch.run.descriptor.executable,
-					);
-					let namespaceInvocation: string | undefined;
-					if (namespace)
-						try {
-							namespaceInvocation = acquireProject(namespace, id, {
-								app: stored.intent.app,
-								workspace: normalizeInstance(
-									stored.intent.app,
-									stored.executionWorkspace,
-								),
-								scope: scopeId,
-							});
-						} catch (error) {
-							releaseTransition();
-							throw error;
-						}
+					const admissionDone = trackAdmission();
+					const admission = new AbortController();
+					launchAdmissions.set(id, admission);
+					const admissionSignal = AbortSignal.any([
+						signal,
+						scopeClosing.signal,
+						admission.signal,
+					]);
+					let releaseProject: (() => void) | undefined;
 					try {
 						if (stored.dependencies)
 							await revalidateFrozen(
 								manifest,
 								stored.dependencies.dependencies,
 								containers,
-								signal,
+								admissionSignal,
 							);
-						signal.throwIfAborted();
+						admissionSignal.throwIfAborted();
 						if (runs.has(id))
 							throw new OperationRefusal("operation-unavailable");
 						const liveInstance = liveOwnedForInstance(
@@ -3533,49 +3522,53 @@ export function createExecutionService(
 						if (existing.length && !stored.intent.replace)
 							throw new OperationRefusal("launch-replace-required");
 						if (existing.length) {
+							const namespace = projectNamespaceKey(runExecutable);
+							// Keep the vacated workload fenced until the replacement settles.
+							if (namespace)
+								releaseProject = await reserveProject(
+									namespace,
+									admissionSignal,
+								);
+							if (namespace && stored.dependencies)
+								await revalidateFrozen(
+									manifest,
+									stored.dependencies.dependencies,
+									containers,
+									admissionSignal,
+								);
+							admissionSignal.throwIfAborted();
 							const stopped = await this.stop(
 								stored.intent.app,
-								signal,
+								admissionSignal,
 								undefined,
 								stored.executionWorkspace,
-								{
-									key: arbiterKey,
-									operationId: id,
-									invocation,
-								},
+								{ key: arbiterKey, operationId: id, invocation },
 							);
 							if (stopped.remaining > 0)
 								throw new OperationRefusal("cleanup-unavailable");
 						}
+						admissionSignal.throwIfAborted();
 					} catch (error) {
-						if (namespace && namespaceInvocation)
-							releaseProject(namespace, id, namespaceInvocation);
+						releaseProject?.();
+						releaseTransition();
+						if (scopeClosing.signal.aborted || admission.signal.aborted)
+							throw new OperationRefusal("operation-unavailable");
+						throw error;
+					} finally {
+						launchAdmissions.delete(id);
+						admissionDone();
+					}
+					let issued: ReturnType<typeof session.issue>;
+					try {
+						issued = session.issue(id, operation);
+					} catch (error) {
+						releaseProject?.();
 						releaseTransition();
 						throw error;
 					}
-					if (shuttingDown) {
-						if (namespace && namespaceInvocation)
-							releaseProject(namespace, id, namespaceInvocation);
-						releaseTransition();
-						throw new OperationRefusal("operation-unavailable");
-					}
-					const issued = (() => {
-						try {
-							return session.issue(id, operation);
-						} catch (error) {
-							try {
-								if (namespace && namespaceInvocation)
-									releaseProject(namespace, id, namespaceInvocation);
-							} finally {
-								releaseTransition();
-							}
-							throw error;
-						}
-					})();
 					const permit = issued.permit;
 					if (!permit) {
-						if (namespace && namespaceInvocation)
-							releaseProject(namespace, id, namespaceInvocation);
+						releaseProject?.();
 						releaseTransition();
 						throw new OperationRefusal("operation-unavailable");
 					}
@@ -3591,9 +3584,8 @@ export function createExecutionService(
 						permit,
 						stored,
 						controller.signal,
+						releaseProject,
 					).finally(() => {
-						if (namespace && namespaceInvocation)
-							releaseProject(namespace, id, namespaceInvocation);
 						releaseTransition();
 						operationEffects.delete(id);
 						if (runs.get(id)?.controller === controller) runs.delete(id);
@@ -3950,6 +3942,7 @@ export function createExecutionService(
 					)
 						return operationView(operation, journal.host);
 					const cancelled = session.requestCancel(id);
+					launchAdmissions.get(id)?.abort();
 					if (cancelled.state === "issued") runs.get(id)?.controller.abort();
 					return operationView(cancelled, journal.host);
 				},
@@ -4489,6 +4482,7 @@ export function createExecutionService(
 				},
 				async shutdown() {
 					shuttingDown = true;
+					scopeClosing.abort();
 					for (const observer of runtimeObservers.values()) observer.abort();
 					const pendingRuns = [...runs.values()].map((run) => run.promise);
 					for (const { controller } of runs.values()) controller.abort();
@@ -4576,6 +4570,7 @@ export function createExecutionService(
 					for (const { controller } of runs.values()) controller.abort();
 					const repository = session.scope().workspace.directory;
 					const closed = session.beginClose(revision);
+					scopeClosing.abort();
 					options.onEvent?.({ type: "status", repository });
 					return closed;
 				},
