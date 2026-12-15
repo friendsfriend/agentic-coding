@@ -15,7 +15,7 @@ function git(cwd: string, ...args: string[]) {
 	if (child.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`);
 }
 
-test("shared Compose launches build concurrently and start in isolation", async () => {
+test("shared Compose workloads serialize startup and overlap exact readiness", async () => {
 	const root = fs.realpathSync(
 		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-compose-project-")),
 	);
@@ -70,6 +70,7 @@ test("shared Compose launches build concurrently and start in isolation", async 
 			buildingApp("one", "api"),
 			buildingApp("two", "web"),
 			{ id: "three", repository, targets: [target("other", "api")] },
+			{ id: "worker", repository, targets: [target("shared", "worker")] },
 			{
 				id: "overlap",
 				repository,
@@ -88,7 +89,16 @@ test("shared Compose launches build concurrently and start in isolation", async 
 	const releaseReplacement = Promise.withResolvers<void>();
 	const sharedStarted = Promise.withResolvers<void>();
 	const releaseShared = Promise.withResolvers<void>();
+	const apiReadiness = Promise.withResolvers<void>();
+	const releaseApiReadiness = Promise.withResolvers<void>();
+	const webReadiness = Promise.withResolvers<void>();
+	const failWebReadiness = Promise.withResolvers<void>();
+	const workerStarted = Promise.withResolvers<void>();
+	const releaseWorker = Promise.withResolvers<void>();
+	const workerReadiness = Promise.withResolvers<void>();
+	const releaseWorkerReadiness = Promise.withResolvers<void>();
 	let failWeb = false;
+	let gateWebReadiness = false;
 	let gateReplacement = false;
 	let throwAfterCreate = false;
 	let count = 0;
@@ -129,6 +139,10 @@ test("shared Compose launches build concurrently and start in isolation", async 
 				sharedStarted.resolve();
 				await releaseShared.promise;
 			}
+			if (key(executable) === "shared/worker") {
+				workerStarted.resolve();
+				await releaseWorker.promise;
+			}
 			live.set(key(executable), (++count).toString(16).padStart(64, "0"));
 			if (throwAfterCreate) throw new Error("post-create observation failed");
 			return {
@@ -142,6 +156,22 @@ test("shared Compose launches build concurrently and start in isolation", async 
 			containers,
 		}: Parameters<ExecutionPort["containersReady"]>[0]) {
 			ready.push([...containers]);
+			if (containers.includes(live.get("shared/api") ?? "")) {
+				apiReadiness.resolve();
+				await releaseApiReadiness.promise;
+			}
+			if (containers.includes(live.get("shared/worker") ?? "")) {
+				workerReadiness.resolve();
+				await releaseWorkerReadiness.promise;
+			}
+			if (
+				gateWebReadiness &&
+				containers.includes(live.get("shared/web") ?? "")
+			) {
+				webReadiness.resolve();
+				await failWebReadiness.promise;
+				throw new Error("web readiness observation failed");
+			}
 			return { readiness: "ready" as const, source: "docker-running" as const };
 		},
 		async stopContainers({
@@ -218,11 +248,16 @@ test("shared Compose launches build concurrently and start in isolation", async 
 		);
 		expect(replay.operation.id).toBe(second.operation.id);
 		releaseShared.resolve();
-		expect(
-			(await agentA.wait(first.operation.id, 5, signal)).receipt,
-		).toMatchObject({ status: "completed", kind: "launch" });
+		await apiReadiness.promise;
 		expect(
 			(await agentB.wait(second.operation.id, 5, signal)).receipt,
+		).toMatchObject({ status: "completed", kind: "launch" });
+		await expect(agentA.stop("one", signal)).rejects.toThrow(
+			"operation-in-progress",
+		);
+		releaseApiReadiness.resolve();
+		expect(
+			(await agentA.wait(first.operation.id, 5, signal)).receipt,
 		).toMatchObject({ status: "completed", kind: "launch" });
 		const api = live.get("shared/api");
 		if (!api) throw new Error("missing api fixture identity");
@@ -293,11 +328,49 @@ test("shared Compose launches build concurrently and start in isolation", async 
 		});
 		expect(stopped).toEqual([web, replacement, partialId, last]);
 		expect(live.get("shared/api")).toBe(api);
+
+		failWeb = false;
+		throwAfterCreate = false;
+		gateWebReadiness = true;
+		const failing = await agentB.launch(
+			"readiness-failure",
+			{ app: "two", target: "app" },
+			signal,
+		);
+		await webReadiness.promise;
+		const failedWeb = live.get("shared/web");
+		if (!failedWeb) throw new Error("missing failed web fixture identity");
+		const worker = await agentA.executeIntent(
+			"worker",
+			{ app: "worker", target: "app" },
+			signal,
+		);
+		await workerStarted.promise;
+		failWebReadiness.resolve();
+		releaseWorker.resolve();
+		await workerReadiness.promise;
+		expect(
+			(await agentB.wait(failing.operation.id, 5, signal)).receipt,
+		).toMatchObject({
+			status: "failed",
+			failure: { step: "run", code: "launch-failed" },
+		});
+		expect(stopped).toEqual([web, replacement, partialId, last, failedWeb]);
+		expect(live.get("shared/api")).toBe(api);
+		expect(live.has("shared/worker")).toBe(true);
+		releaseWorkerReadiness.resolve();
+		expect(
+			(await agentA.wait(worker.operation.id, 5, signal)).receipt,
+		).toMatchObject({ status: "completed", kind: "compose" });
 	} finally {
 		releaseApiBuild.resolve();
 		releaseWebBuild.resolve();
 		releaseReplacement.resolve();
 		releaseShared.resolve();
+		releaseApiReadiness.resolve();
+		failWebReadiness.resolve();
+		releaseWorker.resolve();
+		releaseWorkerReadiness.resolve();
 		await Promise.allSettled([agentA.shutdown(), agentB.shutdown()]);
 		journal.close();
 		fs.rmSync(root, { recursive: true, force: true });

@@ -188,13 +188,19 @@ test("controller-wide shared service leases block cleanup until the last depende
 		await session.execute(operation.id, signal);
 		return session.wait(operation.id, 5, signal);
 	};
+	const pending = run(infra, "start-pg", "infra", "start-postgres");
 	try {
-		const pending = run(infra, "start-pg", "infra", "start-postgres");
 		await starting.promise;
 		try {
 			expect(infra.sharedService("postgres")).toBeUndefined();
 			expect((await infra.workloads(repository, signal)).workloads).toEqual([]);
 			expect(observed).toEqual([postgresId]);
+			const premature = await run(api, "pending-api", "api", "app");
+			expect(premature.receipt).toMatchObject({
+				error:
+					"Execution failed before runtime effects; no cleanup is implied.",
+			});
+			expect(api.status().owned).toEqual([]);
 		} finally {
 			registration.resolve();
 		}
@@ -235,6 +241,8 @@ test("controller-wide shared service leases block cleanup until the last depende
 			remaining: 0,
 		});
 	} finally {
+		registration.resolve();
+		await pending.catch(() => undefined);
 		journal.close();
 		fs.rmSync(root, { recursive: true, force: true });
 	}

@@ -264,9 +264,9 @@ drivers. Only local file/inline/environment configs and secrets are supported;
 external or driver-backed definitions refuse.
 
 **During an MCP launch, let the controller be the only writer to the project.**
-The project lock serializes controller operations but cannot fence an independent
-Docker or Compose caller. If another caller creates or changes a selected-service
-container after preflight, Docker Compose may start or reconcile it. The startup
+The project lock serializes controller startup mutations but cannot fence an
+independent Docker or Compose caller. If another caller creates or changes a
+selected-service container after preflight, Docker Compose may start or reconcile it. The startup
 label prevents the controller from claiming or cleaning up that container; it
 does not prevent Compose from mutating it in the race.
 
@@ -656,13 +656,16 @@ claiming an already-live identity refuses rather than acquiring cleanup
 authority. Independent launches can prepare and build concurrently. Compose
 starts from `env_launch` and `env_execute` queue by canonical
 provider/socket/project across apps and scopes. Startup safety checks run after
-the reservation is granted, and the next start waits for ownership attribution
-and startup cleanup to settle. Cancellation while queued skips startup. An
-owned Compose replacement reserves the project before stopping its workload
-and holds it through build and startup settlement, so no other controller start
-can take the vacated slot. Only exact verified workload IDs bearing the
-operation-specific startup label are claimed. Avoid independent Docker/Compose
-mutations of the project until a controller start settles; the queue cannot
+the reservation is granted. The next start can proceed once startup mutations,
+ownership attribution and applicable image verification finish, while the first
+workload still polls readiness. The instance transition stays held until the
+operation settles. Failed startup cleanup stays serialized; rollback after
+readiness failure and shared-service registration reenter the queue.
+Cancellation while queued skips startup. An owned Compose replacement reserves
+the project before stopping its workload and keeps it through startup verification,
+so no other controller start can take the vacated slot. Only exact verified
+workload IDs bearing the operation-specific startup label are claimed. Avoid
+independent Docker/Compose mutations of the project until a controller start settles; the queue cannot
 fence external callers. These are live in-memory ownership facts, never restored
 persisted handles.
 

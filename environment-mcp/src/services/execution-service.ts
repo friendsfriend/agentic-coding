@@ -504,6 +504,8 @@ export function createExecutionService(
 		string,
 		{ dispatched: boolean; uncertain: boolean }
 	>();
+	// A running container awaiting registration is not an untracked dependency.
+	const pendingSharedStarts = new Map<string, Set<string>>();
 	const projectNamespaceKey = (executable: Executable) => {
 		if (executable.kind !== "compose") return undefined;
 		const provider = executable.provider ?? "docker";
@@ -890,7 +892,7 @@ export function createExecutionService(
 					privateBuild?: boolean;
 					buildOutput?: string;
 					composeTimingsMs?: ComposeLaunchTimingsMs;
-					projectReserved?: true;
+					releaseStartupProject?: () => void;
 				},
 			): Promise<ExecutionReceipt | undefined> => {
 				const sharedServiceIds =
@@ -919,7 +921,7 @@ export function createExecutionService(
 					if (executable.kind === "compose" && executable.provider === "podman")
 						throw new ComposeStartupRefusal();
 					const namespace = projectNamespaceKey(executable);
-					if (namespace && !dispatchOptions?.projectReserved)
+					if (namespace && !dispatchOptions?.releaseStartupProject)
 						releaseProject = await reserveProject(namespace, signal);
 					if (namespace && frozen.dependencies)
 						await revalidateFrozen(
@@ -953,6 +955,12 @@ export function createExecutionService(
 								/* Exact observation unavailable; keep the hold. */
 							}
 						}
+						if (
+							[...pendingSharedStarts.values()].some((pending) =>
+								sharedServiceIds.some((service) => pending.has(service)),
+							)
+						)
+							throw new OperationRefusal("operation-unavailable");
 						session.acquireSharedLeases(
 							sharedServiceIds,
 							frozen.intent.app,
@@ -1632,6 +1640,18 @@ export function createExecutionService(
 							receiver?.close();
 							throw new OperationRefusal("operation-in-progress");
 						}
+						const registrations = manifest.services.flatMap((service) => {
+							const binding = service.binding;
+							return binding?.start?.app === frozen.intent.app &&
+								binding.start.target === frozen.intent.target
+								? [{ id: service.id, binding }]
+								: [];
+						});
+						if (registrations.length)
+							pendingSharedStarts.set(
+								permit.id,
+								new Set(registrations.map(({ id }) => id)),
+							);
 						const startupId = crypto.randomUUID();
 						const priorDispatch = effectState.dispatched;
 						let result: Awaited<ReturnType<ExecutionPort["composeUp"]>>;
@@ -1788,6 +1808,9 @@ export function createExecutionService(
 							if (connected.length !== ids.length)
 								throw new Error("compose-network-attach-failed");
 						}
+						signal.throwIfAborted();
+						(dispatchOptions?.releaseStartupProject ?? releaseProject)?.();
+						releaseProject = undefined;
 						const endpoints = Object.entries(frozen.descriptor.endpoints).map(
 							([name, url]) => ({ name, url }),
 						);
@@ -1854,35 +1877,36 @@ export function createExecutionService(
 								performance.now() - readinessStarted,
 							);
 						if (readiness === "ready") {
-							for (const service of manifest.services) {
-								const start = service.binding?.start;
-								if (
-									!service.binding ||
-									start?.app !== frozen.intent.app ||
-									start.target !== frozen.intent.target
-								)
-									continue;
+							if (namespace && registrations.length)
+								releaseProject = await reserveProject(namespace, signal);
+							const verifiedServices: string[] = [];
+							for (const { id, binding } of registrations) {
+								signal.throwIfAborted();
 								try {
-									const inspection = await containers.inspect(
-										service.binding,
-										signal,
-									);
+									const inspection = await containers.inspect(binding, signal);
 									if (
 										inspection.status === "present" &&
-										matchBorrowedContainer(service.binding, inspection.document)
-											.ready
+										matchBorrowedContainer(binding, inspection.document).ready
 									)
-										session.installSharedService(
-											permit,
-											service.id,
-											ids,
-											composeExecutable.socket,
-											composeExecutable.provider,
-										);
+										verifiedServices.push(id);
 								} catch {
 									/* Observation failure leaves the service unregistered. */
 								}
 							}
+							signal.throwIfAborted();
+							for (const id of verifiedServices)
+								try {
+									session.installSharedService(
+										permit,
+										id,
+										ids,
+										composeExecutable.socket,
+										composeExecutable.provider,
+									);
+								} catch {
+									/* Registration failure leaves the service unregistered. */
+								}
+							pendingSharedStarts.delete(permit.id);
 						}
 						receipt = {
 							status: readiness === "ready" ? "completed" : "starting",
@@ -1936,6 +1960,8 @@ export function createExecutionService(
 						/* Retain the interrupted issuance for inspection. */
 					}
 				} finally {
+					if (!dispatchOptions?.deferCompletion)
+						pendingSharedStarts.delete(permit.id);
 					releaseProject?.();
 				}
 			};
@@ -2170,11 +2196,15 @@ export function createExecutionService(
 				releaseProject?: () => void,
 			) => {
 				const cwd = frozen.executionWorkspace;
+				const namespace = projectNamespaceKey(
+					frozen.launch.run.descriptor.executable,
+				);
 				const steps: LaunchStepReceipt[] = [];
 				const composeTimingsMs: ComposeLaunchTimingsMs = {};
 				const artifacts: LaunchReceipt["artifacts"][number][] = [];
 				const artifactByOutput = new Map<string, string>();
 				let enteredRun = false;
+				let startupProjectReleased = false;
 				let buildEvidenceCertain = true;
 				let failedStep: "prepare" | "build" | "run" = "run";
 				let failureCode: string | undefined;
@@ -2354,9 +2384,6 @@ export function createExecutionService(
 					if (frozen.launch.imageOutput && !imageOverride)
 						throw new OperationRefusal("artifact-unavailable");
 					failedStep = "run";
-					const namespace = projectNamespaceKey(
-						frozen.launch.run.descriptor.executable,
-					);
 					if (namespace && !releaseProject)
 						releaseProject = await reserveProject(namespace, signal);
 					signal.throwIfAborted();
@@ -2374,7 +2401,15 @@ export function createExecutionService(
 						{
 							deferCompletion: true,
 							composeTimingsMs,
-							...(releaseProject ? { projectReserved: true } : {}),
+							...(releaseProject
+								? {
+										releaseStartupProject: () => {
+											releaseProject?.();
+											releaseProject = undefined;
+											startupProjectReleased = true;
+										},
+									}
+								: {}),
 							...(Object.keys(serviceImages).length ? { serviceImages } : {}),
 							...(imageOverride ? { imageOverride } : {}),
 							...(hit && imageOverride ? { noPull: true } : {}),
@@ -2475,15 +2510,23 @@ export function createExecutionService(
 					const unresolved =
 						effects?.uncertain === true ||
 						(enteredRun &&
+							!startupProjectReleased &&
 							effects?.dispatched === true &&
 							!(error instanceof ComposeStartupRefusal));
-					const cleanup = await cleanupLaunchOwned(
-						permit,
-						frozen.intent.app,
-						cwd,
-						AbortSignal.timeout(30_000),
-						{ releaseLeases: !unresolved },
-					).catch(() => undefined);
+					const cleanup = await (async () => {
+						const cleanupSignal = AbortSignal.timeout(30_000);
+						if (namespace && startupProjectReleased)
+							releaseProject = await reserveProject(namespace, cleanupSignal);
+						return cleanupLaunchOwned(
+							permit,
+							frozen.intent.app,
+							cwd,
+							cleanupSignal,
+							{
+								releaseLeases: !unresolved,
+							},
+						);
+					})().catch(() => undefined);
 					const cleanupUncertain =
 						cleanup === undefined ||
 						cleanup.cleaned !== true ||
@@ -2525,6 +2568,7 @@ export function createExecutionService(
 					completeLaunch(permit, receipt, interrupted);
 					return;
 				} finally {
+					pendingSharedStarts.delete(permit.id);
 					releaseProject?.();
 				}
 			};
