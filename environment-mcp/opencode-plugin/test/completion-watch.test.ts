@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { UiCapabilityApi } from "../../src/ui/capability-api.ts";
+import { UiCapabilityError } from "../../src/ui/http-capability-api.ts";
 import {
 	type CompletionHost,
 	createCompletionWatches,
@@ -57,7 +58,7 @@ function fixture() {
 		async invoke(_name, input) {
 			const id = (input as { operationId: string }).operationId;
 			const receipt = receipts.get(id);
-			if (!receipt) throw new Error("operation-unavailable");
+			if (!receipt) throw new UiCapabilityError("operation-unavailable", 409);
 			return receipt;
 		},
 	};
@@ -226,6 +227,12 @@ test("runtime exits wake only the originating session, suppress planned stops an
 	expect(f.notices).toHaveLength(2);
 	const restored = createCompletionWatches(f.host, f.api);
 	await restored.recover();
+	expect(f.notices).toHaveLength(2);
+	// Retention can remove the receipt while the host still has a watch for it.
+	f.receipts.delete(id);
+	const afterRetention = createCompletionWatches(f.host, f.api);
+	await afterRetention.recover();
+	await afterRetention.before("new-session");
 	expect(f.notices).toHaveLength(2);
 	await restored.remove("owner");
 	expect(f.active.get("owner")).toHaveLength(0);

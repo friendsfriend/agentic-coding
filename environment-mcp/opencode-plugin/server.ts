@@ -146,7 +146,7 @@ export default {
 					completion: summary(health.completion),
 					runtimeExit: summary(health.runtimeExit),
 				}),
-				diagnostics: async () => ({ ...health }),
+				diagnostics: async () => JSON.parse(JSON.stringify(health)),
 			})
 			.catch(() => undefined);
 		let disposed = false;
@@ -194,7 +194,14 @@ export default {
 		}
 		try {
 			await manager.recover();
-		} catch {
+		} catch (error) {
+			health.recoveryError =
+				error instanceof Error && error.message === "operation-unavailable"
+					? "receipt-unavailable"
+					: error instanceof Error &&
+							error.message.startsWith("Invalid persisted environment")
+						? "invalid-watch"
+						: "other";
 			fail("recovery");
 		}
 		const sources: ReturnType<typeof createMcpEventWatch>[] = [];

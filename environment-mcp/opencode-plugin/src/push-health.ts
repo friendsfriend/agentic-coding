@@ -35,6 +35,9 @@ const pushHealthDiagnostics = z.strictObject({
 	trackingFailure: z
 		.enum(["recovery", "session-lifecycle", "admission"])
 		.optional(),
+	recoveryError: z
+		.enum(["receipt-unavailable", "invalid-watch", "other"])
+		.optional(),
 });
 export type StreamHealth = z.output<typeof streamDiagnostics>;
 export type PushHealth = z.output<typeof pushHealthSnapshot>;

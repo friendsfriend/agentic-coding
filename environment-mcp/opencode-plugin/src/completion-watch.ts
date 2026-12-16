@@ -6,6 +6,10 @@ import {
 	operationFailureLabel,
 } from "../../src/domain/failure-guidance.ts";
 import type { UiCapabilityApi } from "../../src/ui/capability-api.ts";
+import { UiCapabilityError } from "../../src/ui/http-capability-api.ts";
+
+const receiptUnavailable = (error: unknown) =>
+	error instanceof UiCapabilityError && error.code === "operation-unavailable";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Operation = {
@@ -369,16 +373,34 @@ export function createCompletionWatches(
 						// Migrate legacy no-op automations to adapter-owned push routing.
 						await ensure(watch);
 						await ensureRuntime(watch);
-						for (const operation of [...watch.pending])
-							await settle(watch, operation);
-						for (const operation of watch.runtimes ?? [])
-							await runtimeNotices(
-								watch,
-								operation,
-								await api.invoke("env_operation", {
-									operationId: operation.id,
-								}),
-							);
+						for (const operation of [...watch.pending]) {
+							try {
+								await settle(watch, operation);
+							} catch (error) {
+								if (!receiptUnavailable(error)) throw error;
+								watch.pending = watch.pending.filter(
+									(item) => item.id !== operation.id,
+								);
+								await save(watch);
+							}
+						}
+						for (const operation of [...(watch.runtimes ?? [])]) {
+							try {
+								await runtimeNotices(
+									watch,
+									operation,
+									await api.invoke("env_operation", {
+										operationId: operation.id,
+									}),
+								);
+							} catch (error) {
+								if (!receiptUnavailable(error)) throw error;
+								watch.runtimes =
+									watch.runtimes?.filter((item) => item.id !== operation.id) ??
+									[];
+								await save(watch);
+							}
+						}
 					}
 					after = page.next;
 				} while (after);

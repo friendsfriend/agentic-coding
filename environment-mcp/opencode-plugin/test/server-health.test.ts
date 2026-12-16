@@ -97,6 +97,7 @@ test("fatal adapter recovery is masked, visible via health RPC, and refuses disp
 		});
 		const details = await diagnostics();
 		expect(pushHealthRpc.methods.diagnostics.output.parse(details)).toEqual({
+			recoveryError: "other",
 			completion: {
 				lifecycle: "failed",
 				replay: "no-gap-observed",
