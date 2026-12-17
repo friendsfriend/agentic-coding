@@ -11,6 +11,12 @@ import { UiCapabilityError } from "../../src/ui/http-capability-api.ts";
 const receiptUnavailable = (error: unknown) =>
 	error instanceof UiCapabilityError && error.code === "operation-unavailable";
 
+export class WatchRecoveryError extends Error {
+	constructor(readonly stage: "scan" | "restore-watch" | "receipt") {
+		super(stage);
+	}
+}
+
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Operation = {
 	id: string;
@@ -366,18 +372,27 @@ export function createCompletionWatches(
 			serial(async () => {
 				let after: string | undefined;
 				do {
-					const page = await host.storage.scan({ prefix, after, limit: 100 });
+					const page = await host.storage
+						.scan({ prefix, after, limit: 100 })
+						.catch(() => {
+							throw new WatchRecoveryError("scan");
+						});
 					for (const entry of page.entries) {
 						const watch = savedWatch(entry.value);
 						watches.set(watch.sessionID, watch);
 						// Migrate legacy no-op automations to adapter-owned push routing.
-						await ensure(watch);
-						await ensureRuntime(watch);
+						try {
+							await ensure(watch);
+							await ensureRuntime(watch);
+						} catch {
+							throw new WatchRecoveryError("restore-watch");
+						}
 						for (const operation of [...watch.pending]) {
 							try {
 								await settle(watch, operation);
 							} catch (error) {
-								if (!receiptUnavailable(error)) throw error;
+								if (!receiptUnavailable(error))
+									throw new WatchRecoveryError("receipt");
 								watch.pending = watch.pending.filter(
 									(item) => item.id !== operation.id,
 								);
@@ -394,7 +409,8 @@ export function createCompletionWatches(
 									}),
 								);
 							} catch (error) {
-								if (!receiptUnavailable(error)) throw error;
+								if (!receiptUnavailable(error))
+									throw new WatchRecoveryError("receipt");
 								watch.runtimes =
 									watch.runtimes?.filter((item) => item.id !== operation.id) ??
 									[];

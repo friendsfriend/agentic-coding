@@ -3,6 +3,7 @@ import { createEnvironmentApi, resolveConnection } from "./src/client.ts";
 import {
 	type CompletionHost,
 	createCompletionWatches,
+	WatchRecoveryError,
 } from "./src/completion-watch.ts";
 import { createMcpEventWatch } from "./src/mcp-events.ts";
 import {
@@ -196,12 +197,14 @@ export default {
 			await manager.recover();
 		} catch (error) {
 			health.recoveryError =
-				error instanceof Error && error.message === "operation-unavailable"
-					? "receipt-unavailable"
-					: error instanceof Error &&
-							error.message.startsWith("Invalid persisted environment")
-						? "invalid-watch"
-						: "other";
+				error instanceof WatchRecoveryError
+					? error.stage
+					: error instanceof Error && error.message === "operation-unavailable"
+						? "receipt-unavailable"
+						: error instanceof Error &&
+								error.message.startsWith("Invalid persisted environment")
+							? "invalid-watch"
+							: "other";
 			fail("recovery");
 		}
 		const sources: ReturnType<typeof createMcpEventWatch>[] = [];
