@@ -30,6 +30,13 @@ To link only the OpenCode assets, run `./scripts/stow.sh` from the repository
 root. This does not install dependencies, configure the bridge or load the TUI
 plugins.
 
+The globally linked [`intellij-verify` skill](skills/intellij-verify/SKILL.md)
+runs scoped Kotlin and Java inspections when you explicitly ask OpenCode for
+IntelliJ verification. It requires Python 3.9+ and IntelliJ IDEA with headless
+MCP support installed in `/Applications`. It starts a temporary IDEA process
+for the current checkout and reports diagnostics and any files IDEA could not
+analyze. No per-project configuration is needed.
+
 On OpenCode 2.4.5, stow also links the automatically loaded
 [`agent-prompts` server plugin](plugins/agent-prompts.ts). By default all agents
 shipped in `agent/` keep OpenCode's current built-in prompt for the selected

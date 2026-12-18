@@ -11,6 +11,8 @@ asset="$home/.config/opencode/agent/reviewer.md"
 [[ "$home/.config/opencode/plugins/agent-prompts.ts" -ef "$root/opencode/plugins/agent-prompts.ts" ]]
 [[ "$home/.config/opencode/plugins/review-git.ts" -ef "$root/opencode/plugins/review-git.ts" ]]
 [[ "$home/.config/opencode/skills/ui-design-delivery/SKILL.md" -ef "$root/opencode/skills/ui-design-delivery/SKILL.md" ]]
+[[ "$home/.config/opencode/skills/intellij-verify/SKILL.md" -ef "$root/opencode/skills/intellij-verify/SKILL.md" ]]
+[[ "$home/.config/opencode/skills/intellij-verify/verify.py" -ef "$root/opencode/skills/intellij-verify/verify.py" ]]
 [[ ! -e "$home/.pi" && ! -e "$home/.config/agentic-coding" ]]
 config='{"agents":{"reviewer":{"model":"user-provider/user-model#user-variant"}},"compaction":{"buffer":750000}}'
 printf '%s\n' "$config" > "$home/.config/opencode/opencode.json"
