@@ -30,12 +30,20 @@ To link only the OpenCode assets, run `./scripts/stow.sh` from the repository
 root. This does not install dependencies, configure the bridge or load the TUI
 plugins.
 
-The globally linked [`intellij-verify` skill](skills/intellij-verify/SKILL.md)
-runs scoped Kotlin and Java inspections when you explicitly ask OpenCode for
-IntelliJ verification. It requires Python 3.9+ and IntelliJ IDEA with headless
-MCP support installed in `/Applications`. It starts a temporary IDEA process
-for the current checkout and reports diagnostics and any files IDEA could not
-analyze. No per-project configuration is needed.
+The globally linked [Kotlin and Java development skill](skills/kotlin-and-java-development/SKILL.md)
+describes when to use native IntelliJ inspections. The
+[IntelliJ MCP server plugin](plugins/intellij-mcp.ts) exposes connect and
+disconnect tools in OpenCode V2 (verified with 2.5.1). Connect from the root of
+the Git checkout or worktree and approve starting IDEA in OpenCode only for a
+project you trust. It requires Python 3.9+ and IntelliJ IDEA
+with headless MCP support installed in `/Applications`. It starts its own IDEA
+process with temporary state and registers the native `lint_files` tool for that
+OpenCode location. Disconnect stops the owned process and removes the MCP server.
+No per-project MCP configuration is needed.
+
+OpenCode connects through an authenticated loopback proxy that exposes only
+`lint_files` for the selected checkout. IDEA's separate native loopback listener
+is unauthenticated and reachable by other local processes while IDEA is running.
 
 On OpenCode 2.4.5, stow also links the automatically loaded
 [`agent-prompts` server plugin](plugins/agent-prompts.ts). By default all agents

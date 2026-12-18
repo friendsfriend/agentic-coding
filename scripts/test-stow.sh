@@ -11,12 +11,16 @@ asset="$home/.config/opencode/agent/reviewer.md"
 [[ "$home/.config/opencode/plugins/agent-prompts.ts" -ef "$root/opencode/plugins/agent-prompts.ts" ]]
 [[ "$home/.config/opencode/plugins/review-git.ts" -ef "$root/opencode/plugins/review-git.ts" ]]
 [[ "$home/.config/opencode/skills/ui-design-delivery/SKILL.md" -ef "$root/opencode/skills/ui-design-delivery/SKILL.md" ]]
-[[ "$home/.config/opencode/skills/intellij-verify/SKILL.md" -ef "$root/opencode/skills/intellij-verify/SKILL.md" ]]
-[[ "$home/.config/opencode/skills/intellij-verify/verify.py" -ef "$root/opencode/skills/intellij-verify/verify.py" ]]
+[[ "$home/.config/opencode/skills/kotlin-and-java-development/SKILL.md" -ef "$root/opencode/skills/kotlin-and-java-development/SKILL.md" ]]
+[[ "$home/.config/opencode/plugins/intellij-mcp.py" -ef "$root/opencode/plugins/intellij-mcp.py" ]]
+[[ "$home/.config/opencode/plugins/intellij-mcp.ts" -ef "$root/opencode/plugins/intellij-mcp.ts" ]]
+
 [[ ! -e "$home/.pi" && ! -e "$home/.config/agentic-coding" ]]
 config='{"agents":{"reviewer":{"model":"user-provider/user-model#user-variant"}},"compaction":{"buffer":750000}}'
 printf '%s\n' "$config" > "$home/.config/opencode/opencode.json"
 ln -s "$root/opencode/deleted-asset.md" "$home/.config/opencode/deleted-asset.md"
+mkdir -p "$home/.config/opencode/skills/intellij-verify"
+ln -s "$root/opencode/skills/intellij-verify/SKILL.md" "$home/.config/opencode/skills/intellij-verify/SKILL.md"
 ln -s "$root/opencode/agent/openspec-apply.md" "$home/.config/opencode/agent/openspec-apply.md"
 ln -s "$home/user-missing.md" "$home/.config/opencode/user-link.md"
 HOME="$home" "$root/scripts/stow.sh"
@@ -29,6 +33,7 @@ for agent in "$home/.config/opencode/agent/"*.md; do
     fi
 done
 [[ ! -L "$home/.config/opencode/deleted-asset.md" ]]
+[[ ! -L "$home/.config/opencode/skills/intellij-verify/SKILL.md" ]]
 [[ ! -L "$home/.config/opencode/agent/openspec-apply.md" ]]
 [[ -L "$home/.config/opencode/user-link.md" ]]
 

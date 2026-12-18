@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 
-HELPER = Path(__file__).resolve().parents[1] / "opencode/skills/intellij-verify/verify.py"
+HELPER = Path(__file__).resolve().parents[1] / "opencode/plugins/intellij-mcp.py"
 SPEC = importlib.util.spec_from_file_location("intellij_verify", HELPER)
 verify = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verify)
@@ -45,7 +45,7 @@ class CancellationTest(unittest.TestCase):
                      patch.object(verify, "stop", stop_and_interrupt), \
                      patch.object(tempfile, "tempdir", directory):
                     with self.assertRaisesRegex(ValueError, "verification was interrupted"):
-                        verify.inspect(project, ["Probe.java"])
+                        verify.with_idea(project, lambda *_: self.fail("Cancelled launcher became ready"))
                 self.assertIsNotNone(child)
                 self.assertIsNotNone(child.poll())
                 self.assertEqual(list(project.iterdir()), [])
@@ -53,6 +53,23 @@ class CancellationTest(unittest.TestCase):
                 if child is not None and child.poll() is None:
                     child.kill()
                     child.wait()
+
+
+class CheckoutTest(unittest.TestCase):
+    def test_native_call_is_confined_to_checkout_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory).resolve()
+            checkout = parent / "checkout"
+            checkout.mkdir()
+            (checkout / "Probe.java").touch()
+            outside = parent / "Other.kt"
+            outside.touch()
+            (checkout / "Other.kt").symlink_to(outside)
+            self.assertEqual(verify.checkout_files(checkout, {"files": ["Probe.java"]}), ["Probe.java"])
+            with self.assertRaises(ValueError):
+                verify.checkout_files(checkout, {"projectPath": str(parent), "files": ["Probe.java"]})
+            with self.assertRaises(ValueError):
+                verify.checkout_files(checkout, {"files": ["Other.kt"]})
 
 
 if __name__ == "__main__":
