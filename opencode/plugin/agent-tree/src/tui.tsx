@@ -540,8 +540,7 @@ function AgentTree(props: {
 	const rowForeground = (id: string, hovered: boolean) => {
 		if (isSelected(id)) return theme().text.selection;
 		if (hovered) return theme().text.base;
-		// Theme steps 100–300 are foreground colors; higher steps are surfaces.
-		if (id === props.sessionID) return theme().hue.accent[200];
+		if (id === props.sessionID) return theme().text.action.primary.base;
 		return theme().text.muted;
 	};
 	return (
@@ -616,7 +615,7 @@ function AgentTree(props: {
 										selectable={false}
 										fg={
 											props.filter === mode
-												? theme().hue.accent[200]
+												? theme().text.action.primary.base
 												: hovered()
 													? theme().text.base
 													: theme().text.muted
@@ -648,14 +647,23 @@ function AgentTree(props: {
 					</Show>
 				</box>
 				<Show when={expanded()}>
-					<Show when={focused()}>
+					<Show
+						when={focused()}
+						fallback={
+							<text fg={theme().text.muted} wrapMode="none">
+								ctrl+a focus
+							</text>
+						}
+					>
 						<text fg={theme().text.muted} wrapMode="none">
 							↑↓ j/k · m model · Enter · f · Esc
 						</text>
 					</Show>
 					<Show when={rows().length === 0}>
 						<text fg={theme().text.muted}>
-							No active agents · press f while focused to show All
+							{focused()
+								? "No active agents · press f to show All"
+								: "No active agents · ctrl+a then f to show All"}
 						</text>
 					</Show>
 					<Show when={attentionUnavailable()}>

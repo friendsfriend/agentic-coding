@@ -117,12 +117,24 @@ for (const width of [24, 72]) {
 		() =>
 			createComponent(WorktreeGroups, {
 				context: {
-					theme: { text: { base: "white", muted: "gray" } },
-				} as Context,
+					theme: {
+						text: {
+							base: "white",
+							muted: "gray",
+							feedback: {
+								success: { base: "green" },
+								warning: { base: "yellow" },
+							},
+						},
+					},
+				} as unknown as Context,
 				groups: [
 					{
 						label: "Main checkout",
-						rows: [{ name: "backend", status: "Engine healthy" }],
+						rows: [
+							{ name: "backend", status: "Engine healthy" },
+							{ name: "worker", status: "Engine not ready" },
+						],
 					},
 					{
 						label: "zut-537-request-checks",
@@ -130,14 +142,27 @@ for (const width of [24, 72]) {
 					},
 				],
 			}),
-		{ width, height: 12 },
+		{ width, height: 14 },
 	);
 	try {
 		await ui.flush();
+		const frame = ui.captureCharFrame();
 		assert.match(
-			ui.captureCharFrame(),
-			/Main checkout.*backend.*Engine healthy.*zut-537-request-checks.*postgres.*Running/s,
+			frame,
+			/Main checkout.*backend.*Engine healthy.*worker.*Engine not ready.*zut-537-request-checks.*postgres.*Running/s,
 		);
+		const lineOf = (label: string) =>
+			frame.split("\n").findIndex((line) => line.includes(label));
+		const fgOf = (label: string) => {
+			const row = lineOf(label);
+			assert.ok(row >= 0, `Missing ${label}`);
+			return ui
+				.captureSpans()
+				.lines[row]?.spans.find((span) => span.text.trim().length > 0)
+				?.fg.toString();
+		};
+		assert.notEqual(fgOf("Engine healthy"), fgOf("Engine not ready"));
+		assert.notEqual(fgOf("Engine healthy"), fgOf("Running"));
 	} finally {
 		ui.renderer.destroy();
 	}

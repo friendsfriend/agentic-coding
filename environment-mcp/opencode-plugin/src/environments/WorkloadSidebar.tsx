@@ -44,6 +44,21 @@ export function WorktreeGroups(props: {
 	groups: SidebarInventory["groups"];
 	context: Context;
 }) {
+	const statusTone = (
+		status: SidebarInventory["groups"][number]["rows"][number]["status"],
+	) => {
+		if (status === "Engine healthy")
+			return {
+				glyph: "●",
+				fg: props.context.theme.text.feedback.success.base,
+			};
+		if (status === "Engine not ready")
+			return {
+				glyph: "◌",
+				fg: props.context.theme.text.feedback.warning.base,
+			};
+		return { glyph: "●", fg: props.context.theme.text.muted };
+	};
 	return (
 		<For each={props.groups}>
 			{(group) => (
@@ -52,14 +67,19 @@ export function WorktreeGroups(props: {
 						{group.label}
 					</text>
 					<For each={group.rows}>
-						{(row) => (
-							<box flexDirection="column" paddingLeft={1}>
-								<text fg={props.context.theme.text.base} wrapMode="word">
-									{row.name}
-								</text>
-								<text fg={props.context.theme.text.muted}>● {row.status}</text>
-							</box>
-						)}
+						{(row) => {
+							const tone = statusTone(row.status);
+							return (
+								<box flexDirection="column" paddingLeft={1}>
+									<text fg={props.context.theme.text.base} wrapMode="word">
+										{row.name}
+									</text>
+									<text fg={tone.fg}>
+										{tone.glyph} {row.status}
+									</text>
+								</box>
+							);
+						}}
 					</For>
 				</box>
 			)}

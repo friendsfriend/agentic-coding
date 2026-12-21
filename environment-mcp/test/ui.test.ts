@@ -263,3 +263,95 @@ test("UI controller browses telemetry traces and opens the selected trace tree",
 	controller.back();
 	expect(controller.getSnapshot().view).toBe("list");
 });
+
+test("UI controller refreshes list in place without wiping the view", async () => {
+	let call = 0;
+	const deferred =
+		Promise.withResolvers<Awaited<ReturnType<UiCapabilityApi["list"]>>>();
+	const action = {
+		name: "env_list",
+		label: "List environments",
+		description: "Inventory",
+		annotations: {},
+		inputSchema: { type: "object", properties: {} },
+	};
+	const controller = createEnvironmentUiController({
+		async list() {
+			call += 1;
+			if (call === 1) return [action];
+			if (call === 2) return deferred.promise;
+			throw new Error("controller offline");
+		},
+		async invoke() {
+			return {};
+		},
+	});
+	await controller.load();
+	expect(controller.getSnapshot().view).toBe("list");
+	const views: string[] = [];
+	const unsubscribe = controller.subscribe(() => {
+		views.push(controller.getSnapshot().view);
+	});
+	const refresh = controller.load();
+	expect(controller.getSnapshot().view).toBe("list");
+	expect(controller.getSnapshot().message).toBe("Refreshing…");
+	expect(views).not.toContain("loading");
+	deferred.resolve([action]);
+	await refresh;
+	expect(controller.getSnapshot().view).toBe("list");
+	expect(controller.getSnapshot().message).toBeUndefined();
+	await controller.load();
+	expect(controller.getSnapshot().view).toBe("list");
+	expect(controller.getSnapshot().message).toBe("controller offline");
+	unsubscribe();
+});
+
+test("opening an action during an in-place refresh keeps the open form on resolve and reject", async () => {
+	type ListResult = Awaited<ReturnType<UiCapabilityApi["list"]>>;
+	let call = 0;
+	const pending: ReturnType<typeof Promise.withResolvers<ListResult>>[] = [];
+	const action = {
+		name: "env_logs",
+		label: "Show owned logs",
+		description: "Recent logs",
+		annotations: {},
+		inputSchema: {
+			type: "object",
+			properties: { app: { type: "string" } },
+			required: ["app"],
+		},
+	};
+	const controller = createEnvironmentUiController({
+		async list() {
+			call += 1;
+			if (call === 1) return [action];
+			const deferred = Promise.withResolvers<ListResult>();
+			pending.push(deferred);
+			return deferred.promise;
+		},
+		async invoke() {
+			return {};
+		},
+	});
+	await controller.load();
+
+	const resolveRefresh = controller.load();
+	controller.openSelected();
+	controller.setValue("app", "api");
+	expect(controller.getSnapshot().view).toBe("form");
+	pending[0]?.resolve([action]);
+	await resolveRefresh;
+	expect(controller.getSnapshot().view).toBe("form");
+	expect(controller.getSnapshot().values.app).toBe("api");
+	expect(controller.getSnapshot().message).toBeUndefined();
+
+	controller.back();
+	const rejectRefresh = controller.load();
+	controller.openSelected();
+	controller.setValue("app", "worker");
+	pending[1]?.reject(new Error("controller offline"));
+	await rejectRefresh;
+	expect(controller.getSnapshot().view).toBe("form");
+	expect(controller.getSnapshot().values.app).toBe("worker");
+	expect(controller.getSnapshot().message).toBeUndefined();
+});

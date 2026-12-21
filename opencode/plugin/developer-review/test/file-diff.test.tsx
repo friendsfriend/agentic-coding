@@ -14,6 +14,7 @@ const context = {
 		text: {
 			base: "white",
 			muted: "gray",
+			formfield: { focused: "cyan" },
 			feedback: {
 				warning: { base: "yellow" },
 				info: { base: "cyan" },

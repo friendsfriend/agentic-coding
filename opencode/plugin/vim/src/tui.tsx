@@ -72,7 +72,18 @@ function VimPane(props: {
 	};
 	return (
 		<box width="100%" minWidth={0} flexGrow={1} flexDirection="column">
-			<text wrapMode="none">Vim · {props.cwd} · :q to exit</text>
+			<box flexDirection="row" width="100%" minWidth={0} flexShrink={0}>
+				<text wrapMode="none" flexShrink={0}>
+					Vim ·{" "}
+				</text>
+				<text wrapMode="none" truncate flexGrow={1} flexShrink={1} minWidth={0}>
+					{props.cwd}
+				</text>
+				<text wrapMode="none" flexShrink={0}>
+					{" "}
+					· :q to exit
+				</text>
+			</box>
 			<vimTerminal
 				{...terminalProps}
 				ref={(node) => {

@@ -209,6 +209,19 @@ describe("environment keybind catalog", () => {
 		expect(
 			viewKeybinds("provider-job-logs").map((entry) => entry.key),
 		).toContain("Esc");
+		for (const view of [
+			"providers",
+			"provider-repos",
+			"provider-changes",
+			"provider-issues",
+			"provider-pipelines",
+			"provider-jobs",
+		] as const) {
+			expect(footerKeybinds(view, true).map((entry) => entry.key)).toEqual([
+				"Enter",
+				"Esc",
+			]);
+		}
 	});
 
 	test("cluster views advertise namespace entry and refresh", () => {
@@ -221,6 +234,16 @@ describe("environment keybind catalog", () => {
 		expect(
 			viewKeybinds("cluster-resources").map((entry) => entry.key),
 		).toContain("r");
+		for (const view of [
+			"cluster-namespace",
+			"cluster-resources",
+			"cluster-events",
+		] as const) {
+			expect(footerKeybinds(view, true).map((entry) => entry.key)).toEqual([
+				"Enter",
+				"Esc",
+			]);
+		}
 	});
 
 	test("container stats expose refresh and back only", () => {

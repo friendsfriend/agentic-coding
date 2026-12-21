@@ -624,15 +624,27 @@ export function gitPanelKeybinds(panel: GitPanel): readonly Keybind[] {
 	return GIT_PANELS[panel];
 }
 
+const SEARCH_VIEWS: ReadonlySet<EnvironmentView> = new Set([
+	"table",
+	"git",
+	"git-commit",
+	"providers",
+	"provider-repos",
+	"provider-changes",
+	"provider-issues",
+	"provider-pipelines",
+	"provider-jobs",
+	"cluster-namespace",
+	"cluster-resources",
+	"cluster-events",
+]);
+
 export function footerKeybinds(
 	view: EnvironmentView,
 	searchFocused = false,
 	gitPanel?: GitPanel,
 ): readonly Keybind[] {
-	if (
-		(view === "table" || view === "git" || view === "git-commit") &&
-		searchFocused
-	)
+	if (SEARCH_VIEWS.has(view) && searchFocused)
 		return SEARCH.filter((entry) => !entry.standard);
 	if (view === "git" && gitPanel)
 		return GIT_PANELS[gitPanel].filter((entry) => !entry.standard);

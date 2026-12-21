@@ -424,6 +424,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const [searchFocused, setSearchFocused] = createSignal(false);
 	const [message, setMessage] = createSignal<string>();
 	const [error, setError] = createSignal<string>();
+	const [stale, setStale] = createSignal(false);
 	const [busy, setBusy] = createSignal(false);
 	const [operationOrigin, setOperationOrigin] = createSignal<
 		"detail" | "history"
@@ -894,8 +895,10 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			} else {
 				setGit(new Map(statuses.map((entry) => [entry.repository, entry])));
 			}
+			setStale(false);
 		} catch {
 			// Keep the last observation; the explicit refresh reports errors.
+			setStale(true);
 		}
 	};
 	const applyHistory = (result: Awaited<ReturnType<typeof client.history>>) => {
@@ -982,8 +985,10 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			if (request !== stateRequest) return;
 			setStatus(nextStatus);
 			applyHistory(history);
+			setStale(false);
 		} catch {
 			// Keep the last observation; manual refresh reports errors.
+			if (request === stateRequest) setStale(true);
 		}
 	};
 	const stopLiveRefresh = () => {
@@ -1076,6 +1081,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			setStatus(nextStatus);
 			setOperations(history.operations);
 			setOperationTotal(history.total);
+			setStale(false);
 			void loadGit();
 			if (!selectedAppId() && list.apps[0]) setSelectedAppId(list.apps[0].id);
 			setSelectedIndex((current) =>
@@ -3677,8 +3683,10 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			const result = await client.containerStats();
 			setContainerStats(result);
 			recordContainerStats(result);
+			setStale(false);
 		} catch {
 			/* The next poll or manual refresh retries without disturbing the view. */
+			setStale(true);
 		} finally {
 			statsSampleInFlight = false;
 		}
@@ -5402,6 +5410,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	return {
 		apps,
 		services,
+		stale,
 		containerStats,
 		selectedContainerStats,
 		containerHistory,

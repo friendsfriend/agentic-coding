@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import type { InputRenderable, ScrollBoxRenderable } from "@opentui/core";
+import { useTerminalDimensions } from "@opentui/solid";
 import {
 	createEffect,
 	createMemo,
@@ -359,37 +360,29 @@ export function AppTable(props: {
 					/>
 				</box>
 			</box>
-			<box
-				flexDirection="row"
-				gap={1}
-				paddingLeft={2}
-				paddingRight={2}
-				height={1}
-				flexShrink={0}
-			>
-				<text fg={props.theme.text.muted} flexGrow={1} wrapMode="none">
-					Application
-				</text>
-				<text
-					fg={props.theme.text.muted}
-					width={props.compact ? "29%" : "20%"}
-					wrapMode="none"
+			<Show when={!props.compact}>
+				<box
+					flexDirection="row"
+					gap={1}
+					paddingLeft={2}
+					paddingRight={2}
+					height={1}
+					flexShrink={0}
 				>
-					Targets
-				</text>
-				<Show when={!props.compact}>
+					<text fg={props.theme.text.muted} flexGrow={1} wrapMode="none">
+						Application
+					</text>
+					<text fg={props.theme.text.muted} width="20%" wrapMode="none">
+						Targets
+					</text>
 					<text fg={props.theme.text.muted} width="15%" wrapMode="none">
 						Git
 					</text>
-				</Show>
-				<text
-					fg={props.theme.text.muted}
-					width={props.compact ? "14%" : "15%"}
-					wrapMode="none"
-				>
-					Status
-				</text>
-			</box>
+					<text fg={props.theme.text.muted} width="15%" wrapMode="none">
+						Status
+					</text>
+				</box>
+			</Show>
 			<Show
 				when={visible().length > 0}
 				fallback={
@@ -2763,11 +2756,7 @@ export function AppDetail(props: {
 						/>
 					</Section>
 
-					<Section
-						theme={props.theme}
-						title="Targets"
-						right="Enter or click to execute"
-					>
+					<Section theme={props.theme} title="Targets" right="Click to execute">
 						<Show
 							when={props.app.targets.length > 0}
 							fallback={
@@ -2804,7 +2793,7 @@ export function AppDetail(props: {
 											<Show when={isDefault}>
 												<Badge
 													theme={props.theme}
-													label="selected"
+													label="default"
 													tone="success"
 												/>
 											</Show>
@@ -2866,7 +2855,7 @@ export function AppDetail(props: {
 					<Section
 						theme={props.theme}
 						title="Recent receipts"
-						right={`${props.operations.length} total`}
+						right={`${recent().length}`}
 					>
 						<Show
 							when={recent().length > 0}
@@ -3036,6 +3025,12 @@ export function HistoryView(props: {
 	onSelect(index: number): void;
 	onOpen(): void;
 }) {
+	let scroll: ScrollBoxRenderable | undefined;
+	createEffect(() => {
+		const operation = props.operations[props.selected];
+		if (!scroll || !operation) return;
+		queueMicrotask(() => scroll?.scrollChildIntoView(`op-${operation.id}`));
+	});
 	return (
 		<box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
 			<box flexDirection="row" gap={1} alignItems="center">
@@ -3053,6 +3048,9 @@ export function HistoryView(props: {
 				}
 			>
 				<scrollbox
+					ref={(value: ScrollBoxRenderable) => {
+						scroll = value;
+					}}
 					flexGrow={1}
 					minHeight={0}
 					horizontalScrollbarOptions={{ visible: false }}
@@ -3063,6 +3061,7 @@ export function HistoryView(props: {
 							const subject = () => props.subjects(operation);
 							return (
 								<box
+									id={`op-${operation.id}`}
 									flexDirection="column"
 									paddingLeft={2}
 									paddingRight={2}
@@ -3430,7 +3429,8 @@ export function OperationView(props: {
 						tone={
 							props.operation.state === "completed"
 								? "success"
-								: props.operation.state === "interrupted"
+								: props.operation.state === "rejected" ||
+										props.operation.state === "interrupted"
 									? "error"
 									: "warning"
 						}
@@ -3657,6 +3657,16 @@ export function TelemetryView(props: {
 	onSelectTrace(index: number): void;
 	onOpenTrace(trace: TelemetryTrace): void;
 }) {
+	let tracesScroll: ScrollBoxRenderable | undefined;
+	const showTraces = () => !props.traceId && props.telemetry.traces.length > 0;
+	createEffect(() => {
+		if (!showTraces()) return;
+		const trace = props.telemetry.traces[props.selectedTraceIndex];
+		if (!tracesScroll || !trace) return;
+		queueMicrotask(() =>
+			tracesScroll?.scrollChildIntoView(`trace-${trace.traceId}`),
+		);
+	});
 	const formatted = createMemo(() => {
 		try {
 			return formatTelemetryResult(props.telemetry.raw);
@@ -3679,21 +3689,24 @@ export function TelemetryView(props: {
 				</Show>
 			</box>
 			<scrollbox
-				height={props.traceId ? undefined : 14}
-				flexGrow={props.traceId ? 1 : 0}
-				flexShrink={0}
+				flexGrow={1}
+				flexBasis={showTraces() ? 0 : undefined}
+				minHeight={0}
 				horizontalScrollbarOptions={{ visible: false }}
 			>
 				<text fg={props.theme.text.base} wrapMode="word" selectable>
 					{formatted()}
 				</text>
 			</scrollbox>
-			<Show when={!props.traceId && props.telemetry.traces.length > 0}>
-				<box flexDirection="column" flexGrow={1} minHeight={0}>
+			<Show when={showTraces()}>
+				<box flexDirection="column" flexGrow={1} flexBasis={0} minHeight={0}>
 					<text fg={props.theme.text.feedback.info.base} paddingBottom={1}>
 						<b>Traces</b>
 					</text>
 					<scrollbox
+						ref={(value: ScrollBoxRenderable) => {
+							tracesScroll = value;
+						}}
 						flexGrow={1}
 						minHeight={0}
 						horizontalScrollbarOptions={{ visible: false }}
@@ -3703,6 +3716,7 @@ export function TelemetryView(props: {
 								const selected = () => index() === props.selectedTraceIndex;
 								return (
 									<box
+										id={`trace-${trace.traceId}`}
 										flexDirection="column"
 										paddingLeft={2}
 										paddingRight={2}
@@ -8761,7 +8775,7 @@ export function StatusBar(props: {
 				</For>
 				<Show when={props.panel}>
 					<text wrapMode="none" flexShrink={0}>
-						<span style={{ fg: props.theme.text.base }}>f</span>{" "}
+						<span style={{ fg: props.theme.text.base }}>F</span>{" "}
 						<span style={{ fg: props.theme.text.muted }}>
 							{props.panel?.presentation === "fullscreen"
 								? "windowed"
@@ -8907,6 +8921,7 @@ export function HelpDialog(props: {
 	theme: Theme;
 	panel?: PanelInput;
 }) {
+	const dimensions = useTerminalDimensions();
 	onMount(() => props.context.ui.dialog.set({ size: "large" }));
 	const sections = () =>
 		props.panel
@@ -8915,40 +8930,70 @@ export function HelpDialog(props: {
 					{
 						title: "Panel",
 						entries: [
-							{ key: "f", action: "toggle fullscreen" },
+							{ key: "F", action: "toggle fullscreen" },
 							{ key: "Esc", action: "close the panel" },
 						],
 					},
 				]
 			: HELP_SECTIONS;
+	const columns = createMemo(() => {
+		const left: HelpSection[] = [];
+		const right: HelpSection[] = [];
+		let leftRows = 0;
+		let rightRows = 0;
+		for (const section of sections()) {
+			const weight = section.entries.length + 2;
+			if (leftRows <= rightRows) {
+				left.push(section);
+				leftRows += weight;
+			} else {
+				right.push(section);
+				rightRows += weight;
+			}
+		}
+		return { left, right };
+	});
 	return (
-		<box flexDirection="column" paddingLeft={2} paddingRight={2} gap={1}>
-			<box flexDirection="row" justifyContent="space-between">
+		<box
+			flexDirection="column"
+			paddingLeft={2}
+			paddingRight={2}
+			gap={1}
+			maxHeight={Math.max(8, dimensions().height - 6)}
+			minHeight={0}
+		>
+			<box flexDirection="row" justifyContent="space-between" flexShrink={0}>
 				<text fg={props.theme.text.base}>
 					<b>environment keys</b>
 				</text>
 				<text fg={props.theme.text.muted}>esc close</text>
 			</box>
-			<text fg={props.theme.text.muted} wrapMode="word">
+			<text fg={props.theme.text.muted} wrapMode="word" flexShrink={0}>
 				App-centric environment control. Build, test and run execute directly;
 				only resources created by the operation enter cleanup.
 			</text>
-			<box flexDirection="row" gap={2} alignItems="flex-start">
-				<box flexDirection="column" flexGrow={1} minWidth={0} gap={1}>
-					<For each={sections().slice(0, 2)}>
-						{(section) => (
-							<HelpSectionView theme={props.theme} section={section} />
-						)}
-					</For>
+			<scrollbox
+				flexGrow={1}
+				minHeight={0}
+				horizontalScrollbarOptions={{ visible: false }}
+			>
+				<box flexDirection="row" gap={2} alignItems="flex-start">
+					<box flexDirection="column" flexGrow={1} minWidth={0} gap={1}>
+						<For each={columns().left}>
+							{(section) => (
+								<HelpSectionView theme={props.theme} section={section} />
+							)}
+						</For>
+					</box>
+					<box flexDirection="column" flexGrow={1} minWidth={0} gap={1}>
+						<For each={columns().right}>
+							{(section) => (
+								<HelpSectionView theme={props.theme} section={section} />
+							)}
+						</For>
+					</box>
 				</box>
-				<box flexDirection="column" flexGrow={1} minWidth={0} gap={1}>
-					<For each={sections().slice(2)}>
-						{(section) => (
-							<HelpSectionView theme={props.theme} section={section} />
-						)}
-					</For>
-				</box>
-			</box>
+			</scrollbox>
 		</box>
 	);
 }

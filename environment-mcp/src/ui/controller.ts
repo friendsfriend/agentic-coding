@@ -149,12 +149,21 @@ export function createEnvironmentUiController(
 		},
 		async load() {
 			const generation = ++loadGeneration;
-			view = "loading";
-			message = undefined;
+			const refreshInPlace = view === "list" && actions.length > 0;
+			if (refreshInPlace) {
+				message = "Refreshing…";
+			} else {
+				view = "loading";
+				message = undefined;
+			}
 			notify();
 			try {
 				const next = await api.list();
-				if (generation !== loadGeneration) return;
+				if (
+					generation !== loadGeneration ||
+					(refreshInPlace && view !== "list")
+				)
+					return;
 				actions = next;
 				selectedIndex = Math.min(
 					selectedIndex,
@@ -163,12 +172,23 @@ export function createEnvironmentUiController(
 				view = actions.length ? "list" : "error";
 				message = actions.length ? undefined : "No capabilities available";
 			} catch (error) {
-				if (generation !== loadGeneration) return;
-				fail(
-					error instanceof Error && error.message
-						? error.message
-						: "capability-list-failed",
-				);
+				if (
+					generation !== loadGeneration ||
+					(refreshInPlace && view !== "list")
+				)
+					return;
+				if (refreshInPlace) {
+					message =
+						error instanceof Error && error.message
+							? error.message
+							: "capability-list-failed";
+				} else {
+					fail(
+						error instanceof Error && error.message
+							? error.message
+							: "capability-list-failed",
+					);
+				}
 			}
 			notify();
 		},
@@ -187,6 +207,7 @@ export function createEnvironmentUiController(
 			if (view !== "list") return;
 			const next = actions[selectedIndex];
 			if (!next) return;
+			loadGeneration += 1;
 			try {
 				const nextFields = fieldsFromSchema(next.inputSchema);
 				const nextValues: Record<string, string> = {};

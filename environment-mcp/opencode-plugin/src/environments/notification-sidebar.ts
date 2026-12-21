@@ -75,8 +75,6 @@ export function watchNotifications(input: {
 	async function refresh() {
 		if (signal.aborted) return;
 		dirty = true;
-		observation = undefined;
-		show();
 		if (reading) return;
 		reading = true;
 		try {
@@ -98,8 +96,10 @@ export function watchNotifications(input: {
 						failed = false;
 					}
 				} catch {
-					if (!dirty && !signal.aborted && requested === generation)
+					if (!dirty && !signal.aborted && requested === generation) {
+						observation = undefined;
 						failed = true;
+					}
 				}
 			}
 		} finally {

@@ -95,7 +95,11 @@ function EventWatches(props: { sessionID: string }) {
 				{/* biome-ignore lint/a11y/noStaticElementInteractions: OpenTUI text; the same action is available in the keyboard command palette. */}
 				{/* biome-ignore lint/a11y/useKeyWithMouseEvents: Pointer hover only changes foreground; activation is separate. */}
 				<text
-					fg={refreshHovered() ? theme().text.base : theme().hue.accent[200]}
+					fg={
+						refreshHovered()
+							? theme().text.base
+							: theme().text.action.primary.base
+					}
 					onMouseOver={() => setRefreshHovered(true)}
 					onMouseOut={() => setRefreshHovered(false)}
 					selectable={false}

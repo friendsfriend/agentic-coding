@@ -63,7 +63,26 @@ export async function mountEnvironmentTui(
 	root.add(footer);
 	(options.mount ?? renderer.root).add(root);
 
+	type FormControl = InputRenderable | SelectRenderable;
+	let activeList:
+		| {
+				actionNames: string;
+				select: SelectRenderable;
+		  }
+		| undefined;
+	let activeForm:
+		| {
+				actionName: string;
+				controls: FormControl[];
+				focusedIndex: number;
+				errorText: TextRenderable;
+				scroll: ScrollBoxRenderable;
+		  }
+		| undefined;
+
 	const clearBody = () => {
+		activeList = undefined;
+		activeForm = undefined;
 		for (const child of body.getChildren()) {
 			body.remove(child);
 			child.destroy();
@@ -75,21 +94,32 @@ export async function mountEnvironmentTui(
 	const setFooter = (text: string) => {
 		footer.content = text;
 	};
-	const focusFirst = (inputs: readonly InputRenderable[]) => {
-		inputs[0]?.focus();
+	const focusFormControl = (index: number) => {
+		if (!activeForm || activeForm.controls.length === 0) return;
+		const count = activeForm.controls.length;
+		const next = ((index % count) + count) % count;
+		activeForm.focusedIndex = next;
+		const control = activeForm.controls[next];
+		control?.focus();
+		if (control?.id) activeForm.scroll.scrollChildIntoView(control.id);
 	};
 
 	const render = (snapshot: EnvironmentUiSnapshot) => {
-		clearBody();
 		const view = snapshot.view;
-		if (view === "loading") {
-			body.add(
-				new TextRenderable(renderer, { content: "Loading capabilities…" }),
-			);
-			setFooter("q quit");
-			return;
-		}
 		if (view === "list") {
+			const actionNames = snapshot.actions
+				.map(
+					(action) => `${action.name}\0${action.label}\0${action.description}`,
+				)
+				.join("\n");
+			const listFooter = snapshot.message
+				? `${snapshot.message} · ↑↓ move · Enter open · r refresh · q quit`
+				: "↑↓ move · Enter open · r refresh · q quit";
+			if (activeList && activeList.actionNames === actionNames) {
+				setFooter(listFooter);
+				return;
+			}
+			clearBody();
 			const select = new SelectRenderable(renderer, {
 				flexGrow: 1,
 				options: snapshot.actions.map((action) => ({
@@ -109,18 +139,21 @@ export async function mountEnvironmentTui(
 			});
 			body.add(select);
 			select.focus();
-			setFooter(
-				snapshot.message
-					? `${snapshot.message} · ↑↓ move · Enter open · r refresh · q quit`
-					: "↑↓ move · Enter open · r refresh · q quit",
-			);
+			activeList = { actionNames, select };
+			setFooter(listFooter);
 			return;
 		}
 		if (view === "form" && snapshot.action) {
+			if (activeForm && activeForm.actionName === snapshot.action.name) {
+				activeForm.errorText.content = snapshot.message ?? "";
+				return;
+			}
+			clearBody();
 			body.add(
 				new TextRenderable(renderer, {
 					content: `${snapshot.action.label} (${snapshot.action.name})`,
 					fg: "#c9d1d9",
+					flexShrink: 0,
 				}),
 			);
 			body.add(
@@ -128,24 +161,35 @@ export async function mountEnvironmentTui(
 					content: snapshot.action.description,
 					fg: "#8b8b96",
 					wrapMode: "word",
+					flexShrink: 0,
 				}),
 			);
-			const inputs: InputRenderable[] = [];
+			const scroll = new ScrollBoxRenderable(renderer, {
+				flexGrow: 1,
+				minHeight: 0,
+				scrollY: true,
+				scrollX: false,
+				border: false,
+			});
+			const controls: FormControl[] = [];
 			const submit = () => {
 				void controller.submit();
 			};
 			for (const field of snapshot.fields) {
 				const description = field.description ? ` — ${field.description}` : "";
-				body.add(
+				scroll.add(
 					new TextRenderable(renderer, {
 						content: `${field.name} (${field.kind})${field.required ? " *" : ""}${description}`,
 						fg: "#8ab4f8",
 						wrapMode: "word",
 					}),
 				);
+				const controlIndex = controls.length;
+				const controlId = `field-${controlIndex}`;
 				if (field.kind === "boolean" || field.enumValues) {
 					const values = field.enumValues ?? ["false", "true"];
 					const select = new SelectRenderable(renderer, {
+						id: controlId,
 						options: values.map((value) => ({
 							name: value,
 							description: `Set ${field.name} to ${value}`,
@@ -164,9 +208,16 @@ export async function mountEnvironmentTui(
 							values[select.getSelectedIndex()] ?? "",
 						),
 					);
-					body.add(select);
+					select.on(SelectRenderableEvents.ITEM_SELECTED, () => {
+						if (controlIndex + 1 < controls.length)
+							focusFormControl(controlIndex + 1);
+						else submit();
+					});
+					controls.push(select);
+					scroll.add(select);
 				} else {
 					const input = new InputRenderable(renderer, {
+						id: controlId,
 						value: snapshot.values[field.name] ?? "",
 						placeholder: field.required ? "required" : "optional",
 						width: "100%",
@@ -175,17 +226,17 @@ export async function mountEnvironmentTui(
 						controller.setValue(field.name, input.value),
 					);
 					input.on(InputRenderableEvents.ENTER, () => {
-						const index = inputs.indexOf(input);
-						const next = inputs[index + 1];
-						if (next) next.focus();
+						if (controlIndex + 1 < controls.length)
+							focusFormControl(controlIndex + 1);
 						else submit();
 					});
-					inputs.push(input);
-					body.add(input);
+					controls.push(input);
+					scroll.add(input);
 				}
 			}
 			if (snapshot.fields.length === 0) {
 				const run = new SelectRenderable(renderer, {
+					id: "field-0",
 					options: [
 						{ name: "Run", description: "Execute this action", value: "run" },
 					],
@@ -193,27 +244,33 @@ export async function mountEnvironmentTui(
 					height: 3,
 				});
 				run.on(SelectRenderableEvents.ITEM_SELECTED, submit);
-				body.add(run);
-				run.focus();
-			} else {
-				focusFirst(inputs);
-				if (inputs.length === 0) {
-					const selects = body
-						.getChildren()
-						.filter(
-							(child): child is SelectRenderable =>
-								child instanceof SelectRenderable,
-						);
-					selects[0]?.focus();
-				}
+				controls.push(run);
+				scroll.add(run);
 			}
-			body.add(
-				new TextRenderable(renderer, {
-					content: snapshot.message ?? "",
-					fg: "#ff8f8f",
-				}),
-			);
+			body.add(scroll);
+			const errorText = new TextRenderable(renderer, {
+				content: snapshot.message ?? "",
+				fg: "#ff8f8f",
+				flexShrink: 0,
+			});
+			body.add(errorText);
+			activeForm = {
+				actionName: snapshot.action.name,
+				controls,
+				focusedIndex: 0,
+				errorText,
+				scroll,
+			};
+			focusFormControl(0);
 			setFooter("Tab/↑↓ fields · Enter next · Ctrl+Enter run · Esc cancel");
+			return;
+		}
+		clearBody();
+		if (view === "loading") {
+			body.add(
+				new TextRenderable(renderer, { content: "Loading capabilities…" }),
+			);
+			setFooter("q quit");
 			return;
 		}
 		if (view === "running" && snapshot.action) {
@@ -305,7 +362,8 @@ export async function mountEnvironmentTui(
 		const view = controller.getSnapshot().view;
 		if (
 			key.name === "q" &&
-			(view === "list" ||
+			(view === "loading" ||
+				view === "list" ||
 				view === "traces" ||
 				view === "result" ||
 				view === "error")
@@ -318,6 +376,24 @@ export async function mountEnvironmentTui(
 			key.preventDefault();
 			void controller.load();
 			return;
+		}
+		if (view === "form" && activeForm && activeForm.controls.length > 0) {
+			if (key.name === "tab") {
+				key.preventDefault();
+				focusFormControl(activeForm.focusedIndex + (key.shift ? -1 : 1));
+				return;
+			}
+			const current = activeForm.controls[activeForm.focusedIndex];
+			if (
+				(key.name === "up" || key.name === "down") &&
+				!(current instanceof SelectRenderable)
+			) {
+				key.preventDefault();
+				focusFormControl(
+					activeForm.focusedIndex + (key.name === "up" ? -1 : 1),
+				);
+				return;
+			}
 		}
 		if (
 			view === "form" &&

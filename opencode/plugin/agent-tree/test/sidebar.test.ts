@@ -55,9 +55,9 @@ test("Agents preserves row interaction and returns owned focus before folding", 
 				base: "white",
 				muted: "gray",
 				selection: "yellow",
+				action: { primary: { base: "cyan" } },
 				feedback: { warning: { base: "yellow" } },
 			},
-			hue: { accent: { 200: "cyan" } },
 		},
 		data: {
 			listen: (fn: typeof listener) => {
@@ -157,6 +157,7 @@ test("Agents preserves row interaction and returns owned focus before folding", 
 	});
 	await ui.flush();
 	expect(style("▼ Agents")?.attributes).toBe(TextAttributes.BOLD);
+	expect(ui.captureCharFrame()).toContain("ctrl+a focus");
 	locate("Audit config for legacy records · Worker");
 	expect(locate("worker-model")[0]).toBe(locate("Audit config")[0]);
 	ui.resize(30, 25);

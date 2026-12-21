@@ -163,8 +163,9 @@ test("notification actions require a snapshot accepted on the current connection
 		expect(typeof initialObservation).toBe("symbol");
 		read = Promise.withResolvers();
 		emit?.({ type: "changed" });
-		expect(actionable).toBe(false);
-		expect(observation).toBeUndefined();
+		// Keep the previous observation while refreshing so action buttons do not flicker.
+		expect(actionable).toBe(true);
+		expect(observation).toBe(initialObservation);
 		disconnect?.();
 		const stale = read;
 		read = Promise.withResolvers();

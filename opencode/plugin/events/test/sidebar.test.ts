@@ -23,9 +23,12 @@ test("Refresh hover is reversible and only pointer release or the palette reads 
 	let reads = 0;
 	const context = {
 		theme: {
-			text: { base: "white", muted: "gray" },
+			text: {
+				base: "white",
+				muted: "gray",
+				action: { primary: { base: "cyan" } },
+			},
 			background: { raised: { base: "black" } },
-			hue: { accent: { 200: "cyan" } },
 		},
 		client: {
 			experimental: {

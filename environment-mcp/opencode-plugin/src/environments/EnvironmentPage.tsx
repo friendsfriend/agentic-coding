@@ -103,9 +103,17 @@ function Header(props: {
 	scope: string;
 	apps: number;
 	owned: number;
+	error: boolean;
+	stale: boolean;
 	compact: boolean;
 	onSelect(tab: EnvironmentTab): void;
 }) {
+	const dotColor = () =>
+		props.error
+			? props.theme.text.feedback.error.base
+			: props.stale
+				? props.theme.text.feedback.warning.base
+				: props.theme.text.feedback.success.base;
 	const count = (tab: EnvironmentTab) =>
 		tab === "history"
 			? props.historyCount
@@ -139,10 +147,15 @@ function Header(props: {
 				<text fg={props.theme.text.base} wrapMode="none">
 					<b>environments</b>
 				</text>
-				<text fg={props.theme.text.feedback.success.base}>●</text>
-				<text fg={props.theme.text.feedback.success.base} wrapMode="none">
+				<text fg={dotColor()}>●</text>
+				<text fg={dotColor()} wrapMode="none">
 					{props.scope}
 				</text>
+				<Show when={props.stale && !props.error}>
+					<text fg={props.theme.text.feedback.warning.base} wrapMode="none">
+						· stale
+					</text>
+				</Show>
 				<box flexGrow={1} />
 				<Show when={!props.compact}>
 					<text fg={props.theme.text.muted} wrapMode="none" flexShrink={0}>
@@ -337,7 +350,14 @@ export function EnvironmentPage(props: {
 	});
 	createEffect(() => {
 		if (store.view() !== "container-stats") return;
-		const timer = setInterval(() => void store.refreshContainerStats(), 2000);
+		let inFlight = false;
+		const timer = setInterval(() => {
+			if (inFlight) return;
+			inFlight = true;
+			void store.refreshContainerStats().finally(() => {
+				inFlight = false;
+			});
+		}, 2000);
 		onCleanup(() => clearInterval(timer));
 	});
 	let searchInput: InputRenderable | undefined;
@@ -767,10 +787,17 @@ export function EnvironmentPage(props: {
 			void openConflictDialog();
 	});
 	const openHelp = () => {
+		if (dialogOpen()) return;
+		setDialogOpen(true);
 		props.context.ui.dialog.set({ size: "large" });
-		props.context.ui.dialog.show(() => (
-			<HelpDialog context={props.context} theme={theme} panel={props.panel} />
-		));
+		props.context.ui.dialog.show(
+			() => (
+				<HelpDialog context={props.context} theme={theme} panel={props.panel} />
+			),
+			() => {
+				setDialogOpen(false);
+			},
+		);
 	};
 	const refresh = () => {
 		void store.refresh();
@@ -779,7 +806,6 @@ export function EnvironmentPage(props: {
 	const message = () => {
 		if (store.error()) return store.error();
 		if (store.message()) return store.message();
-		if (store.busy()) return "Working…";
 		if (store.view() === "table")
 			return `${store.filteredApps().length} of ${store.tabApps().length} applications`;
 		if (store.view() === "detail" && selectedApp())
@@ -3130,7 +3156,7 @@ export function EnvironmentPage(props: {
 		enabled: () => Boolean(props.panel?.focused) && !filtering(),
 		commands: [
 			{
-				bind: "f",
+				bind: "shift+f",
 				title: "Toggle fullscreen",
 				group: "Environments",
 				run: () => props.panel?.toggleFullscreen(),
@@ -3155,6 +3181,8 @@ export function EnvironmentPage(props: {
 					scope={store.scope()}
 					apps={store.appTotal()}
 					owned={store.owned().length}
+					error={Boolean(store.error())}
+					stale={store.stale()}
 					compact={compact()}
 					onSelect={store.selectTab}
 				/>
@@ -4094,7 +4122,11 @@ export function EnvironmentPage(props: {
 				view={store.view()}
 				message={message()}
 				tone={tone()}
-				right={right()}
+				right={
+					store.stale() && !store.error()
+						? [right(), "stale"].filter(Boolean).join(" · ")
+						: right()
+				}
 				gitPanel={store.view() === "git" ? store.gitFocus() : undefined}
 				searchFocused={
 					store.view() === "git"
@@ -4111,10 +4143,14 @@ export function EnvironmentPage(props: {
 									? store.providerFilterFocused()
 									: store.view() === "cluster-namespace"
 										? store.clusterNamespaceFocused()
-										: store.view() === "provider-write" &&
-												store.providerWriteStage() === "edit"
-											? true
-											: store.searchFocused()
+										: store.view() === "cluster-events"
+											? store.clusterEventFilterFocused()
+											: store.view() === "cluster-resources"
+												? store.clusterResourceFilterFocused()
+												: store.view() === "provider-write" &&
+														store.providerWriteStage() === "edit"
+													? true
+													: store.searchFocused()
 				}
 				busy={store.busy()}
 				panel={props.panel}

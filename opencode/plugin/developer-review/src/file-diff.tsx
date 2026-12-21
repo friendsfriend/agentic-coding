@@ -836,7 +836,7 @@ export function FileDiff(props: {
 										);
 										return (
 											<EditorChrome
-												accent={theme.text.feedback.info.base}
+												accent={theme.text.formfield.focused}
 												ref={(node) => {
 													entry.editor = node;
 													reveal();
