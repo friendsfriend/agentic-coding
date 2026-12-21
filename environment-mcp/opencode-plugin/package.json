@@ -5,7 +5,8 @@
 	"type": "module",
 	"description": "OpenCode TUI surface for the environment-mcp capability registry",
 	"exports": {
-		".": "./server.ts",
+		".": "./src/server.ts",
+		"./server": "./src/server.ts",
 		"./tui": "./tui.tsx",
 		"./gui-experimental": "./gui/plugin.toml"
 	},

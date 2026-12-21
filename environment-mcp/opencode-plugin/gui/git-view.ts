@@ -1,0 +1,1836 @@
+import ui from "@opencode/ui";
+import {
+	filterGitBranches,
+	filterGitFiles,
+	type GitBranchSubTab,
+	type GitCommitDetail,
+	type GitCommitSummary,
+	type GitDiffPayload,
+	type GitDiffSide,
+	type GitFileChange,
+	type GitHistorySubTab,
+	type GitOperationInfo,
+	type GitRemoteInfo,
+	type GitStashInfo,
+	type GitStatusSummary,
+	type GitSubTab,
+	type GitTagInfo,
+	type GitWorktreeInfo,
+	gitFileLineSummary,
+	gitKindGlyph,
+	gitKindVariant,
+	gitWriteNeedsConfirmation,
+	parseGitCommitDetail,
+	parseGitDiff,
+	parseGitLog,
+	parseGitOperation,
+	parseGitRemotes,
+	parseGitStashes,
+	parseGitStatus,
+	parseGitTags,
+	parseGitWorktrees,
+	parseGitWriteOutcome,
+} from "./model";
+
+export interface GitViewDeps {
+	readonly ctx: WindowContext;
+	readonly changed: ReturnType<WindowContext["CreateSignal"]>;
+	readonly invokeCapability: (
+		name: string,
+		input?: Record<string, unknown>,
+		directory?: string,
+	) => Promise<{ ok: true; result: unknown } | { ok: false; error: string }>;
+	readonly nextRequestId: () => string;
+}
+
+interface PendingConfirmation {
+	readonly label: string;
+	readonly directory: string;
+	readonly payload: Record<string, unknown>;
+	readonly digest: string;
+	readonly action: string;
+	readonly target: string;
+}
+
+export interface GitViewController {
+	loadForDirectory(directory: string, tab?: GitSubTab): void;
+	setSubTab(tab: GitSubTab, directory: string): void;
+	summary(): GitStatusSummary | null;
+	version(): string;
+	render(view: View, directory: string, width: number): UiNode;
+}
+
+export function createGitView(deps: GitViewDeps): GitViewController {
+	const { ctx, changed, invokeCapability, nextRequestId } = deps;
+	const Diff = ctx.GetService("Diff");
+	const Toast = ctx.GetService("Toast");
+
+	const fileFilterEditor = ctx.CreateEditor("");
+	const branchFilterEditor = ctx.CreateEditor("");
+	const commitMessageEditor = ctx.CreateEditor("");
+	const newBranchEditor = ctx.CreateEditor("");
+
+	let loadedDirectory = "";
+	let subTab: GitSubTab = "changes";
+	let branchSubTab: GitBranchSubTab = "local";
+	let historySubTab: GitHistorySubTab = "commits";
+
+	let statusSummary: GitStatusSummary | null = null;
+	let operationInfo: GitOperationInfo | null = null;
+	let statusLoading = false;
+	let statusError = "";
+	let statusAttempt = 0;
+
+	let selectedFilePath = "";
+	let diffSide: GitDiffSide = "all";
+	let fileDiff: GitDiffPayload | null = null;
+	let fileDiffDoc: DiffDocument | null = null;
+	let fileDiffLoading = false;
+	let fileDiffError = "";
+	let fileDiffAttempt = 0;
+
+	let tags: GitTagInfo[] = [];
+	let tagsLoading = false;
+	let tagsLoaded = false;
+	let tagsError = "";
+	let tagsAttempt = 0;
+
+	let commits: GitCommitSummary[] = [];
+	let commitsLoading = false;
+	let commitsLoaded = false;
+	let commitsError = "";
+	let commitsAttempt = 0;
+
+	let selectedCommitSha = "";
+	let commitDetail: GitCommitDetail | null = null;
+	let commitDiffDoc: DiffDocument | null = null;
+	let commitDetailLoading = false;
+	let commitDetailError = "";
+	let commitDetailAttempt = 0;
+
+	let stashes: GitStashInfo[] = [];
+	let stashesLoading = false;
+	let stashesLoaded = false;
+	let stashesError = "";
+	let stashesAttempt = 0;
+
+	let worktrees: GitWorktreeInfo[] = [];
+	let remotes: GitRemoteInfo[] = [];
+	let worktreesLoading = false;
+	let worktreesLoaded = false;
+	let worktreesError = "";
+	let worktreesAttempt = 0;
+
+	let busy = false;
+	let pendingConfirm: PendingConfirmation | null = null;
+
+	function resetForDirectory(directory: string) {
+		if (loadedDirectory === directory) return;
+		loadedDirectory = directory;
+		statusAttempt += 1;
+		statusLoading = false;
+		statusSummary = null;
+		operationInfo = null;
+		statusError = "";
+		fileDiffAttempt += 1;
+		fileDiffLoading = false;
+		selectedFilePath = "";
+		fileDiff = null;
+		fileDiffDoc = null;
+		fileDiffError = "";
+		tagsAttempt += 1;
+		tagsLoading = false;
+		tagsLoaded = false;
+		tags = [];
+		tagsError = "";
+		commitsAttempt += 1;
+		commitsLoading = false;
+		commitsLoaded = false;
+		commits = [];
+		commitsError = "";
+		commitDetailAttempt += 1;
+		commitDetailLoading = false;
+		selectedCommitSha = "";
+		commitDetail = null;
+		commitDiffDoc = null;
+		commitDetailError = "";
+		stashesAttempt += 1;
+		stashesLoading = false;
+		stashesLoaded = false;
+		stashes = [];
+		stashesError = "";
+		worktreesAttempt += 1;
+		worktreesLoading = false;
+		worktreesLoaded = false;
+		worktrees = [];
+		remotes = [];
+		worktreesError = "";
+		pendingConfirm = null;
+	}
+
+	function loadStatus(directory: string) {
+		resetForDirectory(directory);
+		const attempt = ++statusAttempt;
+		statusLoading = true;
+		statusError = "";
+		changed.Fire();
+		task.spawn(async () => {
+			const [changesRes, branchesRes, opRes] = await Promise.all([
+				invokeCapability(
+					"env_git_changes",
+					{ repository: directory, session: true },
+					directory,
+				),
+				invokeCapability(
+					"env_git_branches",
+					{ repository: directory, session: true },
+					directory,
+				),
+				invokeCapability(
+					"env_git_operation",
+					{ repository: directory, session: true },
+					directory,
+				),
+			]);
+			if (attempt !== statusAttempt) return;
+			statusLoading = false;
+			if (!changesRes.ok) {
+				statusError = changesRes.error;
+				changed.Fire();
+				return;
+			}
+			statusSummary = parseGitStatus(
+				directory,
+				changesRes.result,
+				branchesRes.ok ? branchesRes.result : undefined,
+			);
+			operationInfo = opRes.ok ? parseGitOperation(opRes.result) : null;
+			if (
+				selectedFilePath &&
+				!statusSummary.files.some((f) => f.path === selectedFilePath)
+			) {
+				selectedFilePath = "";
+				fileDiff = null;
+				fileDiffDoc = null;
+			}
+			changed.Fire();
+		});
+	}
+
+	function loadFileDiff(directory: string, path: string, side: GitDiffSide) {
+		selectedFilePath = path;
+		diffSide = side;
+		const attempt = ++fileDiffAttempt;
+		fileDiffLoading = true;
+		fileDiffError = "";
+		fileDiff = null;
+		fileDiffDoc = null;
+		changed.Fire();
+		task.spawn(async () => {
+			const res = await invokeCapability(
+				"env_git_diff",
+				{ repository: directory, session: true, path, side },
+				directory,
+			);
+			if (attempt !== fileDiffAttempt) return;
+			fileDiffLoading = false;
+			if (!res.ok) {
+				fileDiffError = res.error;
+				changed.Fire();
+				return;
+			}
+			const parsed = parseGitDiff(res.result);
+			fileDiff = parsed;
+			fileDiffDoc =
+				parsed && !parsed.binary && parsed.diff.trim().length > 0
+					? Diff.FromPatch(parsed.diff)
+					: null;
+			changed.Fire();
+		});
+	}
+
+	function loadTags(directory: string) {
+		const attempt = ++tagsAttempt;
+		tagsLoading = true;
+		tagsError = "";
+		changed.Fire();
+		task.spawn(async () => {
+			const res = await invokeCapability(
+				"env_git_tags",
+				{ repository: directory, session: true },
+				directory,
+			);
+			if (attempt !== tagsAttempt) return;
+			tagsLoading = false;
+			tagsLoaded = true;
+			if (!res.ok) {
+				tagsError = res.error;
+				changed.Fire();
+				return;
+			}
+			tags = parseGitTags(res.result);
+			changed.Fire();
+		});
+	}
+
+	function loadCommits(directory: string) {
+		const attempt = ++commitsAttempt;
+		commitsLoading = true;
+		commitsError = "";
+		changed.Fire();
+		task.spawn(async () => {
+			const res = await invokeCapability(
+				"env_git_log",
+				{ repository: directory, session: true },
+				directory,
+			);
+			if (attempt !== commitsAttempt) return;
+			commitsLoading = false;
+			commitsLoaded = true;
+			if (!res.ok) {
+				commitsError = res.error;
+				changed.Fire();
+				return;
+			}
+			commits = parseGitLog(res.result);
+			changed.Fire();
+		});
+	}
+
+	function loadCommitDetail(directory: string, sha: string) {
+		selectedCommitSha = sha;
+		const attempt = ++commitDetailAttempt;
+		commitDetailLoading = true;
+		commitDetailError = "";
+		commitDetail = null;
+		commitDiffDoc = null;
+		changed.Fire();
+		task.spawn(async () => {
+			const res = await invokeCapability(
+				"env_git_commit",
+				{ repository: directory, session: true, sha },
+				directory,
+			);
+			if (attempt !== commitDetailAttempt) return;
+			commitDetailLoading = false;
+			if (!res.ok) {
+				commitDetailError = res.error;
+				changed.Fire();
+				return;
+			}
+			const parsed = parseGitCommitDetail(res.result);
+			commitDetail = parsed;
+			commitDiffDoc =
+				parsed && parsed.diff.trim().length > 0
+					? Diff.FromPatch(parsed.diff)
+					: null;
+			changed.Fire();
+		});
+	}
+
+	function loadStashes(directory: string) {
+		const attempt = ++stashesAttempt;
+		stashesLoading = true;
+		stashesError = "";
+		changed.Fire();
+		task.spawn(async () => {
+			const res = await invokeCapability(
+				"env_git_stashes",
+				{ repository: directory, session: true },
+				directory,
+			);
+			if (attempt !== stashesAttempt) return;
+			stashesLoading = false;
+			stashesLoaded = true;
+			if (!res.ok) {
+				stashesError = res.error;
+				changed.Fire();
+				return;
+			}
+			stashes = parseGitStashes(res.result);
+			changed.Fire();
+		});
+	}
+
+	function loadWorktrees(directory: string) {
+		const attempt = ++worktreesAttempt;
+		worktreesLoading = true;
+		worktreesError = "";
+		changed.Fire();
+		task.spawn(async () => {
+			const [wtRes, remRes] = await Promise.all([
+				invokeCapability(
+					"env_git_worktrees",
+					{ repository: directory, session: true },
+					directory,
+				),
+				invokeCapability(
+					"env_git_remotes",
+					{ repository: directory, session: true },
+					directory,
+				),
+			]);
+			if (attempt !== worktreesAttempt) return;
+			worktreesLoading = false;
+			worktreesLoaded = true;
+			if (!wtRes.ok && !remRes.ok) {
+				worktreesError = wtRes.error;
+				changed.Fire();
+				return;
+			}
+			worktrees = wtRes.ok ? parseGitWorktrees(wtRes.result) : [];
+			remotes = remRes.ok ? parseGitRemotes(remRes.result) : [];
+			changed.Fire();
+		});
+	}
+
+	function refreshCurrentTab(directory: string) {
+		loadStatus(directory);
+		if (subTab === "branches" && branchSubTab === "tags") {
+			loadTags(directory);
+		} else if (subTab === "history") {
+			if (historySubTab === "commits") loadCommits(directory);
+			else loadStashes(directory);
+		} else if (subTab === "worktrees") {
+			loadWorktrees(directory);
+		}
+		if (selectedFilePath) {
+			loadFileDiff(directory, selectedFilePath, diffSide);
+		}
+	}
+
+	function runGitAction(
+		label: string,
+		directory: string,
+		payload: Record<string, unknown>,
+		refreshDiffPath?: string,
+	) {
+		if (busy) return;
+		busy = true;
+		changed.Fire();
+		task.spawn(async () => {
+			const res = await invokeCapability(
+				"env_git_action",
+				{ repository: directory, session: true, ...payload },
+				directory,
+			);
+			busy = false;
+			if (!res.ok) {
+				Toast.Error("Git", res.error);
+				changed.Fire();
+				return;
+			}
+			const rec =
+				res.result && typeof res.result === "object"
+					? (res.result as Record<string, unknown>)
+					: undefined;
+			const status = typeof rec?.status === "string" ? rec.status : "completed";
+			const output = typeof rec?.output === "string" ? rec.output.trim() : "";
+			const reason = typeof rec?.reason === "string" ? rec.reason : "";
+			if (status === "refused" || status === "failed") {
+				Toast.Error("Git", output || reason || `${label} ${status}.`);
+			} else {
+				Toast.Success("Git", `${label} completed.`);
+			}
+			if (directory === loadedDirectory) {
+				loadStatus(directory);
+				if (refreshDiffPath && refreshDiffPath === selectedFilePath) {
+					loadFileDiff(directory, refreshDiffPath, diffSide);
+				}
+			}
+			changed.Fire();
+		});
+	}
+
+	function executeGitWrite(
+		label: string,
+		directory: string,
+		payload: Record<string, unknown>,
+		confirmDigest?: string,
+		onSuccess?: () => void,
+	) {
+		if (busy) return;
+		busy = true;
+		changed.Fire();
+		task.spawn(async () => {
+			const requestId = nextRequestId();
+			const input: Record<string, unknown> = {
+				repository: directory,
+				session: true,
+				requestId,
+				...payload,
+				...(confirmDigest ? { confirm: confirmDigest } : {}),
+			};
+			const res = await invokeCapability("env_git_write", input, directory);
+			if (!res.ok) {
+				busy = false;
+				Toast.Error("Git", res.error);
+				changed.Fire();
+				return;
+			}
+			const parsed = parseGitWriteOutcome(res.result);
+			if (parsed && parsed.status === "confirmation-required") {
+				const actionName =
+					typeof payload.action === "string" ? payload.action : parsed.action;
+				if (!confirmDigest && !gitWriteNeedsConfirmation(actionName)) {
+					const applyRes = await invokeCapability(
+						"env_git_write",
+						{
+							repository: directory,
+							session: true,
+							requestId,
+							...payload,
+							confirm: parsed.digest,
+						},
+						directory,
+					);
+					busy = false;
+					if (!applyRes.ok) {
+						Toast.Error("Git", applyRes.error);
+						changed.Fire();
+						return;
+					}
+					const applied = parseGitWriteOutcome(applyRes.result);
+					if (
+						applied &&
+						applied.status !== "confirmation-required" &&
+						(applied.outcomeStatus === "refused" ||
+							applied.outcomeStatus === "failed")
+					) {
+						Toast.Error(
+							"Git",
+							applied.output.trim() ||
+								applied.reason ||
+								`${label} ${applied.outcomeStatus}.`,
+						);
+					} else {
+						Toast.Success("Git", `${label} completed.`);
+						onSuccess?.();
+					}
+					if (directory === loadedDirectory) {
+						refreshCurrentTab(directory);
+					}
+					changed.Fire();
+					return;
+				}
+				busy = false;
+				if (directory === loadedDirectory) {
+					pendingConfirm = {
+						label,
+						directory,
+						payload,
+						digest: parsed.digest,
+						action: parsed.action || actionName,
+						target: parsed.target,
+					};
+				}
+				changed.Fire();
+				return;
+			}
+			busy = false;
+			if (directory === loadedDirectory) {
+				pendingConfirm = null;
+			}
+			if (
+				parsed &&
+				(parsed.outcomeStatus === "refused" ||
+					parsed.outcomeStatus === "failed")
+			) {
+				Toast.Error(
+					"Git",
+					parsed.output.trim() ||
+						parsed.reason ||
+						`${label} ${parsed.outcomeStatus}.`,
+				);
+			} else {
+				Toast.Success("Git", `${label} completed.`);
+				onSuccess?.();
+			}
+			if (directory === loadedDirectory) {
+				refreshCurrentTab(directory);
+			}
+			changed.Fire();
+		});
+	}
+
+	function inferPushRemote(): string {
+		const upstream = statusSummary?.upstream;
+		if (upstream?.includes("/")) {
+			return upstream.split("/")[0] || "origin";
+		}
+		return remotes[0]?.name || "origin";
+	}
+
+	function renderFileRow(
+		view: View,
+		directory: string,
+		file: GitFileChange,
+	): UiNode {
+		const isSelected = file.path === selectedFilePath;
+		const lineSummary = gitFileLineSummary(file);
+		return ui.frame(
+			{
+				direction: "row",
+				w: "full",
+				px: 8,
+				py: 5,
+				gap: 6,
+				align: "center",
+				fill: isSelected ? "surface-selected" : "surface-1",
+				border: isSelected ? "border-strong" : "border-weak",
+				borderWidth: 1,
+				radius: 6,
+				onPress: view.Handler(() => {
+					const defaultSide: GitDiffSide =
+						file.staged && !file.worktree
+							? "staged"
+							: !file.staged && file.worktree
+								? "worktree"
+								: "all";
+					loadFileDiff(directory, file.path, defaultSide);
+				}),
+			},
+			[
+				ui.badge({
+					text: gitKindGlyph(file.status),
+					variant: gitKindVariant(file.status),
+				}),
+				ui.col({ grow: 1, minW: 0, gap: 1 }, [
+					ui.text(file.path, {
+						size: 12,
+						mono: true,
+						weight: isSelected ? "semibold" : "regular",
+						color: "text-strong",
+						truncate: true,
+					}),
+					lineSummary || file.originalPath
+						? ui.text(
+								[file.originalPath ? `← ${file.originalPath}` : "", lineSummary]
+									.filter(Boolean)
+									.join(" · "),
+								{ size: 10, mono: true, color: "text-weaker", truncate: true },
+							)
+						: null,
+				]),
+				file.staged ? ui.badge({ text: "staged", variant: "success" }) : null,
+				file.worktree || !file.staged
+					? ui.button({
+							text: "Stage",
+							size: "small",
+							variant: "ghost",
+							disabled: busy,
+							onPress: view.Handler(() =>
+								runGitAction(
+									`Stage ${file.path}`,
+									directory,
+									{ action: "stage", path: file.path },
+									file.path,
+								),
+							),
+						})
+					: null,
+				file.staged
+					? ui.button({
+							text: "Unstage",
+							size: "small",
+							variant: "ghost",
+							disabled: busy,
+							onPress: view.Handler(() =>
+								runGitAction(
+									`Unstage ${file.path}`,
+									directory,
+									{ action: "unstage", path: file.path },
+									file.path,
+								),
+							),
+						})
+					: null,
+			],
+		);
+	}
+
+	function renderDiffPane(view: View, directory: string): UiNode {
+		return ui.col({ w: "full", grow: 1, minW: 0, minH: 0, gap: 6 }, [
+			ui.row({ w: "full", gap: 6, align: "center" }, [
+				ui.text(selectedFilePath, {
+					size: 12,
+					mono: true,
+					weight: "semibold",
+					color: "text-strong",
+					truncate: true,
+					grow: 1,
+					minW: 0,
+				}),
+				ui.segmented({
+					value: diffSide,
+					items: [
+						{ id: "all", label: "All" },
+						{ id: "staged", label: "Staged" },
+						{ id: "worktree", label: "Worktree" },
+					],
+					onChange: view.Handler((ev) => {
+						const next: GitDiffSide =
+							ev.value === "staged" || ev.value === "worktree"
+								? ev.value
+								: "all";
+						loadFileDiff(directory, selectedFilePath, next);
+					}),
+				}),
+				ui.iconButton({
+					icon: "close",
+					label: "Close diff",
+					size: "small",
+					variant: "ghost",
+					onPress: view.Handler(() => {
+						selectedFilePath = "";
+						fileDiff = null;
+						fileDiffDoc = null;
+						changed.Fire();
+					}),
+				}),
+			]),
+			fileDiffLoading
+				? ui.row({ gap: 6, align: "center", py: 12 }, [
+						ui.loader({ size: 12 }),
+						ui.text("Loading diff…", { size: 12, color: "text-weak" }),
+					])
+				: fileDiffError
+					? ui.text(fileDiffError, {
+							size: 12,
+							color: "status-danger",
+							wrap: true,
+						})
+					: fileDiff?.binary
+						? ui.text(fileDiff.note || "Binary file — diff not shown.", {
+								size: 12,
+								color: "text-weak",
+							})
+						: fileDiffDoc
+							? ui.col({ w: "full", grow: 1, minH: 0, gap: 4 }, [
+									fileDiff?.truncated
+										? ui.text(
+												fileDiff.note || "Diff truncated to bounded size.",
+												{ size: 11, color: "status-warning" },
+											)
+										: null,
+									ui.diffView({
+										diff: fileDiffDoc,
+										mode: "unified",
+										w: "full",
+										grow: 1,
+										minH: 180,
+									}),
+								])
+							: ui.text(
+									fileDiff?.note || `No ${diffSide} diff for this file.`,
+									{ size: 12, color: "text-weak" },
+								),
+		]);
+	}
+
+	function renderChangesSubTab(
+		view: View,
+		directory: string,
+		width: number,
+	): UiNode {
+		const files = statusSummary?.files ?? [];
+		const filtered = filterGitFiles(files, fileFilterEditor.Text());
+		const stagedCount = files.filter((f) => f.staged).length;
+		const unstagedCount = files.filter((f) => f.worktree || !f.staged).length;
+		const commitMsg = commitMessageEditor.Text().trim();
+		const split = width >= 720 && Boolean(selectedFilePath);
+
+		const listColumn = ui.col(
+			{
+				w: split ? 300 : "full",
+				grow: split ? 0 : selectedFilePath ? 0 : 1,
+				maxH: !split && selectedFilePath ? 220 : undefined,
+				minH: 0,
+				gap: 8,
+			},
+			[
+				ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+					ui.field({
+						editor: fileFilterEditor,
+						placeholder: "Filter files…",
+						grow: 1,
+						minW: 120,
+					}),
+					unstagedCount > 0
+						? ui.button({
+								text: "Stage all",
+								size: "small",
+								variant: "ghost",
+								disabled: busy,
+								onPress: view.Handler(() =>
+									runGitAction("Stage all", directory, { action: "stage-all" }),
+								),
+							})
+						: null,
+					stagedCount > 0
+						? ui.button({
+								text: "Unstage all",
+								size: "small",
+								variant: "ghost",
+								disabled: busy,
+								onPress: view.Handler(() =>
+									runGitAction("Unstage all", directory, {
+										action: "unstage-all",
+									}),
+								),
+							})
+						: null,
+					files.length > 0
+						? ui.button({
+								text: "Stash",
+								size: "small",
+								variant: "ghost",
+								disabled: busy,
+								onPress: view.Handler(() =>
+									executeGitWrite("Stash changes", directory, {
+										action: "stash",
+									}),
+								),
+							})
+						: null,
+				]),
+				files.length > 0
+					? ui.frame(
+							{
+								direction: "col",
+								w: "full",
+								px: 8,
+								py: 6,
+								gap: 6,
+								fill: "surface-1",
+								border: "border-weak",
+								borderWidth: 1,
+								radius: 6,
+							},
+							[
+								ui.field({
+									editor: commitMessageEditor,
+									placeholder: "Commit message…",
+									w: "full",
+								}),
+								ui.row({ w: "full", gap: 6, align: "center" }, [
+									ui.text(`${stagedCount} staged · ${files.length} total`, {
+										size: 11,
+										color: "text-weaker",
+										grow: 1,
+									}),
+									ui.button({
+										text: "Commit staged",
+										size: "small",
+										variant: "primary",
+										disabled: busy || stagedCount === 0 || !commitMsg,
+										onPress: view.Handler(() =>
+											executeGitWrite(
+												"Commit staged",
+												directory,
+												{ action: "commit", message: commitMsg },
+												undefined,
+												() => commitMessageEditor.SetText(""),
+											),
+										),
+									}),
+									ui.button({
+										text: "Commit all",
+										size: "small",
+										variant: "ghost",
+										disabled: busy || !commitMsg,
+										onPress: view.Handler(() =>
+											executeGitWrite(
+												"Commit all",
+												directory,
+												{ action: "commit-all", message: commitMsg },
+												undefined,
+												() => commitMessageEditor.SetText(""),
+											),
+										),
+									}),
+								]),
+							],
+						)
+					: null,
+				filtered.length === 0
+					? ui.text(
+							files.length === 0
+								? "Working tree is clean."
+								: "No changed files match the filter.",
+							{ size: 12, color: "text-weak" },
+						)
+					: ui.col(
+							{ w: "full", grow: 1, minH: 0, gap: 4, scrollY: true },
+							filtered.map((file) => renderFileRow(view, directory, file)),
+						),
+			],
+		);
+
+		if (!selectedFilePath) {
+			return listColumn;
+		}
+		return split
+			? ui.row({ w: "full", grow: 1, minH: 0, gap: 10 }, [
+					listColumn,
+					renderDiffPane(view, directory),
+				])
+			: ui.col({ w: "full", grow: 1, minH: 0, gap: 10 }, [
+					listColumn,
+					renderDiffPane(view, directory),
+				]);
+	}
+
+	function renderBranchesSubTab(view: View, directory: string): UiNode {
+		const query = branchFilterEditor.Text();
+		const newBranchName = newBranchEditor.Text().trim();
+		const local = filterGitBranches(statusSummary?.localBranches ?? [], query);
+		const remote = filterGitBranches(
+			statusSummary?.remoteBranches ?? [],
+			query,
+		);
+		const filteredTags = filterGitBranches(tags, query);
+
+		return ui.col({ w: "full", grow: 1, minH: 0, gap: 8 }, [
+			ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+				ui.segmented({
+					value: branchSubTab,
+					items: [
+						{
+							id: "local",
+							label: `Local (${statusSummary?.localBranches.length ?? 0})`,
+						},
+						{
+							id: "remote",
+							label: `Remote (${statusSummary?.remoteBranches.length ?? 0})`,
+						},
+						{ id: "tags", label: "Tags" },
+					],
+					onChange: view.Handler((ev) => {
+						const next: GitBranchSubTab =
+							ev.value === "remote" || ev.value === "tags" ? ev.value : "local";
+						branchSubTab = next;
+						if (next === "tags" && !tagsLoaded && !tagsLoading) {
+							loadTags(directory);
+						}
+						changed.Fire();
+					}),
+				}),
+				ui.field({
+					editor: branchFilterEditor,
+					placeholder: "Filter…",
+					grow: 1,
+					minW: 110,
+				}),
+			]),
+			branchSubTab === "local"
+				? ui.row({ w: "full", gap: 6, align: "center" }, [
+						ui.field({
+							editor: newBranchEditor,
+							placeholder: "New branch name…",
+							grow: 1,
+							minW: 120,
+						}),
+						ui.button({
+							text: "Create",
+							size: "small",
+							variant: "primary",
+							disabled: busy || !newBranchName,
+							onPress: view.Handler(() =>
+								executeGitWrite(
+									`Create branch ${newBranchName}`,
+									directory,
+									{ action: "branch-create", name: newBranchName },
+									undefined,
+									() => newBranchEditor.SetText(""),
+								),
+							),
+						}),
+					])
+				: null,
+			branchSubTab === "local"
+				? ui.col(
+						{ w: "full", grow: 1, minH: 0, gap: 4, scrollY: true },
+						local.length === 0
+							? [
+									ui.text("No matching local branches.", {
+										size: 12,
+										color: "text-weak",
+									}),
+								]
+							: local.map((b) =>
+									ui.frame(
+										{
+											direction: "row",
+											w: "full",
+											px: 8,
+											py: 6,
+											gap: 6,
+											align: "center",
+											fill: b.current ? "surface-selected" : "surface-1",
+											border: b.current ? "border-strong" : "border-weak",
+											borderWidth: 1,
+											radius: 6,
+										},
+										[
+											ui.col({ grow: 1, minW: 0, gap: 2 }, [
+												ui.row({ gap: 6, align: "center" }, [
+													ui.text(b.name, {
+														size: 12,
+														mono: true,
+														weight: b.current ? "semibold" : "regular",
+														color: "text-strong",
+														truncate: true,
+													}),
+													b.current
+														? ui.badge({ text: "current", variant: "accent" })
+														: null,
+													b.ahead > 0
+														? ui.badge({
+																text: `↑${b.ahead}`,
+																variant: "neutral",
+															})
+														: null,
+													b.behind > 0
+														? ui.badge({
+																text: `↓${b.behind}`,
+																variant: "warning",
+															})
+														: null,
+													b.gone
+														? ui.badge({ text: "gone", variant: "danger" })
+														: null,
+												]),
+												b.upstream
+													? ui.text(b.upstream, {
+															size: 10,
+															mono: true,
+															color: "text-weaker",
+															truncate: true,
+														})
+													: null,
+											]),
+											!b.current
+												? ui.button({
+														text: "Checkout",
+														size: "small",
+														variant: "ghost",
+														disabled: busy,
+														onPress: view.Handler(() =>
+															runGitAction(`Checkout ${b.name}`, directory, {
+																action: "checkout",
+																branch: b.name,
+															}),
+														),
+													})
+												: null,
+											!b.current
+												? ui.button({
+														text: "Merge",
+														size: "small",
+														variant: "ghost",
+														disabled: busy,
+														onPress: view.Handler(() =>
+															executeGitWrite(`Merge ${b.name}`, directory, {
+																action: "merge",
+																branch: b.name,
+															}),
+														),
+													})
+												: null,
+											!b.current
+												? ui.button({
+														text: "Delete",
+														size: "small",
+														variant: "ghost",
+														disabled: busy,
+														onPress: view.Handler(() =>
+															runGitAction(
+																`Delete branch ${b.name}`,
+																directory,
+																{ action: "branch-delete", branch: b.name },
+															),
+														),
+													})
+												: null,
+										],
+									),
+								),
+					)
+				: branchSubTab === "remote"
+					? ui.col(
+							{ w: "full", grow: 1, minH: 0, gap: 4, scrollY: true },
+							remote.length === 0
+								? [
+										ui.text("No matching remote branches.", {
+											size: 12,
+											color: "text-weak",
+										}),
+									]
+								: remote.map((rb) =>
+										ui.frame(
+											{
+												direction: "row",
+												w: "full",
+												px: 8,
+												py: 6,
+												gap: 6,
+												align: "center",
+												fill: "surface-1",
+												border: "border-weak",
+												borderWidth: 1,
+												radius: 6,
+											},
+											[
+												ui.text(rb.name, {
+													size: 12,
+													mono: true,
+													color: "text-base",
+													truncate: true,
+													grow: 1,
+													minW: 0,
+												}),
+												ui.button({
+													text: "Checkout",
+													size: "small",
+													variant: "ghost",
+													disabled: busy,
+													onPress: view.Handler(() =>
+														runGitAction(`Checkout ${rb.name}`, directory, {
+															action: "checkout-remote",
+															branch: rb.name,
+														}),
+													),
+												}),
+											],
+										),
+									),
+						)
+					: tagsLoading
+						? ui.row({ gap: 6, align: "center", py: 8 }, [
+								ui.loader({ size: 12 }),
+								ui.text("Loading tags…", { size: 12, color: "text-weak" }),
+							])
+						: tagsError
+							? ui.text(tagsError, { size: 12, color: "status-danger" })
+							: ui.col(
+									{ w: "full", grow: 1, minH: 0, gap: 4, scrollY: true },
+									filteredTags.length === 0
+										? [
+												ui.text("No tags found.", {
+													size: 12,
+													color: "text-weak",
+												}),
+											]
+										: filteredTags.map((tag) =>
+												ui.frame(
+													{
+														direction: "row",
+														w: "full",
+														px: 8,
+														py: 6,
+														gap: 6,
+														align: "center",
+														fill: "surface-1",
+														border: "border-weak",
+														borderWidth: 1,
+														radius: 6,
+													},
+													[
+														ui.col({ grow: 1, minW: 0, gap: 2 }, [
+															ui.row({ gap: 6, align: "center" }, [
+																ui.text(tag.name, {
+																	size: 12,
+																	mono: true,
+																	weight: "medium",
+																	color: "text-strong",
+																}),
+																tag.sha
+																	? ui.text(tag.sha.slice(0, 7), {
+																			size: 11,
+																			mono: true,
+																			color: "text-weaker",
+																		})
+																	: null,
+															]),
+															tag.subject
+																? ui.text(tag.subject, {
+																		size: 11,
+																		color: "text-weak",
+																		truncate: true,
+																	})
+																: null,
+														]),
+														ui.button({
+															text: "Delete",
+															size: "small",
+															variant: "ghost",
+															disabled: busy,
+															onPress: view.Handler(() =>
+																executeGitWrite(
+																	`Delete tag ${tag.name}`,
+																	directory,
+																	{ action: "tag-delete", name: tag.name },
+																),
+															),
+														}),
+													],
+												),
+											),
+								),
+		]);
+	}
+
+	function renderHistorySubTab(view: View, directory: string): UiNode {
+		return ui.col({ w: "full", grow: 1, minH: 0, gap: 8 }, [
+			ui.row({ w: "full", gap: 6, align: "center" }, [
+				ui.segmented({
+					value: historySubTab,
+					items: [
+						{ id: "commits", label: "Commits" },
+						{ id: "stashes", label: "Stashes" },
+					],
+					onChange: view.Handler((ev) => {
+						const next: GitHistorySubTab =
+							ev.value === "stashes" ? "stashes" : "commits";
+						historySubTab = next;
+						if (next === "commits" && !commitsLoaded && !commitsLoading) {
+							loadCommits(directory);
+						} else if (
+							next === "stashes" &&
+							!stashesLoaded &&
+							!stashesLoading
+						) {
+							loadStashes(directory);
+						}
+						changed.Fire();
+					}),
+				}),
+				ui.spacer(),
+				ui.button({
+					text: "Refresh",
+					icon: "refresh",
+					size: "small",
+					variant: "ghost",
+					onPress: view.Handler(() => {
+						if (historySubTab === "commits") loadCommits(directory);
+						else loadStashes(directory);
+					}),
+				}),
+			]),
+			historySubTab === "commits"
+				? commitsLoading
+					? ui.row({ gap: 6, align: "center", py: 8 }, [
+							ui.loader({ size: 12 }),
+							ui.text("Loading commits…", { size: 12, color: "text-weak" }),
+						])
+					: commitsError
+						? ui.text(commitsError, { size: 12, color: "status-danger" })
+						: ui.col({ w: "full", grow: 1, minH: 0, gap: 8 }, [
+								ui.col(
+									{
+										w: "full",
+										grow: selectedCommitSha ? 0 : 1,
+										maxH: selectedCommitSha ? 220 : undefined,
+										minH: 0,
+										gap: 4,
+										scrollY: true,
+									},
+									commits.length === 0
+										? [
+												ui.text("No commits found.", {
+													size: 12,
+													color: "text-weak",
+												}),
+											]
+										: commits.map((c) => {
+												const isSel = c.sha === selectedCommitSha;
+												return ui.frame(
+													{
+														direction: "col",
+														w: "full",
+														px: 8,
+														py: 6,
+														gap: 2,
+														fill: isSel ? "surface-selected" : "surface-1",
+														border: isSel ? "border-strong" : "border-weak",
+														borderWidth: 1,
+														radius: 6,
+														onPress: view.Handler(() =>
+															loadCommitDetail(directory, c.sha),
+														),
+													},
+													[
+														ui.row({ w: "full", gap: 6, align: "center" }, [
+															ui.badge({
+																text: c.shortSha,
+																variant: "neutral",
+															}),
+															ui.text(c.subject, {
+																size: 12,
+																weight: isSel ? "semibold" : "medium",
+																color: "text-strong",
+																truncate: true,
+																grow: 1,
+																minW: 0,
+															}),
+														]),
+														ui.row(
+															{
+																w: "full",
+																gap: 6,
+																align: "center",
+																wrap: true,
+															},
+															[
+																ui.text(
+																	[c.author, c.date]
+																		.filter(Boolean)
+																		.join(" · "),
+																	{ size: 10, color: "text-weaker" },
+																),
+																...c.refs
+																	.slice(0, 3)
+																	.map((ref) =>
+																		ui.badge({ text: ref, variant: "accent" }),
+																	),
+															],
+														),
+													],
+												);
+											}),
+								),
+								selectedCommitSha
+									? ui.col({ w: "full", grow: 1, minH: 0, gap: 6 }, [
+											ui.row({ w: "full", gap: 6, align: "center" }, [
+												ui.text(
+													commitDetail
+														? `${commitDetail.shortSha} · ${commitDetail.subject}`
+														: selectedCommitSha.slice(0, 7),
+													{
+														size: 12,
+														weight: "semibold",
+														color: "text-strong",
+														truncate: true,
+														grow: 1,
+														minW: 0,
+													},
+												),
+												ui.iconButton({
+													icon: "close",
+													label: "Close commit",
+													size: "small",
+													variant: "ghost",
+													onPress: view.Handler(() => {
+														selectedCommitSha = "";
+														commitDetail = null;
+														commitDiffDoc = null;
+														changed.Fire();
+													}),
+												}),
+											]),
+											commitDetailLoading
+												? ui.row({ gap: 6, align: "center" }, [
+														ui.loader({ size: 12 }),
+														ui.text("Loading commit diff…", {
+															size: 12,
+															color: "text-weak",
+														}),
+													])
+												: commitDetailError
+													? ui.text(commitDetailError, {
+															size: 12,
+															color: "status-danger",
+														})
+													: commitDiffDoc
+														? ui.diffView({
+																diff: commitDiffDoc,
+																mode: "unified",
+																w: "full",
+																grow: 1,
+																minH: 180,
+															})
+														: ui.text(
+																commitDetail?.note ||
+																	"No diff content for this commit.",
+																{ size: 12, color: "text-weak" },
+															),
+										])
+									: null,
+							])
+				: stashesLoading
+					? ui.row({ gap: 6, align: "center", py: 8 }, [
+							ui.loader({ size: 12 }),
+							ui.text("Loading stashes…", { size: 12, color: "text-weak" }),
+						])
+					: stashesError
+						? ui.text(stashesError, { size: 12, color: "status-danger" })
+						: ui.col(
+								{ w: "full", grow: 1, minH: 0, gap: 4, scrollY: true },
+								stashes.length === 0
+									? [
+											ui.text("No stashes saved.", {
+												size: 12,
+												color: "text-weak",
+											}),
+										]
+									: stashes.map((s) =>
+											ui.frame(
+												{
+													direction: "row",
+													w: "full",
+													px: 8,
+													py: 6,
+													gap: 6,
+													align: "center",
+													fill: "surface-1",
+													border: "border-weak",
+													borderWidth: 1,
+													radius: 6,
+												},
+												[
+													ui.col({ grow: 1, minW: 0, gap: 2 }, [
+														ui.row({ gap: 6, align: "center" }, [
+															ui.badge({ text: s.ref, variant: "neutral" }),
+															s.branch
+																? ui.badge({
+																		text: s.branch,
+																		variant: "accent",
+																	})
+																: null,
+														]),
+														ui.text(s.message, {
+															size: 12,
+															color: "text-strong",
+															truncate: true,
+														}),
+													]),
+													ui.button({
+														text: "Apply",
+														size: "small",
+														variant: "ghost",
+														disabled: busy,
+														onPress: view.Handler(() =>
+															executeGitWrite(`Apply ${s.ref}`, directory, {
+																action: "stash-apply",
+																index: s.index,
+															}),
+														),
+													}),
+													ui.button({
+														text: "Pop",
+														size: "small",
+														variant: "ghost",
+														disabled: busy,
+														onPress: view.Handler(() =>
+															executeGitWrite(`Pop ${s.ref}`, directory, {
+																action: "stash-pop",
+																index: s.index,
+															}),
+														),
+													}),
+													ui.button({
+														text: "Drop",
+														size: "small",
+														variant: "ghost",
+														disabled: busy,
+														onPress: view.Handler(() =>
+															executeGitWrite(`Drop ${s.ref}`, directory, {
+																action: "stash-drop",
+																index: s.index,
+															}),
+														),
+													}),
+												],
+											),
+										),
+							),
+		]);
+	}
+
+	function renderWorktreesSubTab(): UiNode {
+		if (worktreesLoading) {
+			return ui.row({ gap: 6, align: "center", py: 8 }, [
+				ui.loader({ size: 12 }),
+				ui.text("Loading worktrees & remotes…", {
+					size: 12,
+					color: "text-weak",
+				}),
+			]);
+		}
+		if (worktreesError) {
+			return ui.text(worktreesError, { size: 12, color: "status-danger" });
+		}
+		return ui.col({ w: "full", grow: 1, minH: 0, gap: 10, scrollY: true }, [
+			ui.col({ w: "full", gap: 4 }, [
+				ui.text("Worktrees", {
+					size: 12,
+					weight: "semibold",
+					color: "text-strong",
+				}),
+				worktrees.length === 0
+					? ui.text("No worktrees reported.", { size: 12, color: "text-weak" })
+					: ui.col(
+							{ w: "full", gap: 4 },
+							worktrees.map((wt) =>
+								ui.frame(
+									{
+										direction: "col",
+										w: "full",
+										px: 8,
+										py: 6,
+										gap: 3,
+										fill: wt.current ? "surface-selected" : "surface-1",
+										border: wt.current ? "border-strong" : "border-weak",
+										borderWidth: 1,
+										radius: 6,
+									},
+									[
+										ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+											ui.text(
+												wt.branch || (wt.detached ? "detached" : "worktree"),
+												{
+													size: 12,
+													mono: true,
+													weight: wt.current ? "semibold" : "medium",
+													color: "text-strong",
+												},
+											),
+											wt.current
+												? ui.badge({ text: "current", variant: "accent" })
+												: null,
+											wt.main
+												? ui.badge({ text: "main", variant: "neutral" })
+												: null,
+											wt.locked
+												? ui.badge({ text: "locked", variant: "warning" })
+												: null,
+										]),
+										ui.text(wt.path, {
+											size: 11,
+											mono: true,
+											color: "text-weaker",
+											truncate: true,
+										}),
+									],
+								),
+							),
+						),
+			]),
+			ui.col({ w: "full", gap: 4 }, [
+				ui.text("Remotes", {
+					size: 12,
+					weight: "semibold",
+					color: "text-strong",
+				}),
+				remotes.length === 0
+					? ui.text("No remotes configured.", { size: 12, color: "text-weak" })
+					: ui.col(
+							{ w: "full", gap: 4 },
+							remotes.map((r) =>
+								ui.frame(
+									{
+										direction: "col",
+										w: "full",
+										px: 8,
+										py: 6,
+										gap: 2,
+										fill: "surface-1",
+										border: "border-weak",
+										borderWidth: 1,
+										radius: 6,
+									},
+									[
+										ui.text(r.name, {
+											size: 12,
+											weight: "medium",
+											color: "text-strong",
+										}),
+										ui.text(r.fetchUrl, {
+											size: 11,
+											mono: true,
+											color: "text-weaker",
+											truncate: true,
+										}),
+									],
+								),
+							),
+						),
+			]),
+		]);
+	}
+
+	return {
+		loadForDirectory(directory: string, tab?: GitSubTab) {
+			if (tab) subTab = tab;
+			loadStatus(directory);
+			if (subTab === "history") {
+				if (historySubTab === "commits") loadCommits(directory);
+				else loadStashes(directory);
+			} else if (subTab === "worktrees") {
+				loadWorktrees(directory);
+			} else if (subTab === "branches" && branchSubTab === "tags") {
+				loadTags(directory);
+			}
+		},
+		setSubTab(tab: GitSubTab, directory: string) {
+			subTab = tab;
+			if (tab === "history") {
+				if (historySubTab === "commits" && !commitsLoaded && !commitsLoading) {
+					loadCommits(directory);
+				} else if (
+					historySubTab === "stashes" &&
+					!stashesLoaded &&
+					!stashesLoading
+				) {
+					loadStashes(directory);
+				}
+			} else if (tab === "worktrees" && !worktreesLoaded && !worktreesLoading) {
+				loadWorktrees(directory);
+			} else if (
+				tab === "branches" &&
+				branchSubTab === "tags" &&
+				!tagsLoaded &&
+				!tagsLoading
+			) {
+				loadTags(directory);
+			}
+			changed.Fire();
+		},
+		summary() {
+			return statusSummary;
+		},
+		version() {
+			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}:${commitMessageEditor.Version()}:${newBranchEditor.Version()}`;
+		},
+		render(view: View, directory: string, width: number): UiNode {
+			if (directory && directory !== loadedDirectory && !statusLoading) {
+				loadStatus(directory);
+			}
+			const branch = statusSummary?.branch ?? "HEAD";
+			const remoteName = inferPushRemote();
+			return ui.col({ w: "full", grow: 1, minH: 0, pad: 10, gap: 8 }, [
+				ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+					ui.badge({ text: branch, variant: "accent" }),
+					statusSummary
+						? statusSummary.clean
+							? ui.badge({ text: "clean", variant: "success" })
+							: ui.badge({
+									text: `${statusSummary.files.length} changed`,
+									variant: "warning",
+								})
+						: null,
+					statusSummary && statusSummary.ahead > 0
+						? ui.badge({ text: `↑${statusSummary.ahead}`, variant: "neutral" })
+						: null,
+					statusSummary && statusSummary.behind > 0
+						? ui.badge({ text: `↓${statusSummary.behind}`, variant: "warning" })
+						: null,
+					ui.spacer(),
+					ui.button({
+						text: "Fetch",
+						size: "small",
+						variant: "ghost",
+						disabled: busy || statusLoading,
+						onPress: view.Handler(() =>
+							runGitAction("Fetch", directory, { action: "fetch" }),
+						),
+					}),
+					ui.button({
+						text: "Pull",
+						size: "small",
+						variant: "ghost",
+						disabled: busy || statusLoading,
+						onPress: view.Handler(() =>
+							runGitAction("Pull", directory, { action: "pull" }),
+						),
+					}),
+					ui.button({
+						text: "Push",
+						size: "small",
+						variant: "ghost",
+						disabled: busy || statusLoading || !statusSummary,
+						onPress: view.Handler(() =>
+							executeGitWrite(`Push ${branch}`, directory, {
+								action: "push",
+								branch,
+								remote: remoteName,
+								setUpstream: !statusSummary?.upstream,
+							}),
+						),
+					}),
+					ui.iconButton({
+						icon: "refresh",
+						label: "Refresh Git",
+						size: "small",
+						variant: "ghost",
+						disabled: statusLoading,
+						onPress: view.Handler(() => refreshCurrentTab(directory)),
+					}),
+				]),
+				operationInfo
+					? ui.frame(
+							{
+								direction: "row",
+								w: "full",
+								px: 8,
+								py: 6,
+								gap: 6,
+								align: "center",
+								fill: "status-warning-bg",
+								radius: 6,
+							},
+							[
+								ui.text(
+									`${operationInfo.operation} in progress (${operationInfo.conflicts.length} conflicts)`,
+									{ size: 12, color: "status-warning", grow: 1 },
+								),
+								ui.button({
+									text: "Abort",
+									size: "small",
+									variant: "danger",
+									disabled: busy,
+									onPress: view.Handler(() => {
+										if (operationInfo?.operation === "rebase") {
+											executeGitWrite("Abort rebase", directory, {
+												action: "rebase-abort",
+											});
+										} else {
+											runGitAction("Abort conflict", directory, {
+												action: "conflict-abort",
+											});
+										}
+									}),
+								}),
+							],
+						)
+					: null,
+				pendingConfirm
+					? ui.frame(
+							{
+								direction: "row",
+								w: "full",
+								px: 8,
+								py: 6,
+								gap: 6,
+								align: "center",
+								fill: "status-warning-bg",
+								border: "border-strong",
+								borderWidth: 1,
+								radius: 6,
+							},
+							[
+								ui.col({ grow: 1, minW: 0, gap: 1 }, [
+									ui.text(`Confirm ${pendingConfirm.label}`, {
+										size: 12,
+										weight: "semibold",
+										color: "status-warning",
+									}),
+									ui.text(
+										`${pendingConfirm.action} · ${pendingConfirm.target || pendingConfirm.digest.slice(0, 12)}`,
+										{
+											size: 11,
+											mono: true,
+											color: "text-weak",
+											truncate: true,
+										},
+									),
+								]),
+								ui.button({
+									text: "Cancel",
+									size: "small",
+									variant: "ghost",
+									onPress: view.Handler(() => {
+										pendingConfirm = null;
+										changed.Fire();
+									}),
+								}),
+								ui.button({
+									text: "Confirm",
+									size: "small",
+									variant: "danger",
+									disabled: busy,
+									onPress: view.Handler(() => {
+										const current = pendingConfirm;
+										if (!current) return;
+										pendingConfirm = null;
+										executeGitWrite(
+											current.label,
+											current.directory,
+											current.payload,
+											current.digest,
+										);
+									}),
+								}),
+							],
+						)
+					: null,
+				ui.segmented({
+					value: subTab,
+					items: [
+						{ id: "changes", label: "Changes" },
+						{ id: "branches", label: "Branches" },
+						{ id: "history", label: "History" },
+						{ id: "worktrees", label: "Worktrees" },
+					],
+					onChange: view.Handler((ev) => {
+						const next: GitSubTab =
+							ev.value === "branches" ||
+							ev.value === "history" ||
+							ev.value === "worktrees"
+								? ev.value
+								: "changes";
+						subTab = next;
+						if (next === "history") {
+							if (
+								historySubTab === "commits" &&
+								!commitsLoaded &&
+								!commitsLoading
+							) {
+								loadCommits(directory);
+							} else if (
+								historySubTab === "stashes" &&
+								!stashesLoaded &&
+								!stashesLoading
+							) {
+								loadStashes(directory);
+							}
+						} else if (
+							next === "worktrees" &&
+							!worktreesLoaded &&
+							!worktreesLoading
+						) {
+							loadWorktrees(directory);
+						} else if (
+							next === "branches" &&
+							branchSubTab === "tags" &&
+							!tagsLoaded &&
+							!tagsLoading
+						) {
+							loadTags(directory);
+						}
+						changed.Fire();
+					}),
+				}),
+				statusLoading && !statusSummary
+					? ui.row({ gap: 6, align: "center", py: 10 }, [
+							ui.loader({ size: 12 }),
+							ui.text("Loading Git status…", { size: 12, color: "text-weak" }),
+						])
+					: statusError
+						? ui.text(statusError, {
+								size: 12,
+								color: "status-danger",
+								wrap: true,
+							})
+						: subTab === "changes"
+							? renderChangesSubTab(view, directory, width)
+							: subTab === "branches"
+								? renderBranchesSubTab(view, directory)
+								: subTab === "history"
+									? renderHistorySubTab(view, directory)
+									: renderWorktreesSubTab(),
+			]);
+		},
+	};
+}

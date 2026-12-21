@@ -2,10 +2,24 @@ import { describe, expect, test } from "bun:test";
 import {
 	applyOwnedStatus,
 	filterApps,
+	filterGitBranches,
+	filterGitFiles,
 	formatBytes,
+	gitFileLineSummary,
+	gitKindGlyph,
+	gitWriteNeedsConfirmation,
 	isPushHealthy,
 	parseContainerStats,
+	parseGitCommitDetail,
+	parseGitDiff,
+	parseGitLog,
+	parseGitOperation,
+	parseGitRemotes,
+	parseGitStashes,
 	parseGitStatus,
+	parseGitTags,
+	parseGitWorktrees,
+	parseGitWriteOutcome,
 	parseHistory,
 	parseListPage,
 	parseOwnedFromStatus,
@@ -141,5 +155,138 @@ describe("environment-mcp gui model", () => {
 		);
 		expect(issues[0]?.id).toBe("42");
 		expect(issues[0]?.author).toBe("dev");
+	});
+
+	test("parses git diff, log, commit, tags, stashes, worktrees, remotes, operation, and guarded write outcomes", () => {
+		const status = parseGitStatus(
+			"/repo/api",
+			{
+				repository: "/repo/api",
+				changes: [
+					{
+						path: "src/app.ts",
+						kind: "modified",
+						staged: true,
+						worktree: true,
+						additions: 5,
+						deletions: 2,
+					},
+					{
+						path: "README.md",
+						kind: "untracked",
+						staged: false,
+						worktree: true,
+					},
+				],
+			},
+			{
+				current: "main",
+				branches: [
+					{
+						name: "main",
+						current: true,
+						upstream: "origin/main",
+						ahead: 2,
+						behind: 1,
+					},
+				],
+				remoteBranches: [
+					{ name: "origin/feat", remote: "origin", branch: "feat" },
+				],
+			},
+		);
+		expect(status.upstream).toBe("origin/main");
+		expect(status.localBranches[0]?.ahead).toBe(2);
+		expect(status.remoteBranches[0]?.name).toBe("origin/feat");
+		expect(gitKindGlyph(status.files[0]?.status ?? "")).toBe("M");
+		expect(status.files[0] ? gitFileLineSummary(status.files[0]) : "").toBe(
+			"+5 -2",
+		);
+		expect(filterGitFiles(status.files, "readme").map((f) => f.path)).toEqual([
+			"README.md",
+		]);
+		expect(
+			filterGitBranches(status.remoteBranches, "feat").map((b) => b.name),
+		).toEqual(["origin/feat"]);
+
+		const diff = parseGitDiff({
+			path: "src/app.ts",
+			side: "staged",
+			diff: "diff --git a/src/app.ts b/src/app.ts\n@@ -1 +1 @@\n-old\n+new\n",
+			binary: false,
+			truncated: false,
+		});
+		expect(diff?.side).toBe("staged");
+		expect(diff?.diff).toContain("+new");
+
+		const commits = parseGitLog({
+			commits: [
+				{
+					sha: "0123456789abcdef",
+					shortSha: "0123456",
+					subject: "Add git sidebar",
+					author: "dev",
+					refs: ["HEAD -> main"],
+				},
+			],
+		});
+		expect(commits[0]?.shortSha).toBe("0123456");
+		expect(commits[0]?.refs).toEqual(["HEAD -> main"]);
+
+		const detail = parseGitCommitDetail({
+			sha: "0123456789abcdef",
+			shortSha: "0123456",
+			subject: "Add git sidebar",
+			author: "dev",
+			body: "details",
+			diff: "diff --git a/a b/a",
+			truncated: false,
+			files: [{ path: "a", additions: 1, deletions: 0 }],
+		});
+		expect(detail?.files[0]?.path).toBe("a");
+
+		expect(
+			parseGitTags({
+				tags: [{ name: "v1.0.0", sha: "abc1234", annotated: true }],
+			})[0]?.name,
+		).toBe("v1.0.0");
+		expect(
+			parseGitStashes({
+				stashes: [{ index: 0, ref: "stash@{0}", message: "wip" }],
+			})[0]?.ref,
+		).toBe("stash@{0}");
+		expect(
+			parseGitWorktrees({
+				worktrees: [
+					{
+						path: "/repo/api",
+						branch: "main",
+						detached: false,
+						bare: false,
+						main: true,
+						current: true,
+					},
+				],
+			})[0]?.current,
+		).toBe(true);
+		expect(
+			parseGitRemotes({
+				remotes: [{ name: "origin", fetchUrl: "git@github.com:org/repo.git" }],
+			})[0]?.name,
+		).toBe("origin");
+		expect(
+			parseGitOperation({
+				operation: { operation: "rebase", conflicts: ["src/a.ts"] },
+			})?.conflicts,
+		).toEqual(["src/a.ts"]);
+
+		const preview = parseGitWriteOutcome({
+			status: "confirmation-required",
+			digest: "deadbeef",
+			intent: { repository: "/repo/api", action: "stash-drop", target: "0" },
+		});
+		expect(preview?.status).toBe("confirmation-required");
+		expect(gitWriteNeedsConfirmation("stash-drop")).toBe(true);
+		expect(gitWriteNeedsConfirmation("commit")).toBe(false);
 	});
 });

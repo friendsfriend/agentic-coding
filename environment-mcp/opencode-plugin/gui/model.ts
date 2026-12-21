@@ -1,5 +1,9 @@
 export type EnvTab = "apps" | "git" | "provider" | "history" | "telemetry";
 export type ProviderSubTab = "issues" | "changes" | "pipelines";
+export type GitSubTab = "changes" | "branches" | "history" | "worktrees";
+export type GitBranchSubTab = "local" | "remote" | "tags";
+export type GitHistorySubTab = "commits" | "stashes";
+export type GitDiffSide = "all" | "staged" | "worktree";
 
 export interface StreamHealth {
 	readonly lifecycle: "connected" | "reconnecting" | "failed";
@@ -55,20 +59,135 @@ export interface ContainerStatRow {
 	readonly memoryLimitBytes: number;
 }
 
+export interface GitFileChange {
+	readonly status: string;
+	readonly path: string;
+	readonly originalPath?: string;
+	readonly staged: boolean;
+	readonly worktree: boolean;
+	readonly additions?: number;
+	readonly deletions?: number;
+}
+
+export interface GitBranchInfo {
+	readonly name: string;
+	readonly current: boolean;
+	readonly upstream?: string;
+	readonly ahead: number;
+	readonly behind: number;
+	readonly gone?: boolean;
+}
+
+export interface GitRemoteBranchInfo {
+	readonly name: string;
+	readonly remote: string;
+	readonly branch: string;
+}
+
 export interface GitStatusSummary {
 	readonly repository: string;
 	readonly branch: string;
+	readonly upstream?: string;
 	readonly ahead: number;
 	readonly behind: number;
 	readonly clean: boolean;
-	readonly files: readonly {
-		readonly status: string;
-		readonly path: string;
-		readonly staged: boolean;
-		readonly worktree: boolean;
-	}[];
+	readonly truncated?: boolean;
+	readonly note?: string;
+	readonly files: readonly GitFileChange[];
 	readonly branches: readonly string[];
+	readonly localBranches: readonly GitBranchInfo[];
+	readonly remoteBranches: readonly GitRemoteBranchInfo[];
 }
+
+export interface GitDiffPayload {
+	readonly path: string;
+	readonly side: GitDiffSide;
+	readonly diff: string;
+	readonly binary: boolean;
+	readonly truncated: boolean;
+	readonly note?: string;
+}
+
+export interface GitCommitSummary {
+	readonly sha: string;
+	readonly shortSha: string;
+	readonly subject: string;
+	readonly author: string;
+	readonly date?: string;
+	readonly refs: readonly string[];
+}
+
+export interface GitCommitDetail extends GitCommitSummary {
+	readonly email?: string;
+	readonly body: string;
+	readonly diff: string;
+	readonly truncated: boolean;
+	readonly note?: string;
+	readonly files: readonly {
+		readonly path: string;
+		readonly additions?: number;
+		readonly deletions?: number;
+		readonly binary?: boolean;
+	}[];
+}
+
+export interface GitTagInfo {
+	readonly name: string;
+	readonly sha: string;
+	readonly annotated: boolean;
+	readonly date?: string;
+	readonly subject?: string;
+}
+
+export interface GitStashInfo {
+	readonly index: number;
+	readonly ref: string;
+	readonly branch?: string;
+	readonly message: string;
+	readonly date?: string;
+}
+
+export interface GitWorktreeInfo {
+	readonly path: string;
+	readonly head?: string;
+	readonly branch?: string;
+	readonly detached: boolean;
+	readonly bare: boolean;
+	readonly main: boolean;
+	readonly current: boolean;
+	readonly locked?: string;
+	readonly prunable?: string;
+}
+
+export interface GitRemoteInfo {
+	readonly name: string;
+	readonly fetchUrl: string;
+	readonly pushUrl: string;
+}
+
+export interface GitOperationInfo {
+	readonly operation: "cherry-pick" | "rebase" | "merge";
+	readonly current?: string;
+	readonly source?: string;
+	readonly onto?: string;
+	readonly conflicts: readonly string[];
+}
+
+export type GitWriteOutcomeParsed =
+	| {
+			readonly status: "confirmation-required";
+			readonly digest: string;
+			readonly action: string;
+			readonly target: string;
+			readonly repository: string;
+	  }
+	| {
+			readonly status: "completed" | "replayed";
+			readonly digest: string;
+			readonly outcomeStatus: string;
+			readonly output: string;
+			readonly reason?: string;
+	  };
 
 export interface ProviderMatch {
 	readonly provider: string;
@@ -380,53 +499,413 @@ export function parseGitStatus(
 	const rawChanges = Array.isArray(changesRoot.changes)
 		? changesRoot.changes
 		: [];
-	const files: {
-		status: string;
-		path: string;
-		staged: boolean;
-		worktree: boolean;
-	}[] = [];
+	const files: GitFileChange[] = [];
 	for (const entry of rawChanges) {
 		const f = asRecord(entry);
 		if (!f) continue;
 		const path = asString(f.path);
 		if (!path) continue;
+		const originalPath = asString(f.originalPath);
+		const additions =
+			typeof f.additions === "number" && Number.isFinite(f.additions)
+				? f.additions
+				: undefined;
+		const deletions =
+			typeof f.deletions === "number" && Number.isFinite(f.deletions)
+				? f.deletions
+				: undefined;
 		files.push({
 			status: asString(f.kind, "modified"),
 			path,
+			...(originalPath ? { originalPath } : {}),
 			staged: f.staged === true,
 			worktree: f.worktree === true,
+			...(additions !== undefined ? { additions } : {}),
+			...(deletions !== undefined ? { deletions } : {}),
 		});
 	}
 
 	const bRoot = asRecord(branchesPayload) ?? {};
 	const rawBranches = Array.isArray(bRoot.branches) ? bRoot.branches : [];
+	const rawRemotes = Array.isArray(bRoot.remoteBranches)
+		? bRoot.remoteBranches
+		: [];
 	let branch = asString(bRoot.current, "HEAD");
+	let upstream: string | undefined;
 	let ahead = 0;
 	let behind = 0;
 	const branches: string[] = [];
+	const localBranches: GitBranchInfo[] = [];
 	for (const entry of rawBranches) {
 		const bRec = asRecord(entry);
 		if (!bRec) continue;
 		const name = asString(bRec.name);
 		if (!name) continue;
 		branches.push(name);
-		if (bRec.current === true) {
+		const bUpstream = asString(bRec.upstream);
+		const bAhead = asNumber(bRec.ahead, 0);
+		const bBehind = asNumber(bRec.behind, 0);
+		const isCurrent = bRec.current === true;
+		localBranches.push({
+			name,
+			current: isCurrent,
+			...(bUpstream ? { upstream: bUpstream } : {}),
+			ahead: bAhead,
+			behind: bBehind,
+			...(bRec.gone === true ? { gone: true } : {}),
+		});
+		if (isCurrent) {
 			branch = name;
-			ahead = asNumber(bRec.ahead, 0);
-			behind = asNumber(bRec.behind, 0);
+			upstream = bUpstream || undefined;
+			ahead = bAhead;
+			behind = bBehind;
 		}
 	}
 
+	const remoteBranches: GitRemoteBranchInfo[] = [];
+	for (const entry of rawRemotes) {
+		const rRec = asRecord(entry);
+		if (!rRec) continue;
+		const name = asString(rRec.name);
+		if (!name) continue;
+		remoteBranches.push({
+			name,
+			remote: asString(rRec.remote),
+			branch: asString(rRec.branch, name),
+		});
+	}
+
+	const note = asString(changesRoot.note);
 	return {
 		repository: asString(changesRoot.repository, repository),
 		branch,
+		...(upstream ? { upstream } : {}),
 		ahead,
 		behind,
 		clean: files.length === 0,
+		...(changesRoot.truncated === true ? { truncated: true } : {}),
+		...(note ? { note } : {}),
 		files,
 		branches,
+		localBranches,
+		remoteBranches,
 	};
+}
+
+export function parseGitDiff(payload: unknown): GitDiffPayload | null {
+	const rec = asRecord(payload);
+	if (!rec) return null;
+	const path = asString(rec.path);
+	if (!path) return null;
+	const side: GitDiffSide =
+		rec.side === "staged" || rec.side === "worktree" ? rec.side : "all";
+	const note = asString(rec.note);
+	return {
+		path,
+		side,
+		diff: asString(rec.diff),
+		binary: rec.binary === true,
+		truncated: rec.truncated === true,
+		...(note ? { note } : {}),
+	};
+}
+
+export function parseGitLog(payload: unknown): GitCommitSummary[] {
+	const root = asRecord(payload);
+	const raw = Array.isArray(root?.commits) ? root.commits : [];
+	const commits: GitCommitSummary[] = [];
+	for (const entry of raw) {
+		const rec = asRecord(entry);
+		if (!rec) continue;
+		const sha = asString(rec.sha);
+		if (!sha) continue;
+		const date = asString(rec.date);
+		const refs = Array.isArray(rec.refs)
+			? rec.refs.filter((r): r is string => typeof r === "string" && Boolean(r))
+			: [];
+		commits.push({
+			sha,
+			shortSha: asString(rec.shortSha, sha.slice(0, 7)),
+			subject: asString(rec.subject, "(no subject)"),
+			author: asString(rec.author),
+			...(date ? { date } : {}),
+			refs,
+		});
+	}
+	return commits;
+}
+
+export function parseGitCommitDetail(payload: unknown): GitCommitDetail | null {
+	const rec = asRecord(payload);
+	if (!rec) return null;
+	const sha = asString(rec.sha);
+	if (!sha) return null;
+	const date = asString(rec.date);
+	const email = asString(rec.email);
+	const note = asString(rec.note);
+	const refs = Array.isArray(rec.refs)
+		? rec.refs.filter((r): r is string => typeof r === "string" && Boolean(r))
+		: [];
+	const rawFiles = Array.isArray(rec.files) ? rec.files : [];
+	const files: {
+		path: string;
+		additions?: number;
+		deletions?: number;
+		binary?: boolean;
+	}[] = [];
+	for (const entry of rawFiles) {
+		const f = asRecord(entry);
+		if (!f) continue;
+		const path = asString(f.path);
+		if (!path) continue;
+		files.push({
+			path,
+			...(typeof f.additions === "number" ? { additions: f.additions } : {}),
+			...(typeof f.deletions === "number" ? { deletions: f.deletions } : {}),
+			...(f.binary === true ? { binary: true } : {}),
+		});
+	}
+	return {
+		sha,
+		shortSha: asString(rec.shortSha, sha.slice(0, 7)),
+		subject: asString(rec.subject, "(no subject)"),
+		author: asString(rec.author),
+		...(email ? { email } : {}),
+		...(date ? { date } : {}),
+		refs,
+		body: asString(rec.body),
+		diff: asString(rec.diff),
+		truncated: rec.truncated === true,
+		...(note ? { note } : {}),
+		files,
+	};
+}
+
+export function parseGitTags(payload: unknown): GitTagInfo[] {
+	const root = asRecord(payload);
+	const raw = Array.isArray(root?.tags) ? root.tags : [];
+	const tags: GitTagInfo[] = [];
+	for (const entry of raw) {
+		const rec = asRecord(entry);
+		if (!rec) continue;
+		const name = asString(rec.name);
+		if (!name) continue;
+		const date = asString(rec.date);
+		const subject = asString(rec.subject);
+		tags.push({
+			name,
+			sha: asString(rec.sha),
+			annotated: rec.annotated === true,
+			...(date ? { date } : {}),
+			...(subject ? { subject } : {}),
+		});
+	}
+	return tags;
+}
+
+export function parseGitStashes(payload: unknown): GitStashInfo[] {
+	const root = asRecord(payload);
+	const raw = Array.isArray(root?.stashes) ? root.stashes : [];
+	const stashes: GitStashInfo[] = [];
+	for (const entry of raw) {
+		const rec = asRecord(entry);
+		if (!rec) continue;
+		const ref = asString(rec.ref);
+		if (!ref) continue;
+		const branch = asString(rec.branch);
+		const date = asString(rec.date);
+		stashes.push({
+			index: asNumber(rec.index, stashes.length),
+			ref,
+			...(branch ? { branch } : {}),
+			message: asString(rec.message, ref),
+			...(date ? { date } : {}),
+		});
+	}
+	return stashes;
+}
+
+export function parseGitWorktrees(payload: unknown): GitWorktreeInfo[] {
+	const root = asRecord(payload);
+	const raw = Array.isArray(root?.worktrees) ? root.worktrees : [];
+	const worktrees: GitWorktreeInfo[] = [];
+	for (const entry of raw) {
+		const rec = asRecord(entry);
+		if (!rec) continue;
+		const path = asString(rec.path);
+		if (!path) continue;
+		const head = asString(rec.head);
+		const branch = asString(rec.branch);
+		const locked = asString(rec.locked);
+		const prunable = asString(rec.prunable);
+		worktrees.push({
+			path,
+			...(head ? { head } : {}),
+			...(branch ? { branch } : {}),
+			detached: rec.detached === true,
+			bare: rec.bare === true,
+			main: rec.main === true,
+			current: rec.current === true,
+			...(locked ? { locked } : {}),
+			...(prunable ? { prunable } : {}),
+		});
+	}
+	return worktrees;
+}
+
+export function parseGitRemotes(payload: unknown): GitRemoteInfo[] {
+	const root = asRecord(payload);
+	const raw = Array.isArray(root?.remotes) ? root.remotes : [];
+	const remotes: GitRemoteInfo[] = [];
+	for (const entry of raw) {
+		const rec = asRecord(entry);
+		if (!rec) continue;
+		const name = asString(rec.name);
+		if (!name) continue;
+		remotes.push({
+			name,
+			fetchUrl: asString(rec.fetchUrl || rec.url),
+			pushUrl: asString(rec.pushUrl || rec.fetchUrl || rec.url),
+		});
+	}
+	return remotes;
+}
+
+export function parseGitOperation(payload: unknown): GitOperationInfo | null {
+	const rec = asRecord(payload);
+	const op = asRecord(rec?.operation) ?? rec;
+	if (!op) return null;
+	const kind = op.operation;
+	if (kind !== "cherry-pick" && kind !== "rebase" && kind !== "merge") {
+		return null;
+	}
+	const current = asString(op.current);
+	const source = asString(op.source);
+	const onto = asString(op.onto);
+	const conflicts = Array.isArray(op.conflicts)
+		? op.conflicts.filter(
+				(c): c is string => typeof c === "string" && Boolean(c),
+			)
+		: [];
+	return {
+		operation: kind,
+		...(current ? { current } : {}),
+		...(source ? { source } : {}),
+		...(onto ? { onto } : {}),
+		conflicts,
+	};
+}
+
+export function parseGitWriteOutcome(
+	payload: unknown,
+): GitWriteOutcomeParsed | null {
+	const rec = asRecord(payload);
+	if (!rec) return null;
+	const digest = asString(rec.digest);
+	if (rec.status === "confirmation-required" && digest) {
+		const intent = asRecord(rec.intent);
+		return {
+			status: "confirmation-required",
+			digest,
+			action: asString(intent?.action),
+			target: asString(intent?.target),
+			repository: asString(intent?.repository),
+		};
+	}
+	if ((rec.status === "completed" || rec.status === "replayed") && digest) {
+		const outcome = asRecord(rec.outcome);
+		const reason = asString(outcome?.reason);
+		return {
+			status: rec.status,
+			digest,
+			outcomeStatus: asString(outcome?.status, "completed"),
+			output: asString(outcome?.output),
+			...(reason ? { reason } : {}),
+		};
+	}
+	return null;
+}
+
+export function gitWriteNeedsConfirmation(action: string): boolean {
+	return (
+		action === "push-force" ||
+		action === "rebase" ||
+		action === "tag-delete" ||
+		action === "stash-drop"
+	);
+}
+
+export function gitKindGlyph(kind: string): string {
+	switch (kind) {
+		case "modified":
+			return "M";
+		case "added":
+			return "A";
+		case "deleted":
+			return "D";
+		case "renamed":
+			return "R";
+		case "copied":
+			return "C";
+		case "conflicted":
+			return "!";
+		case "untracked":
+			return "?";
+		default:
+			return kind.slice(0, 1).toUpperCase() || "•";
+	}
+}
+
+export function gitKindVariant(
+	kind: string,
+): "success" | "warning" | "danger" | "accent" | "neutral" {
+	switch (kind) {
+		case "added":
+		case "untracked":
+			return "success";
+		case "deleted":
+		case "conflicted":
+			return "danger";
+		case "modified":
+		case "renamed":
+		case "copied":
+			return "warning";
+		default:
+			return "neutral";
+	}
+}
+
+export function gitFileLineSummary(file: GitFileChange): string {
+	const parts: string[] = [];
+	if (typeof file.additions === "number" && file.additions > 0) {
+		parts.push(`+${file.additions}`);
+	}
+	if (typeof file.deletions === "number" && file.deletions > 0) {
+		parts.push(`-${file.deletions}`);
+	}
+	return parts.join(" ");
+}
+
+export function filterGitFiles(
+	files: readonly GitFileChange[],
+	query: string,
+): GitFileChange[] {
+	const needle = query.trim().toLowerCase();
+	if (!needle) return [...files];
+	return files.filter(
+		(file) =>
+			file.path.toLowerCase().includes(needle) ||
+			file.status.toLowerCase().includes(needle),
+	);
+}
+
+export function filterGitBranches<T extends { readonly name: string }>(
+	branches: readonly T[],
+	query: string,
+): T[] {
+	const needle = query.trim().toLowerCase();
+	if (!needle) return [...branches];
+	return branches.filter((b) => b.name.toLowerCase().includes(needle));
 }
 
 export function parseProviderMatches(payload: unknown): ProviderMatch[] {

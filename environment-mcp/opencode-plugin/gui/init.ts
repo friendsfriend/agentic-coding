@@ -1,5 +1,6 @@
 import plugin from "@opencode/plugin";
 import ui from "@opencode/ui";
+import { createGitView } from "./git-view";
 import {
 	type AppSummary,
 	applyOwnedStatus,
@@ -8,7 +9,6 @@ import {
 	filterApps,
 	formatBytes,
 	formatOutputText,
-	type GitStatusSummary,
 	type HistoryRow,
 	isPushHealthy,
 	type ProviderItem,
@@ -16,7 +16,6 @@ import {
 	type ProviderSubTab,
 	type PushHealthSnapshot,
 	parseContainerStats,
-	parseGitStatus,
 	parseHistory,
 	parseListPage,
 	parseOwnedFromStatus,
@@ -56,11 +55,6 @@ export default plugin.defineWindow((ctx) => {
 	let actionBusy = false;
 	let actionOutputTitle = "";
 	let actionOutput = "";
-
-	let gitSummary: GitStatusSummary | null = null;
-	let gitLoading = false;
-	let gitError = "";
-	let gitAttempt = 0;
 
 	let providerMatch: ProviderMatch | null = null;
 	let providerItems: ProviderItem[] = [];
@@ -127,6 +121,13 @@ export default plugin.defineWindow((ctx) => {
 		return { ok: true, result: body?.result };
 	}
 
+	const gitView = createGitView({
+		ctx,
+		changed,
+		invokeCapability,
+		nextRequestId,
+	});
+
 	function loadCapabilities() {
 		if (!Server.IsLive()) return;
 		task.spawn(async () => {
@@ -188,38 +189,6 @@ export default plugin.defineWindow((ctx) => {
 				selectedAppId = apps[0]?.id ?? "";
 				selectedTargetId = apps[0]?.targets[0]?.id ?? "";
 			}
-			changed.Fire();
-		});
-	}
-
-	function loadGit(directory: string) {
-		const attempt = ++gitAttempt;
-		gitLoading = true;
-		gitError = "";
-		changed.Fire();
-		task.spawn(async () => {
-			const [changesRes, branchesRes] = await Promise.all([
-				invokeCapability("env_git_changes", {
-					repository: directory,
-					session: true,
-				}),
-				invokeCapability("env_git_branches", {
-					repository: directory,
-					session: true,
-				}),
-			]);
-			if (attempt !== gitAttempt) return;
-			gitLoading = false;
-			if (!changesRes.ok) {
-				gitError = changesRes.error;
-				changed.Fire();
-				return;
-			}
-			gitSummary = parseGitStatus(
-				directory,
-				changesRes.result,
-				branchesRes.ok ? branchesRes.result : undefined,
-			);
 			changed.Fire();
 		});
 	}
@@ -341,9 +310,22 @@ export default plugin.defineWindow((ctx) => {
 			actionOutput = formatOutputText(res.result);
 			Toast.Success("Environment", `${label} completed.`);
 			if (refresh === "apps") loadApps();
-			else if (refresh === "git" && directory) loadGit(directory);
+			else if (refresh === "git" && directory)
+				gitView.loadForDirectory(directory);
 			changed.Fire();
 		});
+	}
+
+	function openGitPanel(directory?: string, sessionId?: string) {
+		const routed = Sessions.Routed();
+		const targetSessionId = sessionId ?? routed?.id;
+		const targetDirectory = directory ?? routed?.directory;
+		if (!targetSessionId) return;
+		Layout.OpenPanel("git", { sessionId: targetSessionId });
+		if (targetDirectory) {
+			gitView.loadForDirectory(targetDirectory, "changes");
+		}
+		changed.Fire();
 	}
 
 	function openTab(tab: EnvTab, subTab?: ProviderSubTab) {
@@ -353,7 +335,7 @@ export default plugin.defineWindow((ctx) => {
 		if (routed) {
 			Layout.OpenPanel("main", { sessionId: routed.id });
 			if (tab === "apps") loadApps();
-			else if (tab === "git") loadGit(routed.directory);
+			else if (tab === "git") gitView.loadForDirectory(routed.directory);
 			else if (tab === "provider") {
 				loadProvider(routed.directory, providerSubTab);
 			} else if (tab === "history") loadHistory();
@@ -379,9 +361,16 @@ export default plugin.defineWindow((ctx) => {
 	});
 
 	Sessions.RoutedChanged.Connect((session) => {
-		if (session && activeTab === "git") loadGit(session.directory);
-		if (session && activeTab === "provider") {
-			loadProvider(session.directory, providerSubTab);
+		if (session) {
+			if (
+				activeTab === "git" ||
+				Layout.PanelState("git", session.id) === "visible"
+			) {
+				gitView.loadForDirectory(session.directory);
+			}
+			if (activeTab === "provider") {
+				loadProvider(session.directory, providerSubTab);
+			}
 		}
 		changed.Fire();
 	});
@@ -402,13 +391,13 @@ export default plugin.defineWindow((ctx) => {
 
 	ctx.AddCommand({
 		id: "git",
-		title: "Git actions for current directory",
-		description: "Open Git branches and status for the current workspace",
+		title: "Git changes for current directory",
+		description: "Open Git changes, diffs, and branches in the sidebar",
 		group: "Environment",
 		bind: "mod+shift+g",
 		slash: { name: "git" },
 		requiresSession: true,
-		run: () => openTab("git"),
+		run: () => openGitPanel(),
 	});
 
 	ctx.AddCommand({
@@ -429,6 +418,42 @@ export default plugin.defineWindow((ctx) => {
 		slash: { name: "changes" },
 		requiresSession: true,
 		run: () => openTab("provider", "changes"),
+	});
+
+	ctx.AddSlot({
+		id: "git-button",
+		at: "composer.toolbar",
+		order: 10,
+		render: (view, props) => {
+			const routed = Sessions.Routed();
+			const sessionId = props.sessionId ?? routed?.id;
+			const directory = props.directory ?? routed?.directory;
+			if (!sessionId || !directory) return null;
+			const isVisible = Layout.PanelState("git", sessionId) === "visible";
+			return view.Memo(
+				"env-git-toolbar-btn",
+				`${sessionId}:${directory}:${isVisible}:${changed.Version()}`,
+				() =>
+					ui.iconButton({
+						icon: "branch",
+						label: "Git changes",
+						help: "Open Git changes in sidebar",
+						keybind: "git",
+						size: "small",
+						variant: "ghost",
+						pressed: isVisible,
+						onPress: view.Handler(() => {
+							const wasVisible =
+								Layout.PanelState("git", sessionId) === "visible";
+							Layout.TogglePanel("git", { sessionId });
+							if (!wasVisible) {
+								gitView.loadForDirectory(directory, "changes");
+							}
+							changed.Fire();
+						}),
+					}),
+			);
+		},
 	});
 
 	ctx.AddSlot({
@@ -901,123 +926,6 @@ export default plugin.defineWindow((ctx) => {
 			: ui.row({ w: "full", grow: 1, minH: 0 }, [listPane, detailPane]);
 	}
 
-	function renderGitTab(view: View, directory: string): UiNode {
-		return ui.col({ w: "full", grow: 1, pad: 12, gap: 10, scrollY: true }, [
-			ui.row({ w: "full", gap: 8, align: "center" }, [
-				ui.text(directory, {
-					size: 12,
-					mono: true,
-					color: "text-weak",
-					truncate: true,
-					grow: 1,
-					minW: 0,
-				}),
-				ui.button({
-					text: "Fetch",
-					size: "small",
-					variant: "ghost",
-					disabled: gitLoading || actionBusy,
-					onPress: view.Handler(() =>
-						runAppAction(
-							"Git fetch",
-							"env_git_action",
-							{ repository: directory, session: true, action: "fetch" },
-							"git",
-							directory,
-						),
-					),
-				}),
-				ui.button({
-					text: "Refresh",
-					icon: "refresh",
-					size: "small",
-					variant: "ghost",
-					onPress: view.Handler(() => loadGit(directory)),
-				}),
-			]),
-			gitLoading
-				? ui.row({ gap: 6, align: "center" }, [
-						ui.loader({ size: 12 }),
-						ui.text("Loading Git status…", { size: 12, color: "text-weak" }),
-					])
-				: gitError
-					? ui.text(gitError, { size: 12, color: "status-danger", wrap: true })
-					: gitSummary
-						? ui.col({ w: "full", gap: 10 }, [
-								ui.row({ w: "full", gap: 8, align: "center" }, [
-									ui.badge({ text: gitSummary.branch, variant: "accent" }),
-									gitSummary.clean
-										? ui.badge({ text: "clean", variant: "success" })
-										: ui.badge({
-												text: `${gitSummary.files.length} changed`,
-												variant: "warning",
-											}),
-									gitSummary.ahead > 0
-										? ui.badge({
-												text: `↑${gitSummary.ahead}`,
-												variant: "neutral",
-											})
-										: null,
-									gitSummary.behind > 0
-										? ui.badge({
-												text: `↓${gitSummary.behind}`,
-												variant: "warning",
-											})
-										: null,
-								]),
-								gitSummary.files.length > 0
-									? ui.col({ w: "full", gap: 4 }, [
-											ui.text("Working Tree Changes", {
-												size: 12,
-												weight: "semibold",
-												color: "text-strong",
-											}),
-											...gitSummary.files.slice(0, 40).map((file) =>
-												ui.row({ w: "full", gap: 8, align: "center" }, [
-													ui.badge({ text: file.status, variant: "neutral" }),
-													file.staged
-														? ui.badge({ text: "staged", variant: "success" })
-														: null,
-													ui.text(file.path, {
-														size: 12,
-														mono: true,
-														color: "text-base",
-														truncate: true,
-													}),
-												]),
-											),
-										])
-									: null,
-								gitSummary.branches.length > 0
-									? ui.col({ w: "full", gap: 4 }, [
-											ui.text("Branches", {
-												size: 12,
-												weight: "semibold",
-												color: "text-strong",
-											}),
-											...gitSummary.branches.slice(0, 20).map((b) =>
-												ui.text(
-													b === gitSummary?.branch ? `● ${b}` : `  ${b}`,
-													{
-														size: 12,
-														mono: true,
-														color:
-															b === gitSummary?.branch
-																? "text-strong"
-																: "text-weak",
-													},
-												),
-											),
-										])
-									: null,
-							])
-						: ui.text("Click Refresh to inspect Git status.", {
-								size: 12,
-								color: "text-weak",
-							}),
-		]);
-	}
-
 	function renderProviderTab(view: View, directory: string): UiNode {
 		return ui.col({ w: "full", grow: 1, pad: 12, gap: 10, scrollY: true }, [
 			ui.row({ w: "full", gap: 8, align: "center" }, [
@@ -1344,6 +1252,37 @@ export default plugin.defineWindow((ctx) => {
 	}
 
 	ctx.AddPanel({
+		id: "git",
+		title: "Git",
+		description:
+			"Inspect working tree changes, diffs, branches, commits, stashes, and worktrees",
+		icon: "branch",
+		width: 480,
+		launcher: true,
+		tabTitle: () => {
+			const summary = gitView.summary();
+			if (!summary) return "Git";
+			return summary.files.length > 0 ? `Git (${summary.files.length})` : "Git";
+		},
+		onFocus: (props) => {
+			if (props.directory) {
+				gitView.loadForDirectory(props.directory);
+			}
+		},
+		render: (view, props) => {
+			const gitVersion = gitView.version();
+			return view.Memo(
+				"env-git-panel",
+				`${props.sessionId}:${props.directory}:${props.width}:${gitVersion}:${changed.Version()}`,
+				() =>
+					ui.col({ w: "full", h: "full", fill: "bg-base" }, [
+						gitView.render(view, props.directory, props.width),
+					]),
+			);
+		},
+	});
+
+	ctx.AddPanel({
 		id: "main",
 		title: "Environment",
 		description:
@@ -1355,9 +1294,10 @@ export default plugin.defineWindow((ctx) => {
 			if (!appsLoading && appsAttempt === 0) loadApps();
 			const pushOk = isPushHealthy(pushHealth);
 			const filterVersion = filterEditor.Version();
+			const gitVersion = gitView.version();
 			return view.Memo(
 				"env-panel",
-				`${props.sessionId}:${props.directory}:${props.width}:${activeTab}:${providerSubTab}:${selectedAppId}:${selectedTargetId}:${appsLoading}:${apps.length}:${actionBusy}:${actionOutput.length}:${gitLoading}:${providerLoading}:${historyLoading}:${telemetryLoading}:${pushOk}:${filterVersion}:${changed.Version()}`,
+				`${props.sessionId}:${props.directory}:${props.width}:${activeTab}:${providerSubTab}:${selectedAppId}:${selectedTargetId}:${appsLoading}:${apps.length}:${actionBusy}:${actionOutput.length}:${providerLoading}:${historyLoading}:${telemetryLoading}:${pushOk}:${filterVersion}:${gitVersion}:${changed.Version()}`,
 				() =>
 					ui.col({ w: "full", h: "full", fill: "bg-base" }, [
 						ui.frame(
@@ -1412,7 +1352,7 @@ export default plugin.defineWindow((ctx) => {
 						activeTab === "apps"
 							? renderAppsTab(view, props.width)
 							: activeTab === "git"
-								? renderGitTab(view, props.directory)
+								? gitView.render(view, props.directory, props.width)
 								: activeTab === "provider"
 									? renderProviderTab(view, props.directory)
 									: activeTab === "history"
