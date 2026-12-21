@@ -17,6 +17,17 @@ const changesLimit = 512 * 1024;
 const diffLimit = 48 * 1024;
 
 export function gitPathContext(repository: string) {
+	try {
+		const dotGit = fs.lstatSync(path.join(repository, ".git"));
+		if (dotGit.isDirectory() || dotGit.isFile()) {
+			return {
+				root: fs.realpathSync(repository),
+				prefix: "",
+			};
+		}
+	} catch {
+		/* Subdirectory of a repository; resolve toplevel and prefix via git. */
+	}
 	const context = Bun.spawnSync(
 		["git", "-C", repository, "rev-parse", "--show-toplevel", "--show-prefix"],
 		{ stdin: "ignore", stdout: "pipe", stderr: "ignore" },
@@ -317,17 +328,17 @@ export async function readGitDiff(
 				? ["--cached"]
 				: side === "worktree"
 					? []
-					: (() => {
-							const head = Bun.spawnSync(
-								["git", "-C", repository, "rev-parse", "--verify", "HEAD"],
-								{
-									stdin: "ignore",
-									stdout: "ignore",
-									stderr: "ignore",
-								},
-							);
-							return head.exitCode === 0 ? ["HEAD"] : ["--cached"];
-						})();
+					: (
+								await runGit(
+									context.root,
+									["rev-parse", "--verify", "HEAD"],
+									signal,
+									3000,
+									256,
+								)
+							).code === 0
+						? ["HEAD"]
+						: ["--cached"];
 		args = [
 			"diff",
 			"--no-ext-diff",

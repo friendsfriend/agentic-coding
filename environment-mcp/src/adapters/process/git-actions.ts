@@ -310,20 +310,31 @@ export async function readGitReflog(
 	}
 }
 
-function gitPath(repository: string, name: string) {
+function resolveGitDir(repository: string): string | undefined {
+	const dotGit = path.join(repository, ".git");
+	try {
+		const stat = fs.lstatSync(dotGit);
+		if (stat.isDirectory()) return dotGit;
+		if (stat.isFile()) {
+			const content = fs.readFileSync(dotGit, "utf8");
+			const match = /^gitdir:\s*(.+?)\s*$/m.exec(content);
+			if (match?.[1]) return path.resolve(repository, match[1]);
+		}
+	} catch {
+		/* Subdirectory of a repository; fall back to a single rev-parse call. */
+	}
 	const result = Bun.spawnSync(
-		["git", "-C", repository, "rev-parse", "--git-path", name],
+		["git", "-C", repository, "rev-parse", "--git-dir"],
 		{ stdin: "ignore", stdout: "pipe", stderr: "ignore" },
 	);
 	if (result.exitCode !== 0) return undefined;
 	const value = result.stdout.toString().trim();
 	if (!value) return undefined;
-	return value.startsWith("/") ? value : `${repository}/${value}`;
+	return path.isAbsolute(value) ? value : path.resolve(repository, value);
 }
 
-function readTodoCommits(repository: string, name: string) {
-	const file = gitPath(repository, name);
-	if (!file) return [];
+function readTodoCommits(gitDir: string, name: string) {
+	const file = path.join(gitDir, name);
 	try {
 		return fs
 			.readFileSync(file, "utf8")
@@ -340,18 +351,18 @@ export async function readGitOperation(
 	repository: string,
 	signal: AbortSignal,
 ): Promise<GitOperationState | undefined> {
-	const rebaseMerge = gitPath(repository, "rebase-merge");
-	const rebaseApply = gitPath(repository, "rebase-apply");
-	const cherryPick = gitPath(repository, "CHERRY_PICK_HEAD");
-	const merge = gitPath(repository, "MERGE_HEAD");
+	const gitDir = resolveGitDir(repository);
+	if (!gitDir) return undefined;
+	const rebaseMerge = path.join(gitDir, "rebase-merge");
+	const rebaseApply = path.join(gitDir, "rebase-apply");
+	const cherryPick = path.join(gitDir, "CHERRY_PICK_HEAD");
+	const merge = path.join(gitDir, "MERGE_HEAD");
 	let operation: GitOperationState["operation"] | undefined;
-	if (
-		(rebaseMerge && fs.existsSync(rebaseMerge)) ||
-		(rebaseApply && fs.existsSync(rebaseApply))
-	)
-		operation = "rebase";
-	else if (cherryPick && fs.existsSync(cherryPick)) operation = "cherry-pick";
-	else if (merge && fs.existsSync(merge)) operation = "merge";
+	const hasRebaseMerge = fs.existsSync(rebaseMerge);
+	const hasRebaseApply = !hasRebaseMerge && fs.existsSync(rebaseApply);
+	if (hasRebaseMerge || hasRebaseApply) operation = "rebase";
+	else if (fs.existsSync(cherryPick)) operation = "cherry-pick";
+	else if (fs.existsSync(merge)) operation = "merge";
 	if (!operation) return undefined;
 	try {
 		const [branch, conflicts, status, diff] = await Promise.all([
@@ -381,7 +392,11 @@ export async function readGitOperation(
 			),
 		]);
 		const rebaseHead =
-			operation === "rebase" ? (rebaseMerge ?? rebaseApply) : undefined;
+			operation === "rebase"
+				? hasRebaseMerge
+					? rebaseMerge
+					: rebaseApply
+				: undefined;
 		let source: string | undefined;
 		let onto: string | undefined;
 		if (rebaseHead) {
@@ -406,9 +421,9 @@ export async function readGitOperation(
 			...(onto ? { onto } : {}),
 			commits:
 				operation === "cherry-pick"
-					? readTodoCommits(repository, "sequencer/todo")
+					? readTodoCommits(gitDir, "sequencer/todo")
 					: operation === "rebase"
-						? readTodoCommits(repository, "rebase-merge/git-rebase-todo")
+						? readTodoCommits(gitDir, "rebase-merge/git-rebase-todo")
 						: [],
 			conflicts: conflicts.stdout.split("\0").filter(Boolean),
 			status: truncateText(status.stdout, 16 * 1024).text,

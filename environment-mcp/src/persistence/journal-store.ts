@@ -148,6 +148,23 @@ export function openJournalStore(
 		const database = db;
 		const heldLock = lock;
 		let closed = false;
+		const dataVersionQuery = database.query<{ data_version: number }, []>(
+			"PRAGMA data_version",
+		);
+		const selectQuery = database.query<{ value: string }, []>(
+			"SELECT value FROM journal WHERE id = 1",
+		);
+		const updateQuery = database.query(
+			"UPDATE journal SET value = ? WHERE id = 1",
+		);
+		let writeRevision = 0;
+		let cached:
+			| {
+					dataVersion: number;
+					writeRevision: number;
+					document: JournalDocument;
+			  }
+			| undefined;
 		const assertCurrent = () => {
 			if (closed) throw unavailable();
 			heldLock.assertCurrent();
@@ -162,13 +179,27 @@ export function openJournalStore(
 			)
 				throw unavailable();
 		};
-		const read = () => {
-			assertCurrent();
-			const row = database
-				.query<{ value: string }, []>("SELECT value FROM journal WHERE id = 1")
-				.get();
+		const readFresh = () => {
+			const row = selectQuery.get();
 			if (!row) throw unavailable();
 			return documentSchema.parse(JSON.parse(row.value));
+		};
+		const read = () => {
+			assertCurrent();
+			const dataVersion = dataVersionQuery.get()?.data_version;
+			if (
+				cached &&
+				dataVersion !== undefined &&
+				cached.dataVersion === dataVersion &&
+				cached.writeRevision === writeRevision
+			)
+				return cached.document;
+			const document = readFresh();
+			cached =
+				dataVersion !== undefined
+					? { dataVersion, writeRevision, document }
+					: undefined;
+			return document;
 		};
 		read();
 		return {
@@ -177,24 +208,39 @@ export function openJournalStore(
 				assertCurrent();
 				database.exec("BEGIN IMMEDIATE");
 				try {
-					const document = read();
+					assertCurrent();
+					const dataVersion = dataVersionQuery.get()?.data_version;
+					const document =
+						cached &&
+						dataVersion !== undefined &&
+						cached.dataVersion === dataVersion &&
+						cached.writeRevision === writeRevision
+							? structuredClone(cached.document)
+							: readFresh();
 					const result = action(document);
 					if (result && typeof result === "object" && "then" in result)
 						throw unavailable();
 					assertCurrent();
-					database
-						.query("UPDATE journal SET value = ? WHERE id = 1")
-						.run(JSON.stringify(documentSchema.parse(document)));
+					const validated = documentSchema.parse(document);
+					updateQuery.run(JSON.stringify(validated));
 					database.exec("COMMIT");
+					writeRevision++;
+					const nextVersion = dataVersionQuery.get()?.data_version;
+					cached =
+						nextVersion !== undefined
+							? { dataVersion: nextVersion, writeRevision, document: validated }
+							: undefined;
 					return result;
 				} catch (error) {
 					database.exec("ROLLBACK");
+					cached = undefined;
 					throw error;
 				}
 			},
 			close() {
 				if (closed) return;
 				closed = true;
+				cached = undefined;
 				database.close(true);
 				heldLock.release();
 			},

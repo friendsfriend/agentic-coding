@@ -191,19 +191,26 @@ export function serveMcpHttp(
 							},
 						}
 					: base;
+			const cachedCapabilityList = capabilities.list();
+			const cachedCapabilities: typeof capabilities = {
+				list: () => cachedCapabilityList,
+				invoke: capabilities.invoke.bind(capabilities),
+			};
+			const legacyExtensions = [...staticExtensions];
+			const allExtensions = [...staticExtensions, ...modernExtensions];
 			return {
 				token,
 				notifications,
 				repositories,
 				execution,
 				eventScopes: eventScopes ?? (() => new Set<string>()),
-				capabilities,
+				capabilities: cachedCapabilities,
 				handler: createMcpHandler(
 					(ctx) =>
-						createMcpServer(capabilities, [
-							...staticExtensions,
-							...(ctx.era === "modern" ? modernExtensions : []),
-						]),
+						createMcpServer(
+							cachedCapabilities,
+							ctx.era === "modern" ? allExtensions : legacyExtensions,
+						),
 					{
 						maxRequestBodySize: 65536,
 						maxSubscriptions: 8,
@@ -810,8 +817,18 @@ export function serveMcpHttp(
 					error instanceof DependencyBindingRefusal
 				)
 					return errorResponse(error.code, 409);
-				if (error instanceof z.ZodError)
-					return errorResponse("invalid-input", 400);
+				if (error instanceof z.ZodError) {
+					const field = error.issues
+						.map((issue) => issue.path.join("."))
+						.find((path) => path.length > 0);
+					return json(
+						{
+							error: "invalid-input",
+							...(field ? { field } : {}),
+						},
+						400,
+					);
+				}
 				return errorResponse("capability-request-failed", 500);
 			}
 		}

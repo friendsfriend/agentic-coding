@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { request } from "node:http";
+import { Agent, request } from "node:http";
 import path from "node:path";
 import type { DockerServiceBinding } from "../../configuration/service-binding.ts";
 import {
@@ -29,9 +29,53 @@ export function resolveSocketPath(file: string) {
 	throw unavailable();
 }
 
+/** Pool keep-alive Unix-socket HTTP agents keyed by resolved socket path and
+ * inode identity (dev, ino). If the socket file is replaced, the old agent is
+ * destroyed so pooled connections never target a stale socket. */
+export function createUnixSocketPool(maxSockets = 12) {
+	const entries = new Map<string, { dev: number; ino: number; agent: Agent }>();
+	return {
+		acquire(socket: string, identity: fs.Stats): Agent {
+			const existing = entries.get(socket);
+			if (
+				existing &&
+				existing.dev === identity.dev &&
+				existing.ino === identity.ino
+			)
+				return existing.agent;
+			if (existing) {
+				existing.agent.destroy();
+				entries.delete(socket);
+			}
+			if (entries.size >= 16) {
+				const oldest = entries.keys().next().value;
+				if (oldest !== undefined) {
+					entries.get(oldest)?.agent.destroy();
+					entries.delete(oldest);
+				}
+			}
+			const agent = new Agent({
+				keepAlive: true,
+				maxSockets,
+				maxFreeSockets: Math.min(8, maxSockets),
+				keepAliveMsecs: 15_000,
+			});
+			entries.set(socket, { dev: identity.dev, ino: identity.ino, agent });
+			return agent;
+		},
+		invalidate(socket: string) {
+			const existing = entries.get(socket);
+			if (!existing) return;
+			existing.agent.destroy();
+			entries.delete(socket);
+		},
+	};
+}
+
 /** Read-only Docker Engine adapter. No default context, subprocess, TCP host,
  * mutation method or full inspector payload is exposed to MCP callers. */
 export function createDockerInspectionAdapter(): ContainerInspectionPort {
+	const pool = createUnixSocketPool(12);
 	return {
 		async inspect(
 			binding: DockerServiceBinding,
@@ -41,6 +85,7 @@ export function createDockerInspectionAdapter(): ContainerInspectionPort {
 				const socket = resolveSocketPath(binding.socket);
 				const identity = fs.statSync(socket);
 				if (!identity.isSocket()) throw unavailable();
+				const agent = pool.acquire(socket, identity);
 				const result = await new Promise<ContainerInspection>(
 					(resolve, reject) => {
 						const client = request(
@@ -48,7 +93,7 @@ export function createDockerInspectionAdapter(): ContainerInspectionPort {
 								method: "GET",
 								socketPath: socket,
 								path: `/containers/${encodeURIComponent(binding.containerName)}/json`,
-								agent: false,
+								agent,
 								maxHeaderSize: 8192,
 								headers: { Accept: "application/json", Host: "docker" },
 								signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
@@ -100,8 +145,10 @@ export function createDockerInspectionAdapter(): ContainerInspectionPort {
 					resolveSocketPath(binding.socket) !== socket ||
 					after.dev !== identity.dev ||
 					after.ino !== identity.ino
-				)
+				) {
+					pool.invalidate(socket);
 					throw unavailable();
+				}
 				signal.throwIfAborted();
 				return result;
 			} catch {

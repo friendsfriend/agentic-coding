@@ -1836,21 +1836,23 @@ export function createExecutionService(
 							Date.now() + composeExecutable.timeoutSec * 1000,
 							Date.now() + 60_000,
 						);
+						let containersAreReady = false;
 						for (;;) {
-							const containerState = await executor.containersReady({
-								socket: composeExecutable.socket,
-								provider: composeExecutable.provider,
-								containers: ids,
-								signal,
-							});
-							readiness = containerState.readiness;
-							readinessSource = containerState.source;
+							if (!containersAreReady) {
+								const containerState = await executor.containersReady({
+									socket: composeExecutable.socket,
+									provider: composeExecutable.provider,
+									containers: ids,
+									signal,
+								});
+								readiness = containerState.readiness;
+								readinessSource = containerState.source;
+								if (containerState.readiness === "ready")
+									containersAreReady = true;
+							}
 							if (endpoints.length) {
 								readinessSource = "endpoint";
-								if (
-									containerState.readiness === "ready" &&
-									executor.probeEndpoints
-								) {
+								if (containersAreReady && executor.probeEndpoints) {
 									const probed = await executor.probeEndpoints({
 										endpoints,
 										signal,
@@ -1864,7 +1866,7 @@ export function createExecutionService(
 									)
 										? "ready"
 										: "waiting";
-								} else if (containerState.readiness === "ready") {
+								} else if (containersAreReady) {
 									// An endpoint was declared but this runtime cannot probe it; running
 									// containers are not evidence that the application is ready.
 									readiness = "unknown";
@@ -3190,24 +3192,38 @@ export function createExecutionService(
 							.sharedServiceOwners(owned.map((item) => item.operation))
 							.map((item) => item.operation),
 					);
+					const readOperationCache = new Map<
+						string,
+						ReturnType<typeof session.read> | null
+					>();
+					const cachedRead = (operationId: string) => {
+						if (readOperationCache.has(operationId))
+							return readOperationCache.get(operationId) ?? undefined;
+						try {
+							const op = session.read(operationId);
+							readOperationCache.set(operationId, op);
+							return op;
+						} catch {
+							readOperationCache.set(operationId, null);
+							return undefined;
+						}
+					};
 					const candidates = owned
 						.filter((item) => {
 							if (shared.has(item.operation)) return false;
 							// Use the same frozen app/target as registration, including
 							// while startup has claimed containers but not registered them.
-							try {
-								const subject = operationSubject(session.read(item.operation));
-								return (
-									subject &&
-									!manifest.services.some(
-										({ binding }) =>
-											binding?.start?.app === subject.app &&
-											binding.start.target === subject.target,
-									)
-								);
-							} catch {
-								return false;
-							}
+							const op = cachedRead(item.operation);
+							if (!op) return false;
+							const subject = operationSubject(op);
+							return (
+								subject &&
+								!manifest.services.some(
+									({ binding }) =>
+										binding?.start?.app === subject.app &&
+										binding.start.target === subject.target,
+								)
+							);
 						})
 						.sort((a, b) => b.createdAt - a.createdAt);
 					const selected = candidates.slice(0, limit);
@@ -3218,8 +3234,22 @@ export function createExecutionService(
 							truncated,
 							snapshot: () => ({ workloads: [], truncated }),
 						};
-					const workloads = await Promise.all(
-						selected.map(async (item): Promise<OwnedWorkload> => {
+					const containerReadyBatchSymbol = Symbol.for(
+						"environment-mcp.containersReadyByContainer",
+					);
+					type ContainerReadyObservation = Awaited<
+						ReturnType<ExecutionPort["containersReady"]>
+					>;
+					const containerGroups = new Map<
+						string,
+						{
+							provider: "docker" | "podman";
+							socket: string;
+							runtimeIds: Set<string>;
+						}
+					>();
+					const resolvedRows: (OwnedWorkload | undefined)[] = selected.map(
+						(item) => {
 							const row: OwnedWorkload = {
 								app: item.app,
 								operationId: item.operation,
@@ -3238,61 +3268,147 @@ export function createExecutionService(
 								state: "unknown",
 							};
 							signal.throwIfAborted();
+							const operation = cachedRead(item.operation);
+							if (!operation) return row;
+							if (
+								operation.runtimeExits?.some(
+									(exit) => exit.resourceId === item.id,
+								)
+							)
+								return { ...row, state: "exited", source: "retained-exit" };
+							if (operation.host !== journal.host) return row;
+							if (item.kind === "process") {
+								const handle = processHandles.get(item.operation)?.handle;
+								return handle && item.runtimeId === `pid:${handle.pid}`
+									? {
+											...row,
+											state: handle.exited() ? "exited" : "running",
+											source: "process",
+										}
+									: row;
+							}
+							if (
+								item.kind !== "container" ||
+								!/^[0-9a-f]{64}$/.test(item.runtimeId)
+							)
+								return row;
 							try {
-								const operation = session.read(item.operation);
-								if (
-									operation.runtimeExits?.some(
-										(exit) => exit.resourceId === item.id,
-									)
-								)
-									return { ...row, state: "exited", source: "retained-exit" };
-								if (operation.host !== journal.host) return row;
-								if (item.kind === "process") {
-									const handle = processHandles.get(item.operation)?.handle;
-									return handle && item.runtimeId === `pid:${handle.pid}`
-										? {
-												...row,
-												state: handle.exited() ? "exited" : "running",
-												source: "process",
-											}
-										: row;
-								}
-								if (
-									item.kind !== "container" ||
-									!/^[0-9a-f]{64}$/.test(item.runtimeId)
-								)
-									return row;
 								const provider = providerOf(item);
-								const { readiness, source, service } =
-									await executor.containersReady({
-										containers: [item.runtimeId],
-										includeService: true,
-										provider,
-										socket: socketOf(item),
-										signal,
-									});
-								if (service && workloadServiceName.test(service))
-									row.service = service;
-								if (
-									source === `${provider}-health` &&
-									(readiness === "ready" || readiness === "waiting")
-								)
-									return {
-										...row,
-										state: "running",
-										source,
-										engineHealth: readiness,
-									};
-								if (source === `${provider}-running` && readiness === "ready")
-									return { ...row, state: "running", source };
-								if (source === `${provider}-running` && readiness === "waiting")
-									return { ...row, state: "exited", source };
+								const socket = socketOf(item);
+								const key = `${provider}\0${socket}`;
+								let group = containerGroups.get(key);
+								if (!group) {
+									group = { provider, socket, runtimeIds: new Set() };
+									containerGroups.set(key, group);
+								}
+								group.runtimeIds.add(item.runtimeId);
+								return undefined;
+							} catch {
+								return row;
+							}
+						},
+					);
+					const observedContainers = new Map<
+						string,
+						ContainerReadyObservation
+					>();
+					await Promise.all(
+						[...containerGroups.entries()].map(async ([key, group]) => {
+							signal.throwIfAborted();
+							const ids = [...group.runtimeIds];
+							try {
+								const result = await executor.containersReady({
+									containers: ids,
+									includeService: true,
+									provider: group.provider,
+									socket: group.socket,
+									signal,
+								});
+								const byContainer = (result as Record<symbol, unknown>)[
+									containerReadyBatchSymbol
+								] as Record<string, ContainerReadyObservation> | undefined;
+								if (byContainer) {
+									for (const id of ids) {
+										const entry = byContainer[id];
+										if (entry) observedContainers.set(`${key}\0${id}`, entry);
+									}
+									return;
+								}
+								if (ids.length > 1) {
+									await Promise.all(
+										ids.map(async (id) => {
+											try {
+												const single = await executor.containersReady({
+													containers: [id],
+													includeService: true,
+													provider: group.provider,
+													socket: group.socket,
+													signal,
+												});
+												observedContainers.set(`${key}\0${id}`, single);
+											} catch {
+												/* Unavailable evidence remains unknown. */
+											}
+										}),
+									);
+									return;
+								}
+								for (const id of ids)
+									observedContainers.set(`${key}\0${id}`, result);
 							} catch {
 								/* Unavailable evidence is not an exit or running observation. */
 							}
-							return row;
 						}),
 					);
+					const workloads: OwnedWorkload[] = selected.map((item, index) => {
+						const preset = resolvedRows[index];
+						if (preset) return preset;
+						const row: OwnedWorkload = {
+							app: item.app,
+							operationId: item.operation,
+							...(appFamily
+								? {
+										worktree: {
+											directory: path.resolve(
+												item.workspace,
+												...worktreeParents,
+											),
+											main: item.workspace === repository,
+										},
+									}
+								: {}),
+							kind: item.kind,
+							state: "unknown",
+						};
+						try {
+							const provider = providerOf(item);
+							const socket = socketOf(item);
+							const observed = observedContainers.get(
+								`${provider}\0${socket}\0${item.runtimeId}`,
+							);
+							if (!observed) return row;
+							const { readiness, source, service } = observed;
+							if (service && workloadServiceName.test(service))
+								row.service = service;
+							if (
+								source === `${provider}-health` &&
+								(readiness === "ready" || readiness === "waiting")
+							)
+								return {
+									...row,
+									state: "running",
+									source,
+									engineHealth: readiness,
+								};
+							if (source === `${provider}-running` && readiness === "ready")
+								return { ...row, state: "running", source };
+							if (source === `${provider}-running` && readiness === "waiting")
+								return { ...row, state: "exited", source };
+						} catch {
+							/* Unavailable evidence is not an exit or running observation. */
+						}
+						return row;
+					});
 					return {
 						count: selected.length,
 						truncated,
@@ -3306,6 +3422,22 @@ export function createExecutionService(
 									.sharedServiceOwners(selected.map((item) => item.operation))
 									.map((item) => item.operation),
 							);
+							const snapshotReadCache = new Map<
+								string,
+								ReturnType<typeof session.read> | null
+							>();
+							const readSnapshotOp = (operationId: string) => {
+								if (snapshotReadCache.has(operationId))
+									return snapshotReadCache.get(operationId) ?? undefined;
+								try {
+									const op = session.read(operationId);
+									snapshotReadCache.set(operationId, op);
+									return op;
+								} catch {
+									snapshotReadCache.set(operationId, null);
+									return undefined;
+								}
+							};
 							return {
 								workloads: workloads.flatMap((row, i) => {
 									const item = selected[i];
@@ -3315,26 +3447,8 @@ export function createExecutionService(
 										nowShared.has(row.operationId)
 									)
 										return [];
-									try {
-										if (
-											session
-												.read(item.operation)
-												.runtimeExits?.some(
-													(exit) => exit.resourceId === item.id,
-												)
-										) {
-											return [
-												{
-													app: row.app,
-													...(row.worktree ? { worktree: row.worktree } : {}),
-													operationId: row.operationId,
-													kind: row.kind,
-													state: "exited",
-													source: "retained-exit",
-												},
-											];
-										}
-									} catch {
+									const op = readSnapshotOp(item.operation);
+									if (!op) {
 										return [
 											{
 												app: row.app,
@@ -3342,6 +3456,20 @@ export function createExecutionService(
 												operationId: row.operationId,
 												kind: row.kind,
 												state: "unknown",
+											},
+										];
+									}
+									if (
+										op.runtimeExits?.some((exit) => exit.resourceId === item.id)
+									) {
+										return [
+											{
+												app: row.app,
+												...(row.worktree ? { worktree: row.worktree } : {}),
+												operationId: row.operationId,
+												kind: row.kind,
+												state: "exited",
+												source: "retained-exit",
 											},
 										];
 									}
@@ -3992,7 +4120,10 @@ export function createExecutionService(
 					if (cancelled.state === "issued") runs.get(id)?.controller.abort();
 					return operationView(cancelled, journal.host);
 				},
-				async containerStats(signal: AbortSignal) {
+				async containerStats(
+					signal: AbortSignal,
+					statsOptions?: { includeSharedServices?: boolean },
+				) {
 					const targets = new Map<
 						string,
 						{
@@ -4018,22 +4149,25 @@ export function createExecutionService(
 							/* An unreadable descriptor remains unobservable. */
 						}
 					}
-					for (const service of session.sharedServices()) {
-						if (!service.containers.length || service.state === "released")
-							continue;
-						for (const container of service.containers)
-							targets.set(container, {
-								container,
-								provider: service.provider,
-								socket: service.socket,
-								service: service.service,
-							});
+					if (statsOptions?.includeSharedServices !== false) {
+						for (const service of session.sharedServices()) {
+							if (!service.containers.length || service.state === "released")
+								continue;
+							for (const container of service.containers)
+								targets.set(container, {
+									container,
+									provider: service.provider,
+									socket: service.socket,
+									service: service.service,
+								});
+						}
 					}
-					const containers: {
+					type ContainerStatEntry = {
 						container: string;
 						provider: "docker" | "podman";
 						app?: string;
 						workspace?: string;
+						instance?: string;
 						service?: string;
 						cpuPercent?: number;
 						memoryUsageBytes?: number;
@@ -4043,38 +4177,61 @@ export function createExecutionService(
 						networkTxBytes?: number;
 						pids?: number;
 						readAt?: string;
-					}[] = [];
-					let unavailable = 0;
-					for (const target of [...targets.values()].slice(0, 64)) {
-						signal.throwIfAborted();
-						if (!options.containerStats) {
-							unavailable++;
-							continue;
-						}
-						try {
-							const stats = await options.containerStats.stats(
-								target.provider,
-								target.socket,
-								target.container,
-								signal,
-							);
-							containers.push({
-								container: target.container,
-								provider: target.provider,
-								...(target.app ? { app: target.app } : {}),
-								...(target.workspace
-									? {
-											workspace: target.workspace,
-											instance: target.workspace,
-										}
-									: {}),
-								...(target.service ? { service: target.service } : {}),
-								...stats,
-							});
-						} catch {
-							unavailable++;
-						}
+					};
+					const list = [...targets.values()].slice(0, 64);
+					signal.throwIfAborted();
+					const statsPort = options.containerStats;
+					if (!statsPort) {
+						return {
+							containers: [] as ContainerStatEntry[],
+							unavailable: list.length,
+							note: "Only containers owned by this scope or registered shared services are observed.",
+						};
 					}
+					const results: (ContainerStatEntry | undefined)[] = new Array(
+						list.length,
+					);
+					let unavailable = 0;
+					let nextIndex = 0;
+					const concurrency = Math.min(12, list.length);
+					await Promise.all(
+						Array.from({ length: concurrency }, async () => {
+							for (;;) {
+								const index = nextIndex++;
+								if (index >= list.length) break;
+								const target = list[index];
+								if (!target) break;
+								signal.throwIfAborted();
+								try {
+									const stats = await statsPort.stats(
+										target.provider,
+										target.socket,
+										target.container,
+										signal,
+									);
+									results[index] = {
+										container: target.container,
+										provider: target.provider,
+										...(target.app ? { app: target.app } : {}),
+										...(target.workspace
+											? {
+													workspace: target.workspace,
+													instance: target.workspace,
+												}
+											: {}),
+										...(target.service ? { service: target.service } : {}),
+										...stats,
+									};
+								} catch {
+									if (signal.aborted) signal.throwIfAborted();
+									unavailable++;
+								}
+							}
+						}),
+					);
+					const containers = results.filter(
+						(entry): entry is ContainerStatEntry => entry !== undefined,
+					);
 					return {
 						containers,
 						unavailable,

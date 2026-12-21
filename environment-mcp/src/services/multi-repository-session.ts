@@ -196,6 +196,9 @@ function aggregateHistory(
 	offset: number,
 	limit: number,
 ) {
+	if (bindings.length === 1 && bindings[0])
+		return bindings[0].execution.history(offset, limit);
+	const needed = offset + limit;
 	const collected: {
 		operation: ReturnType<
 			RepositoryBinding["execution"]["history"]
@@ -205,12 +208,19 @@ function aggregateHistory(
 	let total = 0;
 	for (const binding of bindings) {
 		let pageOffset = 0;
+		let descending = true;
+		let lastCreatedAt: number | undefined;
 		for (;;) {
 			const page = binding.execution.history(pageOffset, 20);
 			if (pageOffset === 0) total += page.total;
-			for (const operation of page.operations)
+			for (const operation of page.operations) {
+				if (lastCreatedAt !== undefined && operation.createdAt > lastCreatedAt)
+					descending = false;
+				lastCreatedAt = operation.createdAt;
 				collected.push({ operation, createdAt: operation.createdAt });
-			if (page.nextOffset === null) break;
+			}
+			if (page.nextOffset === null || (descending && page.nextOffset >= needed))
+				break;
 			pageOffset = page.nextOffset;
 		}
 	}
@@ -413,19 +423,29 @@ export function createMultiRepositoryExecutionSession(
 			return selected.binding.execution.cancelTask(id);
 		},
 		async containerStats(signal: AbortSignal) {
-			const containers: Awaited<
+			const results = await Promise.all(
+				runtimes.map(async (runtime, index) => ({
+					repository: runtime.repository,
+					result: await runtime.current.execution.containerStats(signal, {
+						includeSharedServices: index === 0,
+					}),
+				})),
+			);
+			const containers: (Awaited<
 				ReturnType<ExecutionSession["containerStats"]>
-			>["containers"] = [];
+			>["containers"][number] & { repository: string })[] = [];
+			const seen = new Set<string>();
 			let unavailable = 0;
-			for (const runtime of runtimes) {
-				const result = await runtime.current.execution.containerStats(signal);
+			for (const { repository, result } of results) {
 				unavailable += result.unavailable;
-				containers.push(
-					...result.containers.map((entry) => ({
+				for (const entry of result.containers) {
+					if (seen.has(entry.container)) continue;
+					seen.add(entry.container);
+					containers.push({
 						...entry,
-						repository: runtime.repository,
-					})),
-				);
+						repository,
+					});
+				}
 			}
 			return {
 				containers,

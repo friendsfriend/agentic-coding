@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { loadKubernetesClusters } from "../../configuration/kubernetes-cluster.ts";
 import type {
 	KubernetesClusterInfo,
@@ -197,12 +199,94 @@ function eventTable(events: readonly KubernetesEvent[]) {
 /** Read-only kubectl inspection for explicitly configured clusters. Only fixed
  * read commands run; no command, namespace wildcard or kubeconfig path is
  * exposed to callers. */
+function fileStatKey(file: string): string | undefined {
+	try {
+		const lstat = fs.lstatSync(file);
+		if (lstat.isSymbolicLink()) {
+			const target = fs.readlinkSync(file);
+			const stat = fs.statSync(file);
+			if (!stat.isFile()) return undefined;
+			return `s:${lstat.dev}:${lstat.ino}:${lstat.ctimeMs}:${target}->${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+		}
+		if (!lstat.isFile()) return undefined;
+		return `f:${lstat.dev}:${lstat.ino}:${lstat.size}:${lstat.mtimeMs}:${lstat.ctimeMs}`;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+		return undefined;
+	}
+}
+
 export function createKubernetesAdapter(
 	configDir: string,
 	serverRepositories: readonly string[],
 	options: { kubectl?: string; quarantined?: () => ReadonlySet<string> } = {},
 ): KubernetesPort {
 	const kubectl = options.kubectl ?? Bun.which("kubectl");
+	const clustersFile = path.join(configDir, "clusters.json");
+	let cachedClusters:
+		| {
+				clustersFileKey: string;
+				quarantinedKey: string;
+				repositoriesKey: string;
+				kubeconfigKeys: readonly [string, string][];
+				clusters: ReturnType<typeof loadKubernetesClusters>;
+		  }
+		| undefined;
+	const readClusters = () => {
+		const quarantined = options.quarantined?.();
+		const quarantinedKey = quarantined
+			? [...quarantined].sort().join("\0")
+			: "";
+		const repositoriesKey = serverRepositories.join("\0");
+		const clustersFileKey = fileStatKey(clustersFile);
+		if (
+			cachedClusters &&
+			clustersFileKey !== undefined &&
+			cachedClusters.clustersFileKey === clustersFileKey &&
+			cachedClusters.quarantinedKey === quarantinedKey &&
+			cachedClusters.repositoriesKey === repositoriesKey &&
+			cachedClusters.kubeconfigKeys.every(
+				([file, key]) => fileStatKey(file) === key,
+			)
+		)
+			return cachedClusters.clusters;
+		const clusters = loadKubernetesClusters(
+			configDir,
+			serverRepositories,
+			quarantined,
+		);
+		const kubeconfigFiles = [
+			...new Set(
+				[...clusters.values()]
+					.map((cluster) => cluster.kubeconfig)
+					.filter((file): file is string => typeof file === "string"),
+			),
+		];
+		const kubeconfigKeys: [string, string][] = [];
+		let cacheable = clustersFileKey !== undefined;
+		for (const file of kubeconfigFiles) {
+			const key = fileStatKey(file);
+			if (key === undefined) {
+				cacheable = false;
+				break;
+			}
+			kubeconfigKeys.push([file, key]);
+		}
+		const afterClustersFileKey = fileStatKey(clustersFile);
+		cachedClusters =
+			cacheable &&
+			clustersFileKey !== undefined &&
+			clustersFileKey === afterClustersFileKey
+				? {
+						clustersFileKey,
+						quarantinedKey,
+						repositoriesKey,
+						kubeconfigKeys,
+						clusters,
+					}
+				: undefined;
+		return clusters;
+	};
 	const authorized = (
 		repositories: readonly string[],
 		cluster: {
@@ -215,11 +299,7 @@ export function createKubernetesAdapter(
 	const clusterFor = (repositories: readonly string[], clusterId: string) => {
 		if (!clusterPattern.test(clusterId))
 			throw new OperationRefusal("kubernetes-cluster-unavailable");
-		const clusters = loadKubernetesClusters(
-			configDir,
-			serverRepositories,
-			options.quarantined?.(),
-		);
+		const clusters = readClusters();
 		const cluster = clusters.get(clusterId);
 		if (!cluster || !authorized(repositories, cluster))
 			throw new OperationRefusal("kubernetes-cluster-unavailable");
@@ -320,11 +400,7 @@ export function createKubernetesAdapter(
 	};
 	return {
 		list(repositories) {
-			const clusters = loadKubernetesClusters(
-				configDir,
-				serverRepositories,
-				options.quarantined?.(),
-			);
+			const clusters = readClusters();
 			return [...clusters.values()]
 				.filter((cluster) => authorized(repositories, cluster))
 				.map(

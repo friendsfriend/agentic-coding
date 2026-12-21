@@ -4,7 +4,10 @@ import type {
 	ContainerStats,
 	ContainerStatsPort,
 } from "../../domain/container-stats.ts";
-import { resolveSocketPath } from "./container-inspection.ts";
+import {
+	createUnixSocketPool,
+	resolveSocketPath,
+} from "./container-inspection.ts";
 
 const responseByteLimit = 256 * 1024;
 
@@ -108,19 +111,21 @@ export function readContainerStats(
 
 /** Read-only Docker/Podman Engine stats for one known container identity. */
 export function createDockerStatsAdapter(): ContainerStatsPort {
+	const pool = createUnixSocketPool(12);
 	return {
 		async stats(_provider, socketPath, container, signal) {
 			if (!/^[a-f0-9]{12,64}$/.test(container))
 				throw new Error("container-stats-unavailable");
 			const socket = resolveSocketPath(socketPath);
 			const identity = fs.statSync(socket);
+			const agent = pool.acquire(socket, identity);
 			const result = await new Promise<ContainerStats>((resolve, reject) => {
 				const client = request(
 					{
 						method: "GET",
 						socketPath: socket,
 						path: `/containers/${encodeURIComponent(container)}/stats?stream=false`,
-						agent: false,
+						agent,
 						maxHeaderSize: 8192,
 						headers: { Accept: "application/json", Host: "docker" },
 						signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
@@ -176,8 +181,10 @@ export function createDockerStatsAdapter(): ContainerStatsPort {
 				resolveSocketPath(socketPath) !== socket ||
 				after.dev !== identity.dev ||
 				after.ino !== identity.ino
-			)
+			) {
+				pool.invalidate(socket);
 				throw new Error("container-stats-unavailable");
+			}
 			signal.throwIfAborted();
 			return result;
 		},

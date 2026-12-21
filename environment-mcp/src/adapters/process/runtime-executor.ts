@@ -244,7 +244,8 @@ export function createRuntimeExecutor(
 		signal.addEventListener("abort", stop, { once: true });
 		if (signal.aborted) stop();
 		const captureLimit = options.captureLimit ?? outputLimit;
-		let buffer = Buffer.alloc(0);
+		const chunks: Uint8Array[] = [];
+		let totalBytes = 0;
 		let truncated = false;
 		const collect = async (
 			stream: ReadableStream<Uint8Array>,
@@ -261,9 +262,14 @@ export function createRuntimeExecutor(
 					const { done, value: chunk } = await reader.read();
 					if (done) break;
 					if (!include) continue;
-					buffer = Buffer.concat([buffer, chunk]);
-					if (buffer.length > captureLimit) {
-						buffer = buffer.subarray(buffer.length - captureLimit);
+					chunks.push(chunk);
+					totalBytes += chunk.length;
+					if (totalBytes > captureLimit * 2) {
+						const compacted = Buffer.concat(chunks, totalBytes);
+						const tail = compacted.subarray(compacted.length - captureLimit);
+						chunks.length = 0;
+						chunks.push(tail);
+						totalBytes = tail.length;
 						truncated = true;
 					}
 					options.onOutput?.(decoder.decode(chunk, { stream: true }));
@@ -283,6 +289,13 @@ export function createRuntimeExecutor(
 			]);
 		} finally {
 			signal.removeEventListener("abort", stop);
+		}
+		let buffer = chunks.length
+			? Buffer.concat(chunks, totalBytes)
+			: Buffer.alloc(0);
+		if (buffer.length > captureLimit) {
+			buffer = buffer.subarray(buffer.length - captureLimit);
+			truncated = true;
 		}
 		return {
 			exitCode: child.exitCode,
@@ -331,10 +344,16 @@ export function createRuntimeExecutor(
 		if (!child.pid) throw new Error("process-start-unavailable");
 		const pid = child.pid;
 		let output = "";
+		const outputWaiters = new Set<() => void>();
+		const notifyOutput = () => {
+			for (const waiter of outputWaiters) waiter();
+			outputWaiters.clear();
+		};
 		const capture = (chunk: Buffer) => {
 			output += chunk.toString("utf8");
 			if (output.length > 64 * 1024)
 				output = output.slice(output.length - 64 * 1024);
+			notifyOutput();
 		};
 		child.stdout?.on("data", capture);
 		child.stderr?.on("data", capture);
@@ -342,6 +361,7 @@ export function createRuntimeExecutor(
 		const exited = new Promise<void>((resolve) =>
 			child.once("exit", () => {
 				hasExited = true;
+				notifyOutput();
 				resolve();
 			}),
 		);
@@ -350,6 +370,22 @@ export function createRuntimeExecutor(
 				exited,
 				new Promise<void>((resolve) => setTimeout(resolve, ms)),
 			]);
+		const waitForOutputOrDeadline = (ms: number, readySignal: AbortSignal) =>
+			new Promise<void>((resolve) => {
+				let settled = false;
+				const done = () => {
+					if (settled) return;
+					settled = true;
+					clearTimeout(timer);
+					outputWaiters.delete(done);
+					readySignal.removeEventListener("abort", done);
+					resolve();
+				};
+				const timer = setTimeout(done, Math.max(0, ms));
+				outputWaiters.add(done);
+				readySignal.addEventListener("abort", done, { once: true });
+				void exited.then(done);
+			});
 		return {
 			pid,
 			output: () => output,
@@ -400,7 +436,14 @@ export function createRuntimeExecutor(
 						}
 					}
 					if (Date.now() >= deadline) return false;
-					await Bun.sleep(100);
+					const remaining = deadline - Date.now();
+					if (executable.readyText && !executable.readyUrl)
+						await waitForOutputOrDeadline(remaining, readySignal);
+					else
+						await waitForOutputOrDeadline(
+							Math.min(100, remaining),
+							readySignal,
+						);
 				}
 			},
 			async stop() {
@@ -691,6 +734,13 @@ export function createRuntimeExecutor(
 		return { observed: [...observed.values()], uncertain };
 	};
 
+	const composeVersionCache = new Map<string, boolean>();
+	const recentEmptyCompose = new Map<string, number>();
+	const composeEmptyKey = (
+		executable: Extract<Executable, { kind: "compose" }>,
+	) =>
+		`${executable.provider ?? "docker"}\0${executable.socket}\0${executable.project}\0${executable.services.join(",")}`;
+
 	const prepareDockerCompose = async (
 		command: string,
 		executable: Extract<Executable, { kind: "compose" }>,
@@ -718,18 +768,19 @@ export function createRuntimeExecutor(
 				throw new ComposeStartupRefusal();
 			return result.output.trim();
 		};
-		const version = /^v?(\d+)\.(\d+)\.(\d+)(?:-desktop\.\d+)?$/.exec(
-			await observe(["compose", "version", "--short"], true),
-		);
-		const [, major, minor, patch] = version?.map(Number) ?? [];
-		if (
-			!(
+		let versionSupported = composeVersionCache.get(command);
+		if (versionSupported === undefined) {
+			const version = /^v?(\d+)\.(\d+)\.(\d+)(?:-desktop\.\d+)?$/.exec(
+				await observe(["compose", "version", "--short"], true),
+			);
+			const [, major, minor, patch] = version?.map(Number) ?? [];
+			versionSupported =
 				major === 5 ||
 				(major === 2 &&
-					(Number(minor) > 39 || (minor === 39 && Number(patch) >= 4)))
-			)
-		)
-			throw new ComposeStartupRefusal();
+					(Number(minor) > 39 || (minor === 39 && Number(patch) >= 4)));
+			composeVersionCache.set(command, versionSupported);
+		}
+		if (!versionSupported) throw new ComposeStartupRefusal();
 		const prefix = ["--project-directory", projectDirectory, "--profile", "*"];
 		const model = composeRecord(
 			JSON.parse(
@@ -827,86 +878,105 @@ export function createRuntimeExecutor(
 					throw new ComposeStartupRefusal();
 			}
 		}
-		for (const kind of ["network", "volume"] as const) {
-			const resources = composeRecord(model[`${kind}s`] ?? {});
-			if (!Object.keys(resources).length) continue;
-			const listing = await observe([
-				kind,
-				"ls",
-				"--format",
-				kind === "network" ? "{{.ID}}\t{{.Name}}" : "{{.Name}}",
-				...(kind === "network" ? ["--no-trunc"] : []),
-			]);
-			const listed = new Map<string, string[]>();
-			for (const line of listing ? listing.split("\n") : []) {
-				const fields = line.split("\t");
-				const [id, name] = kind === "network" ? fields : [line, line];
-				if (
-					!name ||
-					!composeName.test(name) ||
-					!id ||
-					(kind === "network" &&
-						(fields.length !== 2 || !fullContainerId.test(id)))
-				)
-					throw new ComposeStartupRefusal();
-				listed.set(name, [...(listed.get(name) ?? []), id]);
-			}
-			const seen = new Set<string>();
-			for (const [key, raw] of Object.entries(resources)) {
-				const spec = composeRecord(raw);
-				const name = spec.name;
-				if (
-					typeof name !== "string" ||
-					!composeName.test(name) ||
-					seen.has(name)
-				)
-					throw new ComposeStartupRefusal();
-				seen.add(name);
-				const matches = listed.get(name) ?? [];
-				if (!matches.length && spec.external !== true) {
-					verifyDockerResourceCreation(kind, spec);
-					if (kind === "network") {
-						const labels = composeRecord(spec.labels ?? {});
-						if (Object.hasOwn(labels, defaultBridgeLabel))
-							throw new ComposeStartupRefusal();
-						if (!Object.keys(composeRecord(spec.ipam ?? {})).length)
-							spec.labels = { ...labels, [defaultBridgeLabel]: "true" };
-					}
-					continue;
+		await Promise.all(
+			(["network", "volume"] as const).map(async (kind) => {
+				const resources = composeRecord(model[`${kind}s`] ?? {});
+				if (!Object.keys(resources).length) return;
+				const listing = await observe([
+					kind,
+					"ls",
+					"--format",
+					kind === "network" ? "{{.ID}}\t{{.Name}}" : "{{.Name}}",
+					...(kind === "network" ? ["--no-trunc"] : []),
+				]);
+				const listed = new Map<string, string[]>();
+				for (const line of listing ? listing.split("\n") : []) {
+					const fields = line.split("\t");
+					const [id, name] = kind === "network" ? fields : [line, line];
+					if (
+						!name ||
+						!composeName.test(name) ||
+						!id ||
+						(kind === "network" &&
+							(fields.length !== 2 || !fullContainerId.test(id)))
+					)
+						throw new ComposeStartupRefusal();
+					listed.set(name, [...(listed.get(name) ?? []), id]);
 				}
-				const [id] = matches;
-				if (matches.length !== 1 || !id) throw new ComposeStartupRefusal();
-				const live = composeRecord(
-					JSON.parse(
-						await observe([kind, "inspect", "--format", "{{json .}}", id]),
-					),
+				const seen = new Set<string>();
+				const toInspect: {
+					key: string;
+					name: string;
+					id: string;
+					spec: Record<string, unknown>;
+				}[] = [];
+				for (const [key, raw] of Object.entries(resources)) {
+					const spec = composeRecord(raw);
+					const name = spec.name;
+					if (
+						typeof name !== "string" ||
+						!composeName.test(name) ||
+						seen.has(name)
+					)
+						throw new ComposeStartupRefusal();
+					seen.add(name);
+					const matches = listed.get(name) ?? [];
+					if (!matches.length && spec.external !== true) {
+						verifyDockerResourceCreation(kind, spec);
+						if (kind === "network") {
+							const labels = composeRecord(spec.labels ?? {});
+							if (Object.hasOwn(labels, defaultBridgeLabel))
+								throw new ComposeStartupRefusal();
+							if (!Object.keys(composeRecord(spec.ipam ?? {})).length)
+								spec.labels = { ...labels, [defaultBridgeLabel]: "true" };
+						}
+						continue;
+					}
+					const [id] = matches;
+					if (matches.length !== 1 || !id) throw new ComposeStartupRefusal();
+					toInspect.push({ key, name, id, spec });
+				}
+				await Promise.all(
+					toInspect.map(async ({ key, name, id, spec }) => {
+						const live = composeRecord(
+							JSON.parse(
+								await observe([kind, "inspect", "--format", "{{json .}}", id]),
+							),
+						);
+						if (live.Name !== name || (kind === "network" && live.Id !== id))
+							throw new ComposeStartupRefusal();
+						verifyDockerResourceReuse(
+							kind,
+							spec,
+							live,
+							executable.project,
+							key,
+						);
+						if (kind === "network") {
+							// Default addressing works without changing the existing network.
+							// We do not prove compatibility for static endpoint requests.
+							for (const service of executable.services) {
+								const definition = composeRecord(definitions[service]);
+								const attachment = object(object(definition.networks)[key]);
+								if (
+									[
+										"ipv4_address",
+										"ipv6_address",
+										"link_local_ips",
+										"mac_address",
+										"driver_opts",
+									].some((field) => attachment[field] !== undefined)
+								)
+									throw new ComposeStartupRefusal();
+							}
+						}
+						// Match the unique exact name and verify its current ID above.
+						// Use the exact name for broad Compose v2 external resolution.
+						resources[key] = { name, external: true };
+					}),
 				);
-				if (live.Name !== name || (kind === "network" && live.Id !== id))
-					throw new ComposeStartupRefusal();
-				verifyDockerResourceReuse(kind, spec, live, executable.project, key);
-				if (kind === "network") {
-					// Default addressing works without changing the existing network.
-					// We do not prove compatibility for static endpoint requests.
-					for (const service of executable.services) {
-						const definition = composeRecord(definitions[service]);
-						const attachment = object(object(definition.networks)[key]);
-						if (
-							[
-								"ipv4_address",
-								"ipv6_address",
-								"link_local_ips",
-								"mac_address",
-								"driver_opts",
-							].some((field) => attachment[field] !== undefined)
-						)
-							throw new ComposeStartupRefusal();
-					}
-				}
-				// Match the unique exact name and verify its current ID above.
-				// Use the exact name for broad Compose v2 external resolution.
-				resources[key] = { name, external: true };
-			}
-		}
+			}),
+		);
 		const file = path.join(temp, "verified.json");
 		// Supported Compose releases escape dollars in the interpolated
 		// `config` output for round-tripping. Do not escape them a second time.
@@ -1241,16 +1311,24 @@ export function createRuntimeExecutor(
 					];
 					let args: string[];
 					try {
-						const { observed: candidates } = await composeProjectContainers(
-							executable,
-							signal,
-						);
+						const emptyKey = composeEmptyKey(executable);
+						const verifiedEmptyAt = recentEmptyCompose.get(emptyKey);
+						recentEmptyCompose.delete(emptyKey);
 						if (
-							candidates.some(({ service }) =>
-								executable.services.includes(service),
+							verifiedEmptyAt === undefined ||
+							Date.now() - verifiedEmptyAt > 2000
+						) {
+							const { observed: candidates } = await composeProjectContainers(
+								executable,
+								signal,
+							);
+							if (
+								candidates.some(({ service }) =>
+									executable.services.includes(service),
+								)
 							)
-						)
-							throw new ComposeStartupRefusal();
+								throw new ComposeStartupRefusal();
+						}
 						const projectDirectory = executable.file
 							? path.dirname(executable.file)
 							: cwd;
@@ -1320,6 +1398,8 @@ export function createRuntimeExecutor(
 				return { verified, uncertain: true };
 			if (!allowEmpty && !verified.length)
 				throw new Error("compose-identity-unavailable");
+			if (startupId === undefined && allowEmpty && !verified.length)
+				recentEmptyCompose.set(composeEmptyKey(executable), Date.now());
 			return verified;
 		},
 		networkCreate: async ({ executable, signal, redact }) => {
@@ -1904,26 +1984,77 @@ export function createRuntimeExecutor(
 					signal,
 					includeService,
 				);
+				const attachBatch = <T extends Record<string, unknown>>(value: T) => {
+					if (!includeService || states.length !== containers.length)
+						return value;
+					const byContainer: Record<
+						string,
+						{
+							readiness: "ready" | "waiting" | "unknown";
+							source:
+								| `${typeof provider}-health`
+								| `${typeof provider}-running`;
+							service?: string;
+						}
+					> = {};
+					for (let index = 0; index < containers.length; index++) {
+						const id = containers[index];
+						const state = states[index];
+						if (!id || !state) continue;
+						const meta = state.service ? { service: state.service } : {};
+						if (!state.running) {
+							byContainer[id] = {
+								readiness: "waiting",
+								source: `${provider}-running`,
+								...meta,
+							};
+						} else if (state.health === "none") {
+							byContainer[id] = requireHealth
+								? {
+										readiness: "unknown",
+										source: `${provider}-health`,
+										...meta,
+									}
+								: {
+										readiness: "ready",
+										source: `${provider}-running`,
+										...meta,
+									};
+						} else {
+							byContainer[id] = {
+								readiness: state.health === "healthy" ? "ready" : "waiting",
+								source: `${provider}-health`,
+								...meta,
+							};
+						}
+					}
+					Object.defineProperty(
+						value,
+						Symbol.for("environment-mcp.containersReadyByContainer"),
+						{ value: byContainer, enumerable: false },
+					);
+					return value;
+				};
 				const service = states.length === 1 ? states[0]?.service : undefined;
 				const metadata = service ? { service } : {};
 				if (states.some((state) => !state.running))
-					return {
+					return attachBatch({
 						readiness: "waiting" as const,
 						source: `${provider}-running` as const,
-					};
+					});
 				if (states.every((state) => state.health === "none")) {
 					if (requireHealth)
-						return {
+						return attachBatch({
 							readiness: "unknown" as const,
 							source: `${provider}-health` as const,
-						};
-					return {
+						});
+					return attachBatch({
 						readiness: "ready" as const,
 						source: `${provider}-running` as const,
 						...metadata,
-					};
+					});
 				}
-				return {
+				return attachBatch({
 					readiness: states.some(
 						(state) =>
 							state.health !== "healthy" &&
@@ -1933,7 +2064,7 @@ export function createRuntimeExecutor(
 						: ("ready" as const),
 					source: `${provider}-health` as const,
 					...metadata,
-				};
+				});
 			} catch {
 				return {
 					readiness: "unknown" as const,
@@ -1976,27 +2107,36 @@ export function createRuntimeExecutor(
 		}) => {
 			const command = engine(provider);
 			if (!command) throw new Error(`${provider}-unavailable`);
-			const stopped: string[] = [];
-			for (const id of containers.slice(0, 32)) {
-				if (signal.aborted) break;
-				try {
-					const result = await run(
-						command,
-						[...enginePrefix(provider, socket), "rm", "-f", id],
-						{
-							env: engineEnv(provider, socket),
-							timeoutSec: 30,
-							signal,
-							redact: (value) => value,
-						},
-					);
-					if (result.exitCode === 0) stopped.push(id);
-				} catch (error) {
-					if (signal.aborted) break;
-					throw error;
-				}
-			}
-			return stopped;
+			const targets = containers.slice(0, 32);
+			const prefix = enginePrefix(provider, socket);
+			const env = engineEnv(provider, socket);
+			const results: (string | undefined)[] = new Array(targets.length);
+			let nextIndex = 0;
+			const concurrency = Math.min(8, targets.length);
+			await Promise.all(
+				Array.from({ length: concurrency }, async () => {
+					for (;;) {
+						if (signal.aborted) break;
+						const index = nextIndex++;
+						if (index >= targets.length) break;
+						const id = targets[index];
+						if (!id) break;
+						try {
+							const result = await run(command, [...prefix, "rm", "-f", id], {
+								env,
+								timeoutSec: 30,
+								signal,
+								redact: (value) => value,
+							});
+							if (result.exitCode === 0) results[index] = id;
+						} catch (error) {
+							if (signal.aborted) break;
+							throw error;
+						}
+					}
+				}),
+			);
+			return results.filter((id): id is string => id !== undefined);
 		},
 		logs: async ({
 			containers,
@@ -2008,26 +2148,23 @@ export function createRuntimeExecutor(
 		}) => {
 			const command = engine(provider);
 			if (!command) throw new Error(`${provider}-unavailable`);
-			const parts: string[] = [];
-			for (const id of containers.slice(0, 8)) {
-				const result = await run(
-					command,
-					[
-						...enginePrefix(provider, socket),
-						"logs",
-						"--tail",
-						String(tail),
-						id,
-					],
-					{
-						env: engineEnv(provider, socket),
-						timeoutSec: 20,
-						signal,
-						redact,
-					},
-				);
-				parts.push(`== ${id.slice(0, 12)} ==\n${result.output}`);
-			}
+			const prefix = enginePrefix(provider, socket);
+			const env = engineEnv(provider, socket);
+			const parts = await Promise.all(
+				containers.slice(0, 8).map(async (id) => {
+					const result = await run(
+						command,
+						[...prefix, "logs", "--tail", String(tail), id],
+						{
+							env,
+							timeoutSec: 20,
+							signal,
+							redact,
+						},
+					);
+					return `== ${id.slice(0, 12)} ==\n${result.output}`;
+				}),
+			);
 			const text = parts.join("\n");
 			return text.slice(0, 48 * 1024);
 		},

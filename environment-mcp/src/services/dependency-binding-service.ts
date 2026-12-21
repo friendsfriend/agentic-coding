@@ -42,55 +42,70 @@ export function createDependencyBindingService(
 		const target = app?.targets.find((target) => target.id === targetId);
 		if (!target)
 			throw new DependencyBindingRefusal("dependency-owner-unavailable");
-		const dependencies = [];
-		for (const requirement of target.dependsOn) {
+		const resolvedRequirements = target.dependsOn.map((requirement) => {
 			signal.throwIfAborted();
 			const service = manifest.services.find(
 				(service) => service.id === requirement.service,
 			);
 			const binding = service?.binding;
-			if (!binding)
+			if (!binding || !service)
 				throw new DependencyBindingRefusal("dependency-binding-required");
 			// Owned dependencies require original handles from the future mutation
 			// controller; a matching observation alone must never grant ownership.
 			if (requirement.lifecycle === "owned")
 				throw new DependencyBindingRefusal("dependency-owner-unavailable");
-			let inspection: ContainerInspection;
-			try {
-				inspection = await containers.inspect(binding, signal);
-			} catch {
-				throw new DependencyBindingRefusal(
-					"dependency-observation-unavailable",
+			return { requirement, service, binding };
+		});
+		const inspections = await Promise.all(
+			resolvedRequirements.map(async ({ binding }) => {
+				try {
+					return await containers.inspect(binding, signal);
+				} catch {
+					throw new DependencyBindingRefusal(
+						"dependency-observation-unavailable",
+					);
+				}
+			}),
+		);
+		signal.throwIfAborted();
+		const dependencies = resolvedRequirements.map(
+			({ requirement, service, binding }, index) => {
+				const inspection: ContainerInspection | undefined = inspections[index];
+				if (!inspection)
+					throw new DependencyBindingRefusal(
+						"dependency-observation-unavailable",
+					);
+				if (inspection.status === "absent") {
+					const decision = decideDependencyUse(requirement.lifecycle, {
+						state: "absent",
+					});
+					throw new DependencyBindingRefusal(
+						decision.action === "start"
+							? "dependency-start-required"
+							: "external-unavailable",
+					);
+				}
+				const observation = matchBorrowedContainer(
+					binding,
+					inspection.document,
 				);
-			}
-			signal.throwIfAborted();
-			if (inspection.status === "absent") {
 				const decision = decideDependencyUse(requirement.lifecycle, {
-					state: "absent",
+					state: observation.ready ? "ready" : "unready",
+					identityMatches: true,
+					ownedByController: false,
 				});
-				throw new DependencyBindingRefusal(
-					decision.action === "start"
-						? "dependency-start-required"
-						: "external-unavailable",
-				);
-			}
-			const observation = matchBorrowedContainer(binding, inspection.document);
-			const decision = decideDependencyUse(requirement.lifecycle, {
-				state: observation.ready ? "ready" : "unready",
-				identityMatches: true,
-				ownedByController: false,
-			});
-			if (decision.action !== "reuse")
-				throw new DependencyBindingRefusal("dependency-not-ready");
-			dependencies.push({
-				service: service.id,
-				lifecycle: requirement.lifecycle,
-				binding,
-				identity: observation.identity,
-				action: "reuse",
-				cleanup: "never",
-			});
-		}
+				if (decision.action !== "reuse")
+					throw new DependencyBindingRefusal("dependency-not-ready");
+				return {
+					service: service.id,
+					lifecycle: requirement.lifecycle,
+					binding,
+					identity: observation.identity,
+					action: "reuse",
+					cleanup: "never",
+				};
+			},
+		);
 		const plan = JSON.stringify({
 			app: appId,
 			target: targetId,
