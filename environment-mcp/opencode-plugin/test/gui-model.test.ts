@@ -10,7 +10,9 @@ import {
 	gitKindGlyph,
 	gitWriteNeedsConfirmation,
 	isPushHealthy,
+	orderedCherryPickShas,
 	parseContainerStats,
+	parseGitCherryPlan,
 	parseGitCommitDetail,
 	parseGitDiff,
 	parseGitLog,
@@ -310,5 +312,30 @@ describe("environment-mcp gui model", () => {
 			"folder:feat/ui",
 			"item:main",
 		]);
+
+		const plan = parseGitCherryPlan({
+			repository: "/repo/api",
+			target: "main",
+			source: "feat/ui",
+			targetCommits: [{ sha: "aaaa111", subject: "base" }],
+			sourceCommits: [
+				{ sha: "cccc333", subject: "newest" },
+				{ sha: "mmmm000", subject: "merge commit" },
+				{ sha: "bbbb222", subject: "oldest" },
+			],
+			missing: ["cccc333", "mmmm000", "bbbb222"],
+			present: [],
+			merges: ["mmmm000"],
+			targetOnly: ["aaaa111"],
+		});
+		expect(plan?.source).toBe("feat/ui");
+		expect(
+			plan
+				? orderedCherryPickShas(
+						plan,
+						new Set(["cccc333", "mmmm000", "bbbb222"]),
+					)
+				: [],
+		).toEqual(["bbbb222", "cccc333"]);
 	});
 });

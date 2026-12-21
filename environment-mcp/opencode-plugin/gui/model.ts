@@ -108,6 +108,19 @@ export interface GitDiffPayload {
 	readonly note?: string;
 }
 
+export interface GitCherryPlan {
+	readonly repository: string;
+	readonly target: string;
+	readonly source: string;
+	readonly targetCommits: readonly GitCommitSummary[];
+	readonly sourceCommits: readonly GitCommitSummary[];
+	readonly missing: readonly string[];
+	readonly present: readonly string[];
+	readonly merges: readonly string[];
+	readonly targetOnly: readonly string[];
+	readonly note?: string;
+}
+
 export interface GitCommitSummary {
 	readonly sha: string;
 	readonly shortSha: string;
@@ -610,11 +623,10 @@ export function parseGitDiff(payload: unknown): GitDiffPayload | null {
 	};
 }
 
-export function parseGitLog(payload: unknown): GitCommitSummary[] {
-	const root = asRecord(payload);
-	const raw = Array.isArray(root?.commits) ? root.commits : [];
+function parseGitCommitList(raw: unknown): GitCommitSummary[] {
+	const entries = Array.isArray(raw) ? raw : [];
 	const commits: GitCommitSummary[] = [];
-	for (const entry of raw) {
+	for (const entry of entries) {
 		const rec = asRecord(entry);
 		if (!rec) continue;
 		const sha = asString(rec.sha);
@@ -633,6 +645,56 @@ export function parseGitLog(payload: unknown): GitCommitSummary[] {
 		});
 	}
 	return commits;
+}
+
+export function parseGitLog(payload: unknown): GitCommitSummary[] {
+	const root = asRecord(payload);
+	return parseGitCommitList(root?.commits);
+}
+
+function asStringList(value: unknown): string[] {
+	return Array.isArray(value)
+		? value.filter(
+				(item): item is string => typeof item === "string" && Boolean(item),
+			)
+		: [];
+}
+
+export function parseGitCherryPlan(payload: unknown): GitCherryPlan | null {
+	const rec = asRecord(payload);
+	if (!rec) return null;
+	const source = asString(rec.source);
+	if (!source) return null;
+	const note = asString(rec.note);
+	return {
+		repository: asString(rec.repository),
+		target: asString(rec.target, "HEAD"),
+		source,
+		targetCommits: parseGitCommitList(rec.targetCommits),
+		sourceCommits: parseGitCommitList(rec.sourceCommits),
+		missing: asStringList(rec.missing),
+		present: asStringList(rec.present),
+		merges: asStringList(rec.merges),
+		targetOnly: asStringList(rec.targetOnly),
+		...(note ? { note } : {}),
+	};
+}
+
+export function orderedCherryPickShas(
+	plan: GitCherryPlan,
+	marked: ReadonlySet<string>,
+): string[] {
+	const missing = new Set(plan.missing);
+	const merges = new Set(plan.merges);
+	return [...plan.sourceCommits]
+		.reverse()
+		.filter(
+			(commit) =>
+				marked.has(commit.sha) &&
+				missing.has(commit.sha) &&
+				!merges.has(commit.sha),
+		)
+		.map((commit) => commit.sha);
 }
 
 export function parseGitCommitDetail(payload: unknown): GitCommitDetail | null {

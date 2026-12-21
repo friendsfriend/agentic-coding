@@ -3,7 +3,9 @@ import {
 	buildPathTree,
 	filterGitBranches,
 	filterGitFiles,
+	type GitBranchInfo,
 	type GitBranchSubTab,
+	type GitCherryPlan,
 	type GitCommitDetail,
 	type GitCommitSummary,
 	type GitDiffPayload,
@@ -19,6 +21,8 @@ import {
 	type GitWorktreeInfo,
 	gitKindGlyph,
 	gitWriteNeedsConfirmation,
+	orderedCherryPickShas,
+	parseGitCherryPlan,
 	parseGitCommitDetail,
 	parseGitDiff,
 	parseGitLog,
@@ -63,11 +67,11 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	const { ctx, changed, invokeCapability, nextRequestId } = deps;
 	const Dialog = ctx.GetService("Dialog");
 	const Diff = ctx.GetService("Diff");
+	const Menu = ctx.GetService("Menu");
 	const Toast = ctx.GetService("Toast");
 
 	const fileFilterEditor = ctx.CreateEditor("");
 	const branchFilterEditor = ctx.CreateEditor("");
-	const commitMessageEditor = ctx.CreateEditor("");
 
 	let loadedDirectory = "";
 	let subTab: GitSubTab = "changes";
@@ -121,16 +125,33 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	let worktreesAttempt = 0;
 
 	let busy = false;
-	let commitComposerOpen = false;
 	let pendingConfirm: PendingConfirmation | null = null;
 	const collapsedChangeDirs = new Set<string>();
 	const collapsedLocalBranchDirs = new Set<string>();
 	const collapsedRemoteBranchDirs = new Set<string>();
 
+	let cherryDirectory = "";
+	let cherrySource = "";
+	let cherryPlan: GitCherryPlan | null = null;
+	let cherryLoading = false;
+	let cherryError = "";
+	let cherryAttempt = 0;
+	const cherryMarked = new Set<string>();
+
+	function resetCherryPick() {
+		cherryAttempt += 1;
+		cherryDirectory = "";
+		cherrySource = "";
+		cherryPlan = null;
+		cherryLoading = false;
+		cherryError = "";
+		cherryMarked.clear();
+	}
+
 	function resetForDirectory(directory: string) {
 		if (loadedDirectory === directory) return;
 		loadedDirectory = directory;
-		commitComposerOpen = false;
+		resetCherryPick();
 		collapsedChangeDirs.clear();
 		collapsedLocalBranchDirs.clear();
 		collapsedRemoteBranchDirs.clear();
@@ -824,6 +845,32 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		]);
 	}
 
+	function promptCommit(
+		directory: string,
+		stagedCount: number,
+		totalCount: number,
+	) {
+		if (busy || totalCount === 0) return;
+		const commitStaged = stagedCount > 0;
+		task.spawn(async () => {
+			const entered = await Dialog.PromptAsync({
+				title: commitStaged ? "Commit staged changes" : "Commit all changes",
+				body: commitStaged
+					? `${stagedCount} staged file${stagedCount === 1 ? "" : "s"} (${totalCount} total).`
+					: `No files are staged. Commit all ${totalCount} changed file${totalCount === 1 ? "" : "s"}?`,
+				placeholder: "Commit message…",
+				confirmLabel: commitStaged ? "Commit" : "Commit all",
+			});
+			const message = entered?.trim();
+			if (!message || directory !== loadedDirectory) return;
+			executeGitWrite(
+				commitStaged ? "Commit staged" : "Commit all",
+				directory,
+				{ action: commitStaged ? "commit" : "commit-all", message },
+			);
+		});
+	}
+
 	function renderChangesSubTab(
 		view: View,
 		directory: string,
@@ -833,7 +880,6 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		const filtered = filterGitFiles(files, fileFilterEditor.Text());
 		const stagedCount = files.filter((f) => f.staged).length;
 		const unstagedCount = files.filter((f) => f.worktree || !f.staged).length;
-		const commitMsg = commitMessageEditor.Text().trim();
 		const split = width >= 720 && Boolean(selectedFilePath);
 
 		if (selectedFilePath && !split) {
@@ -887,16 +933,16 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						? ui.iconButton({
 								icon: "check",
 								label: "Commit",
-								help: commitComposerOpen
-									? "Hide commit message"
-									: "Commit changes",
+								help:
+									stagedCount > 0
+										? `Commit ${stagedCount} staged file${stagedCount === 1 ? "" : "s"}`
+										: "Commit all changes",
 								size: "small",
-								variant: commitComposerOpen ? "primary" : "ghost",
+								variant: "ghost",
 								disabled: busy,
-								onPress: view.Handler(() => {
-									commitComposerOpen = !commitComposerOpen;
-									changed.Fire();
-								}),
+								onPress: view.Handler(() =>
+									promptCommit(directory, stagedCount, files.length),
+								),
 							})
 						: null,
 					files.length > 0
@@ -915,71 +961,6 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							})
 						: null,
 				]),
-				files.length > 0 && commitComposerOpen
-					? ui.frame(
-							{
-								direction: "col",
-								w: "full",
-								px: 8,
-								py: 6,
-								gap: 6,
-								fill: "surface-1",
-								border: "border-weak",
-								borderWidth: 1,
-								radius: 6,
-							},
-							[
-								ui.field({
-									editor: commitMessageEditor,
-									placeholder: "Commit message…",
-									w: "full",
-								}),
-								ui.row({ w: "full", gap: 6, align: "center" }, [
-									ui.text(`${stagedCount} staged · ${files.length} total`, {
-										size: 11,
-										color: "text-weaker",
-										grow: 1,
-									}),
-									ui.button({
-										text: "Commit staged",
-										size: "small",
-										variant: "primary",
-										disabled: busy || stagedCount === 0 || !commitMsg,
-										onPress: view.Handler(() =>
-											executeGitWrite(
-												"Commit staged",
-												directory,
-												{ action: "commit", message: commitMsg },
-												undefined,
-												() => {
-													commitMessageEditor.SetText("");
-													commitComposerOpen = false;
-												},
-											),
-										),
-									}),
-									ui.button({
-										text: "Commit all",
-										size: "small",
-										variant: "ghost",
-										disabled: busy || !commitMsg,
-										onPress: view.Handler(() =>
-											executeGitWrite(
-												"Commit all",
-												directory,
-												{ action: "commit-all", message: commitMsg },
-												undefined,
-												() => {
-													commitMessageEditor.SetText("");
-													commitComposerOpen = false;
-												},
-											),
-										),
-									}),
-								]),
-							],
-						)
-					: null,
 				filtered.length === 0
 					? ui.text(
 							files.length === 0
@@ -1022,6 +1003,492 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			listColumn,
 			renderDiffPane(view, directory),
 		]);
+	}
+
+	function remoteForBranch(branch: GitBranchInfo): string {
+		if (branch.upstream) {
+			const idx = branch.upstream.indexOf("/");
+			if (idx > 0) return branch.upstream.slice(0, idx);
+		}
+		return inferPushRemote();
+	}
+
+	function openCherryPick(directory: string, source: string) {
+		if (busy) return;
+		const attempt = ++cherryAttempt;
+		cherryDirectory = directory;
+		cherrySource = source;
+		cherryPlan = null;
+		cherryLoading = true;
+		cherryError = "";
+		cherryMarked.clear();
+		changed.Fire();
+		Dialog.Open("cherry-pick");
+		task.spawn(async () => {
+			const res = await invokeCapability(
+				"env_git_cherry_plan",
+				{ repository: directory, session: true, source },
+				directory,
+			);
+			if (attempt !== cherryAttempt || directory !== loadedDirectory) return;
+			cherryLoading = false;
+			if (!res.ok) {
+				cherryError = res.error;
+			} else {
+				const parsed = parseGitCherryPlan(res.result);
+				if (!parsed || parsed.note === "unavailable") {
+					cherryError = "Cherry-pick plan is unavailable for this branch.";
+				} else {
+					cherryPlan = parsed;
+				}
+			}
+			changed.Fire();
+		});
+	}
+
+	function applyCherryPick() {
+		const plan = cherryPlan;
+		const directory = cherryDirectory;
+		if (busy || !plan || !directory || directory !== loadedDirectory) return;
+		const commits = orderedCherryPickShas(plan, cherryMarked);
+		if (commits.length === 0) return;
+		Dialog.Close();
+		runGitAction(
+			`Cherry-pick ${commits.length} commit${commits.length === 1 ? "" : "s"} from ${plan.source}`,
+			directory,
+			{ action: "cherry-pick", branch: plan.source, commits },
+		);
+	}
+
+	function renderCherryCommitRow(
+		view: View,
+		commit: GitCommitSummary,
+		opts: {
+			readonly isSource: boolean;
+			readonly missing: ReadonlySet<string>;
+			readonly merges: ReadonlySet<string>;
+			readonly targetOnly: ReadonlySet<string>;
+		},
+	): UiNode {
+		const isMerge = opts.isSource && opts.merges.has(commit.sha);
+		const isMissing = opts.isSource && opts.missing.has(commit.sha);
+		const canMark = isMissing && !isMerge;
+		const isMarked = canMark && cherryMarked.has(commit.sha);
+		const isTargetOnly = !opts.isSource && opts.targetOnly.has(commit.sha);
+		const isPresent = opts.isSource && !isMissing && !isMerge;
+
+		return ui.frame(
+			{
+				direction: "row",
+				w: "full",
+				px: 8,
+				py: 5,
+				gap: 6,
+				align: "center",
+				radius: 4,
+				fill: isMarked ? "surface-selected" : undefined,
+				hover: canMark ? "surface-hover" : undefined,
+				help: `${commit.sha} — ${commit.subject}`,
+				...(canMark
+					? {
+							onPress: view.Handler(() => {
+								if (cherryMarked.has(commit.sha)) {
+									cherryMarked.delete(commit.sha);
+								} else {
+									cherryMarked.add(commit.sha);
+								}
+								changed.Fire();
+							}),
+						}
+					: {}),
+			},
+			[
+				opts.isSource
+					? ui.text(canMark ? (isMarked ? "☑" : "☐") : "·", {
+							size: 12,
+							mono: true,
+							color: isMarked
+								? "accent"
+								: canMark
+									? "text-weak"
+									: "text-weaker",
+						})
+					: ui.text("◦", { size: 10, color: "text-weaker" }),
+				ui.badge({ text: commit.shortSha, variant: "neutral" }),
+				ui.text(commit.subject, {
+					size: 12,
+					weight: isMarked ? "semibold" : "regular",
+					color: isMarked
+						? "text-strong"
+						: isPresent
+							? "text-weak"
+							: "text-base",
+					truncate: true,
+					grow: 1,
+					minW: 0,
+				}),
+				commit.author
+					? ui.text(commit.author, {
+							size: 10,
+							color: "text-weaker",
+							truncate: true,
+						})
+					: null,
+				isTargetOnly
+					? ui.badge({ text: "only current", variant: "success" })
+					: null,
+				isMerge ? ui.badge({ text: "merge", variant: "warning" }) : null,
+				canMark ? ui.badge({ text: "missing", variant: "warning" }) : null,
+				isPresent ? ui.badge({ text: "present", variant: "neutral" }) : null,
+			],
+		);
+	}
+
+	function renderCherryPickDialog(view: View): UiNode {
+		const plan = cherryPlan;
+		const missingSet = new Set(plan?.missing ?? []);
+		const mergesSet = new Set(plan?.merges ?? []);
+		const targetOnlySet = new Set(plan?.targetOnly ?? []);
+		const pickable = (plan?.sourceCommits ?? []).filter(
+			(c) => missingSet.has(c.sha) && !mergesSet.has(c.sha),
+		);
+		const markedCount = plan
+			? orderedCherryPickShas(plan, cherryMarked).length
+			: 0;
+
+		return ui.col({ w: "full", h: "full", minH: 0, gap: 10, px: 14, py: 14 }, [
+			ui.row({ w: "full", gap: 8, align: "center" }, [
+				ui.text(
+					plan
+						? `Cherry-pick from ${plan.source} → ${plan.target}`
+						: `Cherry-pick from ${cherrySource}`,
+					{
+						size: 13,
+						weight: "semibold",
+						color: "text-strong",
+						truncate: true,
+						grow: 1,
+						minW: 0,
+					},
+				),
+				plan
+					? ui.badge({
+							text: `${pickable.length} missing · ${markedCount} marked`,
+							variant: markedCount > 0 ? "accent" : "neutral",
+						})
+					: null,
+			]),
+			cherryLoading
+				? ui.row({ gap: 8, align: "center", py: 16, grow: 1 }, [
+						ui.loader({ size: 14 }),
+						ui.text(`Loading cherry-pick plan for ${cherrySource}…`, {
+							size: 12,
+							color: "text-weak",
+						}),
+					])
+				: cherryError || !plan
+					? ui.col({ grow: 1, minH: 0, py: 12 }, [
+							ui.text(cherryError || "Unable to load cherry-pick plan.", {
+								size: 12,
+								color: "status-danger",
+								wrap: true,
+							}),
+						])
+					: ui.col({ w: "full", grow: 1, minH: 0, gap: 10 }, [
+							ui.col({ w: "full", grow: 1, minH: 0, gap: 4 }, [
+								ui.row({ w: "full", gap: 6, align: "center" }, [
+									ui.text(`Current · ${plan.target}`, {
+										size: 12,
+										weight: "semibold",
+										color: "text-strong",
+										truncate: true,
+										grow: 1,
+										minW: 0,
+									}),
+									ui.badge({
+										text: String(plan.targetCommits.length),
+										variant: "neutral",
+									}),
+								]),
+								ui.frame(
+									{
+										direction: "col",
+										w: "full",
+										grow: 1,
+										minH: 0,
+										gap: 1,
+										px: 6,
+										py: 6,
+										fill: "bg-weak",
+										border: "border-weak",
+										borderWidth: 1,
+										radius: 6,
+										scrollY: true,
+									},
+									plan.targetCommits.length === 0
+										? [
+												ui.text("No commits on current branch.", {
+													size: 12,
+													color: "text-weak",
+												}),
+											]
+										: plan.targetCommits.map((commit) =>
+												renderCherryCommitRow(view, commit, {
+													isSource: false,
+													missing: missingSet,
+													merges: mergesSet,
+													targetOnly: targetOnlySet,
+												}),
+											),
+								),
+							]),
+							ui.col({ w: "full", grow: 1, minH: 0, gap: 4 }, [
+								ui.row({ w: "full", gap: 6, align: "center" }, [
+									ui.text(`Selected · ${plan.source}`, {
+										size: 12,
+										weight: "semibold",
+										color: "text-strong",
+										truncate: true,
+										grow: 1,
+										minW: 0,
+									}),
+									ui.text("Click missing commits to mark", {
+										size: 11,
+										color: "text-weaker",
+									}),
+									ui.badge({
+										text: String(plan.sourceCommits.length),
+										variant: "neutral",
+									}),
+								]),
+								ui.frame(
+									{
+										direction: "col",
+										w: "full",
+										grow: 1,
+										minH: 0,
+										gap: 1,
+										px: 6,
+										py: 6,
+										fill: "bg-weak",
+										border: "border-weak",
+										borderWidth: 1,
+										radius: 6,
+										scrollY: true,
+									},
+									plan.sourceCommits.length === 0
+										? [
+												ui.text("No commits on source branch.", {
+													size: 12,
+													color: "text-weak",
+												}),
+											]
+										: plan.sourceCommits.map((commit) =>
+												renderCherryCommitRow(view, commit, {
+													isSource: true,
+													missing: missingSet,
+													merges: mergesSet,
+													targetOnly: targetOnlySet,
+												}),
+											),
+								),
+							]),
+						]),
+			ui.row({ w: "full", gap: 6, align: "center" }, [
+				pickable.length > 0
+					? ui.button({
+							text: "Mark all missing",
+							size: "small",
+							variant: "ghost",
+							disabled: busy,
+							onPress: view.Handler(() => {
+								for (const c of pickable) cherryMarked.add(c.sha);
+								changed.Fire();
+							}),
+						})
+					: null,
+				markedCount > 0
+					? ui.button({
+							text: "Clear",
+							size: "small",
+							variant: "ghost",
+							disabled: busy,
+							onPress: view.Handler(() => {
+								cherryMarked.clear();
+								changed.Fire();
+							}),
+						})
+					: null,
+				ui.spacer(),
+				ui.button({
+					text: "Cancel",
+					size: "small",
+					variant: "ghost",
+					onPress: view.Handler(() => {
+						Dialog.Close();
+						resetCherryPick();
+					}),
+				}),
+				ui.button({
+					text:
+						markedCount > 0
+							? `Apply cherry-pick (${markedCount})`
+							: "Apply cherry-pick",
+					size: "small",
+					variant: "primary",
+					disabled: busy || markedCount === 0,
+					onPress: view.Handler(() => applyCherryPick()),
+				}),
+			]),
+		]);
+	}
+
+	ctx.AddDialog({
+		id: "cherry-pick",
+		title: "Cherry-pick commits",
+		size: "large",
+		render: (view) =>
+			view.Memo(
+				"env-git-cherry-pick-dialog",
+				`${cherryDirectory}:${cherrySource}:${cherryLoading}:${cherryError}:${cherryMarked.size}:${busy}:${changed.Version()}`,
+				() => renderCherryPickDialog(view),
+			),
+		onDismiss: () => {
+			resetCherryPick();
+		},
+	});
+
+	function openLocalBranchMenu(
+		directory: string,
+		branch: GitBranchInfo,
+		anchorKey: string,
+	) {
+		if (busy) return;
+		const currentBranch = statusSummary?.branch ?? "current";
+		const remoteName = remoteForBranch(branch);
+		const items: MenuEntry[] = [];
+		if (!branch.current) {
+			items.push({ id: "checkout", title: "Checkout", icon: "branch" });
+		}
+		items.push(
+			{
+				id: "pull",
+				title: "Pull",
+				icon: "arrow-down-to-line",
+				enabled: branch.current,
+				detail: branch.current
+					? branch.upstream || remoteName
+					: "Checkout first",
+			},
+			{
+				id: "push",
+				title: "Push",
+				icon: "cloud-upload",
+				detail: branch.upstream || remoteName,
+			},
+		);
+		if (!branch.current) {
+			items.push(
+				{
+					id: "cherry-pick",
+					title: "Cherry-pick…",
+					icon: "branch-out",
+					detail: `into ${currentBranch}`,
+				},
+				{ kind: "separator" },
+				{
+					id: "merge",
+					title: `Merge into ${currentBranch}`,
+					icon: "fork",
+				},
+				{
+					id: "rebase",
+					title: `Rebase ${currentBranch} onto ${branch.name}`,
+					icon: "outline-rotate-clockwise",
+				},
+				{ kind: "separator" },
+				{
+					id: "delete",
+					title: "Delete branch",
+					icon: "trash",
+					danger: true,
+				},
+			);
+		}
+		task.spawn(async () => {
+			const picked = await Menu.OpenAsync({
+				anchorKey,
+				side: "bottom",
+				align: "end",
+				label: branch.name,
+				items,
+			});
+			if (!picked || directory !== loadedDirectory) return;
+			switch (picked) {
+				case "checkout":
+					runGitAction(`Checkout ${branch.name}`, directory, {
+						action: "checkout",
+						branch: branch.name,
+					});
+					break;
+				case "pull":
+					runGitAction("Pull", directory, { action: "pull" });
+					break;
+				case "push":
+					executeGitWrite(`Push ${branch.name}`, directory, {
+						action: "push",
+						branch: branch.name,
+						remote: remoteName,
+						setUpstream: !branch.upstream,
+					});
+					break;
+				case "cherry-pick":
+					openCherryPick(directory, branch.name);
+					break;
+				case "merge":
+					executeGitWrite(`Merge ${branch.name}`, directory, {
+						action: "merge",
+						branch: branch.name,
+					});
+					break;
+				case "rebase":
+					executeGitWrite(`Rebase onto ${branch.name}`, directory, {
+						action: "rebase",
+						branch: branch.name,
+					});
+					break;
+				case "delete":
+					runGitAction(`Delete branch ${branch.name}`, directory, {
+						action: "branch-delete",
+						branch: branch.name,
+					});
+					break;
+			}
+		});
+	}
+
+	function openRemoteBranchMenu(
+		directory: string,
+		branchName: string,
+		anchorKey: string,
+	) {
+		if (busy) return;
+		task.spawn(async () => {
+			const picked = await Menu.OpenAsync({
+				anchorKey,
+				side: "bottom",
+				align: "end",
+				label: branchName,
+				items: [{ id: "checkout-remote", title: "Checkout", icon: "branch" }],
+			});
+			if (!picked || directory !== loadedDirectory) return;
+			if (picked === "checkout-remote") {
+				runGitAction(`Checkout ${branchName}`, directory, {
+					action: "checkout-remote",
+					branch: branchName,
+				});
+			}
+		});
 	}
 
 	function promptCreateBranch(directory: string) {
@@ -1126,19 +1593,28 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 										);
 									}
 									const b = entry.item;
+									const rowKey = `git-local-branch:${b.name}`;
+									const openMenu = view.Handler(() =>
+										openLocalBranchMenu(directory, b, rowKey),
+									);
 									return ui.frame(
 										{
+											key: rowKey,
 											direction: "row",
 											w: "full",
 											pl: 8 + entry.depth * 14,
-											pr: 6,
-											py: 4,
+											pr: 8,
+											py: 5,
 											gap: 6,
 											align: "center",
 											radius: 4,
 											fill: b.current ? "surface-selected" : undefined,
 											hover: b.current ? undefined : "surface-hover",
-											help: b.upstream ? `${b.name} → ${b.upstream}` : b.name,
+											help: b.upstream
+												? `${b.name} → ${b.upstream} (right-click or click for actions)`
+												: `${b.name} (right-click or click for actions)`,
+											onPress: openMenu,
+											onContextMenu: openMenu,
 										},
 										[
 											ui.text(b.current ? "●" : "◦", {
@@ -1154,68 +1630,29 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 												grow: 1,
 												minW: 0,
 											}),
+											b.current
+												? ui.badge({ text: "current", variant: "accent" })
+												: null,
 											b.ahead > 0
-												? ui.text(`↑${b.ahead}`, {
-														size: 10,
-														mono: true,
-														color: "text-weak",
+												? ui.badge({
+														text: `↑${b.ahead}`,
+														variant: "success",
 													})
 												: null,
 											b.behind > 0
-												? ui.text(`↓${b.behind}`, {
-														size: 10,
-														mono: true,
-														color: "status-warning",
+												? ui.badge({
+														text: `↓${b.behind}`,
+														variant: "warning",
 													})
 												: null,
 											b.gone
 												? ui.badge({ text: "gone", variant: "danger" })
 												: null,
-											!b.current
-												? ui.button({
-														text: "Checkout",
-														size: "small",
-														variant: "ghost",
-														disabled: busy,
-														onPress: view.Handler(() =>
-															runGitAction(`Checkout ${b.name}`, directory, {
-																action: "checkout",
-																branch: b.name,
-															}),
-														),
-													})
+											b.upstream && b.ahead === 0 && b.behind === 0 && !b.gone
+												? ui.badge({ text: "synced", variant: "neutral" })
 												: null,
-											!b.current
-												? ui.button({
-														text: "Merge",
-														size: "small",
-														variant: "ghost",
-														disabled: busy,
-														onPress: view.Handler(() =>
-															executeGitWrite(`Merge ${b.name}`, directory, {
-																action: "merge",
-																branch: b.name,
-															}),
-														),
-													})
-												: null,
-											!b.current
-												? ui.button({
-														text: "Delete",
-														size: "small",
-														variant: "ghost",
-														disabled: busy,
-														onPress: view.Handler(() =>
-															runGitAction(
-																`Delete branch ${b.name}`,
-																directory,
-																{
-																	action: "branch-delete",
-																	branch: b.name,
-																},
-															),
-														),
-													})
+											!b.upstream && !b.gone
+												? ui.badge({ text: "local", variant: "neutral" })
 												: null,
 										],
 									);
@@ -1256,18 +1693,25 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 										);
 									}
 									const rb = entry.item;
+									const rowKey = `git-remote-branch:${rb.name}`;
+									const openMenu = view.Handler(() =>
+										openRemoteBranchMenu(directory, rb.name, rowKey),
+									);
 									return ui.frame(
 										{
+											key: rowKey,
 											direction: "row",
 											w: "full",
 											pl: 8 + entry.depth * 14,
-											pr: 6,
-											py: 4,
+											pr: 8,
+											py: 5,
 											gap: 6,
 											align: "center",
 											radius: 4,
 											hover: "surface-hover",
-											help: rb.name,
+											help: `${rb.name} (right-click or click for actions)`,
+											onPress: openMenu,
+											onContextMenu: openMenu,
 										},
 										[
 											ui.text("◦", { size: 10, color: "text-weaker" }),
@@ -1279,18 +1723,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 												grow: 1,
 												minW: 0,
 											}),
-											ui.button({
-												text: "Checkout",
-												size: "small",
-												variant: "ghost",
-												disabled: busy,
-												onPress: view.Handler(() =>
-													runGitAction(`Checkout ${rb.name}`, directory, {
-														action: "checkout-remote",
-														branch: rb.name,
-													}),
-												),
-											}),
+											ui.badge({ text: "remote", variant: "neutral" }),
 										],
 									);
 								}),
@@ -1786,7 +2219,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			return statusSummary;
 		},
 		version() {
-			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}:${commitMessageEditor.Version()}`;
+			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}`;
 		},
 		render(view: View, directory: string, width: number): UiNode {
 			if (directory && directory !== loadedDirectory && !statusLoading) {
