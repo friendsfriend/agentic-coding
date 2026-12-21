@@ -1,0 +1,8 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "agent-tree"
+name = "Agent Tree"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Inspect and navigate the session and subagent family tree"
+capabilities = []

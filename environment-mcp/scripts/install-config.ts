@@ -163,6 +163,9 @@ function openCode(
 		candidates.find(({ servers }) =>
 			Object.hasOwn(servers, "environment-mcp"),
 		) ?? candidates[0];
+	const ui = join(checkout, "environment-mcp/opencode-plugin");
+	const events = join(checkout, "opencode/plugin/events");
+	const developerReview = join(checkout, "opencode/plugin/developer-review");
 	if (command) {
 		const bridge = object(
 			chosen.servers["environment-mcp"] ?? {},
@@ -171,6 +174,63 @@ function openCode(
 		chosen.servers["environment-mcp"] = { ...bridge, type: "local", command };
 		chosen.mcp.servers = chosen.servers;
 		chosen.config.mcp = chosen.mcp;
+
+		const desktopLocal = [
+			join(checkout, "opencode/plugin/agent-tree"),
+			events,
+			join(checkout, "opencode/plugin/vim"),
+			developerReview,
+			...(clientToken ? [ui] : []),
+		];
+		const resolveLocalPluginId = (
+			entry: unknown,
+			managed: readonly string[],
+		) => {
+			const id = packageId(entry);
+			if (
+				typeof id === "string" &&
+				(isAbsolute(id) || id.startsWith("./") || id.startsWith("../"))
+			) {
+				const resolved = resolve(dir, id);
+				if (managed.includes(resolved)) return resolved;
+			}
+			return id;
+		};
+		const existingDesktopPlugins = chosen.config.plugins ?? [];
+		if (!Array.isArray(existingDesktopPlugins))
+			throw new Error(`Expected a plugins array: ${chosen.path}`);
+		const seenDesktop = new Set<string>();
+		chosen.config.plugins = existingDesktopPlugins
+			.filter((entry) => {
+				const id = resolveLocalPluginId(entry, desktopLocal);
+				if (typeof id !== "string" || !desktopLocal.includes(id)) return true;
+				if (seenDesktop.has(id)) return false;
+				seenDesktop.add(id);
+				return true;
+			})
+			.map((entry) => {
+				if (!clientToken || resolveLocalPluginId(entry, desktopLocal) !== ui)
+					return entry;
+				const plugin = typeof entry === "string" ? {} : object(entry, ui);
+				return {
+					...plugin,
+					package: ui,
+					options: {
+						...object(plugin.options ?? {}, `${ui}: options`),
+						url,
+						tokenFile: clientToken,
+					},
+				};
+			})
+			.concat(
+				desktopLocal
+					.filter((id) => !seenDesktop.has(id))
+					.map((id) =>
+						id === ui && clientToken
+							? { package: ui, options: { url, tokenFile: clientToken } }
+							: id,
+					),
+			);
 	}
 
 	const path = join(dir, "cli.json");
@@ -179,8 +239,6 @@ function openCode(
 	const plugins = cli.plugins ?? [];
 	if (!Array.isArray(plugins))
 		throw new Error(`Expected a plugins array: ${path}`);
-	const ui = join(checkout, "environment-mcp/opencode-plugin");
-	const events = join(checkout, "opencode/plugin/events");
 	// Match local path spellings relative to cli.json as OpenCode does. Do
 	// not resolve package names or rewrite the retained entry and its options.
 	const localPluginId = (entry: unknown) => {

@@ -22,6 +22,7 @@ const ui = join(checkout, "environment-mcp/opencode-plugin");
 const tree = join(checkout, "opencode/plugin/agent-tree");
 const events = join(checkout, "opencode/plugin/events");
 const vim = join(checkout, "opencode/plugin/vim");
+const developerReview = join(checkout, "opencode/plugin/developer-review");
 const linux = process.platform === "linux";
 const read = (file: string) => readFileSync(file, "utf8");
 const json = (file: string) => JSON.parse(read(file));
@@ -157,6 +158,16 @@ test("fresh installation registers the checkout without targets and creates priv
 				agent,
 			],
 		});
+		expect(json(bridge).plugins).toEqual([
+			tree,
+			events,
+			vim,
+			developerReview,
+			{
+				package: ui,
+				options: { url: "http://127.0.0.1:38471", tokenFile: client },
+			},
+		]);
 		expect(json(tui).plugins).toEqual([
 			tree,
 			events,

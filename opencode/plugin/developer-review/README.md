@@ -76,12 +76,11 @@ comment before choosing **Finish review** to check that it reaches the agent.
 
 The plugin refuses unsupported captures (for example binaries, submodules,
 unmerged or sparse index entries, configured external clean/process filters,
-non-UTF-8 data, and terminal control characters). It does not truncate a review:
-limits include 100 files, 512 KiB of Git output per command, and 8,000 patch
-lines. Git work runs in a temporary index and object directory; detected
-concurrent capture changes fail the review. Pending state is in memory and
-bounded to one review per session and eight per plugin instance. It is not
-restored after server reload or shutdown.
+non-UTF-8 data, and terminal control characters). It does not truncate a review
+or enforce a fixed file-count, byte, or line snapshot cap. Git work runs in a
+temporary index and object directory; detected concurrent capture changes fail
+the review. Pending state is in memory and bounded to one review per session and
+eight per plugin instance. It is not restored after server reload or shutdown.
 
 ### Local TUI story
 

@@ -11,6 +11,7 @@ import {
 	pushHealthRpc,
 	type StreamHealth,
 } from "./src/push-health.ts";
+import { uiCapabilityRpc } from "./src/ui-rpc.ts";
 
 type Result = {
 	output?: unknown;
@@ -148,6 +149,22 @@ export default {
 					runtimeExit: summary(health.runtimeExit),
 				}),
 				diagnostics: async () => JSON.parse(JSON.stringify(health)),
+			})
+			.catch(() => undefined);
+		const uiRpc = await context.rpc
+			?.register(uiCapabilityRpc, {
+				list: async () => ({
+					capabilities: [
+						...(await createEnvironmentApi(context.options).list()),
+					],
+				}),
+				invoke: async ({ name, input }, call) => ({
+					result: await createEnvironmentApi(context.options).invoke(
+						name,
+						input,
+						{ signal: call.signal },
+					),
+				}),
 			})
 			.catch(() => undefined);
 		let disposed = false;
@@ -308,6 +325,7 @@ export default {
 			abort.abort();
 			await Promise.all(sources.map((source) => source.close()));
 			await events.catch(() => {});
+			await uiRpc?.dispose().catch(() => {});
 			await rpc?.dispose().catch(() => {});
 			throw error;
 		}
@@ -319,6 +337,7 @@ export default {
 			} finally {
 				await Promise.all(sources.map((source) => source.close()));
 				await events.catch(() => {});
+				await uiRpc?.dispose().catch(() => {});
 				await rpc?.dispose().catch(() => {});
 			}
 		};

@@ -6,11 +6,12 @@
 	"exports": {
 		".": "./src/server.ts",
 		"./server": "./src/server.ts",
-		"./tui": "./src/tui.tsx"
+		"./tui": "./src/tui.tsx",
+		"./gui-experimental": "./gui/plugin.toml"
 	},
 	"scripts": {
 		"lint": "biome check .",
-		"type-check": "tsc --noEmit",
+		"type-check": "tsc --noEmit && tsc -p gui/tsconfig.json --noEmit",
 		"test": "bun test",
 		"compile:source": "bun scripts/compile.ts"
 	},
@@ -19,9 +20,9 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.4.6",
-		"@opencode/client": "2.4.3",
-		"@opencode/plugin": "2.4.3",
-		"@opencode/theme": "2.4.3",
+		"@opencode/client": "2.6.6",
+		"@opencode/plugin": "2.6.6",
+		"@opencode/theme": "2.6.6",
 		"@opentui/core": "0.9.9",
 		"@opentui/keymap": "0.9.9",
 		"@opentui/solid": "0.9.9",

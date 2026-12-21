@@ -60,15 +60,14 @@ export function pendingReviews(changed: (sessionID: string) => void) {
 			const summary = input.summary.trim();
 			const annotations = input.annotations ?? [];
 			if (
-				!validText(summary, 300) ||
-				/[\n\t]/.test(summary) ||
+				!validText(summary, 4000) ||
 				annotations.length > 20 ||
 				annotations.some(
 					(note) => !validText(note.text, 200) || /[\n\t]/.test(note.text),
 				)
 			)
 				return failed(
-					"Provide a short single-line summary and at most 20 short single-line annotations.",
+					"Provide a non-empty summary (at most 4000 characters) and at most 20 short single-line annotations.",
 				);
 			const controller = new AbortController();
 			const active = AbortSignal.any([signal, controller.signal]);

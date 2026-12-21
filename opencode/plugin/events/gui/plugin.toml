@@ -1,0 +1,8 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "events"
+name = "Event Watches"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Inspect active and paused event watches for the current session"
+capabilities = []

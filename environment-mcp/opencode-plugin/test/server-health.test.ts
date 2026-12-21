@@ -163,8 +163,11 @@ test("push diagnostics update without invalidating an unchanged snapshot", async
 				async get() {},
 			},
 			rpc: {
-				async register(_definition: unknown, registered: typeof handlers) {
-					handlers = registered;
+				async register(
+					definition: { id?: string },
+					registered: typeof handlers,
+				) {
+					if (definition.id === "environment-push-v1") handlers = registered;
 					return {
 						async dispose() {},
 						events: {

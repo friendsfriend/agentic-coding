@@ -7,9 +7,8 @@ import type {
 	Renderable,
 	ScrollBoxRenderable,
 	TextareaRenderable,
-	TextRenderable,
 } from "@opentui/core";
-import { CliRenderEvents, MouseButton } from "@opentui/core";
+import { CliRenderEvents, MouseButton, SyntaxStyle } from "@opentui/core";
 import { useRenderer, useTerminalDimensions } from "@opentui/solid";
 import {
 	createEffect,
@@ -30,6 +29,56 @@ import {
 	type Review,
 	rpc,
 } from "./protocol";
+
+const syntaxCache = new WeakMap<object, Map<Context["theme"], SyntaxStyle>>();
+
+function markdownSyntax(
+	theme: Context["theme"],
+	renderer: ReturnType<typeof useRenderer>,
+) {
+	try {
+		const owner =
+			(renderer as unknown as { nativeScene?: object }).nativeScene ?? renderer;
+		const byTheme = syntaxCache.get(owner) ?? new Map();
+		const cached = byTheme.get(theme);
+		if (cached) return cached;
+		const create = SyntaxStyle.fromStyles as unknown as (
+			styles: Record<string, unknown>,
+			owner?: object,
+		) => SyntaxStyle;
+		const style = create(
+			{
+				default: { fg: theme.text.base },
+				"markup.heading": { fg: theme.text.feedback.info.base, bold: true },
+				"markup.heading.1": { fg: theme.text.feedback.info.base, bold: true },
+				"markup.heading.2": { fg: theme.text.feedback.info.base, bold: true },
+				"markup.heading.3": { fg: theme.text.feedback.info.base, bold: true },
+				"markup.bold": { fg: theme.text.action.primary.base, bold: true },
+				"markup.strong": { fg: theme.text.action.primary.base, bold: true },
+				"markup.italic": {
+					fg: theme.text.feedback.warning.base,
+					italic: true,
+				},
+				"markup.list": { fg: theme.text.feedback.info.base },
+				"markup.raw": { fg: theme.text.feedback.success.base },
+				"markup.raw.inline": { fg: theme.text.feedback.success.base },
+				"markup.link": { fg: theme.text.feedback.info.base, underline: true },
+				"markup.link.label": {
+					fg: theme.text.feedback.info.base,
+					underline: true,
+				},
+				"markup.link.url": { fg: theme.text.muted },
+				"markup.quote": { fg: theme.text.muted, italic: true },
+			},
+			owner,
+		);
+		byTheme.set(theme, style);
+		if (!syntaxCache.has(owner)) syntaxCache.set(owner, byTheme);
+		return style;
+	} catch {
+		return undefined as unknown as SyntaxStyle;
+	}
+}
 
 function reviewColors(context: Context) {
 	return {
@@ -104,6 +153,9 @@ function InlineReview(props: {
 	});
 	const dimensions = useTerminalDimensions();
 	const renderer = useRenderer();
+	const summarySyntax = createMemo(() =>
+		markdownSyntax(props.context.theme, renderer),
+	);
 	const [focusedNode, setFocusedNode] = createSignal(
 		renderer.currentFocusedRenderable,
 	);
@@ -116,7 +168,6 @@ function InlineReview(props: {
 	const nodes = new Map<Control, Renderable>();
 	let viewport: ScrollBoxRenderable;
 	let summary: ScrollBoxRenderable;
-	let summaryText: TextRenderable;
 	let editor: TextareaRenderable;
 	let editorChrome: BoxRenderable;
 	let treeField: Renderable;
@@ -131,7 +182,7 @@ function InlineReview(props: {
 			),
 	);
 	const budget = () => Math.max(1, dimensions().height - 7);
-	const summaryHeight = () => Math.min(5, budget(), summaryRows());
+	const summaryHeight = () => Math.min(8, budget(), summaryRows());
 	const feedbackViewport = editorViewport(
 		() => Math.min(3, budget()),
 		(fn) => viewport.afterLayout(fn),
@@ -208,7 +259,11 @@ function InlineReview(props: {
 		viewport.afterLayout(() => {
 			measurementPending = false;
 			if (viewport.isDestroyed || minimized()) return;
-			const summaryLines = Math.max(1, summaryText.virtualLineCount);
+			const summaryLines = Math.max(
+				1,
+				summary.scrollHeight ||
+					(props.review()?.summary.split("\n").length ?? 1),
+			);
 			if (summaryLines !== summaryRows()) {
 				setSummaryRows(summaryLines);
 				// New heights can change scrollbar gutters and thus wrap widths.
@@ -452,18 +507,13 @@ function InlineReview(props: {
 					focusable={false}
 					{...reviewClick(() => focus("summary"))}
 				>
-					<text
+					<markdown
+						content={props.review()?.summary ?? ""}
+						syntaxStyle={summarySyntax()}
 						fg={colors.text}
-						wrapMode="word"
 						flexShrink={0}
-						ref={(node) => {
-							summaryText = node;
-						}}
-						height={summaryRows()}
 						onSizeChange={measureLayout}
-					>
-						{props.review()?.summary}
-					</text>
+					/>
 				</scrollbox>
 				<box height={1} flexShrink={0} />
 				<EditorChrome

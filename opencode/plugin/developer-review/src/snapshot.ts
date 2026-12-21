@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { splitPatchBlocks } from "./protocol";
 
-const maxBytes = 512 * 1024;
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 export type Mode = "direct" | "feature";
 
@@ -55,10 +54,7 @@ export async function capture(
 				child.stdout?.on("data", (chunk: Buffer) => {
 					if (failed) return;
 					size += chunk.length;
-					if (size > maxBytes) {
-						failed = true;
-						child.kill("SIGKILL");
-					} else chunks.push(chunk);
+					chunks.push(chunk);
 				});
 				child.stdin?.on("error", () => {
 					failed = true;
@@ -73,9 +69,7 @@ export async function capture(
 			});
 			return decode.decode(stdout);
 		} catch {
-			throw new Error(
-				`Git ${args[0]} failed, timed out, or exceeded the snapshot limit.`,
-			);
+			throw new Error(`Git ${args[0]} failed or timed out.`);
 		}
 	};
 	directory = (await git(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
@@ -202,8 +196,6 @@ export async function capture(
 			// Git emits a deletion patch followed by an addition patch for a type change.
 			paths.push({ path, blocks: status === "T" ? 2 : 1 });
 		}
-		if (paths.length > 100)
-			throw new Error("Review exceeds 100 changed files.");
 		const patch = await git(
 			[
 				...diff,
@@ -218,8 +210,6 @@ export async function capture(
 			isolated,
 		);
 		const blocks = splitPatchBlocks(patch);
-		if (patch.split("\n").length > 8_000)
-			throw new Error("Review exceeds 8,000 diff lines.");
 		// biome-ignore lint/suspicious/noControlCharactersInRegex: Reject unsafe terminal output.
 		const controls = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u;
 		if (
