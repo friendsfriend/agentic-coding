@@ -100,7 +100,13 @@ export function createCapabilities(deps: {
 	gitActions: GitActionPort;
 	providers?: ProviderPort;
 	kubernetes?: KubernetesPort;
-	config?: ConfigurationWriteService;
+	config?: Pick<ConfigurationWriteService, "revision" | "preview" | "apply">;
+	provisioning?: ReturnType<
+		typeof import("../services/provider-provisioning.ts").createProviderProvisioning
+	>;
+	protectedRepository?: (
+		repository: string,
+	) => { repository: string; valid: boolean } | undefined;
 	execution?: ExecutionSession;
 	refresh?: () => Record<string, unknown>;
 	/** Controller-wide read-only safety facts across authenticated scopes. */
@@ -110,6 +116,30 @@ export function createCapabilities(deps: {
 	workspaceApps?: () => readonly WorkspaceAppRef[];
 }): EnvironmentCapabilities {
 	const providers = deps.providers;
+	const provisioning = deps.provisioning;
+	const repositoryVisible = (directory: string) => {
+		const protectedRoot = deps.protectedRepository?.(directory);
+		return (
+			!protectedRoot ||
+			(protectedRoot.valid &&
+				deps.repositories.includes(protectedRoot.repository))
+		);
+	};
+	const authorizeWorkspacePath = (directory: string) => {
+		if (!repositoryVisible(directory))
+			throw new OperationRefusal("repository-unauthorized");
+		return directory;
+	};
+	const authorizedWorkspaceDirectory = (
+		input: Parameters<typeof resolveWorkspaceDirectory>[0] & {
+			browsed?: string;
+		},
+	) => {
+		const directory = authorizeWorkspacePath(resolveWorkspaceDirectory(input));
+		if (input.browsed !== undefined)
+			authorizeWorkspacePath(path.resolve(input.browsed));
+		return directory;
+	};
 	const providerName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 	const providerRepository = z.string().min(1).max(256);
 	const providerState = z.enum(["open", "closed", "all"]).default("open");
@@ -165,6 +195,18 @@ export function createCapabilities(deps: {
 						query,
 						repositories: await providers.repositories(provider, query, signal),
 					}),
+				),
+				capability(
+					"env_provider_checkout_source",
+					"Inspect provider checkout source",
+					"Inspect a configured provider repository by namespaced name or Git remote URL and list branch choices. Search bare names with env_provider_repos and select a namespaced result explicitly.",
+					z.strictObject({
+						provider: providerName,
+						repository: z.string().trim().min(1).max(4096),
+					}),
+					{ readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+					async ({ provider, repository }, { signal }) =>
+						providers.checkoutSource(provider, repository, signal),
 				),
 				capability(
 					"env_provider_repository",
@@ -966,7 +1008,11 @@ export function createCapabilities(deps: {
 					"List read-only Kubernetes clusters explicitly authorized for this client's repositories, with cluster id, context and repository scope. Kubeconfig paths and environment values are never returned.",
 					z.strictObject({}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-					async () => ({ clusters: kubernetes.list(deps.repositories) }),
+					async () => ({
+						clusters: kubernetes.list(
+							deps.repositories.filter(repositoryVisible),
+						),
+					}),
 				),
 				capability(
 					"env_cluster_resources",
@@ -1140,6 +1186,27 @@ export function createCapabilities(deps: {
 		signal.throwIfAborted();
 		if (!config) throw new OperationRefusal("config-write-unavailable");
 		try {
+			const affected =
+				"app" in mutation && typeof mutation.app === "string"
+					? [
+							mutation.app,
+							...("sourceApp" in mutation && mutation.sourceApp
+								? [mutation.sourceApp]
+								: []),
+						]
+					: configurationMutationApps(mutation);
+			const requested =
+				mutation.operation === "app-create"
+					? mutation.app.repository
+					: mutation.operation === "app-update"
+						? mutation.repository
+						: undefined;
+			const repositories = (deps.workspaceApps?.() ?? [])
+				.filter((app) => affected.includes(app.id))
+				.map((app) => app.repository);
+			if (requested) repositories.push(requested);
+			if (repositories.some((repository) => !repositoryVisible(repository)))
+				throw new OperationRefusal("repository-unauthorized");
 			if (!expectedDigest || !confirm) return config.preview(mutation);
 			guardConfigWrite(mutation);
 			const result: ConfigurationMutationResult = await config.apply(
@@ -1162,7 +1229,14 @@ export function createCapabilities(deps: {
 					"Read the current environments.json digest and application/target counts. Use this digest as expectedDigest for a configuration write preview.",
 					z.strictObject({}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-					async () => config.revision(),
+					async () => {
+						const revision = config.revision();
+						return {
+							...revision,
+							repositories: revision.repositories.filter(repositoryVisible),
+							...(provisioning ? { provisioning: true } : {}),
+						};
+					},
 				),
 				capability(
 					"env_app_create",
@@ -1637,6 +1711,31 @@ export function createCapabilities(deps: {
 		...providerCapabilities,
 		...kubernetesCapabilities,
 		...configCapabilities,
+		...(provisioning
+			? [
+					capability(
+						"env_app_provision",
+						"Create application from a provider repository",
+						"Preview or confirm app or library creation from a configured provider checkout. Use env_provider_repos to discover names, and env_provider_checkout_source for branch options. Confirmation may clone and grants only this client the exact checkout; it does not run repository code.",
+						z.strictObject({
+							id: identifier,
+							kind: z.enum(["app", "library"]).default("app"),
+							provider: providerName,
+							repository: z.string().trim().min(1).max(4096),
+							branch: z.string().min(1).max(256).optional(),
+							expectedDigest: configDigest.optional(),
+							confirm: configDigest.optional(),
+						}),
+						{
+							readOnlyHint: false,
+							destructiveHint: false,
+							idempotentHint: false,
+							openWorldHint: true,
+						},
+						async (input, { signal }) => provisioning(input, signal),
+					),
+				]
+			: []),
 		capability(
 			"env_workspaces",
 			"Browse repository workspaces",
@@ -1650,7 +1749,7 @@ export function createCapabilities(deps: {
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async (input, { signal }) => {
-				const directory = resolveWorkspaceDirectory(input);
+				const directory = authorizedWorkspaceDirectory(input);
 				const boundRepository =
 					input.directory &&
 					input.repository &&
@@ -1660,7 +1759,11 @@ export function createCapabilities(deps: {
 				const family = await deps.gitActions.family(directory, signal);
 				const apps = await Promise.all(
 					(deps.workspaceApps?.() ?? [])
-						.filter((app) => deps.repositories.includes(app.repository))
+						.filter(
+							(app) =>
+								deps.repositories.includes(app.repository) &&
+								repositoryVisible(app.repository),
+						)
 						.map(async (app) => {
 							const appFamily = await deps.gitActions
 								.family(app.repository, signal)
@@ -1697,7 +1800,10 @@ export function createCapabilities(deps: {
 							(!boundRepository || app.repository === boundRepository) &&
 							app.commonDirectory === family.commonDirectory,
 					)
-						? await deps.gitActions.family(input.browsed, signal)
+						? await deps.gitActions.family(
+								authorizeWorkspacePath(path.resolve(input.browsed)),
+								signal,
+							)
 						: undefined;
 				if (browsedFamily?.note)
 					throw new OperationRefusal("operation-unavailable");
@@ -1734,7 +1840,7 @@ export function createCapabilities(deps: {
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async (input, { signal }) =>
-				retirementPreflight(resolveWorkspaceDirectory(input), signal),
+				retirementPreflight(authorizedWorkspaceDirectory(input), signal),
 		),
 		capability(
 			"env_workspace_retire",
@@ -1751,7 +1857,7 @@ export function createCapabilities(deps: {
 				openWorldHint: true,
 			},
 			async (input, { signal }) => {
-				const directory = resolveWorkspaceDirectory(input);
+				const directory = authorizedWorkspaceDirectory(input);
 				const before = await retirementPreflight(directory, signal);
 				const stopped: unknown[] = [];
 				let cleanupError: string | undefined;
@@ -1812,7 +1918,7 @@ export function createCapabilities(deps: {
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async (input) => ({
-				...deps.catalog.list(input),
+				...deps.catalog.list(input, repositoryVisible),
 				executionAvailable: Boolean(deps.execution),
 			}),
 		),
@@ -1866,7 +1972,9 @@ export function createCapabilities(deps: {
 					: [...deps.repositories];
 				if (
 					requested.some(
-						(repository) => !deps.repositories.includes(repository),
+						(repository) =>
+							!deps.repositories.includes(repository) ||
+							!repositoryVisible(repository),
 					)
 				)
 					throw new OperationRefusal("repository-unauthorized");
@@ -2670,7 +2778,21 @@ export function createCapabilities(deps: {
 		invoke(name, input, context) {
 			const action = capabilities.find((candidate) => candidate.name === name);
 			if (!action) throw new Error("unknown-capability");
-			return action.invoke((input ?? {}) as Record<string, unknown>, context);
+			const raw = (input ?? {}) as Record<string, unknown>;
+			for (const directory of [
+				raw.repository,
+				raw.directory,
+				raw.worktree,
+				raw.workspace,
+			]) {
+				if (
+					typeof directory === "string" &&
+					path.isAbsolute(directory) &&
+					!repositoryVisible(directory)
+				)
+					throw new OperationRefusal("repository-unauthorized");
+			}
+			return action.invoke(raw, context);
 		},
 	};
 }

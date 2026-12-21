@@ -294,6 +294,24 @@ export function openWorkspaceNotifications(
 				row.repositoryIdentity !== undefined &&
 				authorized.get(row.repository) === row.repositoryIdentity;
 			return {
+				prepareRepository(repository: string) {
+					try {
+						// Provisioning has already verified a standalone checkout.
+						const checkout = {
+							root: repository,
+							common: path.join(repository, ".git"),
+						};
+						const binding = fingerprint([
+							directoryIdentity(repository),
+							identity(checkout),
+						]);
+						return () => {
+							pinned.set(repository, binding);
+						};
+					} catch {
+						return () => {};
+					}
+				},
 				list(directory: string) {
 					const { workspace, authorized } = authorize(directory);
 					const rows = state.rows.filter((row) => row.workspace === workspace);
@@ -418,6 +436,7 @@ export function openWorkspaceNotifications(
 		},
 	};
 }
-export type WorkspaceNotificationAccess = ReturnType<
-	ReturnType<typeof openWorkspaceNotifications>["bind"]
+export type WorkspaceNotificationAccess = Omit<
+	ReturnType<ReturnType<typeof openWorkspaceNotifications>["bind"]>,
+	"prepareRepository"
 >;

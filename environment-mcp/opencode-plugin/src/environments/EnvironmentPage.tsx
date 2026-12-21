@@ -1967,6 +1967,34 @@ export function EnvironmentPage(props: {
 		enabled: () => active() && store.view() === "config-write",
 		commands: [
 			{
+				bind: "ctrl+p",
+				title: "Switch repository source",
+				group: "Environments",
+				enabled: () =>
+					store.configStage() === "edit" &&
+					store.configAction() === "app-create" &&
+					store.configCanProvision() &&
+					!store.busy(),
+				run: () => void store.toggleConfigProvider(),
+			},
+			...(["up", "down"] as const).map((bind) => ({
+				bind,
+				title:
+					bind === "up"
+						? "Previous provider, repository or branch"
+						: "Next provider, repository or branch",
+				group: "Environments",
+				enabled: () =>
+					store.configStage() === "edit" &&
+					store.configProviderMode() &&
+					!store.busy() &&
+					((store.configField() === 2 &&
+						store.configProviderOptions().length > 0) ||
+						(store.configField() === 3 && store.configMatches().length > 0) ||
+						(store.configField() === 4 && store.configBranches().length > 0)),
+				run: () => store.moveConfigChoice(bind === "up" ? -1 : 1),
+			})),
+			{
 				bind: "tab",
 				title: "Next field",
 				group: "Environments",
@@ -1977,7 +2005,7 @@ export function EnvironmentPage(props: {
 				bind: "y",
 				title: "Confirm write",
 				group: "Environments",
-				enabled: () => store.configStage() === "confirm",
+				enabled: () => store.configStage() === "confirm" && !store.busy(),
 				run: () => void store.confirmConfigWrite(),
 			},
 			{
@@ -3565,6 +3593,26 @@ export function EnvironmentPage(props: {
 							id={store.configId()}
 							kind={store.configKind()}
 							repository={store.configRepository()}
+							provisioning={
+								store.configCanProvision()
+									? {
+											active: store.configProviderMode(),
+											provider: store.configProvider(),
+											providers: store.configProviderOptions(),
+											remote: store.configRemote(),
+											branch: store.configBranch(),
+											matches: store.configMatches(),
+											branches: store.configBranches(),
+											selection: store.configSelection(),
+											busy: store.busy(),
+											onProvider: (value) =>
+												store.editConfigSource("provider", value),
+											onRemote: (value) =>
+												store.editConfigSource("repository", value),
+											onBranch: store.setConfigBranch,
+										}
+									: undefined
+							}
 							profile={store.configProfile()}
 							targetAction={store.configTargetAction()}
 							command={store.configCommand()}

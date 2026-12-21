@@ -537,12 +537,13 @@ export type ConfigurationRevision = {
 	apps: number;
 	targets: number;
 	repositories: readonly string[];
+	provisioning?: boolean;
 };
 
 export type ConfigurationPreview = {
 	status: "confirmation-required";
 	expectedDigest: string;
-	nextDigest: string;
+	nextDigest?: string;
 	confirm: string;
 	summary: string;
 };
@@ -1532,6 +1533,7 @@ export function parseConfigurationRevision(
 		digest: text(raw.digest) ?? "",
 		apps: number(raw.apps) ?? 0,
 		targets: number(raw.targets) ?? 0,
+		...(raw.provisioning === true ? { provisioning: true } : {}),
 		repositories: values(raw.repositories).flatMap((entry) =>
 			typeof entry === "string" ? [entry] : [],
 		),
@@ -1540,6 +1542,7 @@ export function parseConfigurationRevision(
 
 export function parseConfigurationMutation(
 	raw: Record<string, unknown>,
+	{ requireNextDigest = true } = {},
 ): ConfigurationMutationResult | undefined {
 	const status = text(raw.status);
 	if (status === "confirmation-required") {
@@ -1547,7 +1550,12 @@ export function parseConfigurationMutation(
 		const nextDigest = text(raw.nextDigest);
 		const confirm = text(raw.confirm);
 		const summary = text(raw.summary);
-		if (!expectedDigest || !nextDigest || !confirm || !summary)
+		if (
+			!expectedDigest ||
+			(requireNextDigest && !nextDigest) ||
+			!confirm ||
+			!summary
+		)
 			return undefined;
 		return { status, expectedDigest, nextDigest, confirm, summary };
 	}

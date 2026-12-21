@@ -90,10 +90,12 @@ function kubeconfig(configDir: string, raw: unknown) {
 export function loadKubernetesClusters(
 	configDir: string,
 	repositories: readonly string[],
+	quarantined?: ReadonlySet<string>,
 ): Map<string, KubernetesCluster> {
 	const root = fs.realpathSync(configDir);
 	const file = path.join(root, "clusters.json");
 	const clusters = new Map<string, KubernetesCluster>();
+	const declaredIds = new Set<string>();
 	if (fs.existsSync(file)) {
 		const raw = object(JSON.parse(fs.readFileSync(file, "utf8")));
 		const entries = Array.isArray(raw.clusters) ? raw.clusters : [];
@@ -108,8 +110,9 @@ export function loadKubernetesClusters(
 			const context = text(entry.context);
 			if (!id || !clusterId.test(id) || !context || !contextName.test(context))
 				throw new Error("Invalid Kubernetes cluster identity");
-			if (clusters.has(id))
+			if (declaredIds.has(id))
 				throw new Error("Duplicate Kubernetes cluster identifier");
+			declaredIds.add(id);
 			const declared =
 				entry.repositories === undefined
 					? [entry.repository]
@@ -121,10 +124,15 @@ export function loadKubernetesClusters(
 				declared.some(
 					(repository) =>
 						typeof repository !== "string" ||
-						!repositories.includes(fs.realpathSync(repository)),
+						(!quarantined?.has(repository) &&
+							!repositories.includes(fs.realpathSync(repository))),
 				)
 			)
 				throw new Error("Kubernetes cluster repository is not authorized");
+			const active = declared.filter(
+				(repository) => !quarantined?.has(repository),
+			);
+			if (!active.length) continue;
 			const environment = clusterEnvironment(entry.environment);
 			const selected = kubeconfig(root, entry.kubeconfig);
 			clusters.set(id, {
@@ -132,7 +140,7 @@ export function loadKubernetesClusters(
 				context,
 				kubeconfig: selected.path,
 				environment,
-				repositories: declared.map((repository) => fs.realpathSync(repository)),
+				repositories: active.map((repository) => fs.realpathSync(repository)),
 				digest: digest(
 					JSON.stringify({
 						id,
@@ -144,13 +152,16 @@ export function loadKubernetesClusters(
 			});
 		}
 	}
-	if (!clusters.has("devenv") && repositories.length) {
+	const activeRepositories = repositories.filter(
+		(repository) => !quarantined?.has(repository),
+	);
+	if (!declaredIds.has("devenv") && activeRepositories.length) {
 		const environment = {};
 		clusters.set("devenv", {
 			id: "devenv",
 			context: "kind-devenv",
 			environment,
-			repositories,
+			repositories: activeRepositories,
 			digest: digest(JSON.stringify({ id: "devenv", context: "kind-devenv" })),
 		});
 	}
@@ -162,8 +173,13 @@ export function clusterConnection(
 	repositories: readonly string[],
 	id: string,
 	expectedDigest: string,
+	quarantined?: ReadonlySet<string>,
 ) {
-	const cluster = loadKubernetesClusters(configDir, repositories).get(id);
+	const cluster = loadKubernetesClusters(
+		configDir,
+		repositories,
+		quarantined,
+	).get(id);
 	if (!cluster) throw new Error("kubernetes-cluster-unavailable");
 	if (cluster.digest !== expectedDigest)
 		throw new Error("kubernetes-cluster-changed");

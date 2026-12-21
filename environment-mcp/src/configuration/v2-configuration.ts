@@ -11,7 +11,10 @@ import {
 import { networkName } from "./network-name.ts";
 import { action, identifier, runtime } from "./primitives.ts";
 import { readConfigurationJson } from "./read-json.ts";
-import { repositoryReferences } from "./repository-reference.ts";
+import {
+	quarantinedRepositoryPath,
+	repositoryReferences,
+} from "./repository-reference.ts";
 import {
 	launchReuseSchema,
 	type ServerManifest,
@@ -30,8 +33,38 @@ const environmentSchema = z.object({
 	version: z.literal(1),
 	projects: z.array(projectSchema).max(64),
 	serviceBindings: z.record(z.string(), dockerServiceBindingSchema).optional(),
+	provisionedRepositories: z.array(z.string().max(4096)).max(64).default([]),
+	provisioningGrants: z
+		.array(
+			z.strictObject({
+				client: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+				repository: z.string().max(4096),
+				device: z.string().regex(/^\d+$/),
+				inode: z.string().regex(/^\d+$/),
+				birthtime: z.string().regex(/^\d+$/).optional(),
+			}),
+		)
+		.max(64)
+		.default([]),
 });
 const configSchema = z.object({ repositories: z.array(z.string()).max(64) });
+
+export function provisioningCheckoutMatches(
+	grant: z.output<typeof environmentSchema>["provisioningGrants"][number],
+) {
+	try {
+		const stat = fs.lstatSync(grant.repository, { bigint: true });
+		return (
+			stat.isDirectory() &&
+			fs.realpathSync(grant.repository) === grant.repository &&
+			String(stat.dev) === grant.device &&
+			String(stat.ino) === grant.inode &&
+			String(stat.birthtimeNs) === grant.birthtime
+		);
+	} catch {
+		return false;
+	}
+}
 
 const strings = (value: unknown) =>
 	z.record(z.string(), z.string().max(16000)).parse(value ?? {});
@@ -42,23 +75,49 @@ const strings = (value: unknown) =>
 export function readV2Configuration(
 	configDir: string,
 	repositoryOverride?: readonly string[],
+	quarantined?: ReadonlySet<string>,
 ): ServerManifest {
+	return readV2ConfigurationSnapshot(
+		configDir,
+		repositoryOverride,
+		undefined,
+		quarantined,
+	).manifest;
+}
+
+export function readV2ConfigurationSnapshot(
+	configDir: string,
+	repositoryOverride?: readonly string[],
+	document?: unknown,
+	previousQuarantine?: ReadonlySet<string>,
+) {
 	const root = path.resolve(configDir);
 	const resolveReference = repositoryReferences(root);
 	const rawConfig = repositoryOverride?.length
 		? { repositories: [...repositoryOverride] }
 		: configSchema.parse(readConfigurationJson(path.join(root, "config.json")));
 	const environments = environmentSchema.parse(
-		readConfigurationJson(path.join(root, "environments.json")),
+		document ?? readConfigurationJson(path.join(root, "environments.json")),
 	);
+	const grants = environments.provisioningGrants;
+	const quarantined = new Set(previousQuarantine);
+	for (const grant of grants)
+		if (!provisioningCheckoutMatches(grant)) quarantined.add(grant.repository);
+	const declaredRepositories = new Set<string>();
+	const effective = (repository: string, field: string) =>
+		resolveReference.expand(repository, field) ?? repository;
 	const repositories = [
 		...new Set(
-			rawConfig.repositories.map((repository, index) => {
+			rawConfig.repositories.flatMap((repository, index) => {
+				const field = `config.json repositories[${index}]`;
+				const expanded = repositoryOverride?.length
+					? repository
+					: effective(repository, field);
+				const withheld = quarantinedRepositoryPath(expanded, quarantined);
+				declaredRepositories.add(withheld ?? path.normalize(expanded));
+				if (withheld) return [];
 				if (!repositoryOverride?.length) {
-					const resolved = resolveReference(
-						repository,
-						`config.json repositories[${index}]`,
-					);
+					const resolved = resolveReference(repository, field);
 					if (resolved !== undefined) return resolved;
 				}
 				const canonical = fs.realpathSync(repository);
@@ -71,13 +130,49 @@ export function readV2Configuration(
 			}),
 		),
 	];
-	const configuredApps = environments.projects.map((project, index) => {
+	const provisioned = environments.provisionedRepositories;
+	for (const repository of provisioned) {
+		if (
+			!path.isAbsolute(repository) ||
+			path.normalize(repository) !== repository ||
+			(!quarantined.has(repository) &&
+				Boolean(repositoryOverride?.length) !==
+					repositories.includes(repository))
+		)
+			throw new Error("Invalid provisioned repository");
+		if (!repositoryOverride?.length && !quarantined.has(repository))
+			repositories.push(repository);
+	}
+	const granted = new Set<string>();
+	for (const { repository } of grants) {
+		if (
+			!path.isAbsolute(repository) ||
+			path.normalize(repository) !== repository ||
+			(!repositories.includes(repository) &&
+				!provisioned.includes(repository) &&
+				!declaredRepositories.has(repository)) ||
+			granted.has(repository)
+		)
+			throw new Error("Invalid provisioning grant");
+		granted.add(repository);
+	}
+	if (
+		repositories.length > 64 ||
+		provisioned.some((repository) => !granted.has(repository))
+	)
+		throw new Error("Invalid provisioning authority");
+	const configuredApps = environments.projects.flatMap((project, index) => {
+		const field = `environments.json projects[${index}].repository`;
+		if (
+			quarantinedRepositoryPath(
+				effective(project.repository, field),
+				quarantined,
+			)
+		)
+			return [];
 		const repository =
-			resolveReference(
-				project.repository,
-				`environments.json projects[${index}].repository`,
-				repositories,
-			) ?? fs.realpathSync(project.repository);
+			resolveReference(project.repository, field, repositories) ??
+			fs.realpathSync(project.repository);
 		if (!repositories.includes(repository))
 			throw new Error("Unauthorized repository");
 		return { ...project, repository };
@@ -89,7 +184,7 @@ export function readV2Configuration(
 		runtime: "docker" as const,
 		binding,
 	}));
-	const clusters = loadKubernetesClusters(root, repositories);
+	const clusters = loadKubernetesClusters(root, repositories, quarantined);
 	const networkTargets = new Set<string>();
 	for (const project of environments.projects)
 		for (const target of project.targets) {
@@ -135,12 +230,13 @@ export function readV2Configuration(
 			}),
 		};
 	});
-	return serverManifestSchema.parse({
+	const manifest = serverManifestSchema.parse({
 		version: 1,
 		repositories,
 		services,
 		apps,
 	});
+	return { manifest, grants, quarantined };
 }
 
 function normalizeTarget(

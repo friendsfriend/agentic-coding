@@ -3,21 +3,27 @@ import path from "node:path";
 import { importV2CatalogMetadata } from "../compatibility/v2-catalog.ts";
 import { readConfigurationJson } from "../configuration/read-json.ts";
 import { serverManifestSchema } from "../configuration/server-manifest.ts";
-import { readV2Configuration } from "../configuration/v2-configuration.ts";
+import { readV2ConfigurationSnapshot } from "../configuration/v2-configuration.ts";
 
 export type CatalogSourceOptions = {
 	file: string;
 	format: "manifest" | "v2-catalog" | "v2-config";
 	repositories: string[];
+	committedRepositories?: readonly string[];
+	quarantined?: ReadonlySet<string>;
 };
 
 export function createCatalogService(options: CatalogSourceOptions) {
 	if (!path.isAbsolute(options.file))
 		throw new Error("Absolute configuration path required");
-	const v2Full =
-		options.format === "v2-config"
-			? readV2Configuration(path.dirname(options.file), options.repositories)
-			: undefined;
+	const loadV2 = () =>
+		readV2ConfigurationSnapshot(
+			path.dirname(options.file),
+			options.repositories,
+			undefined,
+			options.quarantined,
+		);
+	const v2Full = options.format === "v2-config" ? loadV2().manifest : undefined;
 	const configuredRoots =
 		v2Full?.repositories ??
 		(options.format === "manifest"
@@ -30,47 +36,59 @@ export function createCatalogService(options: CatalogSourceOptions) {
 		configuredRoots.some((root) => !path.isAbsolute(root))
 	)
 		throw new Error("Explicit repository allowlist required");
-	const roots = configuredRoots.map((root) => {
+	const initialRoots = configuredRoots.map((root) => {
 		const canonical = fs.realpathSync(root);
 		if (!fs.statSync(canonical).isDirectory())
 			throw new Error("Invalid repository");
 		return { declared: root, canonical };
 	});
-	if (new Set(roots.map((root) => root.canonical)).size !== roots.length)
+	if (
+		new Set(initialRoots.map((root) => root.canonical)).size !==
+		initialRoots.length
+	)
 		throw new Error("Duplicate repository identity");
 	return {
-		list({
-			repository,
-			offset,
-			limit,
-		}: {
-			repository?: string;
-			offset: number;
-			limit: number;
-		}) {
+		list(
+			{
+				repository,
+				offset,
+				limit,
+			}: {
+				repository?: string;
+				offset: number;
+				limit: number;
+			},
+			visible: (repository: string) => boolean = () => true,
+		) {
+			const snapshot = options.format === "v2-config" ? loadV2() : undefined;
+			const allowed = (options.committedRepositories ?? configuredRoots).filter(
+				(repository) => !snapshot?.quarantined.has(repository),
+			);
+			const roots = allowed.map(
+				(repository) =>
+					initialRoots.find(
+						(entry) =>
+							entry.canonical === repository || entry.declared === repository,
+					) ?? { declared: repository, canonical: repository },
+			);
 			for (const root of roots)
 				if (
 					fs.realpathSync(root.declared) !== root.canonical ||
 					!fs.lstatSync(root.canonical).isDirectory()
 				)
 					throw new Error("Repository changed");
-			const raw = readConfigurationJson(options.file);
 			const manifest =
-				options.format === "v2-config"
-					? readV2Configuration(
-							path.dirname(options.file),
-							options.repositories,
-						)
-					: serverManifestSchema.parse(
-							options.format === "manifest"
-								? raw
-								: importV2CatalogMetadata(raw, configuredRoots),
-						);
+				snapshot?.manifest ??
+				serverManifestSchema.parse(
+					options.format === "manifest"
+						? readConfigurationJson(options.file)
+						: importV2CatalogMetadata(
+								readConfigurationJson(options.file),
+								configuredRoots,
+							),
+				);
 			// Rereading configuration may not add authority after startup.
-			if (
-				JSON.stringify(manifest.repositories) !==
-				JSON.stringify(configuredRoots)
-			)
+			if (JSON.stringify(manifest.repositories) !== JSON.stringify(allowed))
 				throw new Error("Repository allowlist changed");
 			const apps = manifest.apps.map((app) => {
 				const root = roots.find(
@@ -85,11 +103,14 @@ export function createCatalogService(options: CatalogSourceOptions) {
 			// records visible for reconciliation; the native reader is strict.
 			if (
 				repository !== undefined &&
-				!roots.some((root) => root.canonical === repository)
+				(!visible(repository) ||
+					!roots.some((root) => root.canonical === repository))
 			)
 				throw new Error("Repository not authorized");
 			const selected = apps.filter(
-				(app) => repository === undefined || app.repository === repository,
+				(app) =>
+					visible(app.repository) &&
+					(repository === undefined || app.repository === repository),
 			);
 			return {
 				mode: "inspection-only",
@@ -108,7 +129,7 @@ export function createCatalogService(options: CatalogSourceOptions) {
 						: options.format === "manifest"
 							? "declared-only"
 							: "not-imported",
-				repositories: roots.map((root) => root.canonical),
+				repositories: roots.map((root) => root.canonical).filter(visible),
 				services: manifest.services.map((service) => ({
 					id: service.id,
 					runtime: service.runtime,

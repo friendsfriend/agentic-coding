@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import {
 	failedAction,
 	failureDiagnosis,
@@ -499,6 +500,22 @@ export function openOperationJournal(
 					record.containers.length === 0 ? "released" : "uncertain";
 				return record;
 			});
+		},
+		prepareRepository(repository: string) {
+			const relative = path.relative(repository, directory);
+			if (
+				relative === "" ||
+				(!relative.startsWith(`..${path.sep}`) &&
+					relative !== ".." &&
+					!path.isAbsolute(relative))
+			)
+				throw new OperationRefusal("scope-unavailable");
+			if (repositories.includes(repository)) return () => {};
+			const snapshot = store.read();
+			if (Object.keys(snapshot.scopes).length >= 64) pruneForCapacity(snapshot);
+			return () => {
+				repositories.push(repository);
+			};
 		},
 		createScope(principal: string, repository: string, requestId: string) {
 			if (

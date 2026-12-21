@@ -331,6 +331,7 @@ export function createExecutionService(
 	options: {
 		telemetryDirectory?: string;
 		configDir?: string;
+		quarantined?: ReadonlySet<string>;
 		containerStats?: ContainerStatsPort;
 		onEvent?: (event: EnvironmentEventInput, scope?: string) => void;
 	} = {},
@@ -1309,6 +1310,7 @@ export function createExecutionService(
 							manifest.repositories,
 							executable.cluster,
 							executable.clusterDigest,
+							options.quarantined,
 						);
 						effectState.dispatched = true;
 						const result = await executor.helmInstall({
@@ -4253,6 +4255,7 @@ export function createExecutionService(
 									manifest.repositories,
 									identity.cluster,
 									identity.clusterDigest,
+									options.quarantined,
 								);
 								const released = await executor.helmUninstall({
 									executable,

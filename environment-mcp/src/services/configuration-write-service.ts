@@ -3,12 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { validateAppRepositoryFamilies } from "../configuration/app-repository-family.ts";
 import {
+	quarantinedRepositoryPath,
 	RepositoryReferenceError,
 	repositoryBaseToken,
 	repositoryReferences,
 } from "../configuration/repository-reference.ts";
 import type { ServerManifest } from "../configuration/server-manifest.ts";
-import { readV2Configuration } from "../configuration/v2-configuration.ts";
+import {
+	readV2Configuration,
+	readV2ConfigurationSnapshot,
+} from "../configuration/v2-configuration.ts";
 import { ConfigurationBusyRefusal } from "../domain/configuration-busy.ts";
 import {
 	type ConfigurationMutation,
@@ -171,13 +175,16 @@ function validateDocument(
 	document: RawObject,
 	repositories: readonly string[],
 	resolveReference: ReturnType<typeof repositoryReferences>,
+	quarantined?: ReadonlySet<string>,
 ) {
 	const appIds = new Set<string>();
 	const allTargets: { app: string; target: RawTarget }[] = [];
 	const list = projects(document);
 	if (list.length > 64) throw invalid();
-	const canonicalProjects = list.map((project, index) => {
+	const canonicalProjects = list.flatMap((project, index) => {
 		if (!idPattern.test(project.id)) throw invalid();
+		if (isQuarantined(project.repository, resolveReference, quarantined))
+			return [];
 		return {
 			id: project.id,
 			repository: configuredRepository(
@@ -260,14 +267,51 @@ function summaryFor(mutation: ConfigurationMutation) {
 	return `delete target ${mutation.app}/${mutation.id}`;
 }
 
+function isQuarantined(
+	repository: string,
+	resolveReference: ReturnType<typeof repositoryReferences>,
+	quarantined?: ReadonlySet<string>,
+) {
+	if (!quarantined?.size) return false;
+	const effective =
+		resolveReference.expand(repository, "project repository") ?? repository;
+	return quarantinedRepositoryPath(effective, quarantined) !== undefined;
+}
+
 function applyMutation(
 	document: RawObject,
 	mutation: ConfigurationMutation,
 	repositories: readonly string[],
 	configDir: string,
+	quarantined?: ReadonlySet<string>,
 ) {
 	const list = projects(document);
 	const resolveReference = repositoryReferences(configDir);
+	const affected =
+		mutation.operation === "app-create"
+			? []
+			: "app" in mutation
+				? [
+						mutation.app,
+						...("sourceApp" in mutation ? [mutation.sourceApp] : []),
+					]
+				: [mutation.id];
+	const requested =
+		mutation.operation === "app-create"
+			? mutation.app.repository
+			: mutation.operation === "app-update"
+				? mutation.repository
+				: undefined;
+	if (
+		(requested !== undefined &&
+			isQuarantined(requested, resolveReference, quarantined)) ||
+		list.some(
+			(project) =>
+				affected.includes(project.id) &&
+				isQuarantined(project.repository, resolveReference, quarantined),
+		)
+	)
+		throw new OperationRefusal("repository-unauthorized");
 	let movingAppWithTargets = false;
 	let previousRepository: string | undefined;
 	if (mutation.operation === "app-create") {
@@ -472,6 +516,7 @@ function applyMutation(
 		document,
 		repositories,
 		resolveReference,
+		quarantined,
 	);
 	if (movingAppWithTargets) throw new OperationRefusal("app-has-targets");
 	return {
@@ -489,6 +534,7 @@ export type ConfigurationWriteService = ReturnType<
 export function createConfigurationWriteService(options: {
 	configDir: string;
 	repositories: readonly string[];
+	quarantined?: ReadonlySet<string>;
 	refresh: (validated?: ServerManifest) => Record<string, unknown>;
 }) {
 	const root = fs.realpathSync(options.configDir);
@@ -526,12 +572,12 @@ export function createConfigurationWriteService(options: {
 		const temp = path.join(root, `.environments.json.mcp-tmp-${randomUUID()}`);
 		const fd = fs.openSync(temp, "wx", 0o600);
 		try {
-			fs.writeFileSync(fd, bytes);
-			fs.fsyncSync(fd);
-		} finally {
-			fs.closeSync(fd);
-		}
-		try {
+			try {
+				fs.writeFileSync(fd, bytes);
+				fs.fsyncSync(fd);
+			} finally {
+				fs.closeSync(fd);
+			}
 			fs.chmodSync(temp, mode);
 			fs.renameSync(temp, target);
 		} catch (error) {
@@ -574,7 +620,13 @@ export function createConfigurationWriteService(options: {
 	const preview = (mutation: ConfigurationMutation): ConfigurationPreview => {
 		const current = readRaw();
 		const clone = structuredClone(current.document);
-		const applied = applyMutation(clone, mutation, options.repositories, root);
+		const applied = applyMutation(
+			clone,
+			mutation,
+			options.repositories,
+			root,
+			options.quarantined,
+		);
 		const next = `${JSON.stringify(applied.document, null, 2)}\n`;
 		const expectedDigest = current.digest;
 		const nextDigest = digest(next);
@@ -592,6 +644,119 @@ export function createConfigurationWriteService(options: {
 			summary: applied.summary,
 		};
 	};
+	const provisioningRevision = (
+		client: string,
+		id: string,
+		repository: string,
+	) => {
+		const current = readRaw();
+		const { grants } = readV2ConfigurationSnapshot(
+			root,
+			undefined,
+			current.document,
+			options.quarantined,
+		);
+		const grant = grants.find((entry) => entry.repository === repository);
+		if (grant && grant.client !== client)
+			throw new OperationRefusal("repository-unauthorized");
+		const list = projects(current.document);
+		if (list.some((project) => project.id === id))
+			throw new OperationRefusal("app-exists");
+		if (grant || list.length >= 64) throw invalid();
+		return current.digest;
+	};
+	const provision = (
+		input: {
+			client: string;
+			id: string;
+			kind: "app" | "library";
+			repository: string;
+		},
+		expectedDigest: string,
+		preparePublication: (
+			next: ReturnType<typeof readV2ConfigurationSnapshot>,
+		) => () => void,
+	) =>
+		serialize(() => {
+			const current = readRaw();
+			if (current.digest !== expectedDigest)
+				throw new OperationRefusal("config-stale");
+			const { client, id, kind, repository } = input;
+			const document = structuredClone(current.document);
+			const existing = readV2ConfigurationSnapshot(
+				root,
+				undefined,
+				document,
+				options.quarantined,
+			);
+			if (
+				existing.grants.some(
+					(grant) => grant.repository === repository && grant.client !== client,
+				)
+			)
+				throw new OperationRefusal("repository-unauthorized");
+			const repositories = [...new Set([...options.repositories, repository])];
+			if (!options.repositories.includes(repository)) {
+				document.provisionedRepositories = [
+					...(Array.isArray(document.provisionedRepositories)
+						? document.provisionedRepositories
+						: []),
+					repository,
+				];
+			}
+			const stat = fs.lstatSync(repository, { bigint: true });
+			document.provisioningGrants = [
+				...existing.grants,
+				{
+					client,
+					repository,
+					device: String(stat.dev),
+					inode: String(stat.ino),
+					birthtime: String(stat.birthtimeNs),
+				},
+			];
+			const applied = applyMutation(
+				document,
+				{ operation: "app-create", app: { id, kind, repository } },
+				repositories,
+				root,
+				options.quarantined,
+			);
+			const validated = readV2ConfigurationSnapshot(
+				root,
+				undefined,
+				applied.document,
+				options.quarantined,
+			);
+			const publish = preparePublication(validated);
+			const next = Buffer.from(
+				`${JSON.stringify(applied.document, null, 2)}\n`,
+			);
+			if (next.length > fileByteLimit) throw invalid();
+			if (readRaw().digest !== expectedDigest)
+				throw new OperationRefusal("config-stale");
+			backup(current.bytes, current.mode);
+			writeAtomic(file, next, current.mode);
+			// Rename is the commit point. If a directory sync fails, keep the
+			// visible file, checkout and in-memory authority consistent.
+			publish();
+			let summary = applied.summary;
+			try {
+				const directory = fs.openSync(root, "r");
+				try {
+					fs.fsyncSync(directory);
+				} finally {
+					fs.closeSync(directory);
+				}
+			} catch {
+				summary += " (directory sync failed; crash durability uncertain)";
+			}
+			return {
+				status: "completed" as const,
+				digest: digest(next),
+				summary,
+			};
+		});
 	const apply = (
 		mutation: ConfigurationMutation,
 		expectedDigest: string,
@@ -607,6 +772,7 @@ export function createConfigurationWriteService(options: {
 				mutation,
 				options.repositories,
 				root,
+				options.quarantined,
 			);
 			const next = Buffer.from(
 				`${JSON.stringify(applied.document, null, 2)}\n`,
@@ -633,7 +799,7 @@ export function createConfigurationWriteService(options: {
 			writeAtomic(file, next, current.mode);
 			let validated: ServerManifest;
 			try {
-				validated = readV2Configuration(root);
+				validated = readV2Configuration(root, undefined, options.quarantined);
 				const loadedProjects = validated.apps.map(({ id, repository }) => ({
 					id,
 					repository,
@@ -692,5 +858,7 @@ export function createConfigurationWriteService(options: {
 		},
 		preview,
 		apply,
+		provisioningRevision,
+		provision,
 	};
 }

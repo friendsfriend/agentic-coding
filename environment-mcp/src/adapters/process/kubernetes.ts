@@ -200,7 +200,7 @@ function eventTable(events: readonly KubernetesEvent[]) {
 export function createKubernetesAdapter(
 	configDir: string,
 	serverRepositories: readonly string[],
-	options: { kubectl?: string } = {},
+	options: { kubectl?: string; quarantined?: () => ReadonlySet<string> } = {},
 ): KubernetesPort {
 	const kubectl = options.kubectl ?? Bun.which("kubectl");
 	const authorized = (
@@ -215,7 +215,11 @@ export function createKubernetesAdapter(
 	const clusterFor = (repositories: readonly string[], clusterId: string) => {
 		if (!clusterPattern.test(clusterId))
 			throw new OperationRefusal("kubernetes-cluster-unavailable");
-		const clusters = loadKubernetesClusters(configDir, serverRepositories);
+		const clusters = loadKubernetesClusters(
+			configDir,
+			serverRepositories,
+			options.quarantined?.(),
+		);
 		const cluster = clusters.get(clusterId);
 		if (!cluster || !authorized(repositories, cluster))
 			throw new OperationRefusal("kubernetes-cluster-unavailable");
@@ -316,14 +320,20 @@ export function createKubernetesAdapter(
 	};
 	return {
 		list(repositories) {
-			const clusters = loadKubernetesClusters(configDir, serverRepositories);
+			const clusters = loadKubernetesClusters(
+				configDir,
+				serverRepositories,
+				options.quarantined?.(),
+			);
 			return [...clusters.values()]
 				.filter((cluster) => authorized(repositories, cluster))
 				.map(
 					(cluster): KubernetesClusterInfo => ({
 						id: cluster.id,
 						context: cluster.context,
-						repositories: cluster.repositories,
+						repositories: cluster.repositories.filter((repository) =>
+							repositories.includes(repository),
+						),
 					}),
 				)
 				.sort((left, right) => left.id.localeCompare(right.id));

@@ -24,6 +24,13 @@ export type ProviderRepository = {
 	defaultBranch?: string;
 };
 
+export type ProviderCheckoutSource = {
+	reference: string;
+	remote: string;
+	defaultBranch: string;
+	branches: readonly string[];
+};
+
 export type ProviderChange = {
 	id: string;
 	number: number;
@@ -312,6 +319,11 @@ export type ProviderChangeState = "open" | "closed" | "all";
 
 export interface ProviderPort {
 	list(): readonly ProviderProjection[];
+	checkoutSource(
+		provider: string,
+		repository: string,
+		signal: AbortSignal,
+	): Promise<ProviderCheckoutSource>;
 	repositories(
 		provider: string,
 		query: string,

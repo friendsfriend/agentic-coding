@@ -74,6 +74,7 @@ export function serveMcpHttp(
 	clients: readonly {
 		token: string;
 		repositories: readonly string[];
+		provisioning?: Parameters<typeof createCapabilities>[0]["provisioning"];
 		execution?: ExecutionSession;
 		notifications?: WorkspaceNotificationAccess;
 		/** Exact durable scopes owned by this authenticated client. Event push
@@ -91,6 +92,9 @@ export function serveMcpHttp(
 		providers?: ProviderPort;
 		kubernetes?: KubernetesPort;
 		config?: ConfigurationWriteService;
+		protectedRepository?: Parameters<
+			typeof createCapabilities
+		>[0]["protectedRepository"];
 		refresh?: () => Record<string, unknown>;
 		safety?: ControllerSafetyInventory;
 		workspaceApps?: () => readonly { id: string; repository: string }[];
@@ -114,6 +118,7 @@ export function serveMcpHttp(
 		({
 			token,
 			repositories,
+			provisioning,
 			execution,
 			notifications,
 			eventScopes,
@@ -130,6 +135,8 @@ export function serveMcpHttp(
 			const base = createCapabilities({
 				catalog,
 				repositories,
+				provisioning,
+				protectedRepository: options.protectedRepository,
 				execution,
 				notifications,
 				...(options.providers ? { providers: options.providers } : {}),

@@ -730,6 +730,37 @@ user-created backups are never pruned.
   file/skill edits. The `environment-config-editing` skill documents full
   shell, Compose, container and Helm descriptors, profiles and bulk edits.
 
+### Provider-backed application creation
+
+In shared mode, an operator can enable provisioning for an individual
+authenticated client by adding `"provisioning": {"workspaceRoot": "/absolute/workspaces"}`
+to that client's entry in `clients.json`. The canonical workspace root must
+already exist and belong to the controller user. Its ancestor directories must
+belong to root or the controller user and must protect their entries from
+untrusted writers. Apply changes to this operator policy by restarting the controller.
+
+Use `env_provider_repos` with a configured provider to search by repository name.
+Choose a namespaced result before continuing. `env_provider_checkout_source`
+resolves namespaced names and matching HTTPS or Git SSH remote locators, and
+returns the provider default branch plus up to 100 listed branches. Use
+`env_app_provision` to preview an `app` or `library`; repeat the same request
+with the returned `expectedDigest` and `confirm` to create it. In the terminal
+app form, `Ctrl+P` switches between local and provider sources, `Up`/`Down`
+chooses options, `Enter` searches, selects or previews, and `y` confirms.
+
+The controller derives the destination under the operator's root. Cloning uses
+HTTPS and the configured provider token reference, even when an SSH remote was
+used to identify the repository. An existing checkout is reused only when its
+origin and current branch match; no checkout is switched and no repository code
+or environment target runs during creation. The controller writes the app,
+global checkout allowlist entry and separate client grant in one replacement of
+`environments.json`. The creating client gets the new checkout immediately and
+after restart. Existing local creation remains available without the policy.
+Missing or replaced provisioned checkouts are withheld at startup without
+changing the stored grant records. The private diagnostics log records
+`provisioning-checkout-quarantined`; a replacement at the same path does not
+inherit the original grant.
+
 ## Container stats and Kubernetes inspection
 
 `env_container_stats` reads CPU, memory, network and PID values only for

@@ -216,8 +216,15 @@ export class EnvironmentMcpClient {
 		);
 	}
 
-	private async configMutation(name: string, input: Record<string, unknown>) {
-		const result = parseConfigurationMutation(await this.invoke(name, input));
+	private async configMutation(
+		name: string,
+		input: Record<string, unknown>,
+		options?: { requireNextDigest: boolean },
+	) {
+		const result = parseConfigurationMutation(
+			await this.invoke(name, input),
+			options,
+		);
 		if (!result) throw new Error("config-invalid");
 		return result;
 	}
@@ -254,6 +261,40 @@ export class EnvironmentMcpClient {
 			...(expectedDigest ? { expectedDigest } : {}),
 			...(confirm ? { confirm } : {}),
 		});
+	}
+
+	async appProvision(input: {
+		id: string;
+		kind: "app" | "library";
+		provider: string;
+		repository: string;
+		branch: string;
+		expectedDigest?: string;
+		confirm?: string;
+	}) {
+		return this.configMutation("env_app_provision", input, {
+			requireNextDigest: false,
+		});
+	}
+
+	async providerCheckoutSource(provider: string, repository: string) {
+		const raw = await this.invoke("env_provider_checkout_source", {
+			provider,
+			repository,
+		});
+		if (
+			typeof raw.reference !== "string" ||
+			typeof raw.defaultBranch !== "string" ||
+			!Array.isArray(raw.branches)
+		)
+			throw new Error("provider-invalid");
+		return {
+			reference: raw.reference,
+			defaultBranch: raw.defaultBranch,
+			branches: raw.branches.filter(
+				(value): value is string => typeof value === "string",
+			),
+		};
 	}
 
 	async appDelete(

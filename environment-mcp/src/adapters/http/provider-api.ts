@@ -138,6 +138,29 @@ function repositoryReference(provider: ProviderConfig, repository: string) {
 		: encodeURIComponent(repository);
 }
 
+function checkoutReference(provider: ProviderConfig, input: string) {
+	const origin =
+		provider.type === "github" && provider.baseUrl === "https://api.github.com"
+			? "https://github.com"
+			: provider.baseUrl;
+	if (!origin.startsWith("https://"))
+		throw new OperationRefusal("provider-invalid");
+	const hostname = new URL(origin).hostname;
+	const prefixes = [`${origin}/`, `git@${hostname}:`, `ssh://git@${hostname}/`];
+	const prefix = prefixes.find((candidate) => input.startsWith(candidate));
+	const repository = prefix
+		? input.slice(prefix.length).replace(/\.git$/i, "")
+		: input;
+	if (!repository.includes("/")) throw new OperationRefusal("provider-invalid");
+	return {
+		encoded: repositoryReference(provider, repository),
+		remote: `${origin}/${repository}.git`,
+	};
+}
+
+const selectableBranch = (name: string) =>
+	name.length > 0 && name.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(name);
+
 function mapRepository(
 	type: ProviderType,
 	raw: Record<string, unknown>,
@@ -951,6 +974,38 @@ export function createProviderApi(
 			return records(items)
 				.map((item) => mapRepository(provider.type, item))
 				.filter((item) => item.reference);
+		},
+		async checkoutSource(providerName, repository, signal) {
+			const provider = resolve(providerName);
+			const requested = checkoutReference(provider, repository);
+			const base = provider.type === "github" ? "/repos" : "/api/v4/projects";
+			const detail = mapRepository(
+				provider.type,
+				single(await get(provider, `${base}/${requested.encoded}`, signal)),
+			);
+			const canonical = checkoutReference(provider, detail.reference);
+			if (!detail.defaultBranch || !selectableBranch(detail.defaultBranch))
+				throw new OperationRefusal("provider-invalid");
+			const branchPath =
+				provider.type === "github" ? "branches" : "repository/branches";
+			const branches = records(
+				await get(
+					provider,
+					`${base}/${canonical.encoded}/${branchPath}?per_page=100`,
+					signal,
+				),
+			).map((branch) => text(branch.name));
+			return {
+				reference: detail.reference,
+				remote: canonical.remote,
+				defaultBranch: detail.defaultBranch,
+				branches: [
+					...new Set([
+						detail.defaultBranch,
+						...branches.filter(selectableBranch),
+					]),
+				],
+			};
 		},
 		async changes(providerName, repository, state, signal) {
 			const provider = resolve(providerName);

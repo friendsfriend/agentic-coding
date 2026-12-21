@@ -24,9 +24,15 @@ const fakeExecution = {
 	history: async () => ({ operations: [], total: 0, nextOffset: null }),
 } as never;
 
-function fixture(): EnvironmentCapabilities {
+function fixture(
+	protectedRepository?: Parameters<
+		typeof createCapabilities
+	>[0]["protectedRepository"],
+	onFamily?: () => void,
+): EnvironmentCapabilities {
 	return createCapabilities({
 		catalog: fakeCatalog,
+		protectedRepository,
 		repositories: ["/fixture/repo"],
 		execution: fakeExecution,
 		notifications: {
@@ -35,14 +41,17 @@ function fixture(): EnvironmentCapabilities {
 			subscribe: () => Object.assign(() => {}, { revalidate: () => true }),
 		},
 		gitActions: {
-			family: async (directory) => ({
-				requested: directory,
-				root: directory,
-				directory,
-				commonDirectory: directory,
-				prefix: "",
-				worktrees: [],
-			}),
+			family: async (directory) => {
+				onFamily?.();
+				return {
+					requested: directory,
+					root: directory,
+					directory,
+					commonDirectory: directory,
+					prefix: "",
+					worktrees: [],
+				};
+			},
 			branches: async (repository) => ({
 				repository,
 				branches: [],
@@ -216,6 +225,12 @@ function fixture(): EnvironmentCapabilities {
 				},
 			],
 			repositories: async () => [],
+			checkoutSource: async () => ({
+				reference: "owner/repo",
+				remote: "https://github.com/owner/repo.git",
+				defaultBranch: "main",
+				branches: ["main"],
+			}),
 			changes: async () => [],
 			issues: async () => [],
 			pipelines: async () => [],
@@ -260,6 +275,31 @@ function fixture(): EnvironmentCapabilities {
 		refresh: () => ({ refreshed: true }),
 	});
 }
+
+test("workspace inspection refuses a protected effective cwd before Git discovery", async () => {
+	const cwd = process.cwd();
+	let gitCalls = 0;
+	const capabilities = fixture(
+		(directory) =>
+			directory === cwd ? { repository: cwd, valid: true } : undefined,
+		() => {
+			gitCalls++;
+		},
+	);
+	const signal = new AbortController().signal;
+	for (const input of [
+		{},
+		{ directory: "." },
+		{ repository: "." },
+		{ directory: "/fixture/repo", browsed: "." },
+	])
+		await expect(
+			Promise.resolve().then(() =>
+				capabilities.invoke("env_workspaces", input, { signal }),
+			),
+		).rejects.toMatchObject({ code: "repository-unauthorized" });
+	expect(gitCalls).toBe(0);
+});
 
 test("MCP and UI expose exactly the same capabilities from one registry", async () => {
 	const capabilities = fixture();

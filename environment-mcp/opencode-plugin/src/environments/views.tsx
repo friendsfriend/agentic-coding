@@ -7911,6 +7911,20 @@ export function ConfigWriteView(props: {
 	id: string;
 	kind: string;
 	repository: string;
+	provisioning?: {
+		active: boolean;
+		provider: string;
+		providers: readonly string[];
+		remote: string;
+		branch: string;
+		matches: readonly string[];
+		branches: readonly string[];
+		selection: number;
+		busy: boolean;
+		onProvider(value: string): void;
+		onRemote(value: string): void;
+		onBranch(value: string): void;
+	};
 	profile: string;
 	targetAction: string;
 	command: string;
@@ -7950,6 +7964,8 @@ export function ConfigWriteView(props: {
 	createEffect(() => {
 		const field = props.field;
 		if (props.stage !== "edit") return;
+		const providerMode = props.provisioning?.active;
+		if (providerMode && field > 4) return;
 		queueMicrotask(() => inputs[field]?.focus());
 	});
 	const input = (index: number) => ({
@@ -7959,6 +7975,10 @@ export function ConfigWriteView(props: {
 		focused: props.field === index,
 		onSubmit: props.onPreview,
 	});
+	const source = () =>
+		props.action === "app-create" && props.provisioning?.active
+			? props.provisioning
+			: undefined;
 	const title =
 		props.action === "app-create"
 			? "New application"
@@ -7989,6 +8009,14 @@ export function ConfigWriteView(props: {
 			/>
 			<Show when={props.stage === "edit"}>
 				<Show when={props.action === "app-create"}>
+					<Show when={props.provisioning}>
+						<text fg={props.theme.text.muted} wrapMode="word">
+							{source()
+								? "Source: provider repository"
+								: "Source: authorized local checkout"}{" "}
+							· Ctrl+P switch
+						</text>
+					</Show>
 					<ConfigInput
 						theme={props.theme}
 						label="ID"
@@ -8001,42 +8029,89 @@ export function ConfigWriteView(props: {
 						theme={props.theme}
 						label="Kind"
 						value={props.kind}
-						placeholder="app | library | infrastructure"
+						placeholder={
+							source() ? "app | library" : "app | library | infrastructure"
+						}
 						{...input(1)}
 						onInput={props.onKind}
 					/>
-					<ConfigInput
-						theme={props.theme}
-						label="Repository"
-						value={props.repository}
-						placeholder="/absolute/repository"
-						{...input(2)}
-						onInput={props.onRepository}
-					/>
-					<ConfigInput
-						theme={props.theme}
-						label="Build target"
-						value={props.defaultsBuild}
-						placeholder="optional target id"
-						{...input(3)}
-						onInput={props.onDefaultsBuild}
-					/>
-					<ConfigInput
-						theme={props.theme}
-						label="Test target"
-						value={props.defaultsTest}
-						placeholder="optional target id"
-						{...input(4)}
-						onInput={props.onDefaultsTest}
-					/>
-					<ConfigInput
-						theme={props.theme}
-						label="Run target"
-						value={props.defaultsRun}
-						placeholder="optional target id"
-						{...input(5)}
-						onInput={props.onDefaultsRun}
-					/>
+					<Show when={source()}>
+						{(entry) => (
+							<>
+								<ConfigInput
+									theme={props.theme}
+									label="Provider"
+									value={entry().provider}
+									placeholder={
+										entry().providers.join(" | ") || "configured provider"
+									}
+									{...input(2)}
+									onInput={entry().onProvider}
+								/>
+								<ConfigInput
+									theme={props.theme}
+									label="Repository"
+									value={entry().remote}
+									placeholder="name, namespace/repo or URL"
+									{...input(3)}
+									onInput={entry().onRemote}
+								/>
+								<Show when={entry().matches.length}>
+									<text fg={props.theme.text.base} wrapMode="word">
+										{entry().selection + 1}/{entry().matches.length} ·{" "}
+										{entry().matches[entry().selection]}
+									</text>
+								</Show>
+								<ConfigInput
+									theme={props.theme}
+									label="Branch"
+									value={entry().branch}
+									placeholder="resolve repository first"
+									{...input(4)}
+									onInput={entry().onBranch}
+								/>
+								<Show when={entry().branches.length}>
+									<text fg={props.theme.text.muted} wrapMode="word">
+										{entry().branches.length} branches · Up/Down to select
+									</text>
+								</Show>
+							</>
+						)}
+					</Show>
+					<Show when={!source()}>
+						<ConfigInput
+							theme={props.theme}
+							label="Repository"
+							value={props.repository}
+							placeholder="/absolute/repository"
+							{...input(2)}
+							onInput={props.onRepository}
+						/>
+						<ConfigInput
+							theme={props.theme}
+							label="Build target"
+							value={props.defaultsBuild}
+							placeholder="optional target id"
+							{...input(3)}
+							onInput={props.onDefaultsBuild}
+						/>
+						<ConfigInput
+							theme={props.theme}
+							label="Test target"
+							value={props.defaultsTest}
+							placeholder="optional target id"
+							{...input(4)}
+							onInput={props.onDefaultsTest}
+						/>
+						<ConfigInput
+							theme={props.theme}
+							label="Run target"
+							value={props.defaultsRun}
+							placeholder="optional target id"
+							{...input(5)}
+							onInput={props.onDefaultsRun}
+						/>
+					</Show>
 				</Show>
 				<Show when={props.action === "app-edit"}>
 					<text fg={props.theme.text.muted}>Application {props.id}</text>
@@ -8318,21 +8393,29 @@ export function ConfigWriteView(props: {
 						Delete {props.source?.app}/{props.source?.target}?
 					</text>
 				</Show>
-				<text fg={props.theme.text.muted} wrapMode="none">
-					Enter preview · Tab next field · Esc cancel
+				<text fg={props.theme.text.muted} wrapMode="word">
+					{source()?.busy
+						? "Working…"
+						: source()
+							? "Enter search / select / preview · Up/Down choose · Tab next field · Esc cancel"
+							: "Enter preview · Tab next field · Esc cancel"}
 				</text>
 			</Show>
 			<Show when={props.stage === "confirm"}>
 				<text fg={props.theme.text.base} wrapMode="word">
-					No write has been sent. Confirm the exact configuration digest.
+					{source()?.busy
+						? "Preparing checkout and creating the application…"
+						: "No write has been sent. Confirm the exact configuration digest."}
 				</text>
-				<text fg={props.theme.text.feedback.info.base} wrapMode="none">
+				<text fg={props.theme.text.base} wrapMode="char">
 					{props.preview?.summary}
 				</text>
 				<text fg={props.theme.text.feedback.info.base} wrapMode="none">
 					{props.preview?.confirm}
 				</text>
-				<text fg={props.theme.text.muted}>y confirm · Esc cancel</text>
+				<Show when={!source()?.busy}>
+					<text fg={props.theme.text.muted}>y confirm · Esc cancel</text>
+				</Show>
 			</Show>
 			<Show when={props.stage === "completed"}>
 				<text fg={props.theme.text.feedback.success.base} wrapMode="word">

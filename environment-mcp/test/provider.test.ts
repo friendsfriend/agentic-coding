@@ -406,7 +406,15 @@ test("GitLab reads use project-scoped paths and merge-request filters", async ()
 					web_url: "https://gitlab.example/group/sub/repo",
 					default_branch: "main",
 				},
+				{ path_with_namespace: "other/repo", name: "repo" },
 			]);
+		if (url.endsWith("/api/v4/projects/group%2Fsub%2Frepo"))
+			return response({
+				path_with_namespace: "group/sub/repo",
+				default_branch: "main",
+			});
+		if (url.includes("/repository/branches?"))
+			return response([{ name: "main" }, { name: "release/v1" }]);
 		if (url.includes("/merge_requests/4/changes"))
 			return response({
 				changes: [
@@ -532,7 +540,21 @@ test("GitLab reads use project-scoped paths and merge-request filters", async ()
 	const api = createProviderApi([gitlab], tokens, fetchImpl);
 	const signal = new AbortController().signal;
 
-	await api.repositories("gitlab-fixture", "repo", signal);
+	const matches = await api.repositories("gitlab-fixture", "repo", signal);
+	expect(matches.map((match) => match.reference)).toEqual([
+		"group/sub/repo",
+		"other/repo",
+	]);
+	await expect(
+		api.checkoutSource("gitlab-fixture", "repo", signal),
+	).rejects.toThrow();
+	await expect(
+		api.checkoutSource(
+			"gitlab-fixture",
+			"https://elsewhere.test/group/repo",
+			signal,
+		),
+	).rejects.toThrow();
 	expect(calls[0]).toContain("/api/v4/projects?search=repo");
 
 	const changes = await api.changes(
@@ -546,6 +568,18 @@ test("GitLab reads use project-scoped paths and merge-request filters", async ()
 	);
 	expect(calls[1]).toContain("state=opened");
 	expect(changes[0]).toMatchObject({ number: 4, state: "open" });
+	expect(
+		await api.checkoutSource(
+			"gitlab-fixture",
+			"https://gitlab.example/group/sub/repo.git",
+			signal,
+		),
+	).toEqual({
+		reference: "group/sub/repo",
+		remote: "https://gitlab.example/group/sub/repo.git",
+		defaultBranch: "main",
+		branches: ["main", "release/v1"],
+	});
 
 	const issues = await api.issues(
 		"gitlab-fixture",
@@ -553,7 +587,7 @@ test("GitLab reads use project-scoped paths and merge-request filters", async ()
 		"closed",
 		signal,
 	);
-	expect(calls[2]).toContain("state=closed");
+	expect(calls.at(-1)).toContain("state=closed");
 	expect(issues[0]?.state).toBe("closed");
 
 	const pipelines = await api.pipelines(

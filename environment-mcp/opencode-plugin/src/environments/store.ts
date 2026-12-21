@@ -271,6 +271,20 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	const [configId, setConfigId] = createSignal("");
 	const [configKind, setConfigKind] = createSignal("app");
 	const [configRepository, setConfigRepository] = createSignal("");
+	const [configCanProvision, setConfigCanProvision] = createSignal(false);
+	const [configProviderMode, setConfigProviderMode] = createSignal(false);
+	const [configProvider, setConfigProvider] = createSignal("");
+	const [configProviderOptions, setConfigProviderOptions] = createSignal<
+		readonly string[]
+	>([]);
+	const [configRemote, setConfigRemote] = createSignal("");
+	const [configBranch, setConfigBranch] = createSignal("");
+	const [configMatches, setConfigMatches] = createSignal<readonly string[]>([]);
+	const [configBranches, setConfigBranches] = createSignal<readonly string[]>(
+		[],
+	);
+	const [configSelection, setConfigSelection] = createSignal(0);
+	let configDiscovery = 0;
 	const [configProfile, setConfigProfile] = createSignal("");
 	const [configTargetAction, setConfigTargetAction] = createSignal("build");
 	const [configCommand, setConfigCommand] = createSignal("");
@@ -4478,7 +4492,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 	};
 	const configFieldCount = () => {
 		const action = configAction();
-		if (action === "app-create") return 6;
+		if (action === "app-create") return configProviderMode() ? 5 : 6;
 		if (action === "app-edit") return 5;
 		if (action === "target-duplicate") return 2;
 		if (action === "target-shell") return 8;
@@ -4494,6 +4508,16 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		if (count) setConfigField((current) => (current + 1) % count);
 	};
 	const beginAppCreate = () => {
+		const revision = ++configDiscovery;
+		setConfigCanProvision(false);
+		setConfigProviderMode(false);
+		setConfigProvider("");
+		setConfigProviderOptions([]);
+		setConfigRemote("");
+		setConfigBranch("");
+		setConfigMatches([]);
+		setConfigBranches([]);
+		setConfigSelection(0);
 		setConfigAction("app-create");
 		setConfigStage("edit");
 		setConfigOrigin("table");
@@ -4512,6 +4536,105 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		setConfigPreview(undefined);
 		setConfigResult(undefined);
 		setView("config-write");
+		void Promise.resolve()
+			.then(() => client.configRevision())
+			.then((result) => {
+				if (configDiscovery === revision && view() === "config-write")
+					setConfigCanProvision(result.provisioning === true);
+			})
+			.catch(() => {
+				/* Local creation remains available if policy discovery is unavailable. */
+			});
+	};
+	const toggleConfigProvider = async () => {
+		if (!configCanProvision() || busy()) return;
+		setConfigProviderMode(!configProviderMode());
+		setConfigField(2);
+		if (!configProviderMode()) return;
+		if (configKind() === "infrastructure") setConfigKind("app");
+		setBusy(true);
+		clearMessage();
+		const revision = ++configDiscovery;
+		try {
+			const configured = await client.providers();
+			if (configDiscovery !== revision || view() !== "config-write") return;
+			setConfigProviderOptions(configured.map((entry) => entry.name));
+			if (!configProvider()) setConfigProvider(configured[0]?.name ?? "");
+			if (!configured.length) setMessage("No repository providers configured.");
+		} catch (reason) {
+			if (configDiscovery === revision && view() === "config-write")
+				fail(reason);
+		} finally {
+			setBusy(false);
+		}
+	};
+	const editConfigSource = (
+		field: "provider" | "repository",
+		value: string,
+	) => {
+		if (field === "provider") setConfigProvider(value);
+		else setConfigRemote(value);
+		setConfigMatches([]);
+		setConfigBranches([]);
+		setConfigBranch("");
+		setConfigSelection(0);
+		configDiscovery++;
+	};
+	const moveConfigChoice = (direction: number) => {
+		if (configField() === 2) {
+			const choices = configProviderOptions();
+			if (!choices.length) return;
+			const current = choices.indexOf(configProvider());
+			const next =
+				choices[
+					current === -1
+						? 0
+						: (current + direction + choices.length) % choices.length
+				];
+			if (next) editConfigSource("provider", next);
+			return;
+		}
+		const choices = configField() === 3 ? configMatches() : configBranches();
+		if (!choices.length) return;
+		setConfigSelection(
+			(current) => (current + direction + choices.length) % choices.length,
+		);
+		if (configField() === 4) setConfigBranch(choices[configSelection()] ?? "");
+	};
+	const discoverConfigRemote = async () => {
+		const provider = configProvider().trim();
+		const repository =
+			configMatches()[configSelection()] ?? configRemote().trim();
+		const revision = ++configDiscovery;
+		setBusy(true);
+		try {
+			if (!configProviderOptions().includes(provider))
+				throw new Error("provider-not-configured");
+			if (!repository.includes("/")) {
+				const results = await client.providerRepositories(provider, repository);
+				if (configDiscovery !== revision || view() !== "config-write") return;
+				setConfigMatches(results.map((result) => result.reference));
+				setConfigSelection(0);
+				setMessage(
+					results.length
+						? "Choose a repository with Up/Down, then press Enter."
+						: "No matching repositories.",
+				);
+				return;
+			}
+			const source = await client.providerCheckoutSource(provider, repository);
+			if (configDiscovery !== revision || view() !== "config-write") return;
+			setConfigRemote(source.reference);
+			setConfigMatches([]);
+			setConfigBranches(source.branches);
+			setConfigBranch(source.defaultBranch);
+			setConfigSelection(0);
+			setConfigField(4);
+		} catch (reason) {
+			if (configDiscovery === revision) fail(reason);
+		} finally {
+			setBusy(false);
+		}
 	};
 	const beginAppEdit = () => {
 		const app = configuredSelection();
@@ -4681,6 +4804,22 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 				? { run: configDefaultsRun().trim() }
 				: {}),
 		};
+		if (action === "app-create" && configProviderMode()) {
+			if (
+				(kind !== "app" && kind !== "library") ||
+				!configBranches().includes(configBranch())
+			)
+				throw new Error("Select an app or library and an available branch.");
+			return await client.appProvision({
+				id,
+				kind,
+				provider: configProvider().trim(),
+				repository: configRemote().trim(),
+				branch: configBranch(),
+				expectedDigest,
+				confirm,
+			});
+		}
 		if (action === "app-create")
 			return await client.appCreate(
 				{
@@ -4789,6 +4928,12 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		);
 	};
 	const previewConfigWrite = async () => {
+		if (busy()) return;
+		if (configAction() === "app-create" && configProviderMode()) {
+			clearMessage();
+			if (configField() < 3) return cycleConfigField();
+			if (configField() === 3) return await discoverConfigRemote();
+		}
 		setBusy(true);
 		clearMessage();
 		try {
@@ -4808,6 +4953,7 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		}
 	};
 	const confirmConfigWrite = async () => {
+		if (busy()) return;
 		const preview = configPreview();
 		if (!preview) return;
 		setBusy(true);
@@ -4931,6 +5077,9 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 			return true;
 		}
 		if (view() === "config-write") {
+			if (configProviderMode() && configStage() === "confirm" && busy())
+				return true;
+			configDiscovery++;
 			setView(configOrigin());
 			return true;
 		}
@@ -5265,6 +5414,19 @@ export function createEnvironmentStore(client: EnvironmentMcpClient) {
 		configId,
 		configKind,
 		configRepository,
+		configCanProvision,
+		configProviderMode,
+		configProvider,
+		configProviderOptions,
+		configRemote,
+		configBranch,
+		configMatches,
+		configBranches,
+		configSelection,
+		toggleConfigProvider,
+		editConfigSource,
+		moveConfigChoice,
+		setConfigBranch,
 		configProfile,
 		configTargetAction,
 		configCommand,

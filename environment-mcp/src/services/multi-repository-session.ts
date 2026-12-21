@@ -44,12 +44,17 @@ export function createRepositoryRuntime(options: {
 	 * lookup and enumeration when their journal scope is pruned. The current
 	 * active scope is never filtered. */
 	retained?: (scopeId: string) => boolean;
+	lazy?: boolean;
 }): RepositoryRuntime {
 	const historical = new Map(
 		(options.historical?.() ?? []).map((binding) => [binding.scopeId, binding]),
 	);
-	let current = options.create();
-	historical.delete(current.scopeId);
+	const create = () => {
+		const binding = options.create();
+		historical.delete(binding.scopeId);
+		return binding;
+	};
+	let current = options.lazy ? undefined : create();
 	const retired: RepositoryBinding[] = [];
 	const retained = (binding: RepositoryBinding) =>
 		options.retained?.(binding.scopeId) ?? true;
@@ -70,10 +75,12 @@ export function createRepositoryRuntime(options: {
 	return {
 		repository: options.repository,
 		get current() {
+			current ??= create();
 			return current;
 		},
 		retired,
 		active() {
+			current ??= create();
 			if (current.scope.state === "closed") {
 				retired.push(current);
 				if (retired.length > 32) retired.shift();
@@ -83,7 +90,7 @@ export function createRepositoryRuntime(options: {
 			return current;
 		},
 		find(scopeId: string) {
-			if (current.scopeId === scopeId) return current;
+			if (current?.scopeId === scopeId) return current;
 			const retiredBinding = retired.find(
 				(binding) => binding.scopeId === scopeId,
 			);
@@ -100,11 +107,15 @@ export function createRepositoryRuntime(options: {
 		},
 		all() {
 			pruneRetired();
-			return [current, ...retired, ...historicalBindings()];
+			return [
+				...(current ? [current] : []),
+				...retired,
+				...historicalBindings(),
+			];
 		},
 		executionBindings() {
 			pruneRetired();
-			return [current, ...retired];
+			return [...(current ? [current] : []), ...retired];
 		},
 	};
 }
@@ -116,7 +127,8 @@ export async function closeIdleRepository(
 	runtime: RepositoryRuntime,
 	journal: OperationJournal,
 ) {
-	const binding = runtime.current;
+	const binding = runtime.executionBindings()[0];
+	if (!binding) return false;
 	if (binding.scope.state !== "active") return false;
 	if (journal.scopeHasOpenWork(binding.scope.id)) return false;
 	if (binding.execution.isBusy()) return false;
@@ -144,9 +156,6 @@ function resolver(
 	journal: OperationJournal,
 	runtimes: readonly RepositoryRuntime[],
 ) {
-	const byRepository = new Map(
-		runtimes.map((runtime) => [runtime.repository, runtime]),
-	);
 	const repositoriesFor = (app: string) =>
 		runtimes.filter((runtime) =>
 			manifest.apps.some(
@@ -156,7 +165,9 @@ function resolver(
 		);
 	const select = (intent: Intent) => {
 		if (intent.repository) {
-			const runtime = byRepository.get(intent.repository);
+			const runtime = runtimes.find(
+				(entry) => entry.repository === intent.repository,
+			);
 			if (!runtime) throw new OperationRefusal("repository-unauthorized");
 			return runtime;
 		}

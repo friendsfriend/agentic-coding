@@ -34,6 +34,7 @@ export function sharedConfigurationBlockers(
 export function createConfigurationRefresh(options: {
 	configDir: string;
 	repositories: readonly string[];
+	quarantined?: ReadonlySet<string>;
 	blockers(): readonly ConfigurationBlocker[];
 	apply(manifest: ServerManifest): void;
 }) {
@@ -44,7 +45,9 @@ export function createConfigurationRefresh(options: {
 		try {
 			// A configuration write already validated the exact manifest it confirmed.
 			// A standalone refresh still loads the current files itself.
-			next = validated ?? readV2Configuration(options.configDir);
+			next =
+				validated ??
+				readV2Configuration(options.configDir, undefined, options.quarantined);
 			if (
 				JSON.stringify(next.repositories) !==
 					JSON.stringify(options.repositories) ||
