@@ -121,6 +121,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	let worktreesAttempt = 0;
 
 	let busy = false;
+	let commitComposerOpen = false;
 	let pendingConfirm: PendingConfirmation | null = null;
 	const collapsedChangeDirs = new Set<string>();
 	const collapsedLocalBranchDirs = new Set<string>();
@@ -129,6 +130,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	function resetForDirectory(directory: string) {
 		if (loadedDirectory === directory) return;
 		loadedDirectory = directory;
+		commitComposerOpen = false;
 		collapsedChangeDirs.clear();
 		collapsedLocalBranchDirs.clear();
 		collapsedRemoteBranchDirs.clear();
@@ -704,8 +706,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					: null,
 				file.staged ? ui.badge({ text: "staged", variant: "success" }) : null,
 				file.worktree || !file.staged
-					? ui.button({
-							text: "Stage",
+					? ui.iconButton({
+							icon: "plus",
+							label: "Stage file",
+							help: "Stage file",
 							size: "small",
 							variant: "ghost",
 							disabled: busy,
@@ -720,8 +724,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						})
 					: null,
 				file.staged
-					? ui.button({
-							text: "Unstage",
+					? ui.iconButton({
+							icon: "minus",
+							label: "Unstage file",
+							help: "Unstage file",
 							size: "small",
 							variant: "ghost",
 							disabled: busy,
@@ -842,7 +848,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				gap: 8,
 			},
 			[
-				ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+				ui.row({ w: "full", gap: 4, align: "center" }, [
 					ui.field({
 						editor: fileFilterEditor,
 						placeholder: "Filter files…",
@@ -850,8 +856,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						minW: 120,
 					}),
 					unstagedCount > 0
-						? ui.button({
-								text: "Stage all",
+						? ui.iconButton({
+								icon: "plus",
+								label: "Stage all",
+								help: "Stage all changes",
 								size: "small",
 								variant: "ghost",
 								disabled: busy,
@@ -861,8 +869,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							})
 						: null,
 					stagedCount > 0
-						? ui.button({
-								text: "Unstage all",
+						? ui.iconButton({
+								icon: "minus",
+								label: "Unstage all",
+								help: "Unstage all changes",
 								size: "small",
 								variant: "ghost",
 								disabled: busy,
@@ -874,8 +884,26 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							})
 						: null,
 					files.length > 0
-						? ui.button({
-								text: "Stash",
+						? ui.iconButton({
+								icon: "check",
+								label: "Commit",
+								help: commitComposerOpen
+									? "Hide commit message"
+									: "Commit changes",
+								size: "small",
+								variant: commitComposerOpen ? "primary" : "ghost",
+								disabled: busy,
+								onPress: view.Handler(() => {
+									commitComposerOpen = !commitComposerOpen;
+									changed.Fire();
+								}),
+							})
+						: null,
+					files.length > 0
+						? ui.iconButton({
+								icon: "archive",
+								label: "Stash",
+								help: "Stash changes",
 								size: "small",
 								variant: "ghost",
 								disabled: busy,
@@ -887,7 +915,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							})
 						: null,
 				]),
-				files.length > 0
+				files.length > 0 && commitComposerOpen
 					? ui.frame(
 							{
 								direction: "col",
@@ -923,7 +951,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 												directory,
 												{ action: "commit", message: commitMsg },
 												undefined,
-												() => commitMessageEditor.SetText(""),
+												() => {
+													commitMessageEditor.SetText("");
+													commitComposerOpen = false;
+												},
 											),
 										),
 									}),
@@ -938,7 +969,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 												directory,
 												{ action: "commit-all", message: commitMsg },
 												undefined,
-												() => commitMessageEditor.SetText(""),
+												() => {
+													commitMessageEditor.SetText("");
+													commitComposerOpen = false;
+												},
 											),
 										),
 									}),
