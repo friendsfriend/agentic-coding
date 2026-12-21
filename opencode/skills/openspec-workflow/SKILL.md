@@ -73,14 +73,13 @@ OpenSpec and return any source or meaning change for independent re-review.
 
 ## Review and delivery
 
-After CLEAN and archive, leave the change uncommitted unless the developer
-chooses a Git action. Ask which review path to use: open a PR/MR, run developer
-review, or skip human review. The worker does not ask or select the route. Then
-offer the applicable Git actions through the question tool and use
-`opencode-git-delivery` for the exact candidate. Only the assigned feature owner
-may deliver or publish its branch; the parent owns target integration and
-request creation. Preserve unrelated work and obtain separate consent before any
-push.
+After CLEAN and archive, the parent uses `opencode-git-delivery` to offer one
+selection of complete review and delivery plans for the exact candidate. The
+worker does not ask or select the plan. Leave the change uncommitted by default;
+if local review is selected, acceptance gates every Git mutation. Only the
+assigned feature owner may deliver or publish its branch; the parent owns target
+integration and request creation. Preserve unrelated work and exact publication
+consent.
 
 ## Reporting
 

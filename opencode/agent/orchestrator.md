@@ -39,14 +39,13 @@ review profile and any needed check evidence. Use `verify-workflow` for formal
 independent review. Report evidence and gaps; adjacent debt is advisory. Never
 claim independent verification you did not obtain.
 
-After required checks and any required independent review, ask the developer
-which review path to use: open a remote review request (PR/MR), run local
-developer review, or skip human review. Then offer the applicable Git actions
-via the question tool. The answer selects the review path; it is not approval of
-a different candidate. Do not re-ask the developer to re-approve a repair at the
-review stage when it stays within accepted findings and scope; re-ask when
-intent, shape, risk tier or owned paths change. Any candidate or tree change
-still requires the selected review path to pass again before commit or merge.
+After required checks and any required independent review, use one single-select
+question for complete delivery plans under `opencode-git-delivery`. Account for
+local developer review, PR/MR review and no human review in every menu. Local
+review must accept the exact candidate before any Git mutation. Do not re-ask
+for the same plan after an in-scope repair; re-ask when intent, shape, risk tier,
+owned paths or plan change. Any changed candidate or tree must pass the selected
+review again before commit or merge. Preserve exact publication consent.
 
 Before any Git delivery or assigning delivery to a delegate, load
 `opencode-git-delivery`, including on resume. If unavailable or disallowed, stop

@@ -80,11 +80,10 @@ The shipped workflow doesn't need nested subagents. Remove the old
   durable contracts, isolation for checkout safety, and delegation when useful
   or required. These choices are independent: direct OpenSpec and isolated work
   without OpenSpec are both valid. After required checks and any independent
-  review, ask which review path to use: open a PR/MR, run `developer_review`, or
-  skip human review. Then offer the applicable Git actions via the question
-  tool: commit, push, create or update a PR/MR, merge locally, or leave the work
-  unchanged. Review selection and Git actions are separate choices; the agent
-  uses judgment about safety and preserves existing edits and staging.
+  review, ask one single-select question with complete plans tailored to the
+  checkout. Account for PR/MR review, local developer review and no human review;
+  explain unavailable paths. Local review must accept the exact candidate before
+  any Git mutation. A PR/MR plan stops at the request, without integration.
 - `REVIEW.md` defines repository-specific review criteria. Reviewers read it from
   the comparison base, and `review_git show` exposes base file contents so a
   change cannot weaken its own review rules.
@@ -99,19 +98,19 @@ The shipped workflow doesn't need nested subagents. Remove the old
   `opencode-git-delivery` for its branch. If a required procedure cannot be
   loaded, stop and report pending state. Checks and review do not grant delivery
   authority; perform only the actions the developer selected.
-- Use the question tool for review and Git action choices. A canceled, absent or
+- Use the question tool for the delivery plan. A canceled, absent or
   ambiguous answer authorizes nothing.
 - Local squash runs serially into the branch checked out at launch (no target
   on detached HEAD). It requires a clean target, verifies the exact combined
   tree in an isolated checkout before committing, and stops on conflicts or
-  interrupted staging with unknown provenance. Target publication is separate.
+  interrupted staging with unknown provenance. Target publication needs explicit consent.
 - For a PR/MR, disclose the source SHA, branch, remote, destination project and
   base before asking permission. Reuse an exact existing request without edits;
-  stop on conflicts or uncertainty. A feature push belongs to its workflow and
-  needs separate approval.
+  stop on conflicts or uncertainty. A feature push belongs to its workflow.
 - Before any push, the responsible agent shows the branch, remote destination and
   exact outgoing commits against a verified remote baseline, explicitly flags
-  pre-existing outgoing history, and asks for consent to that payload. If the
+  pre-existing outgoing history, and obtains consent to that payload in the plan
+  if known, or as a targeted follow-up if it cannot be disclosed yet. If the
   payload changes or the destination is unclear, it stops and asks again after
   resolving the uncertainty. Push only a proven fast-forward or new branch; if
   the remote moved, stop and re-ask. Never force or rewrite history.

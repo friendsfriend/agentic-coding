@@ -1,33 +1,48 @@
 ---
 name: opencode-git-delivery
-description: Offer review choices and applicable Git actions for completed work.
+description: Offer complete review and Git delivery plans for completed work.
 ---
 
 Use this before committing, pushing, merging or opening a review request. It
 grants no permissions; do not perform an action the developer did not select.
 
-After checks and any independent review the work needs, ask via the question
-tool which review path to use:
+After required checks and independent review, ask one single-select question.
+Each option is a complete plan: review path, ordered Git actions, named branches
+and destinations, and stopping point. Recommend one. Generate plans for the
+actual checkout, task, permissions and workflow; always account for local
+developer review, PR/MR review and no human review. Explain any unavailable
+path instead of offering an invalid plan. A missing, canceled or ambiguous
+answer grants no authorization.
 
-- **MR/PR creation** — review the change in a PR/MR; the prerequisite commit,
-  push and request creation are separate Git action choices.
-- **Developer review** — run `developer_review` in the candidate checkout.
-- **No review** — proceed without a human review.
+Examples, not a fixed menu (substitute actual branches; add other safe plans):
 
-Selecting a review path does not authorize a push, request creation or
-feature-branch publication; a feature push belongs to its workflow.
+- Local review → if accepted, commit feature, squash into local `main`, push `main`.
+- PR/MR review → commit, push feature branch, open request against `main`; no integration.
+- No human review → commit and push current branch directly; no merge.
+- Local review → if accepted, commit and push current branch directly; no merge.
+- No human review → commit feature, squash into local `main`, push `main`.
+- No human review → leave changes uncommitted; no staging or publication.
 
-For developer review, freeze the exact candidate and treat only `accepted` as
-approval. Cancellation, an invalid request or an unavailable tool is not
-approval. A failed review with findings returns to the implementer; a changed
-candidate needs a new review.
+For local review, freeze the exact candidate and run `developer_review` in its
+checkout. Allow only read-only Git inspection before `accepted`: no staging,
+commit, merge, push or other Git mutation. Any other result stops delivery and
+leaves the tree and index untouched by delivery. Return findings to the
+implementer. After an in-scope repair, rerun required checks and review the new
+candidate; resume the same plan only after acceptance. Ask for a new plan if
+the scope, risk or plan changes, not for routine step confirmations.
 
-After a successful review or no review, offer the applicable Git actions via the
-question tool: commit, push, create or update a PR/MR, merge locally, or leave
-the work unchanged. Use judgment about what is safe and applicable. For a
-verified feature, include local squash integration when it applies.
+Selection explicitly authorizes only the disclosed actions, subject to all
+applicable gates. A review label alone authorizes none. PR/MR review ends at
+the request, never at merge. Preserve feature-owner publication and parent
+integration/request ownership. Offer local squash for a verified feature when
+applicable; verify the combined result before committing it.
 
-Preserve unrelated work. Do not commit automatically. Before pushing, show the
-exact outgoing commits and destination and get consent for that payload. Never
-rewrite history, force-push or perform an unselected action. If an action is
-unsafe or ambiguous, stop and report what remains.
+Preserve unrelated work and staging. Include exact publication disclosures in
+the plan where known: branch, remote, exact outgoing commits against a verified
+remote baseline (flag pre-existing commits), and for a request the exact source
+head, destination repository/base and existing-request handling. Revalidate
+before publication. If the exact payload is not known until after a commit or
+integration, label publication as conditional in the plan and ask only for
+the outstanding exact-payload consent at that point. Changed payloads or remote
+state require fresh consent. Never rewrite history, force-push or perform an
+unselected action. If unsafe or ambiguous, stop and report what remains.
