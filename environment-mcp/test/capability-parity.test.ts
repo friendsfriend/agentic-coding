@@ -441,10 +441,66 @@ test("entry points do not carry their own action tables", () => {
 	).toContain("mcpToolSurface");
 	expect(
 		fs.readFileSync(
+			new URL("../src/mcp/create-server.ts", import.meta.url),
+			"utf8",
+		),
+	).toContain("instructions: environmentServerInstructions");
+	expect(
+		fs.readFileSync(
 			new URL("../src/ui/capability-api.ts", import.meta.url),
 			"utf8",
 		),
 	).toContain("capabilities.list()");
+});
+
+test("capability schemas carry field descriptions and accurate contract metadata", () => {
+	const capabilities = fixture();
+	const byName = new Map(
+		capabilities.list().map((item) => [item.name, item] as const),
+	);
+	const jobs = byName.get("env_provider_jobs");
+	expect(jobs?.description).not.toContain("retries are not exposed");
+	expect(jobs?.description).toContain("env_provider_retry_job");
+
+	const revision = byName.get("env_config_revision");
+	expect(revision?.description).toContain("apply checks expectedDigest");
+
+	const providerChanges = byName.get("env_provider_changes");
+	const gitChanges = byName.get("env_git_changes");
+	const targetUpdate = byName.get("env_target_update");
+	const workspaces = byName.get("env_workspaces");
+	if (!providerChanges || !gitChanges || !targetUpdate || !workspaces)
+		throw new Error("Missing expected capabilities");
+
+	const providerProps = describeAction(providerChanges).inputSchema
+		.properties as Record<string, { description?: string }>;
+	expect(providerProps.repository?.description).toContain("slug");
+
+	const gitProps = describeAction(gitChanges).inputSchema.properties as Record<
+		string,
+		{ description?: string }
+	>;
+	expect(gitProps.repository?.description).toContain("local directory path");
+
+	const targetUpdateProps = describeAction(targetUpdate).inputSchema
+		.properties as Record<
+		string,
+		{
+			description?: string;
+			items?: { properties?: Record<string, { description?: string }> };
+		}
+	>;
+	expect(targetUpdateProps.dependsOn?.items?.properties?.service).toBeDefined();
+	expect(
+		targetUpdateProps.dependsOn?.items?.properties?.lifecycle,
+	).toBeDefined();
+
+	const workspaceProps = describeAction(workspaces).inputSchema
+		.properties as Record<string, { description?: string }>;
+	expect(workspaceProps.directory?.description).toBeTruthy();
+	expect(workspaceProps.browsed?.description).toBeTruthy();
+	expect(workspaceProps.change?.description).toBeTruthy();
+	expect(workspaceProps.session?.description).toBeTruthy();
 });
 
 test("git status is limited to the authenticated repository allowlist", async () => {

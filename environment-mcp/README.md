@@ -13,8 +13,8 @@ Read-only stdio advertises `env_workspaces`, `env_workspace_retirement`,
 `env_git_write`, `env_execute`, `env_launch`, `env_workspace_retire`, `env_operation`, `env_inspection_resolve`, `env_status`, `env_stop`,
 `env_refresh`, `env_telemetry`, `env_logs`, `env_container_stats`, `env_clusters`,
 `env_cluster_resources`, `env_cluster_namespaces`, `env_cluster_events`,
-`env_cluster_describe` and `env_pod_logs`, backed by private state, plus the read-only
-provider surface: `env_providers`, `env_provider_repos`,
+`env_cluster_describe` and `env_pod_logs`, backed by private state, plus the
+provider (read and guarded write) and configuration surfaces: `env_providers`, `env_provider_repos`,
 `env_provider_changes`, `env_provider_change`, `env_provider_change_files`,
 `env_provider_change_versions`, `env_provider_issues`, `env_provider_issue`,
 `env_provider_issue_comments`, `env_provider_discussions`, `env_provider_pipelines`, `env_provider_jobs`,
@@ -790,17 +790,15 @@ optional previous container instance. All output is bounded at 128 KiB. Kubeconf
 environment values are never returned. No apply, edit, delete, exec, attach or
 arbitrary kubectl arguments are exposed.
 
-## Provider read-only surface
+## Provider surface
 
 The shared HTTP server reads providers from the v2 `config.json` and resolves
 each `tokenRef` from the process environment or the configuration root's
 private `.env` at call time. `--provider-env-file /absolute/.env` adds an
 explicit private fallback file for provider tokens only; its canonical target
-must be a private regular file, so the operator-owned environment `.env`
-symlink can be used without copying secrets. The installed launchd job uses
-`/Users/fabiankellner/.config/agentic-coding/.env` and exports
-`SSL_CERT_FILE=/usr/local/share/ca-certificates/cacert.pem` so GitHub TLS uses
-the enterprise root chain. It exposes six bounded, read-only capabilities:
+must be a private regular file, so an operator-owned `.env` symlink can be used
+without copying secrets. If your provider uses a custom or enterprise CA, export
+`SSL_CERT_FILE` in the server's environment. Read-only capabilities include:
 
 - `env_providers` lists the configured GitHub/GitLab providers with type, base
   URL, username and whether the token reference resolves. No token value,

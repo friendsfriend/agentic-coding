@@ -140,22 +140,86 @@ export function createCapabilities(deps: {
 			authorizeWorkspacePath(path.resolve(input.browsed));
 		return directory;
 	};
-	const providerName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
-	const providerRepository = z.string().min(1).max(256);
-	const providerState = z.enum(["open", "closed", "all"]).default("open");
-	const providerNumber = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
-	const providerRequestId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+	const localRepository = z
+		.string()
+		.min(1)
+		.max(4096)
+		.describe("Absolute local directory path to the Git repository.");
+	const sessionFlag = z
+		.boolean()
+		.default(false)
+		.describe(
+			"Set true to target the current working-directory repository outside the configured allowlist.",
+		);
+	const providerName = z
+		.string()
+		.regex(/^[a-z][a-z0-9-]{0,63}$/)
+		.describe("Configured provider name from env_providers.");
+	const providerRepository = z
+		.string()
+		.min(1)
+		.max(256)
+		.describe(
+			"Provider repository slug (e.g. 'owner/repo' or 'group/project'), not a local path.",
+		);
+	const providerState = z
+		.enum(["open", "closed", "all"])
+		.default("open")
+		.describe("Filter by state: open (default), closed, or all.");
+	const providerNumber = z
+		.number()
+		.int()
+		.min(1)
+		.max(Number.MAX_SAFE_INTEGER)
+		.describe("Pull/merge request or issue number on the provider.");
+	const providerPipelineId = z
+		.number()
+		.int()
+		.min(1)
+		.max(Number.MAX_SAFE_INTEGER)
+		.describe("CI pipeline or workflow run ID on the provider.");
+	const providerJobId = z
+		.number()
+		.int()
+		.min(1)
+		.max(Number.MAX_SAFE_INTEGER)
+		.describe("CI job ID on the provider.");
+	const providerHeadSha = z
+		.string()
+		.regex(/^[a-f0-9]{40}$/)
+		.describe(
+			"Exact 40-char hex head commit SHA; re-read and verified before writing.",
+		);
+	const providerRequestId = z
+		.string()
+		.regex(/^[A-Za-z0-9_-]{1,128}$/)
+		.describe(
+			"Caller-chosen idempotency key (1-128 ASCII letters, digits, '_' or '-').",
+		);
 	const providerConfirm = z
 		.string()
 		.regex(/^[a-f0-9]{64}$/)
-		.optional();
+		.optional()
+		.describe(
+			"64-char hex intent digest from a preview response; omit on the first call to preview.",
+		);
 	const gitPassphrase = z
 		.string()
 		.min(1)
 		.max(1024)
-		.refine((value) => !/[\0\r\n]/.test(value));
-	const providerScope = z.enum(["change", "issue"]);
-	const providerDiscussionId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+		.refine((value) => !/[\0\r\n]/.test(value))
+		.describe(
+			"Optional one-time SSH key passphrase; excluded from the digest and never stored.",
+		);
+	const providerScope = z
+		.enum(["change", "issue"])
+		.describe("Target item kind: 'change' (PR/MR) or 'issue'.");
+	const providerDiscussionId = z
+		.string()
+		.regex(/^[A-Za-z0-9_-]{1,128}$/)
+		.describe(
+			"Discussion or comment thread ID from env_provider_discussions (1-128 ASCII letters, digits, '_' or '-').",
+		);
 	const providerLabels = z
 		.array(
 			z
@@ -166,17 +230,19 @@ export function createCapabilities(deps: {
 				.refine((value) => !value.includes(",")),
 		)
 		.min(1)
-		.max(50);
+		.max(50)
+		.describe("One or more label names to append (no commas).");
 	const providerAssignees = z
 		.array(z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/))
 		.min(1)
-		.max(10);
+		.max(10)
+		.describe("Usernames to set as assignees (replaces existing assignees).");
 	const providerCapabilities: Capability[] = providers
 		? [
 				capability(
 					"env_providers",
 					"List providers",
-					"List configured GitHub/GitLab providers with type, base URL, username and whether a token reference resolves. Read-only; token values are never returned.",
+					"List configured GitHub/GitLab providers with type, base URL, username and whether a token reference resolves.",
 					z.strictObject({}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 					async () => ({ providers: providers.list() }),
@@ -184,10 +250,15 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_repos",
 					"Search provider repositories",
-					"Search at most 20 repositories on one configured provider by name or namespace. Read-only. Token values are never returned.",
+					"Search at most 20 repositories on one configured provider by name or namespace.",
 					z.strictObject({
 						provider: providerName,
-						query: z.string().trim().min(1).max(256),
+						query: z
+							.string()
+							.trim()
+							.min(1)
+							.max(256)
+							.describe("Repository name or namespace search query."),
 					}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 					async ({ provider, query }, { signal }) => ({
@@ -211,10 +282,10 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_repository",
 					"Resolve provider repository",
-					"Resolve one local repository's git remotes to configured GitHub/GitLab provider repository references without a network call. Read-only; token values are never returned. Pass session: true for the current working-directory repository outside the configured allowlist.",
+					"Resolve one local repository's git remotes to configured GitHub/GitLab provider repository slugs without a network call.",
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						repository: localRepository,
+						session: sessionFlag,
 					}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 					async ({ repository, session }, { signal }) => {
@@ -239,7 +310,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_changes",
 					"List provider changes",
-					"List at most 50 pull requests or merge requests for one repository on a configured provider. Read-only: no comments, approvals, merges or other writes. Token values are never returned.",
+					"List at most 50 pull requests or merge requests for one provider repository slug.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
@@ -261,7 +332,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_change",
 					"Show provider change",
-					"Read one pull request or merge request with title, state, branches, author, body and bounded counts. Read-only. Token values are never returned.",
+					"Read one pull request or merge request with title, state, branches, author, body and bounded counts.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
@@ -283,7 +354,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_change_files",
 					"List provider change files",
-					"List at most 100 changed files for one pull request or merge request with status, counts and at most 48 KiB of aggregate patch text. Read-only. Token values are never returned.",
+					"List at most 100 changed files for one pull request or merge request with status, counts and up to 48 KiB of aggregate patch text.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
@@ -305,7 +376,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_change_versions",
 					"List provider change versions",
-					"List at most 100 commits or versions for one pull request or merge request with SHA, message and author/date when available. Read-only. Token values are never returned.",
+					"List at most 100 commits or versions for one pull request or merge request with SHA, message and author/date when available.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
@@ -327,7 +398,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_issues",
 					"List provider issues",
-					"List at most 50 issues for one repository on a configured provider. GitHub pull-request entries are excluded. Read-only. Token values are never returned.",
+					"List at most 50 issues for one provider repository slug. GitHub pull-request entries are excluded.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
@@ -344,7 +415,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_issue",
 					"Show provider issue",
-					"Read one issue with title, state, author, labels, body and timestamps. Read-only. Token values are never returned.",
+					"Read one issue with title, state, author, labels, body and timestamps.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
@@ -361,7 +432,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_discussions",
 					"List provider discussions",
-					"List at most 50 review comments or merge-request discussion notes for one change with author, body, timestamp and resolution when available. Read-only; no replies, resolutions or other writes. Token values are never returned.",
+					"List at most 50 review comments or merge-request discussion notes for one change with author, body, timestamp and resolution when available.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
@@ -383,7 +454,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_issue_comments",
 					"List provider issue comments",
-					"List at most 50 issue comments or notes for one issue with author, body, timestamp and resolution when available. Read-only. Token values are never returned.",
+					"List at most 50 issue comments or notes for one issue with author, body, timestamp and resolution when available.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
@@ -405,11 +476,16 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_pipelines",
 					"List provider pipelines",
-					"List at most 30 recent CI pipelines or workflow runs for one repository on a configured provider. Optionally filter by branch ref. Read-only. Token values are never returned.",
+					"List at most 30 recent CI pipelines or workflow runs for one provider repository slug, optionally filtered by branch ref.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
-						ref: z.string().min(1).max(255).optional(),
+						ref: z
+							.string()
+							.min(1)
+							.max(255)
+							.optional()
+							.describe("Optional branch or ref name to filter pipelines."),
 					}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 					async ({ provider, repository, ref }, { signal }) => ({
@@ -427,11 +503,11 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_jobs",
 					"List provider pipeline jobs",
-					"List at most 30 jobs for one CI pipeline or workflow run on a configured provider. Read-only; use env_provider_job_logs for bounded logs; retries are not exposed. Token values are never returned.",
+					"List at most 30 jobs for one CI pipeline or workflow run on a configured provider. Use env_provider_job_logs for bounded logs or env_provider_retry_job to retry a job.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
-						pipeline: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+						pipeline: providerPipelineId,
 					}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 					async ({ provider, repository, pipeline }, { signal }) => ({
@@ -444,12 +520,17 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_comment_change",
 					"Comment on provider change",
-					"Preview or post one comment on a pull request or merge request. Omit or mismatch confirm to receive the exact intent digest without a write; repeat with that digest to post. Same requestId and digest replay the durable receipt; a different digest conflicts. External side effect.",
+					"Preview or post one comment on a pull request or merge request.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
 						number: providerNumber,
-						body: z.string().trim().min(1).max(16000),
+						body: z
+							.string()
+							.trim()
+							.min(1)
+							.max(16000)
+							.describe("Comment body text."),
 						requestId: providerRequestId,
 						confirm: providerConfirm,
 					}),
@@ -479,12 +560,17 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_comment_issue",
 					"Comment on provider issue",
-					"Preview or post one comment on an issue. Omit or mismatch confirm to receive the exact intent digest without a write; repeat with that digest to post. Same requestId and digest replay the durable receipt; a different digest conflicts. External side effect.",
+					"Preview or post one comment on an issue.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
 						number: providerNumber,
-						body: z.string().trim().min(1).max(16000),
+						body: z
+							.string()
+							.trim()
+							.min(1)
+							.max(16000)
+							.describe("Comment body text."),
 						requestId: providerRequestId,
 						confirm: providerConfirm,
 					}),
@@ -514,12 +600,12 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_approve_change",
 					"Approve exact provider change",
-					"Preview or approve one pull request or merge request at an exact 40-character head SHA. The provider head is re-read and must still match. Omit or mismatch confirm to receive the exact intent digest without a write; repeat with that digest to approve. Same requestId and digest replay the durable receipt; a different digest conflicts. External side effect.",
+					"Preview or approve one pull request or merge request at an exact 40-character head SHA.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
 						number: providerNumber,
-						sha: z.string().regex(/^[a-f0-9]{40}$/),
+						sha: providerHeadSha,
 						requestId: providerRequestId,
 						confirm: providerConfirm,
 					}),
@@ -549,13 +635,16 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_merge_change",
 					"Merge provider change",
-					"Preview or merge one pull request or merge request at an exact 40-character head SHA. The provider head is re-read and must still match. mergeMethod applies to GitHub. Omit or mismatch confirm to receive the intent digest without a write. External side effect.",
+					"Preview or merge one pull request or merge request at an exact 40-character head SHA. mergeMethod applies to GitHub.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
 						number: providerNumber,
-						sha: z.string().regex(/^[a-f0-9]{40}$/),
-						mergeMethod: z.enum(["merge", "squash", "rebase"]).default("merge"),
+						sha: providerHeadSha,
+						mergeMethod: z
+							.enum(["merge", "squash", "rebase"])
+							.default("merge")
+							.describe("GitHub merge strategy: merge, squash, or rebase."),
 						requestId: providerRequestId,
 						confirm: providerConfirm,
 					}),
@@ -594,12 +683,14 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_set_issue_state",
 					"Set provider issue state",
-					"Preview or open/close one issue. Omit or mismatch confirm to receive the intent digest without a write. Same requestId and digest replay the durable receipt. External side effect.",
+					"Preview or open/close one issue.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
 						number: providerNumber,
-						state: z.enum(["open", "closed"]),
+						state: z
+							.enum(["open", "closed"])
+							.describe("Target issue state: open or closed."),
 						requestId: providerRequestId,
 						confirm: providerConfirm,
 					}),
@@ -629,7 +720,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_rebase_change",
 					"Rebase provider change",
-					"Preview or request a GitLab merge-request rebase. GitHub changes refuse. Omit or mismatch confirm to receive the intent digest without a write. Same requestId and digest replay the durable receipt. External side effect.",
+					"Preview or request a GitLab merge-request rebase. GitHub changes refuse.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
@@ -662,12 +753,12 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_unapprove_change",
 					"Unapprove provider change",
-					"Preview or withdraw approval from one change at an exact 40-character head SHA. The provider head is re-read and must still match. GitHub dismisses the configured account's latest approval; GitLab calls unapprove. Omit or mismatch confirm to receive the intent digest without a write. Same requestId and digest replay the durable receipt. External side effect.",
+					"Preview or withdraw approval from one change at an exact 40-character head SHA. GitHub dismisses the configured account's latest approval; GitLab calls unapprove.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
 						number: providerNumber,
-						sha: z.string().regex(/^[a-f0-9]{40}$/),
+						sha: providerHeadSha,
 						requestId: providerRequestId,
 						confirm: providerConfirm,
 					}),
@@ -697,14 +788,19 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_reply_discussion",
 					"Reply to provider discussion",
-					"Preview or post a reply to one change discussion or issue comment thread. Change replies use GitHub review-comment threads and GitLab discussions; issue replies add an issue comment. Omit or mismatch confirm to receive the intent digest without a write. Same requestId and digest replay the durable receipt. External side effect.",
+					"Preview or post a reply to one change discussion or issue comment thread. Change replies use GitHub review-comment threads and GitLab discussions; issue replies add an issue comment.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
 						number: providerNumber,
 						scope: providerScope,
 						discussionId: providerDiscussionId,
-						body: z.string().trim().min(1).max(16_000),
+						body: z
+							.string()
+							.trim()
+							.min(1)
+							.max(16_000)
+							.describe("Reply body text."),
 						requestId: providerRequestId,
 						confirm: providerConfirm,
 					}),
@@ -745,13 +841,15 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_set_discussion_resolved",
 					"Resolve provider discussion",
-					"Preview or resolve/unresolve one discussion. GitLab toggles the merge-request discussion; GitHub finds the review thread containing the selected comment through GraphQL and resolves or unresolves it. Omit or mismatch confirm to receive the intent digest without a write. Same requestId and digest replay the durable receipt. External side effect.",
+					"Preview or resolve/unresolve one discussion. GitLab toggles the merge-request discussion; GitHub resolves or unresolves the review thread containing the selected comment.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
 						number: providerNumber,
 						discussionId: providerDiscussionId,
-						resolved: z.boolean(),
+						resolved: z
+							.boolean()
+							.describe("Set true to resolve or false to unresolve."),
 						requestId: providerRequestId,
 						confirm: providerConfirm,
 					}),
@@ -790,7 +888,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_add_labels",
 					"Add provider labels",
-					"Preview or add one or more labels to a change or issue. Labels are appended, not replaced. Omit or mismatch confirm to receive the intent digest without a write. Same requestId and digest replay the durable receipt. External side effect.",
+					"Preview or append one or more labels to a change or issue (existing labels are preserved).",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
@@ -827,7 +925,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_set_assignees",
 					"Set provider assignees",
-					"Preview or replace the assignees of a change or issue. GitHub usernames are sent directly; GitLab usernames are resolved to user ids first. Omit or mismatch confirm to receive the intent digest without a write. Same requestId and digest replay the durable receipt. External side effect.",
+					"Preview or replace the assignees of a change or issue. GitHub usernames are sent directly; GitLab usernames are resolved to user IDs first.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
@@ -872,11 +970,11 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_retry_job",
 					"Retry provider job",
-					"Preview or retry one CI job. GitHub reruns the workflow job; GitLab retries the job. Omit or mismatch confirm to receive the exact intent digest without a write. Same requestId and digest replay the durable receipt; a different digest conflicts. External side effect.",
+					"Preview or retry one CI job (GitHub reruns the workflow job; GitLab retries the job).",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
-						job: providerNumber,
+						job: providerJobId,
 						requestId: providerRequestId,
 						confirm: providerConfirm,
 					}),
@@ -905,11 +1003,11 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_retry_pipeline",
 					"Retry provider pipeline",
-					"Preview or retry one CI pipeline/workflow run. GitHub reruns the run; GitLab retries failed pipeline jobs. Omit or mismatch confirm to receive the exact intent digest without a write; repeat with that digest to retry. Same requestId and digest replay the durable receipt; a different digest conflicts. External side effect.",
+					"Preview or retry one CI pipeline or workflow run (GitHub reruns the run; GitLab retries failed pipeline jobs).",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
-						pipeline: providerNumber,
+						pipeline: providerPipelineId,
 						requestId: providerRequestId,
 						confirm: providerConfirm,
 					}),
@@ -938,11 +1036,11 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_cancel_pipeline",
 					"Cancel provider pipeline",
-					"Preview or cancel one CI pipeline/workflow run. Omit or mismatch confirm to receive the exact intent digest without a write; repeat with that digest to cancel. Same requestId and digest replay the durable receipt; a different digest conflicts. External side effect.",
+					"Preview or cancel one CI pipeline or workflow run.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
-						pipeline: providerNumber,
+						pipeline: providerPipelineId,
 						requestId: providerRequestId,
 						confirm: providerConfirm,
 					}),
@@ -971,7 +1069,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_writes",
 					"List provider write receipts",
-					"List up to 50 recent provider write receipts for one provider or all providers. Receipts contain the intent digest, target, state, bounded result or error code; token values are never returned.",
+					"List up to 50 recent provider write receipts for one provider or all providers, including intent digest, target, state and bounded result or error code.",
 					z.strictObject({
 						provider: providerName.optional(),
 					}),
@@ -983,11 +1081,11 @@ export function createCapabilities(deps: {
 				capability(
 					"env_provider_job_logs",
 					"Read provider job log",
-					"Read at most 64 KiB of one CI job or workflow-run job log. Read-only; logs are redacted and may be truncated. Token values are never returned.",
+					"Read at most 64 KiB of redacted, possibly truncated log output for one CI job.",
 					z.strictObject({
 						provider: providerName,
 						repository: providerRepository,
-						job: providerNumber,
+						job: providerJobId,
 					}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 					async ({ provider, repository, job }, { signal }) => ({
@@ -1000,12 +1098,25 @@ export function createCapabilities(deps: {
 			]
 		: [];
 	const kubernetes = deps.kubernetes;
+	const k8sCluster = z
+		.string()
+		.regex(/^[a-z][a-z0-9-]{0,63}$/)
+		.describe("Authorized Kubernetes cluster identifier from env_clusters.");
+	const k8sNamespace = z
+		.string()
+		.regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/)
+		.max(63)
+		.describe("Explicit non-system Kubernetes namespace name.");
+	const k8sResourceName = z
+		.string()
+		.regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/)
+		.max(253);
 	const kubernetesCapabilities: Capability[] = kubernetes
 		? [
 				capability(
 					"env_clusters",
 					"List Kubernetes clusters",
-					"List read-only Kubernetes clusters explicitly authorized for this client's repositories, with cluster id, context and repository scope. Kubeconfig paths and environment values are never returned.",
+					"List Kubernetes clusters explicitly authorized for this client's repositories, with cluster ID, context and repository scope.",
 					z.strictObject({}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 					async () => ({
@@ -1017,13 +1128,10 @@ export function createCapabilities(deps: {
 				capability(
 					"env_cluster_resources",
 					"Inspect Kubernetes namespace",
-					"Read a bounded wide table of deployments, statefulsets, pods and services in one explicit non-system namespace of an authorized cluster. Read-only; no apply, edit, delete, exec, logs or arbitrary kubectl arguments.",
+					"Read a bounded wide table of deployments, statefulsets, pods and services in one explicit non-system namespace of an authorized cluster.",
 					z.strictObject({
-						cluster: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
-						namespace: z
-							.string()
-							.regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/)
-							.max(63),
+						cluster: k8sCluster,
+						namespace: k8sNamespace,
 					}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 					async ({ cluster, namespace }, { signal }) => ({
@@ -1038,9 +1146,9 @@ export function createCapabilities(deps: {
 				capability(
 					"env_cluster_namespaces",
 					"List Kubernetes namespaces",
-					"List at most 200 non-system namespace names in an authorized cluster. Read-only; no apply, edit, delete, exec or arbitrary kubectl arguments.",
+					"List at most 200 non-system namespace names in an authorized cluster.",
 					z.strictObject({
-						cluster: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+						cluster: k8sCluster,
 					}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 					async ({ cluster }, { signal }) => ({
@@ -1054,13 +1162,10 @@ export function createCapabilities(deps: {
 				capability(
 					"env_cluster_events",
 					"List Kubernetes namespace events",
-					"Read at most 100 recent events in one explicit non-system namespace of an authorized cluster, sorted by last timestamp. Read-only; no apply, edit, delete, exec, logs or arbitrary kubectl arguments.",
+					"Read at most 100 recent events in one explicit non-system namespace of an authorized cluster, sorted by last timestamp.",
 					z.strictObject({
-						cluster: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
-						namespace: z
-							.string()
-							.regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/)
-							.max(63),
+						cluster: k8sCluster,
+						namespace: k8sNamespace,
 					}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 					async ({ cluster, namespace }, { signal }) => ({
@@ -1075,27 +1180,25 @@ export function createCapabilities(deps: {
 				capability(
 					"env_cluster_describe",
 					"Describe Kubernetes resource",
-					"Read a bounded kubectl describe for one named namespaced resource in an authorized cluster. Kind is limited to deployment, statefulset, pod, service, daemonset, replicaset, job or cronjob. Read-only; no apply, edit, delete, exec or arbitrary kubectl arguments.",
+					"Read a bounded kubectl describe for one named namespaced resource in an authorized cluster.",
 					z.strictObject({
-						cluster: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
-						namespace: z
-							.string()
-							.regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/)
-							.max(63),
-						kind: z.enum([
-							"deployment",
-							"statefulset",
-							"pod",
-							"service",
-							"daemonset",
-							"replicaset",
-							"job",
-							"cronjob",
-						]),
-						name: z
-							.string()
-							.regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/)
-							.max(253),
+						cluster: k8sCluster,
+						namespace: k8sNamespace,
+						kind: z
+							.enum([
+								"deployment",
+								"statefulset",
+								"pod",
+								"service",
+								"daemonset",
+								"replicaset",
+								"job",
+								"cronjob",
+							])
+							.describe("Kubernetes resource kind."),
+						name: k8sResourceName.describe(
+							"Resource name within the namespace.",
+						),
 					}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 					async ({ cluster, namespace, kind, name }, { signal }) => ({
@@ -1112,24 +1215,30 @@ export function createCapabilities(deps: {
 				capability(
 					"env_pod_logs",
 					"Read Kubernetes pod logs",
-					"Read bounded tail logs for one pod in an explicit non-system namespace of an authorized cluster. Optional container selects one container; previous reads the prior container instance. Read-only; no exec, attach, apply, edit or delete.",
+					"Read bounded tail logs for one pod in an explicit non-system namespace of an authorized cluster.",
 					z.strictObject({
-						cluster: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
-						namespace: z
-							.string()
-							.regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/)
-							.max(63),
-						pod: z
-							.string()
-							.regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/)
-							.max(253),
+						cluster: k8sCluster,
+						namespace: k8sNamespace,
+						pod: k8sResourceName.describe("Pod name within the namespace."),
 						container: z
 							.string()
 							.regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/)
 							.max(63)
-							.optional(),
-						tail: z.number().int().min(1).max(1000).default(200),
-						previous: z.boolean().default(false),
+							.optional()
+							.describe("Optional container name for multi-container pods."),
+						tail: z
+							.number()
+							.int()
+							.min(1)
+							.max(1000)
+							.default(200)
+							.describe("Number of trailing log lines to return (1-1000)."),
+						previous: z
+							.boolean()
+							.default(false)
+							.describe(
+								"Set true to read logs from the prior container instance.",
+							),
 					}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 					async (
@@ -1152,12 +1261,29 @@ export function createCapabilities(deps: {
 		: [];
 	const config = deps.config;
 	const configDigest = z.string().regex(/^[a-f0-9]{64}$/);
-	const configDefaults = z.strictObject({
-		build: identifier.optional(),
-		test: identifier.optional(),
-		run: identifier.optional(),
-	});
-	const configProfile = z.string().trim().min(1).max(64);
+	const configExpectedDigest = configDigest
+		.optional()
+		.describe(
+			"64-char hex environments.json digest from preview or env_config_revision; checked on apply, ignored on preview.",
+		);
+	const configConfirm = configDigest
+		.optional()
+		.describe(
+			"64-char hex confirmation digest from preview; omit on the first call to preview.",
+		);
+	const configDefaults = z
+		.strictObject({
+			build: identifier.optional().describe("Default build target ID."),
+			test: identifier.optional().describe("Default test target ID."),
+			run: identifier.optional().describe("Default run target ID."),
+		})
+		.describe("Default target IDs per action.");
+	const configProfile = z
+		.string()
+		.trim()
+		.min(1)
+		.max(64)
+		.describe("Free-form target profile label.");
 	const configText = z.string().min(1).max(65536);
 	const configStrings = z.record(z.string(), z.string().max(16000));
 	const guardConfigWrite = (mutation: ConfigurationMutation) => {
@@ -1226,7 +1352,7 @@ export function createCapabilities(deps: {
 				capability(
 					"env_config_revision",
 					"Show configuration revision",
-					"Read the current environments.json digest and application/target counts. Use this digest as expectedDigest for a configuration write preview.",
+					"Read the current environments.json digest and application/target counts. Configuration write previews return expectedDigest directly; apply checks expectedDigest against the current revision.",
 					z.strictObject({}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 					async () => {
@@ -1241,14 +1367,19 @@ export function createCapabilities(deps: {
 				capability(
 					"env_app_create",
 					"Create application",
-					"Preview or create an application in the v2 environment configuration. Omit or mismatch confirm to receive the exact intent digest and next revision without a write. The repository must already be authorized. Profiles are target labels, not separate entities.",
+					"Preview or create an application in environments.json. The repository must already be authorized; profiles are target labels, not separate entities.",
 					z.strictObject({
-						id: identifier,
-						kind: z.enum(["app", "library", "infrastructure"]).default("app"),
-						repository: z.string().min(1).max(4096),
+						id: identifier.describe("New application identifier."),
+						kind: z
+							.enum(["app", "library", "infrastructure"])
+							.default("app")
+							.describe("Application kind: app, library, or infrastructure."),
+						repository: localRepository.describe(
+							"Absolute local path to an already authorized repository.",
+						),
 						defaults: configDefaults.optional(),
-						expectedDigest: configDigest.optional(),
-						confirm: configDigest.optional(),
+						expectedDigest: configExpectedDigest,
+						confirm: configConfirm,
 					}),
 					{
 						readOnlyHint: false,
@@ -1278,14 +1409,17 @@ export function createCapabilities(deps: {
 				capability(
 					"env_app_update",
 					"Update application",
-					"Preview or update an application's kind, repository or defaults. Repository changes are refused while the application has targets. Omit or mismatch confirm to receive the intent digest without a write.",
+					"Preview or update an application's kind, repository or defaults. Repository changes are refused while the application has targets.",
 					z.strictObject({
-						id: identifier,
-						kind: z.enum(["app", "library", "infrastructure"]).optional(),
-						repository: z.string().min(1).max(4096).optional(),
+						id: identifier.describe("Existing application identifier."),
+						kind: z
+							.enum(["app", "library", "infrastructure"])
+							.optional()
+							.describe("Updated application kind."),
+						repository: localRepository.optional(),
 						defaults: configDefaults.optional(),
-						expectedDigest: configDigest.optional(),
-						confirm: configDigest.optional(),
+						expectedDigest: configExpectedDigest,
+						confirm: configConfirm,
 					}),
 					{
 						readOnlyHint: false,
@@ -1313,12 +1447,17 @@ export function createCapabilities(deps: {
 				capability(
 					"env_app_delete",
 					"Delete application",
-					"Preview or delete an application. Refuses while targets exist unless deleteTargets is true; external prerequisite references are always refused. Omit or mismatch confirm to receive the intent digest without a write.",
+					"Preview or delete an application. Refuses while targets exist unless deleteTargets is true; external prerequisite references are always refused.",
 					z.strictObject({
-						id: identifier,
-						deleteTargets: z.boolean().default(false),
-						expectedDigest: configDigest.optional(),
-						confirm: configDigest.optional(),
+						id: identifier.describe("Application identifier to delete."),
+						deleteTargets: z
+							.boolean()
+							.default(false)
+							.describe(
+								"Set true to cascade-delete the application's targets.",
+							),
+						expectedDigest: configExpectedDigest,
+						confirm: configConfirm,
 					}),
 					{
 						readOnlyHint: false,
@@ -1337,31 +1476,48 @@ export function createCapabilities(deps: {
 				capability(
 					"env_target_create",
 					"Create target",
-					"Preview or create a target. Duplicate mode clones an existing target with a new identity/profile and omits operator-only launch reuse; shell mode creates a shell build/test/run target. Profiles are optional labels. Omit or mismatch confirm to receive the intent digest without a write.",
+					"Preview or create a target. Duplicate mode clones an existing target with a new identity/profile (omitting operator-only launch reuse); shell mode creates a shell build/test/run target.",
 					z.discriminatedUnion("mode", [
 						z.strictObject({
 							mode: z.literal("duplicate"),
-							app: identifier,
-							sourceApp: identifier,
-							sourceTarget: identifier,
-							id: identifier,
+							app: identifier.describe("Destination application identifier."),
+							sourceApp: identifier.describe("Source application identifier."),
+							sourceTarget: identifier.describe("Source target identifier."),
+							id: identifier.describe("New target identifier."),
 							profile: configProfile.optional(),
-							expectedDigest: configDigest.optional(),
-							confirm: configDigest.optional(),
+							expectedDigest: configExpectedDigest,
+							confirm: configConfirm,
 						}),
 						z.strictObject({
 							mode: z.literal("shell"),
-							app: identifier,
-							id: identifier,
-							action: z.enum(["build", "test", "run"]),
+							app: identifier.describe("Application identifier."),
+							id: identifier.describe("New target identifier."),
+							action: z
+								.enum(["build", "test", "run"])
+								.describe("Target action: build, test, or run."),
 							profile: configProfile.optional(),
-							command: configText,
-							timeoutSec: z.number().int().min(1).max(7200).optional(),
-							environment: configStrings.optional(),
-							secretRefs: configStrings.optional(),
-							readyText: z.string().min(1).max(4096).optional(),
-							expectedDigest: configDigest.optional(),
-							confirm: configDigest.optional(),
+							command: configText.describe("Shell command string to execute."),
+							timeoutSec: z
+								.number()
+								.int()
+								.min(1)
+								.max(7200)
+								.optional()
+								.describe("Timeout in seconds (1-7200)."),
+							environment: configStrings
+								.optional()
+								.describe("Literal environment variable key/value map."),
+							secretRefs: configStrings
+								.optional()
+								.describe("Map of target env var name to declared secret key."),
+							readyText: z
+								.string()
+								.min(1)
+								.max(4096)
+								.optional()
+								.describe("Stdout substring signaling run-target readiness."),
+							expectedDigest: configExpectedDigest,
+							confirm: configConfirm,
 						}),
 					]),
 					{
@@ -1386,29 +1542,82 @@ export function createCapabilities(deps: {
 				capability(
 					"env_target_update",
 					"Update target",
-					"Preview or update target metadata: profile, action, shell command, timeout, shell environment and secret references, ready text, dependencies, prerequisites, endpoints and endpoint services. Unsupported runtime-specific descriptor changes are left to file/skill edits. Omit or mismatch confirm to receive the intent digest without a write.",
+					"Preview or update target metadata (profile, action, shell command, timeout, environment/secretRefs, readyText, dependsOn, prerequisites, endpoints, endpointServices). Unsupported runtime-specific descriptor changes remain file/skill edits.",
 					z.strictObject({
-						app: identifier,
-						id: identifier,
-						profile: configProfile.nullable().optional(),
-						action: z.enum(["build", "test", "run"]).optional(),
-						command: configText.optional(),
-						timeoutSec: z.number().int().min(1).max(7200).optional(),
-						environment: configStrings.optional(),
-						secretRefs: configStrings.optional(),
-						readyText: z.string().min(1).max(4096).nullable().optional(),
+						app: identifier.describe("Application identifier."),
+						id: identifier.describe("Target identifier to update."),
+						profile: configProfile
+							.nullable()
+							.optional()
+							.describe("Profile label, or null to clear."),
+						action: z
+							.enum(["build", "test", "run"])
+							.optional()
+							.describe("Target action: build, test, or run."),
+						command: configText
+							.optional()
+							.describe("Updated shell command string."),
+						timeoutSec: z
+							.number()
+							.int()
+							.min(1)
+							.max(7200)
+							.optional()
+							.describe("Timeout in seconds (1-7200)."),
+						environment: configStrings
+							.optional()
+							.describe("Literal environment variable key/value map."),
+						secretRefs: configStrings
+							.optional()
+							.describe("Map of target env var name to declared secret key."),
+						readyText: z
+							.string()
+							.min(1)
+							.max(4096)
+							.nullable()
+							.optional()
+							.describe("Stdout readiness substring, or null to clear."),
 						dependsOn: z
-							.array(z.record(z.string(), z.unknown()))
+							.array(
+								z.strictObject({
+									service: identifier.describe(
+										"Configured service identifier (e.g. 'postgres').",
+									),
+									lifecycle: z
+										.enum(["shared", "external", "owned"])
+										.optional()
+										.describe(
+											"Dependency lifecycle: shared (default), external, or owned.",
+										),
+								}),
+							)
 							.max(16)
-							.optional(),
+							.optional()
+							.describe(
+								"Service dependencies, each with 'service' and optional 'lifecycle' ('shared', 'external', or 'owned').",
+							),
 						prerequisites: z
-							.array(z.strictObject({ app: identifier, target: identifier }))
+							.array(
+								z.strictObject({
+									app: identifier.describe("Prerequisite app identifier."),
+									target: identifier.describe(
+										"Prerequisite target identifier.",
+									),
+								}),
+							)
 							.max(16)
-							.optional(),
-						endpoints: z.record(z.string(), z.string().max(4096)).optional(),
-						endpointServices: z.record(z.string(), identifier).optional(),
-						expectedDigest: configDigest.optional(),
-						confirm: configDigest.optional(),
+							.optional()
+							.describe("Run prerequisites as { app, target } pairs."),
+						endpoints: z
+							.record(z.string(), z.string().max(4096))
+							.optional()
+							.describe("Loopback endpoint name -> URL map."),
+						endpointServices: z
+							.record(z.string(), identifier)
+							.optional()
+							.describe("Endpoint name -> Compose service selector map."),
+						expectedDigest: configExpectedDigest,
+						confirm: configConfirm,
 					}),
 					{
 						readOnlyHint: false,
@@ -1430,12 +1639,12 @@ export function createCapabilities(deps: {
 				capability(
 					"env_target_delete",
 					"Delete target",
-					"Preview or delete a target. Refuses a default target or one referenced by another target's prerequisites. Omit or mismatch confirm to receive the intent digest without a write.",
+					"Preview or delete a target. Refuses a default target or one referenced by another target's prerequisites.",
 					z.strictObject({
-						app: identifier,
-						id: identifier,
-						expectedDigest: configDigest.optional(),
-						confirm: configDigest.optional(),
+						app: identifier.describe("Application identifier."),
+						id: identifier.describe("Target identifier to delete."),
+						expectedDigest: configExpectedDigest,
+						confirm: configConfirm,
 					}),
 					{
 						readOnlyHint: false,
@@ -1468,20 +1677,29 @@ export function createCapabilities(deps: {
 			requestedFamily && !requestedFamily.note
 				? path.resolve(requestedFamily.root)
 				: path.resolve(directory);
-		const changes = await deps.git.changes(canonicalRoot, signal).catch(() => {
-			uncertainty.add("changes-unavailable");
-			return {
-				repository: canonicalRoot,
-				changes: [] as { path: string; staged: boolean; kind: string }[],
-				note: "unavailable" as const,
-			};
-		});
-		const branches = await deps.gitActions
-			.branches(canonicalRoot, signal)
-			.catch(() => {
+		const workspaceApps =
+			requestedFamily && !requestedFamily.note
+				? (deps.workspaceApps?.() ?? [])
+				: [];
+		const [changes, branches, appFamilies] = await Promise.all([
+			deps.git.changes(canonicalRoot, signal).catch(() => {
+				uncertainty.add("changes-unavailable");
+				return {
+					repository: canonicalRoot,
+					changes: [] as { path: string; staged: boolean; kind: string }[],
+					note: "unavailable" as const,
+				};
+			}),
+			deps.gitActions.branches(canonicalRoot, signal).catch(() => {
 				uncertainty.add("branches-unavailable");
 				return undefined;
-			});
+			}),
+			Promise.all(
+				workspaceApps.map((app) =>
+					deps.gitActions.family(app.repository, signal).catch(() => undefined),
+				),
+			),
+		]);
 		if ("note" in changes && changes.note)
 			uncertainty.add("changes-unavailable");
 		if (branches?.note) uncertainty.add("branches-unavailable");
@@ -1489,10 +1707,7 @@ export function createCapabilities(deps: {
 		if (requestedFamily && !requestedFamily.note) {
 			instanceDirectories.add(path.resolve(requestedFamily.root));
 			instanceDirectories.add(path.resolve(requestedFamily.directory));
-			for (const app of deps.workspaceApps?.() ?? []) {
-				const appFamily = await deps.gitActions
-					.family(app.repository, signal)
-					.catch(() => undefined);
+			for (const appFamily of appFamilies) {
 				if (!appFamily || appFamily.note) {
 					uncertainty.add("workspace-app-unresolved");
 					continue;
@@ -1707,6 +1922,24 @@ export function createCapabilities(deps: {
 				"Stop exact owned resources through env_stop with this worktree, then leave the workspace in the host and run native worktree removal. This capability never removes a worktree, deletes a branch, commits or pushes.",
 		};
 	};
+	const gitActionBase = {
+		repository: localRepository,
+		session: sessionFlag,
+	};
+	const gitWriteBase = {
+		repository: localRepository,
+		session: sessionFlag,
+		requestId: providerRequestId,
+		confirm: providerConfirm,
+	};
+	const executionRequestId = z
+		.string()
+		.trim()
+		.min(1)
+		.max(256)
+		.describe(
+			"Caller-chosen idempotency key (1-256 non-empty characters); replaying the same requestId and intent returns the same operation.",
+		);
 	const capabilities: Capability[] = [
 		...providerCapabilities,
 		...kubernetesCapabilities,
@@ -1739,13 +1972,41 @@ export function createCapabilities(deps: {
 		capability(
 			"env_workspaces",
 			"Browse repository workspaces",
-			"Resolve a directory to its canonical Git repository family and list the primary checkout plus linked/unregistered worktrees. Read-only: no workspace record, session move or execution authority. Omit directory to use the host-supplied directory or the process working directory.",
+			"Resolve a directory to its canonical Git repository family and list the primary checkout plus linked/unregistered worktrees. Creates no workspace record, never moves a session and grants no execution authority.",
 			z.strictObject({
-				directory: z.string().min(1).max(4096).optional(),
-				repository: z.string().min(1).max(4096).optional(),
-				browsed: z.string().min(1).max(4096).optional(),
-				change: z.string().min(1).max(256).optional(),
-				session: z.string().min(1).max(256).optional(),
+				directory: z
+					.string()
+					.min(1)
+					.max(4096)
+					.optional()
+					.describe(
+						"Absolute path inside a Git repository; omit to use the host-supplied directory or process cwd.",
+					),
+				repository: localRepository
+					.optional()
+					.describe(
+						"Optional authorized local repository path to scope workspace association.",
+					),
+				browsed: z
+					.string()
+					.min(1)
+					.max(4096)
+					.optional()
+					.describe(
+						"Optional absolute path of the currently browsed worktree to highlight.",
+					),
+				change: z
+					.string()
+					.min(1)
+					.max(256)
+					.optional()
+					.describe("Optional active change or branch label for UI context."),
+				session: z
+					.string()
+					.min(1)
+					.max(256)
+					.optional()
+					.describe("Optional host session identifier for UI context."),
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async (input, { signal }) => {
@@ -1833,10 +2094,17 @@ export function createCapabilities(deps: {
 		capability(
 			"env_workspace_retirement",
 			"Preflight workspace retirement",
-			"Read dirty/untracked files, active operations, exact owned resources and commit-retention uncertainty for one workspace. Read-only: never removes a worktree, deletes a branch, commits, pushes or stops resources. The host adapter owns session departure and native removal.",
+			"Read dirty/untracked files, active operations, exact owned resources and commit-retention uncertainty for one workspace. Never removes a worktree, deletes a branch, commits, pushes or stops resources; the host adapter owns session departure and native removal.",
 			z.strictObject({
-				directory: z.string().min(1).max(4096).optional(),
-				repository: z.string().min(1).max(4096).optional(),
+				directory: z
+					.string()
+					.min(1)
+					.max(4096)
+					.optional()
+					.describe(
+						"Absolute path inside the target worktree; defaults to host/process cwd.",
+					),
+				repository: localRepository.optional(),
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async (input, { signal }) =>
@@ -1847,8 +2115,15 @@ export function createCapabilities(deps: {
 			"Release workspace-owned resources",
 			"Release exact resources and shared-service leases owned by one execution workspace instance, then report whether host-native worktree removal is safe. Never removes the worktree, deletes a branch, commits, pushes or stops borrowed/external resources. Failed cleanup remains a blocker.",
 			z.strictObject({
-				directory: z.string().min(1).max(4096).optional(),
-				repository: z.string().min(1).max(4096).optional(),
+				directory: z
+					.string()
+					.min(1)
+					.max(4096)
+					.optional()
+					.describe(
+						"Absolute path inside the target worktree; defaults to host/process cwd.",
+					),
+				repository: localRepository.optional(),
 			}),
 			{
 				readOnlyHint: false,
@@ -1910,11 +2185,25 @@ export function createCapabilities(deps: {
 		capability(
 			"env_list",
 			"List environments",
-			"Inspect configured applications, targets and dependency declarations. Metadata only: no commands, credentials, execution validation, readiness probes or resource control. Follow nextOffset for all applications.",
+			"Inspect configured applications, targets and dependency declarations (metadata only). Follow nextOffset for all applications.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096).optional(),
-				offset: z.number().int().min(0).max(64).default(0),
-				limit: z.number().int().min(1).max(10).default(10),
+				repository: localRepository
+					.optional()
+					.describe("Optional local repository path to filter applications."),
+				offset: z
+					.number()
+					.int()
+					.min(0)
+					.max(64)
+					.default(0)
+					.describe("Pagination offset (0-64)."),
+				limit: z
+					.number()
+					.int()
+					.min(1)
+					.max(10)
+					.default(10)
+					.describe("Maximum applications per page (1-10)."),
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async (input) => ({
@@ -1925,10 +2214,10 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_changes",
 			"List repository changes",
-			"List bounded changed paths with staged/worktree status and added/deleted line counts where available for one authorized repository. Read-only: no diff contents, fetch, checkout, stage or commit. Pass session: true for the current working-directory repository.",
+			"List bounded changed paths with staged/worktree status and added/deleted line counts for one local repository.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096),
-				session: z.boolean().default(false),
+				repository: localRepository,
+				session: sessionFlag,
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, session }, { signal }) => {
@@ -1940,12 +2229,21 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_diff",
 			"Read repository diff",
-			"Read one bounded unified diff for a path reported by env_git_changes. `side` selects all (HEAD vs working tree), staged (HEAD vs index) or worktree (index vs working tree). Untracked regular files are diffed against /dev/null; binaries and symlinks are refused. Read-only: no fetch, checkout, stage or commit. Pass session: true for the current working-directory repository.",
+			"Read one bounded unified diff for a path reported by env_git_changes. Untracked regular files are diffed against /dev/null; binaries and symlinks are refused.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096),
-				path: z.string().min(1).max(4096),
-				side: z.enum(["all", "staged", "worktree"]).default("all"),
-				session: z.boolean().default(false),
+				repository: localRepository,
+				path: z
+					.string()
+					.min(1)
+					.max(4096)
+					.describe("Repository-relative file path from env_git_changes."),
+				side: z
+					.enum(["all", "staged", "worktree"])
+					.default("all")
+					.describe(
+						"Diff scope: all (HEAD vs working tree), staged (HEAD vs index), or worktree (index vs working tree).",
+					),
+				session: sessionFlag,
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, path, side, session }, { signal }) => {
@@ -1957,13 +2255,16 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git",
 			"Read repository git status",
-			"Read bounded branch, dirty-file, ahead/behind and detached-HEAD status for authorized repositories. Read-only: no fetch, checkout, stage or commit.",
+			"Read bounded branch, dirty-file, ahead/behind and detached-HEAD status for authorized local repositories.",
 			z.strictObject({
 				repositories: z
-					.array(z.string().min(1).max(4096))
+					.array(localRepository)
 					.min(1)
 					.max(64)
-					.optional(),
+					.optional()
+					.describe(
+						"Optional subset of authorized local repository paths; omit for all.",
+					),
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repositories }, { signal }) => {
@@ -1986,10 +2287,10 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_branches",
 			"List repository branches",
-			"List bounded local branches with the current marker, upstream and ahead/behind counts, plus bounded remote-tracking branches with remote and branch names, for one authorized repository. Read-only. Pass session: true for the current working-directory repository, which is not restricted to the configured allowlist.",
+			"List bounded local branches (current marker, upstream, ahead/behind) and remote-tracking branches for one local repository.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096),
-				session: z.boolean().default(false),
+				repository: localRepository,
+				session: sessionFlag,
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, session }, { signal }) => {
@@ -2001,10 +2302,10 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_worktrees",
 			"List repository worktrees",
-			"List bounded linked worktrees with branch, HEAD, main/current/locked/prunable state for one authorized repository. Read-only. Pass session: true for the current working-directory repository, which is not restricted to the configured allowlist.",
+			"List bounded linked worktrees with branch, HEAD and main/current/locked/prunable state for one local repository.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096),
-				session: z.boolean().default(false),
+				repository: localRepository,
+				session: sessionFlag,
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, session }, { signal }) => {
@@ -2016,10 +2317,10 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_remotes",
 			"List repository remotes",
-			"List bounded configured remotes with sanitized fetch/push URLs for one authorized repository. Read-only. Pass session: true for the current working-directory repository.",
+			"List bounded configured remotes with sanitized fetch/push URLs for one local repository.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096),
-				session: z.boolean().default(false),
+				repository: localRepository,
+				session: sessionFlag,
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, session }, { signal }) => {
@@ -2031,10 +2332,10 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_log",
 			"List repository commits",
-			"List at most 50 commits from the current HEAD history with full/short SHA, subject, author, date and ref names for one authorized repository. Read-only. Pass session: true for the current working-directory repository.",
+			"List at most 50 commits from the current HEAD history with SHA, subject, author, date and ref names for one local repository.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096),
-				session: z.boolean().default(false),
+				repository: localRepository,
+				session: sessionFlag,
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, session }, { signal }) => {
@@ -2046,10 +2347,10 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_reflog",
 			"List repository reflog",
-			"List at most 50 current-HEAD reflog entries with selector, full/short SHA, subject, author and date for one authorized repository. Read-only. Pass session: true for the current working-directory repository.",
+			"List at most 50 current-HEAD reflog entries with selector, SHA, subject, author and date for one local repository.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096),
-				session: z.boolean().default(false),
+				repository: localRepository,
+				session: sessionFlag,
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, session }, { signal }) => {
@@ -2061,11 +2362,14 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_commit",
 			"Read repository commit",
-			"Read one commit by full SHA with author, email, date, parents, full message, up to 200 changed-file stats and a bounded 48 KiB unified diff for one authorized repository. Read-only. Pass session: true for the current working-directory repository.",
+			"Read one commit by full SHA with metadata, parents, up to 200 changed-file stats and a bounded 48 KiB unified diff.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096),
-				session: z.boolean().default(false),
-				sha: z.string().regex(/^[a-f0-9]{40,64}$/),
+				repository: localRepository,
+				session: sessionFlag,
+				sha: z
+					.string()
+					.regex(/^[a-f0-9]{40,64}$/)
+					.describe("Full 40- or 64-char hex commit SHA."),
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, session, sha }, { signal }) => {
@@ -2077,10 +2381,10 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_operation",
 			"Read in-progress git operation",
-			"Read the in-progress cherry-pick, rebase or merge for one authorized repository: operation, current branch, remaining commits, unmerged paths, bounded porcelain status and a bounded conflict diff. Read-only. Pass session: true for the current working-directory repository.",
+			"Read any in-progress cherry-pick, rebase or merge for one local repository: operation, branch, remaining commits, unmerged paths, status and bounded conflict diff.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096),
-				session: z.boolean().default(false),
+				repository: localRepository,
+				session: sessionFlag,
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, session }, { signal }) => {
@@ -2092,11 +2396,17 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_cherry_plan",
 			"Plan a cherry-pick",
-			"Read the current and selected branch logs plus which selected-branch commits are already present on the current branch, using patch equivalence, and which are merge commits. Read-only. Pass session: true for the current working-directory repository.",
+			"Read current and source branch logs plus patch-equivalent presence and merge-commit markers for cherry-pick planning.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096),
-				session: z.boolean().default(false),
-				source: z.string().min(1).max(255),
+				repository: localRepository,
+				session: sessionFlag,
+				source: z
+					.string()
+					.min(1)
+					.max(255)
+					.describe(
+						"Source branch name to inspect for cherry-pickable commits.",
+					),
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, session, source }, { signal }) => {
@@ -2108,10 +2418,10 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_tags",
 			"List repository tags",
-			"List at most 200 tags with name, object SHA, annotated state, date and subject for one authorized repository. Read-only. Pass session: true for the current working-directory repository.",
+			"List at most 200 tags with name, object SHA, annotated state, date and subject for one local repository.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096),
-				session: z.boolean().default(false),
+				repository: localRepository,
+				session: sessionFlag,
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, session }, { signal }) => {
@@ -2123,10 +2433,10 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_stashes",
 			"List repository stashes",
-			"List at most 100 stashes with index, ref, branch, message and date for one authorized repository. Read-only. Pass session: true for the current working-directory repository.",
+			"List at most 100 stashes with index, ref, branch, message and date for one local repository.",
 			z.strictObject({
-				repository: z.string().min(1).max(4096),
-				session: z.boolean().default(false),
+				repository: localRepository,
+				session: sessionFlag,
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, session }, { signal }) => {
@@ -2141,98 +2451,123 @@ export function createCapabilities(deps: {
 			capability(
 				"env_git_action",
 				"Run repository git action",
-				"Run one bounded git action for an authorized repository: fetch, fast-forward-only pull, switch a local branch, create a local tracking branch from a remote branch, safely delete a branch, add/remove a linked worktree, add/remove a remote, stage/unstage one path or all changes, cherry-pick selected commits from another branch, or abort an in-progress cherry-pick/rebase/merge. Mutating actions refuse a dirty worktree, the current worktree, branches in use, existing paths and paths inside the repository. Cherry-pick refuses merge commits and commits not on the source branch. Direct execution; no fetch/pull approval step.",
+				"Run one direct bounded git action: fetch, fast-forward-only pull, checkout, checkout-remote, safe branch-delete, worktree-add/remove, remote-add/remove, stage/unstage, cherry-pick, or conflict-abort. Mutating actions refuse a dirty worktree, the current worktree, branches in use, existing paths and paths inside the repository.",
 				z.discriminatedUnion("action", [
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("fetch"),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("pull"),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("checkout"),
-						branch: z.string().min(1).max(255),
+						branch: z.string().min(1).max(255).describe("Local branch name."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("checkout-remote"),
-						branch: z.string().min(1).max(512),
+						branch: z
+							.string()
+							.min(1)
+							.max(512)
+							.describe("Remote-tracking branch (e.g. 'origin/feature')."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("branch-delete"),
-						branch: z.string().min(1).max(255),
+						branch: z
+							.string()
+							.min(1)
+							.max(255)
+							.describe("Merged local branch to delete."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("remote-add"),
-						name: z.string().min(1).max(255),
-						url: z.string().min(1).max(4096),
+						name: z.string().min(1).max(255).describe("New remote name."),
+						url: z.string().min(1).max(4096).describe("Remote fetch/push URL."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("remote-remove"),
-						name: z.string().min(1).max(255),
+						name: z
+							.string()
+							.min(1)
+							.max(255)
+							.describe("Existing remote name to remove."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("stage"),
-						path: z.string().min(1).max(4096),
+						path: z
+							.string()
+							.min(1)
+							.max(4096)
+							.describe("Repository-relative path to stage."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("unstage"),
-						path: z.string().min(1).max(4096),
+						path: z
+							.string()
+							.min(1)
+							.max(4096)
+							.describe("Repository-relative path to unstage."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("stage-all"),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("unstage-all"),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("worktree-add"),
-						path: z.string().min(1).max(4096),
-						branch: z.string().min(1).max(255),
-						create: z.boolean().default(false),
+						path: z
+							.string()
+							.min(1)
+							.max(4096)
+							.describe("Absolute destination path outside the repository."),
+						branch: z
+							.string()
+							.min(1)
+							.max(255)
+							.describe("Branch name to check out or create."),
+						create: z
+							.boolean()
+							.default(false)
+							.describe("Set true to create a new branch at the worktree."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("worktree-remove"),
-						path: z.string().min(1).max(4096),
+						path: z
+							.string()
+							.min(1)
+							.max(4096)
+							.describe("Absolute path of the linked worktree to remove."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("cherry-pick"),
-						branch: z.string().min(1).max(255),
+						branch: z
+							.string()
+							.min(1)
+							.max(255)
+							.describe("Source branch owning the selected commits."),
 						commits: z
 							.array(z.string().regex(/^[a-f0-9]{40,64}$/))
 							.min(1)
-							.max(50),
+							.max(50)
+							.describe("Full commit SHAs to cherry-pick (non-merge commits)."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
+						...gitActionBase,
 						action: z.literal("conflict-abort"),
 					}),
 				]),
@@ -2264,237 +2599,198 @@ export function createCapabilities(deps: {
 			capability(
 				"env_git_write",
 				"Run guarded git write",
-				"Preview and confirm one Git write for an authorized repository: push a branch or tag, force-push with an exact lease, create a branch, create a lightweight or annotated tag, delete a tag, rename a branch, update a remote URL, commit staged changes, all changes or selected changed paths, amend the last commit (all or selected paths), stash, pop/apply/drop a stash, merge, rebase, or abort a rebase. The first call returns the exact intent digest without running git; repeat with that digest to execute. Force push requires an existing upstream and local remote-tracking ref. Push actions may carry an optional SSH key passphrase supplied by the UI; it is used once through a private askpass helper, excluded from the digest and never stored. Merge/rebase require a clean worktree. Replayed confirmations are cached per process. Direct execution after confirmation.",
+				"Preview and confirm one guarded Git write: push, force-push with lease, branch-create/rename, tag/tag-delete/push-tag, remote-set-url, commit/commit-all/commit-paths/commit-amend/commit-amend-paths, stash/stash-pop/apply/drop, merge, rebase, or rebase-abort. Force push requires an upstream and local tracking ref; merge/rebase require a clean worktree. Replayed confirmations are cached per process.",
 				z.discriminatedUnion("action", [
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("push"),
-						branch: z.string().min(1).max(255),
-						remote: z.string().min(1).max(255),
-						setUpstream: z.boolean().default(false),
+						branch: z
+							.string()
+							.min(1)
+							.max(255)
+							.describe("Local branch to push."),
+						remote: z.string().min(1).max(255).describe("Target remote name."),
+						setUpstream: z
+							.boolean()
+							.default(false)
+							.describe("Set upstream tracking ref (-u)."),
 						passphrase: gitPassphrase.optional(),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("push-force"),
-						branch: z.string().min(1).max(255),
-						remote: z.string().min(1).max(255),
+						branch: z
+							.string()
+							.min(1)
+							.max(255)
+							.describe("Local branch to force-push with lease."),
+						remote: z.string().min(1).max(255).describe("Target remote name."),
 						passphrase: gitPassphrase.optional(),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("branch-create"),
-						name: z.string().min(1).max(255),
+						name: z.string().min(1).max(255).describe("New branch name."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("push-tag"),
-						name: z.string().min(1).max(255),
-						remote: z.string().min(1).max(255),
+						name: z.string().min(1).max(255).describe("Tag name to push."),
+						remote: z.string().min(1).max(255).describe("Target remote name."),
 						passphrase: gitPassphrase.optional(),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("tag"),
-						name: z.string().min(1).max(255),
-						message: z.string().trim().max(5000).optional(),
+						name: z.string().min(1).max(255).describe("New tag name."),
+						message: z
+							.string()
+							.trim()
+							.max(5000)
+							.optional()
+							.describe("Optional annotation message (creates annotated tag)."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("tag-delete"),
-						name: z.string().min(1).max(255),
+						name: z.string().min(1).max(255).describe("Local tag to delete."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("stash-pop"),
-						index: z.number().int().min(0).max(999),
+						index: z
+							.number()
+							.int()
+							.min(0)
+							.max(999)
+							.describe("Zero-based stash index."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("stash-apply"),
-						index: z.number().int().min(0).max(999),
+						index: z
+							.number()
+							.int()
+							.min(0)
+							.max(999)
+							.describe("Zero-based stash index."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("stash-drop"),
-						index: z.number().int().min(0).max(999),
+						index: z
+							.number()
+							.int()
+							.min(0)
+							.max(999)
+							.describe("Zero-based stash index."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("branch-rename"),
-						branch: z.string().min(1).max(255),
-						name: z.string().min(1).max(255),
+						branch: z
+							.string()
+							.min(1)
+							.max(255)
+							.describe("Existing local branch name."),
+						name: z.string().min(1).max(255).describe("New branch name."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("remote-set-url"),
-						name: z.string().min(1).max(255),
-						url: z.string().min(1).max(4096),
+						name: z.string().min(1).max(255).describe("Existing remote name."),
+						url: z.string().min(1).max(4096).describe("New remote URL."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("commit"),
-						message: z.string().trim().min(1).max(5000),
+						message: z
+							.string()
+							.trim()
+							.min(1)
+							.max(5000)
+							.describe("Commit message."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("commit-all"),
-						message: z.string().trim().min(1).max(5000),
+						message: z
+							.string()
+							.trim()
+							.min(1)
+							.max(5000)
+							.describe("Commit message."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("commit-paths"),
-						paths: z.array(z.string().min(1).max(4096)).min(1).max(256),
-						message: z.string().trim().min(1).max(5000),
+						paths: z
+							.array(z.string().min(1).max(4096))
+							.min(1)
+							.max(256)
+							.describe("Repository-relative paths to commit."),
+						message: z
+							.string()
+							.trim()
+							.min(1)
+							.max(5000)
+							.describe("Commit message."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("commit-amend"),
-						message: z.string().trim().min(1).max(5000),
+						message: z
+							.string()
+							.trim()
+							.min(1)
+							.max(5000)
+							.describe("Amended commit message."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("commit-amend-paths"),
-						paths: z.array(z.string().min(1).max(4096)).min(1).max(256),
-						message: z.string().trim().min(1).max(5000),
+						paths: z
+							.array(z.string().min(1).max(4096))
+							.min(1)
+							.max(256)
+							.describe("Repository-relative paths to include in the amend."),
+						message: z
+							.string()
+							.trim()
+							.min(1)
+							.max(5000)
+							.describe("Amended commit message."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("stash"),
-						message: z.string().trim().max(500).optional(),
+						message: z
+							.string()
+							.trim()
+							.max(500)
+							.optional()
+							.describe("Optional stash message."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("merge"),
-						branch: z.string().min(1).max(255),
+						branch: z
+							.string()
+							.min(1)
+							.max(255)
+							.describe("Branch name to merge into HEAD."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("rebase"),
-						branch: z.string().min(1).max(255),
+						branch: z
+							.string()
+							.min(1)
+							.max(255)
+							.describe("Upstream branch to rebase HEAD onto."),
 					}),
 					z.strictObject({
-						repository: z.string().min(1).max(4096),
-						session: z.boolean().default(false),
-						requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-						confirm: z
-							.string()
-							.regex(/^[a-f0-9]{64}$/)
-							.optional(),
+						...gitWriteBase,
 						action: z.literal("rebase-abort"),
 					}),
 				]),
@@ -2532,7 +2828,7 @@ export function createCapabilities(deps: {
 			capability(
 				"env_refresh",
 				"Refresh configuration",
-				"Reload validated environment definitions for future execution without restarting the server. Refuses while any client has in-flight work or open operations; unrelated owned workloads do not block. Repository authorization, client credentials and secret values are not reloaded; changing them requires a restart. Invalid configuration leaves execution unchanged.",
+				"Reload validated environment definitions for future execution without restarting the server. Refuses while any client has in-flight work or open operations. Repository authorization, client credentials and secret values are not reloaded; changing them requires a restart.",
 				z.strictObject({}),
 				{ readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 				async () => refresh(),
@@ -2544,11 +2840,25 @@ export function createCapabilities(deps: {
 			capability(
 				"env_history",
 				"Operation history",
-				"List recent durable receipts owned by this scope. Summaries only: no frozen plans, credentials, borrowed identities or resource handles. Use env_operation for one receipt.",
+				"List recent durable receipt summaries owned by this scope. Use env_operation for one full receipt.",
 				z.strictObject({
-					offset: z.number().int().min(0).max(128).default(0),
-					limit: z.number().int().min(1).max(20).default(20),
-					repository: z.string().min(1).max(4096).optional(),
+					offset: z
+						.number()
+						.int()
+						.min(0)
+						.max(128)
+						.default(0)
+						.describe("Pagination offset (0-128)."),
+					limit: z
+						.number()
+						.int()
+						.min(1)
+						.max(20)
+						.default(20)
+						.describe("Maximum receipts per page (1-20)."),
+					repository: localRepository
+						.optional()
+						.describe("Optional local repository path to filter receipts."),
 				}),
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 				async ({ offset, limit, repository }) =>
@@ -2559,7 +2869,11 @@ export function createCapabilities(deps: {
 	const sharedSession = deps.execution;
 	const notifications = deps.notifications;
 	if (notifications) {
-		const workspace = z.string().min(1).max(4096);
+		const workspace = z
+			.string()
+			.min(1)
+			.max(4096)
+			.describe("Absolute path to an authorized canonical Git worktree.");
 		capabilities.push(
 			capability(
 				"env_notifications",
@@ -2572,8 +2886,14 @@ export function createCapabilities(deps: {
 			capability(
 				"env_acknowledge_notification",
 				"Acknowledge workspace notification",
-				"Dismiss one retained error as its original authenticated client in the exact authorized worktree and repository. Does not restore receipt access or change the operation or its resources.",
-				z.strictObject({ workspace, id: z.string().regex(/^[0-9a-f]{64}$/) }),
+				"Dismiss one retained error as its original authenticated client in the exact authorized worktree and repository.",
+				z.strictObject({
+					workspace,
+					id: z
+						.string()
+						.regex(/^[0-9a-f]{64}$/)
+						.describe("64-char hex notification ID from env_notifications."),
+				}),
 				{ readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 				async (input) => notifications.acknowledge(input.workspace, input.id),
 			),
@@ -2584,7 +2904,7 @@ export function createCapabilities(deps: {
 			capability(
 				"env_services",
 				"Shared services",
-				"Inspect configured service bindings, their optional start app/target and controller-wide start/lease state. Observation only; start through env_execute on the declared target. Borrowed services never grant cleanup authority.",
+				"Inspect configured service bindings, their optional start app/target and controller-wide start/lease state. Start through env_execute on the declared target; borrowed services never grant cleanup authority.",
 				z.strictObject({}),
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 				async () => {
@@ -2605,10 +2925,18 @@ export function createCapabilities(deps: {
 			capability(
 				"env_operation",
 				"Read operation receipt",
-				"Read one durable receipt owned by this fixed scope, or the live output of an issued operation. Pass progressOffset to receive only output written after that offset; a reset result replaces the buffered output. Immediate observation only; live or historical output grants no runtime execution or restored resource authority.",
+				"Read one durable receipt owned by this scope, or live output of an issued operation. Pass progressOffset to receive only output written after that offset.",
 				z.strictObject({
-					operationId: z.uuid(),
-					progressOffset: z.number().int().min(0).max(2147483647).optional(),
+					operationId: z
+						.uuid()
+						.describe("Operation UUID from env_execute or env_launch."),
+					progressOffset: z
+						.number()
+						.int()
+						.min(0)
+						.max(2147483647)
+						.optional()
+						.describe("Byte offset for incremental live output streaming."),
 				}),
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 				async ({ operationId, progressOffset }) =>
@@ -2617,13 +2945,12 @@ export function createCapabilities(deps: {
 			capability(
 				"env_inspection_resolve",
 				"Resolve inspection hold",
-				"Preview or resolve one interrupted operation's inspection hold. Without confirm, return the exact confirmation digest and blocker counts. With the current digest, clear inspection only when no owned resource and no unreleased shared service remains. The interruption, receipt and terminal history remain; no execution or cleanup authority is restored.",
+				"Preview or resolve one interrupted operation's inspection hold. Clears inspection only when no owned resource and no unreleased shared service remains; preserves history without restoring execution authority.",
 				z.strictObject({
-					operationId: z.uuid(),
-					confirm: z
-						.string()
-						.regex(/^[a-f0-9]{64}$/)
-						.optional(),
+					operationId: z
+						.uuid()
+						.describe("UUID of the inspection-required operation."),
+					confirm: providerConfirm,
 				}),
 				{
 					readOnlyHint: false,
@@ -2639,9 +2966,9 @@ export function createCapabilities(deps: {
 			capability(
 				"env_execute",
 				"Execute target",
-				"Execute one configured build, test or run target. Establish a host watch for environment.operation.settled before dispatch; this returns an asynchronous handle immediately. On the event, retrieve the authoritative result with env_operation or tasks/get. Do not poll for completion. Admission and dispatch are one step; missing declared secret references refuse before dispatch. Nonzero exits are failures. Borrowed dependencies are revalidated before dispatch and never enter cleanup. Pass worktree to run shell/process commands, Docker builds, Compose, container-run or Helm targets from a linked worktree; Compose files and Helm charts must be repository-local, and network-only targets refuse. Targets with declared image/service bindings require env_launch instead.",
+				"Execute one configured build, test or run target asynchronously. Admission and dispatch are one step; missing declared secret references refuse before dispatch, and nonzero exits fail. Borrowed dependencies are revalidated and never enter cleanup. Targets with declared image/service bindings require env_launch instead.",
 				executionIntentSchema.extend({
-					requestId: z.string().trim().min(1).max(256),
+					requestId: executionRequestId,
 				}),
 				{
 					readOnlyHint: false,
@@ -2655,9 +2982,9 @@ export function createCapabilities(deps: {
 			capability(
 				"env_launch",
 				"Launch configured environment",
-				"Run one configured prepare/build/run launch relationship. Establish a host watch for environment.operation.settled before dispatch; this returns an asynchronous handle immediately. On the event, retrieve the authoritative result with env_operation or tasks/get. Do not poll for completion. Only recorded build image identities feed declared Compose services or container-run images. Eligible launches can reuse verified local images when configured; pass rebuild: true to force prepare and build. A failed or unverifiable build prevents the run. Replaying the same request returns the same operation. Pass replace: true to restart an existing instance in the same workspace.",
+				"Run one configured prepare/build/run launch relationship asynchronously. Only recorded build image IDs feed declared Compose services or container-run images; a failed or unverifiable build prevents the run.",
 				launchIntentSchema.extend({
-					requestId: z.string().trim().min(1).max(256),
+					requestId: executionRequestId,
 				}),
 				{
 					readOnlyHint: false,
@@ -2671,12 +2998,28 @@ export function createCapabilities(deps: {
 			capability(
 				"env_status",
 				"Show scope status",
-				"Read the client scope state, owned resource identities and current revision. When one client is authorized for several repositories, pass repository to select one. Alternatively pass workspace (a session directory within an authorized Git worktree) to observe bounded owned workloads there; set appFamily to include all recorded launch worktrees for configured apps in that Git family. Running is not application health, and unknown does not mean exited. Borrowed and shared workloads are excluded from workspace observations.",
+				"Read client scope state, owned resource identities and current revision. Select either repository (for one authorized scope) or workspace (to observe bounded owned workloads in a Git worktree; set appFamily to include all worktrees in that Git family). Running is not application health.",
 				z
 					.strictObject({
-						repository: z.string().min(1).max(4096).optional(),
-						workspace: z.string().min(1).max(4096).optional(),
-						appFamily: z.boolean().optional(),
+						repository: localRepository
+							.optional()
+							.describe(
+								"Authorized local repository path; mutually exclusive with workspace.",
+							),
+						workspace: z
+							.string()
+							.min(1)
+							.max(4096)
+							.optional()
+							.describe(
+								"Absolute directory inside a Git worktree; mutually exclusive with repository.",
+							),
+						appFamily: z
+							.boolean()
+							.optional()
+							.describe(
+								"Requires workspace; include all recorded launch worktrees in that Git family.",
+							),
 					})
 					.refine(
 						(value) => !value.appFamily || value.workspace,
@@ -2716,7 +3059,7 @@ export function createCapabilities(deps: {
 			capability(
 				"env_container_stats",
 				"Show container stats",
-				"Read bounded CPU, memory, network and PID stats for containers currently owned by this scope or registered as shared services across the client's repositories. Other host containers are never enumerated. Read-only; engine failures count as unavailable.",
+				"Read bounded CPU, memory, network and PID stats for containers owned by this scope or registered shared services. Other host containers are never enumerated.",
 				z.strictObject({}),
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 				async (_input, { signal }) => execution.containerStats(signal),
@@ -2724,11 +3067,22 @@ export function createCapabilities(deps: {
 			capability(
 				"env_stop",
 				"Stop owned resources",
-				"Stop only containers, shell processes or Helm releases this scope created for one app instance. Pass worktree to select one execution workspace; omitting it remains valid only while one instance exists and otherwise refuses ambiguity. Pass repository when the client is authorized for several repositories and the app identity is ambiguous. Borrowed services and volumes are never in the owned list.",
+				"Stop only containers, shell processes or Helm releases this scope created for one app instance. Omit worktree only when a single instance exists; borrowed services and volumes are never stopped.",
 				z.strictObject({
-					app: identifier,
-					repository: z.string().min(1).max(4096).optional(),
-					worktree: z.string().min(1).max(4096).optional(),
+					app: identifier.describe("Configured application identifier."),
+					repository: localRepository
+						.optional()
+						.describe(
+							"Absolute local repository path when app ID is ambiguous across repositories.",
+						),
+					worktree: z
+						.string()
+						.min(1)
+						.max(4096)
+						.optional()
+						.describe(
+							"Absolute worktree path when multiple instances of the app exist.",
+						),
 				}),
 				{
 					readOnlyHint: false,
@@ -2742,15 +3096,21 @@ export function createCapabilities(deps: {
 			capability(
 				"env_telemetry",
 				"Run telemetry",
-				"Read the bounded in-memory OTLP/HTTP JSON logs and trace summaries captured for one owned shell, Compose collector or container run. A traceId returns its spans and parent/child tree. Borrowed services are never captured.",
+				"Read bounded in-memory OTLP/HTTP JSON logs and trace summaries captured for one owned shell, Compose collector or container run. Pass traceId for its spans and parent/child tree.",
 				z.strictObject({
-					app: identifier,
+					app: identifier.describe("Configured application identifier."),
 					traceId: z
 						.string()
 						.regex(/^[a-f0-9]{32}$/)
-						.optional(),
-					repository: z.string().min(1).max(4096).optional(),
-					worktree: z.string().min(1).max(4096).optional(),
+						.optional()
+						.describe("Optional 32-char hex trace ID to inspect spans."),
+					repository: localRepository.optional(),
+					worktree: z
+						.string()
+						.min(1)
+						.max(4096)
+						.optional()
+						.describe("Optional worktree path for the app instance."),
 				}),
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 				async ({ app, traceId, repository, worktree }) =>
@@ -2759,13 +3119,29 @@ export function createCapabilities(deps: {
 			capability(
 				"env_logs",
 				"Show owned logs",
-				"Read bounded recent logs from containers or shell processes this scope created for one app. `grep` is a literal line filter; tail is applied first. Native Helm chart workload logs are not inferred and are reported as unavailable. After a successful stop, return the last retained redacted window with historical=true for this controller lifetime. Borrowed services are never readable.",
+				"Read bounded recent logs from containers or shell processes this scope created for one app. Native Helm logs are unavailable; after a clean stop, returns the last retained window with historical=true.",
 				z.strictObject({
-					app: identifier,
-					tail: z.number().int().min(1).max(1000).default(200),
-					grep: z.string().min(1).max(256).optional(),
-					repository: z.string().min(1).max(4096).optional(),
-					worktree: z.string().min(1).max(4096).optional(),
+					app: identifier.describe("Configured application identifier."),
+					tail: z
+						.number()
+						.int()
+						.min(1)
+						.max(1000)
+						.default(200)
+						.describe("Number of trailing log lines to return (1-1000)."),
+					grep: z
+						.string()
+						.min(1)
+						.max(256)
+						.optional()
+						.describe("Optional literal substring filter applied after tail."),
+					repository: localRepository.optional(),
+					worktree: z
+						.string()
+						.min(1)
+						.max(4096)
+						.optional()
+						.describe("Optional worktree path for the app instance."),
 				}),
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 				async ({ app, tail, grep, repository, worktree }, { signal }) =>

@@ -273,23 +273,49 @@ export const executableSchema = z.discriminatedUnion("kind", [
 export type Executable = z.output<typeof executableSchema>;
 
 export const executionIntentSchema = z.strictObject({
-	app: identifier,
-	target: identifier,
+	app: identifier.describe("Configured application identifier."),
+	target: identifier.describe(
+		"Configured build, test, or run target identifier.",
+	),
 	/** Canonical repository path when the same client is authorized for more
 	 * than one repository. Omit only when the app identity is unambiguous. */
-	repository: z.string().min(1).max(4096).optional(),
+	repository: z
+		.string()
+		.min(1)
+		.max(4096)
+		.optional()
+		.describe(
+			"Absolute local repository path; omit when the app identifier is unambiguous.",
+		),
 	/** Optional linked-worktree root. Supported for shell/process commands,
 	 * Docker builds, Compose, container-run and Helm releases. Compose files and
 	 * Helm charts must be repository-local; network-only targets refuse. */
-	worktree: z.string().min(1).max(4096).optional(),
+	worktree: z
+		.string()
+		.min(1)
+		.max(4096)
+		.optional()
+		.describe(
+			"Optional absolute path to a linked Git worktree root for this app repository.",
+		),
 });
 export type ExecutionIntent = z.output<typeof executionIntentSchema>;
 
 export const launchIntentSchema = executionIntentSchema.extend({
 	/** Restarting an existing instance requires explicit replacement intent. */
-	replace: z.boolean().default(false),
+	replace: z
+		.boolean()
+		.default(false)
+		.describe(
+			"Set true to replace an existing owned instance in the same workspace.",
+		),
 	/** Force the ordinary build path for this launch. */
-	rebuild: z.boolean().optional(),
+	rebuild: z
+		.boolean()
+		.optional()
+		.describe(
+			"Set true to bypass local image reuse and force prepare/build steps.",
+		),
 });
 export type LaunchIntent = z.output<typeof launchIntentSchema>;
 

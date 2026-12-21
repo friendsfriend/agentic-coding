@@ -4,16 +4,38 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 link_tree() {
-    local source="$1" target="$2" path relative destination linked
-    local -a files=() conflicts=()
+    local source="$1" target="$2" path relative destination linked wanted=""
+    local -a asset_roots=() files=() conflicts=()
 
-    while IFS= read -r -d '' path; do
-        files+=("$path")
-    done < <(find "$source" \( -name node_modules -o -name .git -o -name dist \) -prune -o \( -type f -o -type l \) -print0)
+    for relative in agent skills plugins plugin/openspec-worktree; do
+        [[ -d "$source/$relative" ]] && asset_roots+=("$source/$relative")
+    done
+
+    if ((${#asset_roots[@]} > 0)); then
+        while IFS= read -r -d '' path; do
+            files+=("$path")
+            wanted+="$path"$'\n'
+        done < <(
+            find "${asset_roots[@]}" \
+                \( -name node_modules -o -name .git -o -name dist -o -name test \) -prune -o \
+                \( -type f -o -type l \) \
+                ! -name README.md ! -name AGENTS.md ! -name package.json ! -name bun.lock \
+                ! -name bunfig.toml ! -name biome.json ! -name tsconfig.json \
+                ! -name .gitignore ! -name .npmrc -print0
+        )
+    fi
 
     while IFS= read -r -d '' path; do
         linked=$(readlink "$path" || true)
-        [[ "$linked" == "$source"/* && ! -e "$path" ]] && rm "$path"
+        [[ "$linked" == "$source"/* ]] || continue
+        if [[ ! -e "$path" ]]; then
+            rm "$path"
+        elif [[ ! -d "$path" ]]; then
+            case $'\n'"$wanted" in
+                *$'\n'"$linked"$'\n'*) ;;
+                *) rm "$path" ;;
+            esac
+        fi
     done < <(find "$target" -type l -print0 2>/dev/null || true)
 
     for path in "${files[@]}"; do

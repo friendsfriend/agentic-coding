@@ -45,7 +45,7 @@ helper="$root/environment-mcp/scripts/install-config.ts"
 "$bun" "$helper" --check-repositories --bun "$bun" "${repositories[@]}"
 
 for package in environment-mcp environment-mcp/opencode-plugin opencode/plugin/agent-tree opencode/plugin/events opencode/plugin/vim; do
-    "$bun" install --cwd "$root/$package" --frozen-lockfile --registry https://registry.npmjs.org/
+    "$bun" install --cwd "$root/$package" --frozen-lockfile
 done
 "$bun" run --cwd "$root/environment-mcp" build
 unit_status=$("$bun" "$helper" --bun "$bun" "${repositories[@]}")
@@ -57,6 +57,12 @@ mkdir -p "$(dirname "$link")"
 unit=environment-mcp.service
 if [[ "$unit_change" == unsupported ]] || ! command -v systemctl >/dev/null || ! systemctl --user show-environment >/dev/null 2>&1; then
     echo 'Skipping service management: no supported systemd user manager.'
+    echo 'Start the shared listener manually:'
+    printf '  %s --serve --config-dir %s --state-dir %s --clients %s --port 38471\n' \
+        "$link" \
+        "$HOME/.config/environment-mcp" \
+        "$HOME/.local/state/environment-mcp" \
+        "$HOME/.config/environment-mcp/clients.json"
 elif [[ "$unit_change" == changed || "$unit_change" == pending ]]; then
     systemctl --user daemon-reload
     systemctl --user enable "$unit"
@@ -72,3 +78,7 @@ fi
 
 echo "Installed: $link (requires Bun on PATH)"
 echo 'Keep the checkout in place; OpenCode assets are symlinked from it.'
+opencode_config="$HOME/.config/opencode/opencode.json"
+if [[ ! -f "$opencode_config" ]] || ! grep -q '"orchestrator"' "$opencode_config" 2>/dev/null; then
+    echo "Optional: merge $root/opencode/orchestrator.config.json into $opencode_config to enable the orchestrator agent."
+fi

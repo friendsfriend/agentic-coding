@@ -321,6 +321,22 @@ test("the stateless bridge forwards task results and event notifications without
 			id: "pending",
 			result: "real reply",
 		});
+		server.stop(true);
+		await send({
+			jsonrpc: "2.0",
+			id: "refused",
+			method: "fixture/after-stop",
+		});
+		const refused = await next();
+		expect(refused).toMatchObject({
+			jsonrpc: "2.0",
+			id: "refused",
+			error: { code: -32603 },
+		});
+		const refusedMessage = (refused.error as { message: string }).message;
+		expect(refusedMessage).toContain("ECONNREFUSED");
+		expect(refusedMessage).toContain("environment-mcp --serve");
+		expect(refusedMessage).not.toContain(token);
 		child.stdin.end();
 		expect(await child.exited).toBe(0);
 		const stderr = await new Response(child.stderr).text();
@@ -331,6 +347,71 @@ test("the stateless bridge forwards task results and event notifications without
 		await child.exited;
 		server.stop(true);
 	}
+});
+
+test("CLI --help and option errors are accurate and sanitized", async () => {
+	const help = Bun.spawn([process.execPath, "src/cli.ts", "--help"], {
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const [helpCode, helpErr] = await Promise.all([
+		help.exited,
+		new Response(help.stderr).text(),
+	]);
+	expect(helpCode).toBe(0);
+	expect(helpErr).toContain("--config-dir");
+	expect(helpErr).toContain("--provider-env-file");
+	expect(helpErr).toContain("--doctor");
+	expect(helpErr).toContain("--connect");
+	expect(helpErr).not.toContain("Catalog/dependency review only");
+
+	const secret = "super-secret-token-value";
+	const badConnect = Bun.spawn(
+		[
+			process.execPath,
+			"src/cli.ts",
+			"--connect",
+			"--url",
+			"http://127.0.0.1:9/mcp",
+		],
+		{
+			stdout: "pipe",
+			stderr: "pipe",
+			env: {
+				HOME: process.env.HOME ?? "",
+				PATH: process.env.PATH ?? "/usr/bin:/bin",
+				TMPDIR: process.env.TMPDIR ?? "/tmp",
+				MCP_BRIDGE_TOKEN: secret,
+			},
+		},
+	);
+	const [badCode, badErr] = await Promise.all([
+		badConnect.exited,
+		new Response(badConnect.stderr).text(),
+	]);
+	expect(badCode).toBe(1);
+	expect(badErr).toContain("Bridge URL and one credential source required");
+	expect(badErr).not.toContain("Details withheld");
+	expect(badErr).not.toContain(secret);
+
+	const missingDoctor = Bun.spawn(
+		[
+			process.execPath,
+			"src/cli.ts",
+			"--doctor",
+			"--config-dir",
+			"/nonexistent/environment-mcp-config-dir",
+		],
+		{ stdout: "pipe", stderr: "pipe" },
+	);
+	const [doctorCode, doctorErr] = await Promise.all([
+		missingDoctor.exited,
+		new Response(missingDoctor.stderr).text(),
+	]);
+	expect(doctorCode).toBe(1);
+	expect(doctorErr).toContain("Environment configuration doctor failed");
+	expect(doctorErr).toContain("Details withheld");
+	expect(doctorErr).not.toContain("Credential file is missing or unreadable");
 });
 
 test("transport diagnostics only retain allowlisted codes", () => {

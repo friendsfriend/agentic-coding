@@ -3,15 +3,16 @@
 For material plugin UI work, see [TUI design and evidence](tui-design.md) for
 the owned-surface audit and workflow walkthrough.
 
-## Agent tree TUI plugin
+## Shipped TUI plugins
 
-[`plugin/agent-tree/`](plugin/agent-tree/README.md) provides a compact, live agent
-tree in the native session sidebar, with nested names and right-aligned statuses.
-It is a standalone TUI-only package; see its README for loading and checks.
-
-[`plugin/events/`](plugin/events/README.md) independently shows read-only event
-watch snapshots for the currently open session. If you previously loaded only
-agent-tree, add the Events package path to retain the section.
+- [`plugin/agent-tree/`](plugin/agent-tree/README.md): compact, live agent tree in
+  the native session sidebar, with nested names and right-aligned statuses.
+- [`plugin/events/`](plugin/events/README.md): read-only event watch snapshots for
+  the currently open session.
+- [`plugin/vim/`](plugin/vim/README.md): Vim keybindings for the OpenCode TUI.
+- [`plugin/developer-review/`](plugin/developer-review/README.md): opt-in local
+  frozen-diff review surface for developer sign-off (not enabled by `install.sh`;
+  configure manually per its README).
 
 OpenCode agent, skill and server-plugin definitions, including an optional
 isolated OpenSpec workflow adapted from `agentic-coding-v2`.
@@ -21,19 +22,22 @@ isolated OpenSpec workflow adapted from `agentic-coding-v2`.
 From the repository root, run `./scripts/install.sh` for the
 [full local setup](../README.md#install). It links these workflow assets and
 merges the Environment MCP bridge under `mcp.servers` in the OpenCode JSON/JSONC
-config and the four local plugins under `plugins` in `~/.config/opencode/cli.json`
-(OpenCode 2.4.3). The bridge uses a private agent token on loopback port `38471`;
-the Environment MCP TUI uses its own token. Existing `browse` settings are
-preserved, and browser automation remains a separate install.
+config and the four installer-managed local TUI plugins (`plugin/agent-tree/`,
+`plugin/events/`, `plugin/vim/`, and `environment-mcp/opencode-plugin/`) under
+`plugins` in `~/.config/opencode/cli.json` (OpenCode V2). The bridge uses a
+private agent token on loopback port `38471`; the Environment MCP TUI uses its
+own token. Existing `browse` settings are preserved, and browser automation
+remains a separate install.
 
-To link only the OpenCode assets, run `./scripts/stow.sh` from the repository
-root. This does not install dependencies, configure the bridge or load the TUI
-plugins.
+To link only the OpenCode assets (`agent/`, `skills/`, `plugins/`, and
+`plugin/openspec-worktree/`), run `./scripts/stow.sh` from the repository root.
+This cleans up stale repo-owned symlinks, does not install dependencies, and does
+not configure the bridge or TUI plugins.
 
 The globally linked [Kotlin and Java development skill](skills/kotlin-and-java-development/SKILL.md)
 describes when to use native IntelliJ inspections. The
 [IntelliJ MCP server plugin](plugins/intellij-mcp.ts) exposes connect and
-disconnect tools in OpenCode V2 (verified with 2.5.1). Connect from the root of
+disconnect tools in OpenCode V2. Connect from the root of
 the Git checkout or worktree and approve starting IDEA in OpenCode only for a
 project you trust. It requires Python 3.9+ and IntelliJ IDEA
 with headless MCP support installed in `/Applications`. It starts its own IDEA
@@ -45,7 +49,7 @@ OpenCode connects through an authenticated loopback proxy that exposes only
 `lint_files` for the selected checkout. IDEA's separate native loopback listener
 is unauthenticated and reachable by other local processes while IDEA is running.
 
-On OpenCode 2.4.5, stow also links the automatically loaded
+Stow also links the automatically loaded
 [`agent-prompts` server plugin](plugins/agent-prompts.ts). By default all agents
 shipped in `agent/` keep OpenCode's current built-in prompt for the selected
 model and add their agent instructions separately. Built-in agents and other
@@ -170,7 +174,7 @@ the worktree bridge honors the selected agent's resolved model, falling back to
 the parent session model when unset. No workflow should change a user's selected
 session model or override a child's configured preference.
 
-On OpenCode 2.4.3, a Markdown agent's `model:` overrides the same agent's global
+In OpenCode V2, a Markdown agent's `model:` overrides the same agent's global
 JSON preference. Remove pins from other installed Markdown agents too if you
 want JSON to own their preference. Project configuration can also override global
 settings. Use `opencode debug agents` from the target directory to inspect resolved
@@ -254,40 +258,6 @@ advisory; only the developer can approve a consequential scope change.
 The original implementer repairs accepted blockers. Resume the original reviewer
 with the repair delta and refreshed checks. After two repair rounds, return any
 remaining blockers to the developer unless they approve a bounded extension.
-
-## Historical runtime checks
-
-These checks predate the user-owned model preferences above and are not validation
-of the current model configuration:
-
-- `create_worktree`, `list_worktrees` and `remove_worktree` were exercised live
-  against the native OpenCode worktree API.
-- `start_agent` created a child session with `explore`, inherited the parent
-  model, completed, and returned the expected answer.
-- A child started with an existing worktree directory read a unique marker file
-  placed only in that worktree, proving the session move.
-- A nested probe spawned `explore` from a subagent at depth 2, confirming
-  `experimental.subagent_depth: 2`.
-- The `openspec` primary agent appeared in the agent picker and replied with the
-  working `opencode-go/deepseek-v4.1-flash` model.
-- `/openspec` appears in slash completion.
-- `openspec-verifier` ran as a child with the working model.
-
-A full disposable pilot also completed end-to-end:
-
-- the orchestrator created the worktree and moved itself into it before writing
-  proposal artifacts;
-- it wrote `proposal.md`, `design.md`, `specs/pilot-marker/spec.md` and
-  `tasks.md`, and strict validation passed;
-- `openspec-apply` created `PILOT.md` with the exact expected bytes and ticked
-  all five tasks;
-- `verify-workflow` spawned an independent `openspec-verifier`, which returned
-  CLEAN with strict validation, byte-content, task-truth and diff evidence;
-- `openspec-archive` synced the delta spec and archived the change; `openspec
-  validate --all --strict` passed.
-
-The pilot worktree and temporary repository were removed afterward. Nothing was
-committed or pushed.
 
 ## Limits
 

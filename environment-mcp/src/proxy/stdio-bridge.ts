@@ -201,11 +201,14 @@ export async function runStdioBridge(options: {
 		} catch (error) {
 			if (controller.signal.aborted || replied) return;
 			if (error === frameTooLarge) failure = "response exceeded its bound";
-			if (id !== undefined)
-				await errorFor(
-					id,
-					`Bridge request failed (${failure ?? `transport: ${transportCode(error)}`}); inspect durable receipts before retrying`,
-				);
+			if (id !== undefined) {
+				const code = failure ? undefined : transportCode(error);
+				const message =
+					code === "ECONNREFUSED"
+						? "Bridge request failed (transport: ECONNREFUSED): the shared environment-mcp --serve listener is not running or unreachable; start it (or check `systemctl --user status environment-mcp.service` on Linux) and inspect durable receipts before retrying"
+						: `Bridge request failed (${failure ?? `transport: ${code}`}); inspect durable receipts before retrying`;
+				await errorFor(id, message);
+			}
 		} finally {
 			if (id !== undefined) controllers.delete(id);
 		}

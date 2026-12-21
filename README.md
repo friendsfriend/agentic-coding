@@ -6,7 +6,7 @@ working with local development environments.
 
 ## Install
 
-Install Git, [Bun](https://bun.sh/) 1.4+, and OpenCode 2.4.5. From this checkout:
+Install Git, [Bun](https://bun.sh/) 1.4+, and OpenCode V2 (2.5+). From this checkout:
 
 ```sh
 ./scripts/install.sh
@@ -14,9 +14,10 @@ Install Git, [Bun](https://bun.sh/) 1.4+, and OpenCode 2.4.5. From this checkout
 
 Add `--repository /path/to/repo` for each additional repository to authorize on
 first install. Keep the checkout in place: the installer symlinks assets from it.
-For OpenCode assets only, run `./scripts/stow.sh` instead. See
-[manual server startup](environment-mcp/README.md#install-build-and-run) if the
-installer skips service management.
+On Linux with a systemd user manager, the installer manages `environment-mcp.service`;
+on macOS or systems without systemd, it prints the manual `environment-mcp --serve`
+command to run instead. For OpenCode assets only, run `./scripts/stow.sh`. See
+[manual server startup](environment-mcp/README.md#install-build-and-run) for details.
 
 ## Configure and use
 
