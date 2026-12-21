@@ -1,185 +1,102 @@
 ---
-
 name: openspec-apply-change
 description: Implement or repair tasks from a selected OpenSpec change.
 ---
 
-Implement tasks from an OpenSpec change.
+Implement tasks from a selected OpenSpec change, or repair accepted verification
+findings for that change.
 
-**Resumed repair assignment**: If the caller supplies accepted verification
-findings in this implementation session, fix those findings even if all task
-boxes are already checked or OpenSpec reports `all_done`. Reuse existing context;
-inspect the current diff and relevant files for intervening changes, then read
-only additional context needed for the repair. Do not restart exploration or
-implement unrelated improvements. Keep tasks/artifacts truthful, run focused tests
-and required local quality checks, and report each finding addressed or blocked
-with changed files and exact check outcomes. Return to the caller for independent
-re-review; do not archive or declare the change independently verified.
+## Resumed Repair Assignment
 
-For resumed material UI work, explicitly load `ui-design-delivery` without
-expanding accepted repair scope or overriding preview restrictions.
+If the caller supplies accepted verification findings in this implementation
+session, fix those findings even if all task boxes are already checked or
+OpenSpec reports `all_done`. Reuse existing context; inspect the current diff
+and relevant files for intervening changes, then read only additional context
+needed for the repair. Do not restart exploration or implement unrelated
+improvements. Keep tasks and artifacts truthful, run focused tests and required
+local quality checks, and report each finding addressed or blocked with changed
+files and exact check outcomes. Return to the caller for independent re-review;
+do not archive or declare the change independently verified.
 
-**Input**: Optionally specify a change name. If omitted, check if it can be inferred from conversation context. If vague or ambiguous you MUST prompt for available changes.
+For resumed material UI work, load `ui-design-delivery` without expanding
+accepted repair scope or overriding preview restrictions.
 
-**Steps**
+## Steps
 
 1. **Select the change**
 
-   If a name is provided, use it. Otherwise:
-   - Infer from conversation context if the user mentioned a change
-   - Auto-select if only one active change exists
-   - If ambiguous, run `openspec list --json` for the available changes and list them in your answer so the developer selects one
+   Use the provided change name. Otherwise infer it from conversation context or
+   auto-select if only one active change exists. If ambiguous, inspect
+   `openspec list --json` and ask the caller (or the user in direct use) to
+   select one—when running under `openspec-workflow` or delegated work, return
+   ambiguity to the orchestrator rather than prompting the user directly.
 
-   Always announce: "Using change: <name>" and that another change can be named to override it.
+2. **Check status and fetch apply instructions**
 
-2. **Check status to understand the schema**
    ```bash
    openspec status --change "<name>" --json
-   ```
-   Parse the JSON to understand:
-   - `schemaName`: The workflow being used (e.g., "spec-driven")
-   - Which artifact contains the tasks (typically "tasks" for spec-driven, check status for others)
-
-3. **Get apply instructions**
-
-   ```bash
    openspec instructions apply --change "<name>" --json
    ```
 
-   This returns:
-   - Context file paths (varies by schema - could be proposal/specs/design/tasks or spec/tests/implementation/docs)
-   - Progress (total, complete, remaining)
-   - Task list with status
-   - Dynamic instruction based on current state
+   Use `schemaName`, `contextFiles`, progress, task list, and `state`:
+   - `state: "blocked"` (missing artifacts): report the missing artifacts and
+     stop.
+   - `state: "all_done"` (unless handling a resumed repair assignment): report
+     that all tasks are complete. Under `openspec-workflow` or delegated work,
+     do **not** suggest archiving—return to the caller for independent review.
+     In direct use, do not archive automatically; mention verification/review or
+     archive only as optional next steps.
+   - Otherwise: proceed to implementation.
 
-   **Handle states:**
-   - If `state: "blocked"` (missing artifacts): report the missing artifacts and stop
-   - If `state: "all_done"`: congratulate, suggest archive
-   - Otherwise: proceed to implementation
+3. **Read context files**
 
-4. **Read context files**
+   Read the files listed in `contextFiles` from the CLI output (do not assume
+   fixed filenames across schemas).
 
-   Read the files listed in `contextFiles` from the apply instructions output.
-   The files depend on the schema being used:
-   - **spec-driven**: proposal, specs, design, tasks
-   - Other schemas: follow the contextFiles from CLI output
+   For material UI work (including OpenCode plugin TUI), load
+   `ui-design-delivery` and follow its approved design rationale, handoff, and
+   rendered-evidence guidance. Skip for non-UI or trivial established patterns.
 
-   For material UI work, explicitly load `ui-design-delivery` and follow the
-   approved design rationale and rendered evidence guidance. This also applies
-   to direct Apply and resumed material UI work; on repair, stay within the
-   accepted findings and preserve any preview restrictions. Skip non-UI and
-   trivial established-pattern work.
-   For material OpenCode plugin TUI work, follow the skill's terminal handoff
-   and report fixture results separately from actual-host evidence or its gap.
+4. **Implement pending tasks**
 
-5. **Show current progress**
-
-   Display:
-   - Schema being used
-   - Progress: "N/M tasks complete"
-   - Remaining tasks overview
-   - Dynamic instruction from CLI
-
-6. **Implement tasks (loop until done or blocked)**
-
-   For each pending task:
-   - Show which task is being worked on
-   - Make the code changes required
-   - Keep changes minimal and focused
-   - Mark task complete in the tasks file: `- [ ]` → `- [x]`
-   - Continue to next task
+   Work through pending tasks in order:
+   - Make minimal, focused changes scoped to each task.
+   - Mark each completed task in the tasks file immediately (`- [ ]` → `- [x]`).
+   - This skill supports fluid workflow integration: if implementation reveals a
+     design issue or artifact mismatch, stop and report it (or propose artifact
+     updates in direct use) rather than silently diverging from approved intent.
 
    **Stop and report if:**
-   - The task is unclear and the approved artifacts do not resolve it
-   - Implementation reveals a design issue that changes the approved intent
-   - An error or blocker prevents safe completion
-   - The task is interrupted
+   - A task is ambiguous and approved artifacts do not resolve it.
+   - Implementation reveals a design issue that changes approved intent.
+   - An error or blocker prevents safe completion.
 
-7. **On completion or pause, show status**
+   When running under `openspec-workflow` or delegated work, return blockers and
+   consequential questions to the orchestrator; do not prompt the user directly.
 
-   Display:
-   - Tasks completed this session
-   - Overall progress: "N/M tasks complete"
-   - If all done: suggest archive
-   - If paused: explain why and wait for guidance
+5. **Verify and report**
 
-**Output During Implementation**
+   Before reporting completion, run a repository-defined `verify` skill if
+   present (distinct from `verify-workflow`), or the closest end-to-end check
+   available, and report the command, output, and what it exercised. If a check
+   still fails after three repair attempts, stop and escalate with the attempts.
 
-```
-## Implementing: <change-name> (schema: <schema-name>)
+   Report completed tasks, overall progress, changed files, check results, and
+   any blockers concisely—no routine phase narration or rigid progress templates
+   are required. Under `openspec-workflow` or delegated work, return the owned
+   candidate and evidence for independent review; do not archive or suggest
+   archiving before review.
 
-Working on task 3/7: <task description>
-[...implementation happening...]
-✓ Task complete
+## Workspace and Environment Context
 
-Working on task 4/7: <task description>
-[...implementation happening...]
-✓ Task complete
-```
-
-**Output On Completion**
-
-```
-## Implementation Complete
-
-**Change:** <change-name>
-**Schema:** <schema-name>
-**Progress:** 7/7 tasks complete ✓
-
-### Completed This Session
-- [x] Task 1
-- [x] Task 2
-...
-
-All tasks complete! Ready to archive this change.
-```
-
-**Output On Pause (Issue Encountered)**
-
-```
-## Implementation Paused
-
-**Change:** <change-name>
-**Schema:** <schema-name>
-**Progress:** 4/7 tasks complete
-
-### Issue Encountered
-<description of the issue>
-
-**Options:**
-1. <option 1>
-2. <option 2>
-3. Other approach
-
-What would you like to do?
-```
-
-**Guardrails**
-- Keep going through tasks until done or blocked
-- Always read context files before starting (from the apply instructions output)
-- If the task is ambiguous, stop and report it before implementing
-- If implementation reveals a design issue, stop and report it
-- Keep code changes minimal and scoped to each task
-- Update task checkbox immediately after completing each task
-- Stop on errors, blockers, or unclear requirements - don't guess
-- Use contextFiles from CLI output, don't assume specific file names
-- Before reporting completion, run the repository's `verify` skill when present,
-  or the closest end-to-end check, and report the command and what it exercised.
-  If a check still fails after three attempts, stop and report the attempts.
-
-**Fluid Workflow Integration**
-
-This skill supports the "actions on a change" model:
-
-- **Can be invoked anytime**: Before all artifacts are done (if tasks exist), after partial implementation, interleaved with other actions
-- **Allows artifact updates**: If implementation reveals design issues, suggest updating artifacts - not phase-locked, work fluidly
-
-**Workspace and environment context**
-
-Use `env_workspaces` to associate the assigned directory with its canonical
-repository family. Pass the configured app repository and the explicit
-`worktree` to `env_execute`/`env_launch`; never register the session directory as
-authority or assume a workspace grants execution. Git browsing must remain
-available when no configured app matches. Keep static checks distinct from any
-authorized runtime preview evidence, and never remove the implementation
-worktree from this role.
+Environment discovery is **not** a prerequisite for local OpenSpec, Git, or
+static verification work. Only when authorized environment execution or runtime
+preview is needed:
+- Use `env_workspaces` to associate the assigned directory with its canonical
+  repository family.
+- Pass the configured app repository and the explicit linked worktree path as
+  `worktree` to `env_execute`/`env_launch`.
+- Never register the session directory as authority or assume a discovered
+  workspace grants execution.
+- Keep static checks distinct from authorized runtime preview evidence, and
+  never remove the implementation worktree from this role.

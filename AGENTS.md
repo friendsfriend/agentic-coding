@@ -7,7 +7,7 @@ Keep tests small and functional. Test observable behavior and user-facing outcom
 - Use lightweight disposable fixtures or fakes at external boundaries when needed. Do not build an elaborate simulation of the implementation just to test it.
 - Avoid redundant cases, exhaustive permutations and coverage-padding tests. Extend an existing functional scenario when that is enough.
 - Keep verification claims honest: passing fake-backed tests does not establish compatibility with a live runtime. Do not use real credentials, model calls, running apps or live infrastructure without explicit authorization.
-- This scope does not replace the required lint and whole-project type-check gates above.
+- This scope does not replace any required lint and whole-project type-check gates for the project or package.
 
 ## Test suite cost strategy 
 
@@ -20,8 +20,9 @@ normalize a slower baseline as the test count grows.
 
 - Unit-test the rule, not the wiring. Parsers, windowing/cursor math, argv
   construction, validation and refusal tables, redaction and formatting belong in
-  direct tests of the pure function (`test/compose-values.test.ts`,
-  `test/diagnostic-history.test.ts`, `test/presentation-rules.test.ts`).
+  direct tests of the pure function (`environment-mcp/test/git-write-rules.test.ts`,
+  `environment-mcp/test/launch-rules.test.ts`,
+  `environment-mcp/test/git-presentation.test.ts`).
 - Put scenario tables at the lowest layer that decides the observable rule.
   A schema/parser refusal belongs in a direct test of the production validator,
   not in a table whose every row creates Git repositories, a native harness,

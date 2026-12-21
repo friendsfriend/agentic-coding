@@ -20,8 +20,9 @@ explicitly. The owner runs checks; the reviewer has no shell.
 Do not substitute a focused pass for required whole-candidate coverage.
 Cover cross-file behavior, requirements and meaningful test gaps even when
 focused reviewers are also assigned. If coverage is incomplete, report BLOCKED.
-For material OpenCode plugin TUI changes, include the required design handoff
-and distinguish fixture results from supplied actual-host evidence or its gap.
+For material OpenCode plugin TUI changes, include the design handoff and
+separate fixture vs actual-host evidence (or its named gap) per
+`ui-design-delivery`.
 
 Review is read-only and static. Run required local checks once per relevant
 candidate; reuse fresh evidence and report missing coverage honestly. No live
