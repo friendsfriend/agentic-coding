@@ -1,5 +1,6 @@
 import ui from "@opencode/ui";
 import {
+	buildPathTree,
 	filterGitBranches,
 	filterGitFiles,
 	type GitBranchSubTab,
@@ -16,9 +17,7 @@ import {
 	type GitSubTab,
 	type GitTagInfo,
 	type GitWorktreeInfo,
-	gitFileLineSummary,
 	gitKindGlyph,
-	gitKindVariant,
 	gitWriteNeedsConfirmation,
 	parseGitCommitDetail,
 	parseGitDiff,
@@ -62,13 +61,13 @@ export interface GitViewController {
 
 export function createGitView(deps: GitViewDeps): GitViewController {
 	const { ctx, changed, invokeCapability, nextRequestId } = deps;
+	const Dialog = ctx.GetService("Dialog");
 	const Diff = ctx.GetService("Diff");
 	const Toast = ctx.GetService("Toast");
 
 	const fileFilterEditor = ctx.CreateEditor("");
 	const branchFilterEditor = ctx.CreateEditor("");
 	const commitMessageEditor = ctx.CreateEditor("");
-	const newBranchEditor = ctx.CreateEditor("");
 
 	let loadedDirectory = "";
 	let subTab: GitSubTab = "changes";
@@ -123,10 +122,16 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 
 	let busy = false;
 	let pendingConfirm: PendingConfirmation | null = null;
+	const collapsedChangeDirs = new Set<string>();
+	const collapsedLocalBranchDirs = new Set<string>();
+	const collapsedRemoteBranchDirs = new Set<string>();
 
 	function resetForDirectory(directory: string) {
 		if (loadedDirectory === directory) return;
 		loadedDirectory = directory;
+		collapsedChangeDirs.clear();
+		collapsedLocalBranchDirs.clear();
+		collapsedRemoteBranchDirs.clear();
 		statusAttempt += 1;
 		statusLoading = false;
 		statusSummary = null;
@@ -561,25 +566,103 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		return remotes[0]?.name || "origin";
 	}
 
-	function renderFileRow(
+	function gitMarkerColor(kind: string): Color {
+		switch (kind) {
+			case "added":
+			case "untracked":
+				return "status-success";
+			case "deleted":
+			case "conflicted":
+				return "status-danger";
+			case "modified":
+			case "renamed":
+			case "copied":
+				return "status-warning";
+			default:
+				return "text-weak";
+		}
+	}
+
+	function renderTreeFolderRow(
 		view: View,
-		directory: string,
-		file: GitFileChange,
+		entry: {
+			readonly id: string;
+			readonly name: string;
+			readonly depth: number;
+			readonly collapsed: boolean;
+			readonly count: number;
+		},
+		collapsedSet: Set<string>,
 	): UiNode {
-		const isSelected = file.path === selectedFilePath;
-		const lineSummary = gitFileLineSummary(file);
 		return ui.frame(
 			{
 				direction: "row",
 				w: "full",
-				px: 8,
-				py: 5,
+				pl: 6 + entry.depth * 14,
+				pr: 8,
+				py: 4,
+				gap: 5,
+				align: "center",
+				radius: 4,
+				hover: "surface-hover",
+				help: entry.id,
+				onPress: view.Handler(() => {
+					if (collapsedSet.has(entry.id)) {
+						collapsedSet.delete(entry.id);
+					} else {
+						collapsedSet.add(entry.id);
+					}
+					changed.Fire();
+				}),
+			},
+			[
+				ui.text(entry.collapsed ? "▸" : "▾", {
+					size: 11,
+					color: "text-weaker",
+				}),
+				ui.text(entry.name, {
+					size: 12,
+					weight: "medium",
+					color: "text-weak",
+					truncate: true,
+					grow: 1,
+					minW: 0,
+				}),
+				ui.text(String(entry.count), {
+					size: 10,
+					mono: true,
+					color: "text-weaker",
+				}),
+			],
+		);
+	}
+
+	function renderFileTreeLeaf(
+		view: View,
+		directory: string,
+		entry: {
+			readonly name: string;
+			readonly depth: number;
+			readonly item: GitFileChange;
+		},
+	): UiNode {
+		const file = entry.item;
+		const isSelected = file.path === selectedFilePath;
+		return ui.frame(
+			{
+				direction: "row",
+				w: "full",
+				pl: 8 + entry.depth * 14,
+				pr: 6,
+				py: 4,
 				gap: 6,
 				align: "center",
-				fill: isSelected ? "surface-selected" : "surface-1",
-				border: isSelected ? "border-strong" : "border-weak",
-				borderWidth: 1,
-				radius: 6,
+				radius: 4,
+				fill: isSelected ? "surface-selected" : undefined,
+				hover: isSelected ? undefined : "surface-hover",
+				help: file.originalPath
+					? `${file.originalPath} → ${file.path}`
+					: file.path,
 				onPress: view.Handler(() => {
 					const defaultSide: GitDiffSide =
 						file.staged && !file.worktree
@@ -591,27 +674,34 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				}),
 			},
 			[
-				ui.badge({
-					text: gitKindGlyph(file.status),
-					variant: gitKindVariant(file.status),
+				ui.text(gitKindGlyph(file.status), {
+					size: 11,
+					mono: true,
+					weight: "semibold",
+					color: gitMarkerColor(file.status),
 				}),
-				ui.col({ grow: 1, minW: 0, gap: 1 }, [
-					ui.text(file.path, {
-						size: 12,
-						mono: true,
-						weight: isSelected ? "semibold" : "regular",
-						color: "text-strong",
-						truncate: true,
-					}),
-					lineSummary || file.originalPath
-						? ui.text(
-								[file.originalPath ? `← ${file.originalPath}` : "", lineSummary]
-									.filter(Boolean)
-									.join(" · "),
-								{ size: 10, mono: true, color: "text-weaker", truncate: true },
-							)
-						: null,
-				]),
+				ui.text(entry.name, {
+					size: 12,
+					weight: isSelected ? "semibold" : "regular",
+					color: isSelected ? "text-strong" : "text-base",
+					truncate: true,
+					grow: 1,
+					minW: 0,
+				}),
+				typeof file.additions === "number" && file.additions > 0
+					? ui.text(`+${file.additions}`, {
+							size: 10,
+							mono: true,
+							color: "status-success",
+						})
+					: null,
+				typeof file.deletions === "number" && file.deletions > 0
+					? ui.text(`-${file.deletions}`, {
+							size: 10,
+							mono: true,
+							color: "status-danger",
+						})
+					: null,
 				file.staged ? ui.badge({ text: "staged", variant: "success" }) : null,
 				file.worktree || !file.staged
 					? ui.button({
@@ -740,11 +830,14 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		const commitMsg = commitMessageEditor.Text().trim();
 		const split = width >= 720 && Boolean(selectedFilePath);
 
+		if (selectedFilePath && !split) {
+			return renderDiffPane(view, directory);
+		}
+
 		const listColumn = ui.col(
 			{
 				w: split ? 300 : "full",
-				grow: split ? 0 : selectedFilePath ? 0 : 1,
-				maxH: !split && selectedFilePath ? 220 : undefined,
+				grow: split ? 0 : 1,
 				minH: 0,
 				gap: 8,
 			},
@@ -860,9 +953,30 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 								: "No changed files match the filter.",
 							{ size: 12, color: "text-weak" },
 						)
-					: ui.col(
-							{ w: "full", grow: 1, minH: 0, gap: 4, scrollY: true },
-							filtered.map((file) => renderFileRow(view, directory, file)),
+					: ui.frame(
+							{
+								direction: "col",
+								w: "full",
+								grow: 1,
+								minH: 0,
+								gap: 1,
+								px: 6,
+								py: 6,
+								fill: "bg-weak",
+								border: "border-weak",
+								borderWidth: 1,
+								radius: 6,
+								scrollY: true,
+							},
+							buildPathTree(
+								filtered,
+								(file) => file.path,
+								collapsedChangeDirs,
+							).map((entry) =>
+								entry.kind === "folder"
+									? renderTreeFolderRow(view, entry, collapsedChangeDirs)
+									: renderFileTreeLeaf(view, directory, entry),
+							),
 						),
 			],
 		);
@@ -870,20 +984,32 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		if (!selectedFilePath) {
 			return listColumn;
 		}
-		return split
-			? ui.row({ w: "full", grow: 1, minH: 0, gap: 10 }, [
-					listColumn,
-					renderDiffPane(view, directory),
-				])
-			: ui.col({ w: "full", grow: 1, minH: 0, gap: 10 }, [
-					listColumn,
-					renderDiffPane(view, directory),
-				]);
+		return ui.row({ w: "full", grow: 1, minH: 0, gap: 10 }, [
+			listColumn,
+			renderDiffPane(view, directory),
+		]);
+	}
+
+	function promptCreateBranch(directory: string) {
+		if (busy) return;
+		task.spawn(async () => {
+			const entered = await Dialog.PromptAsync({
+				title: "Create branch",
+				body: `Create a new branch from ${statusSummary?.branch ?? "HEAD"}.`,
+				placeholder: "feat/branch-name",
+				confirmLabel: "Create",
+			});
+			const name = entered?.trim();
+			if (!name || directory !== loadedDirectory) return;
+			executeGitWrite(`Create branch ${name}`, directory, {
+				action: "branch-create",
+				name,
+			});
+		});
 	}
 
 	function renderBranchesSubTab(view: View, directory: string): UiNode {
 		const query = branchFilterEditor.Text();
-		const newBranchName = newBranchEditor.Text().trim();
 		const local = filterGitBranches(statusSummary?.localBranches ?? [], query);
 		const remote = filterGitBranches(
 			statusSummary?.remoteBranches ?? [],
@@ -892,7 +1018,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		const filteredTags = filterGitBranches(tags, query);
 
 		return ui.col({ w: "full", grow: 1, minH: 0, gap: 8 }, [
-			ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+			ui.row({ w: "full", gap: 6, align: "center" }, [
 				ui.segmented({
 					value: branchSubTab,
 					items: [
@@ -916,100 +1042,101 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						changed.Fire();
 					}),
 				}),
+			]),
+			ui.row({ w: "full", gap: 6, align: "center" }, [
 				ui.field({
 					editor: branchFilterEditor,
-					placeholder: "Filter…",
+					placeholder:
+						branchSubTab === "tags" ? "Search tags…" : "Search branches…",
 					grow: 1,
-					minW: 110,
+					minW: 120,
+				}),
+				ui.iconButton({
+					icon: "plus",
+					label: "Create branch",
+					help: "Create new branch",
+					size: "small",
+					variant: "ghost",
+					disabled: busy,
+					onPress: view.Handler(() => promptCreateBranch(directory)),
 				}),
 			]),
 			branchSubTab === "local"
-				? ui.row({ w: "full", gap: 6, align: "center" }, [
-						ui.field({
-							editor: newBranchEditor,
-							placeholder: "New branch name…",
-							grow: 1,
-							minW: 120,
-						}),
-						ui.button({
-							text: "Create",
-							size: "small",
-							variant: "primary",
-							disabled: busy || !newBranchName,
-							onPress: view.Handler(() =>
-								executeGitWrite(
-									`Create branch ${newBranchName}`,
-									directory,
-									{ action: "branch-create", name: newBranchName },
-									undefined,
-									() => newBranchEditor.SetText(""),
-								),
-							),
-						}),
-					])
-				: null,
-			branchSubTab === "local"
-				? ui.col(
-						{ w: "full", grow: 1, minH: 0, gap: 4, scrollY: true },
-						local.length === 0
-							? [
-									ui.text("No matching local branches.", {
-										size: 12,
-										color: "text-weak",
-									}),
-								]
-							: local.map((b) =>
-									ui.frame(
+				? local.length === 0
+					? ui.text("No matching local branches.", {
+							size: 12,
+							color: "text-weak",
+						})
+					: ui.frame(
+							{
+								direction: "col",
+								w: "full",
+								grow: 1,
+								minH: 0,
+								gap: 1,
+								px: 6,
+								py: 6,
+								fill: "bg-weak",
+								border: "border-weak",
+								borderWidth: 1,
+								radius: 6,
+								scrollY: true,
+							},
+							buildPathTree(local, (b) => b.name, collapsedLocalBranchDirs).map(
+								(entry) => {
+									if (entry.kind === "folder") {
+										return renderTreeFolderRow(
+											view,
+											entry,
+											collapsedLocalBranchDirs,
+										);
+									}
+									const b = entry.item;
+									return ui.frame(
 										{
 											direction: "row",
 											w: "full",
-											px: 8,
-											py: 6,
+											pl: 8 + entry.depth * 14,
+											pr: 6,
+											py: 4,
 											gap: 6,
 											align: "center",
-											fill: b.current ? "surface-selected" : "surface-1",
-											border: b.current ? "border-strong" : "border-weak",
-											borderWidth: 1,
-											radius: 6,
+											radius: 4,
+											fill: b.current ? "surface-selected" : undefined,
+											hover: b.current ? undefined : "surface-hover",
+											help: b.upstream ? `${b.name} → ${b.upstream}` : b.name,
 										},
 										[
-											ui.col({ grow: 1, minW: 0, gap: 2 }, [
-												ui.row({ gap: 6, align: "center" }, [
-													ui.text(b.name, {
-														size: 12,
+											ui.text(b.current ? "●" : "◦", {
+												size: 10,
+												color: b.current ? "accent" : "text-weaker",
+											}),
+											ui.text(entry.name, {
+												size: 12,
+												mono: true,
+												weight: b.current ? "semibold" : "regular",
+												color: b.current ? "text-strong" : "text-base",
+												truncate: true,
+												grow: 1,
+												minW: 0,
+											}),
+											b.ahead > 0
+												? ui.text(`↑${b.ahead}`, {
+														size: 10,
 														mono: true,
-														weight: b.current ? "semibold" : "regular",
-														color: "text-strong",
-														truncate: true,
-													}),
-													b.current
-														? ui.badge({ text: "current", variant: "accent" })
-														: null,
-													b.ahead > 0
-														? ui.badge({
-																text: `↑${b.ahead}`,
-																variant: "neutral",
-															})
-														: null,
-													b.behind > 0
-														? ui.badge({
-																text: `↓${b.behind}`,
-																variant: "warning",
-															})
-														: null,
-													b.gone
-														? ui.badge({ text: "gone", variant: "danger" })
-														: null,
-												]),
-												b.upstream
-													? ui.text(b.upstream, {
-															size: 10,
-															mono: true,
-															color: "text-weaker",
-															truncate: true,
-														})
-													: null,
-											]),
+														color: "text-weak",
+													})
+												: null,
+											b.behind > 0
+												? ui.text(`↓${b.behind}`, {
+														size: 10,
+														mono: true,
+														color: "status-warning",
+													})
+												: null,
+											b.gone
+												? ui.badge({ text: "gone", variant: "danger" })
+												: null,
 											!b.current
 												? ui.button({
 														text: "Checkout",
@@ -1048,64 +1175,92 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 															runGitAction(
 																`Delete branch ${b.name}`,
 																directory,
-																{ action: "branch-delete", branch: b.name },
+																{
+																	action: "branch-delete",
+																	branch: b.name,
+																},
 															),
 														),
 													})
 												: null,
 										],
-									),
-								),
-					)
-				: branchSubTab === "remote"
-					? ui.col(
-							{ w: "full", grow: 1, minH: 0, gap: 4, scrollY: true },
-							remote.length === 0
-								? [
-										ui.text("No matching remote branches.", {
-											size: 12,
-											color: "text-weak",
-										}),
-									]
-								: remote.map((rb) =>
-										ui.frame(
-											{
-												direction: "row",
-												w: "full",
-												px: 8,
-												py: 6,
-												gap: 6,
-												align: "center",
-												fill: "surface-1",
-												border: "border-weak",
-												borderWidth: 1,
-												radius: 6,
-											},
-											[
-												ui.text(rb.name, {
-													size: 12,
-													mono: true,
-													color: "text-base",
-													truncate: true,
-													grow: 1,
-													minW: 0,
-												}),
-												ui.button({
-													text: "Checkout",
-													size: "small",
-													variant: "ghost",
-													disabled: busy,
-													onPress: view.Handler(() =>
-														runGitAction(`Checkout ${rb.name}`, directory, {
-															action: "checkout-remote",
-															branch: rb.name,
-														}),
-													),
-												}),
-											],
-										),
-									),
+									);
+								},
+							),
 						)
+				: branchSubTab === "remote"
+					? remote.length === 0
+						? ui.text("No matching remote branches.", {
+								size: 12,
+								color: "text-weak",
+							})
+						: ui.frame(
+								{
+									direction: "col",
+									w: "full",
+									grow: 1,
+									minH: 0,
+									gap: 1,
+									px: 6,
+									py: 6,
+									fill: "bg-weak",
+									border: "border-weak",
+									borderWidth: 1,
+									radius: 6,
+									scrollY: true,
+								},
+								buildPathTree(
+									remote,
+									(rb) => rb.name,
+									collapsedRemoteBranchDirs,
+								).map((entry) => {
+									if (entry.kind === "folder") {
+										return renderTreeFolderRow(
+											view,
+											entry,
+											collapsedRemoteBranchDirs,
+										);
+									}
+									const rb = entry.item;
+									return ui.frame(
+										{
+											direction: "row",
+											w: "full",
+											pl: 8 + entry.depth * 14,
+											pr: 6,
+											py: 4,
+											gap: 6,
+											align: "center",
+											radius: 4,
+											hover: "surface-hover",
+											help: rb.name,
+										},
+										[
+											ui.text("◦", { size: 10, color: "text-weaker" }),
+											ui.text(entry.name, {
+												size: 12,
+												mono: true,
+												color: "text-base",
+												truncate: true,
+												grow: 1,
+												minW: 0,
+											}),
+											ui.button({
+												text: "Checkout",
+												size: "small",
+												variant: "ghost",
+												disabled: busy,
+												onPress: view.Handler(() =>
+													runGitAction(`Checkout ${rb.name}`, directory, {
+														action: "checkout-remote",
+														branch: rb.name,
+													}),
+												),
+											}),
+										],
+									);
+								}),
+							)
 					: tagsLoading
 						? ui.row({ gap: 6, align: "center", py: 8 }, [
 								ui.loader({ size: 12 }),
@@ -1226,12 +1381,66 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						])
 					: commitsError
 						? ui.text(commitsError, { size: 12, color: "status-danger" })
-						: ui.col({ w: "full", grow: 1, minH: 0, gap: 8 }, [
-								ui.col(
+						: selectedCommitSha
+							? ui.col({ w: "full", grow: 1, minH: 0, gap: 6 }, [
+									ui.row({ w: "full", gap: 6, align: "center" }, [
+										ui.text(
+											commitDetail
+												? `${commitDetail.shortSha} · ${commitDetail.subject}`
+												: selectedCommitSha.slice(0, 7),
+											{
+												size: 12,
+												weight: "semibold",
+												color: "text-strong",
+												truncate: true,
+												grow: 1,
+												minW: 0,
+											},
+										),
+										ui.iconButton({
+											icon: "close",
+											label: "Close commit",
+											size: "small",
+											variant: "ghost",
+											onPress: view.Handler(() => {
+												selectedCommitSha = "";
+												commitDetail = null;
+												commitDiffDoc = null;
+												changed.Fire();
+											}),
+										}),
+									]),
+									commitDetailLoading
+										? ui.row({ gap: 6, align: "center" }, [
+												ui.loader({ size: 12 }),
+												ui.text("Loading commit diff…", {
+													size: 12,
+													color: "text-weak",
+												}),
+											])
+										: commitDetailError
+											? ui.text(commitDetailError, {
+													size: 12,
+													color: "status-danger",
+												})
+											: commitDiffDoc
+												? ui.diffView({
+														diff: commitDiffDoc,
+														mode: "unified",
+														w: "full",
+														grow: 1,
+														minH: 180,
+													})
+												: ui.text(
+														commitDetail?.note ||
+															"No diff content for this commit.",
+														{ size: 12, color: "text-weak" },
+													),
+								])
+							: ui.col(
 									{
 										w: "full",
-										grow: selectedCommitSha ? 0 : 1,
-										maxH: selectedCommitSha ? 220 : undefined,
+										grow: 1,
 										minH: 0,
 										gap: 4,
 										scrollY: true,
@@ -1299,65 +1508,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 													],
 												);
 											}),
-								),
-								selectedCommitSha
-									? ui.col({ w: "full", grow: 1, minH: 0, gap: 6 }, [
-											ui.row({ w: "full", gap: 6, align: "center" }, [
-												ui.text(
-													commitDetail
-														? `${commitDetail.shortSha} · ${commitDetail.subject}`
-														: selectedCommitSha.slice(0, 7),
-													{
-														size: 12,
-														weight: "semibold",
-														color: "text-strong",
-														truncate: true,
-														grow: 1,
-														minW: 0,
-													},
-												),
-												ui.iconButton({
-													icon: "close",
-													label: "Close commit",
-													size: "small",
-													variant: "ghost",
-													onPress: view.Handler(() => {
-														selectedCommitSha = "";
-														commitDetail = null;
-														commitDiffDoc = null;
-														changed.Fire();
-													}),
-												}),
-											]),
-											commitDetailLoading
-												? ui.row({ gap: 6, align: "center" }, [
-														ui.loader({ size: 12 }),
-														ui.text("Loading commit diff…", {
-															size: 12,
-															color: "text-weak",
-														}),
-													])
-												: commitDetailError
-													? ui.text(commitDetailError, {
-															size: 12,
-															color: "status-danger",
-														})
-													: commitDiffDoc
-														? ui.diffView({
-																diff: commitDiffDoc,
-																mode: "unified",
-																w: "full",
-																grow: 1,
-																minH: 180,
-															})
-														: ui.text(
-																commitDetail?.note ||
-																	"No diff content for this commit.",
-																{ size: 12, color: "text-weak" },
-															),
-										])
-									: null,
-							])
+								)
 				: stashesLoading
 					? ui.row({ gap: 6, align: "center", py: 8 }, [
 							ui.loader({ size: 12 }),
@@ -1601,7 +1752,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			return statusSummary;
 		},
 		version() {
-			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}:${commitMessageEditor.Version()}:${newBranchEditor.Version()}`;
+			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}:${commitMessageEditor.Version()}`;
 		},
 		render(view: View, directory: string, width: number): UiNode {
 			if (directory && directory !== loadedDirectory && !statusLoading) {

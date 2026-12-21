@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	applyOwnedStatus,
+	buildPathTree,
 	filterApps,
 	filterGitBranches,
 	filterGitFiles,
@@ -288,5 +289,26 @@ describe("environment-mcp gui model", () => {
 		expect(preview?.status).toBe("confirmation-required");
 		expect(gitWriteNeedsConfirmation("stash-drop")).toBe(true);
 		expect(gitWriteNeedsConfirmation("commit")).toBe(false);
+
+		const tree = buildPathTree(
+			[{ path: "src/ui/a.ts" }, { path: "src/ui/b.ts" }, { path: "README.md" }],
+			(item) => item.path,
+			new Set(),
+		);
+		expect(tree.map((e) => `${e.kind}:${e.name}:${e.depth}`)).toEqual([
+			"folder:src/ui:0",
+			"item:a.ts:1",
+			"item:b.ts:1",
+			"item:README.md:0",
+		]);
+		const collapsedTree = buildPathTree(
+			[{ path: "feat/ui/git" }, { path: "main" }],
+			(item) => item.path,
+			new Set(["feat/ui"]),
+		);
+		expect(collapsedTree.map((e) => `${e.kind}:${e.name}`)).toEqual([
+			"folder:feat/ui",
+			"item:main",
+		]);
 	});
 });

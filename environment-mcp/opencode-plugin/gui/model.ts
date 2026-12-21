@@ -899,6 +899,127 @@ export function filterGitFiles(
 	);
 }
 
+export type PathTreeEntry<T> =
+	| {
+			readonly kind: "folder";
+			readonly id: string;
+			readonly name: string;
+			readonly depth: number;
+			readonly collapsed: boolean;
+			readonly count: number;
+	  }
+	| {
+			readonly kind: "item";
+			readonly id: string;
+			readonly name: string;
+			readonly depth: number;
+			readonly item: T;
+	  };
+
+interface PathTreeDirNode<T> {
+	name: string;
+	path: string;
+	dirs: Map<string, PathTreeDirNode<T>>;
+	items: { name: string; path: string; item: T }[];
+}
+
+function compactPathTreeDir<T>(node: PathTreeDirNode<T>): PathTreeDirNode<T> {
+	const compactedChildren = new Map<string, PathTreeDirNode<T>>();
+	for (const [, child] of node.dirs) {
+		const next = compactPathTreeDir(child);
+		compactedChildren.set(next.name, next);
+	}
+	node.dirs = compactedChildren;
+	if (node.path && node.items.length === 0 && node.dirs.size === 1) {
+		const only = [...node.dirs.values()][0];
+		if (only) {
+			return {
+				name: `${node.name}/${only.name}`,
+				path: only.path,
+				dirs: only.dirs,
+				items: only.items,
+			};
+		}
+	}
+	return node;
+}
+
+function countPathTreeItems<T>(node: PathTreeDirNode<T>): number {
+	let total = node.items.length;
+	for (const child of node.dirs.values()) {
+		total += countPathTreeItems(child);
+	}
+	return total;
+}
+
+export function buildPathTree<T>(
+	items: readonly T[],
+	getPath: (item: T) => string,
+	collapsedDirs: ReadonlySet<string>,
+): PathTreeEntry<T>[] {
+	const root: PathTreeDirNode<T> = {
+		name: "",
+		path: "",
+		dirs: new Map(),
+		items: [],
+	};
+	for (const item of items) {
+		const fullPath = getPath(item);
+		const parts = fullPath.split("/").filter(Boolean);
+		if (parts.length === 0) continue;
+		let node = root;
+		let prefix = "";
+		for (let i = 0; i < parts.length - 1; i += 1) {
+			const seg = parts[i] ?? "";
+			prefix = prefix ? `${prefix}/${seg}` : seg;
+			let child = node.dirs.get(seg);
+			if (!child) {
+				child = { name: seg, path: prefix, dirs: new Map(), items: [] };
+				node.dirs.set(seg, child);
+			}
+			node = child;
+		}
+		const leafName = parts[parts.length - 1] ?? fullPath;
+		node.items.push({ name: leafName, path: fullPath, item });
+	}
+
+	const compacted = compactPathTreeDir(root);
+	const entries: PathTreeEntry<T>[] = [];
+
+	const walk = (node: PathTreeDirNode<T>, depth: number) => {
+		const sortedDirs = [...node.dirs.values()].sort((a, b) =>
+			a.name.localeCompare(b.name),
+		);
+		for (const dir of sortedDirs) {
+			const collapsed = collapsedDirs.has(dir.path);
+			entries.push({
+				kind: "folder",
+				id: dir.path,
+				name: dir.name,
+				depth,
+				collapsed,
+				count: countPathTreeItems(dir),
+			});
+			if (!collapsed) walk(dir, depth + 1);
+		}
+		const sortedItems = [...node.items].sort((a, b) =>
+			a.name.localeCompare(b.name),
+		);
+		for (const entry of sortedItems) {
+			entries.push({
+				kind: "item",
+				id: entry.path,
+				name: entry.name,
+				depth,
+				item: entry.item,
+			});
+		}
+	};
+
+	walk(compacted, 0);
+	return entries;
+}
+
 export function filterGitBranches<T extends { readonly name: string }>(
 	branches: readonly T[],
 	query: string,
