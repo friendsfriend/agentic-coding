@@ -42,8 +42,11 @@ import { openOperationJournal } from "./operation-journal.ts";
 import { createProviderProvisioning } from "./provider-provisioning.ts";
 import { openWorkspaceNotifications } from "./workspace-notifications.ts";
 
+const workspaceRootSchema = z.string().startsWith("/").max(4096);
+
 const clientsSchema = z.strictObject({
 	version: z.literal(1),
+	workspaceRoot: workspaceRootSchema.optional(),
 	clients: z
 		.array(
 			z
@@ -62,7 +65,7 @@ const clientsSchema = z.strictObject({
 					tokenFile: z.string().min(1).max(4096).optional(),
 					provisioning: z
 						.strictObject({
-							workspaceRoot: z.string().startsWith("/").max(4096),
+							workspaceRoot: workspaceRootSchema,
 						})
 						.optional(),
 				})
@@ -96,9 +99,9 @@ export async function startSharedServer(
 	const globalRepositories = [...manifest.repositories];
 	if (manifest.repositories.some((root) => fs.realpathSync(root) !== root))
 		throw new Error("Shared mode requires canonical repository paths");
-	const clients = clientsSchema.parse(
+	const { clients, workspaceRoot: defaultWorkspaceRoot } = clientsSchema.parse(
 		readConfigurationJson(options.clients),
-	).clients;
+	);
 	if (new Set(clients.map((client) => client.id)).size !== clients.length)
 		throw new Error("Duplicate client identity");
 	const authenticatedClients = clients.flatMap((client) => {
@@ -315,10 +318,17 @@ export async function startSharedServer(
 					index > 0 && grants.some((grant) => grant.repository === repository),
 				),
 			);
-			let verifyRoot: ReturnType<typeof pinProvisioningRoot> | undefined;
-			if (client.provisioning) {
+			const workspaceRoot =
+				client.provisioning?.workspaceRoot ?? defaultWorkspaceRoot;
+			let provisioningRoot:
+				| { root: string; verifyRoot: ReturnType<typeof pinProvisioningRoot> }
+				| undefined;
+			if (workspaceRoot) {
 				try {
-					verifyRoot = pinProvisioningRoot(client.provisioning.workspaceRoot);
+					provisioningRoot = {
+						root: workspaceRoot,
+						verifyRoot: pinProvisioningRoot(workspaceRoot),
+					};
 				} catch {
 					diagnostics?.append({
 						event: "error",
@@ -327,12 +337,10 @@ export async function startSharedServer(
 				}
 			}
 			const provisioning =
-				client.provisioning &&
-				verifyRoot &&
+				provisioningRoot &&
 				createProviderProvisioning({
 					client: client.id,
-					root: client.provisioning.workspaceRoot,
-					verifyRoot,
+					...provisioningRoot,
 					pending: pendingProvisioning,
 					discover: providers.checkoutSource,
 					checkout,

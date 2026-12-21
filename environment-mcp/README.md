@@ -732,12 +732,18 @@ user-created backups are never pruned.
 
 ### Provider-backed application creation
 
-In shared mode, an operator can enable provisioning for an individual
-authenticated client by adding `"provisioning": {"workspaceRoot": "/absolute/workspaces"}`
-to that client's entry in `clients.json`. The canonical workspace root must
-already exist and belong to the controller user. Its ancestor directories must
-belong to root or the controller user and must protect their entries from
-untrusted writers. Apply changes to this operator policy by restarting the controller.
+In shared mode, add `"workspaceRoot": "/absolute/workspaces"` at the top level
+of `clients.json`, alongside `version` and `clients`, to enable provisioning for
+all current and future authenticated clients. A client's existing
+`"provisioning": {"workspaceRoot": "/absolute/client-workspaces"}` setting takes
+precedence. If the effective root is missing or fails verification, that client
+cannot provision; an invalid override does not fall back to the default. Each
+new checkout is granted only to the client that confirms its creation.
+
+The canonical workspace root must already exist and belong to the controller
+user. Its ancestor directories must belong to root or the controller user and
+must protect their entries from untrusted writers. Restart the controller to
+apply changes to this operator policy.
 
 Use `env_provider_repos` with a configured provider to search by repository name.
 Choose a namespaced result before continuing. `env_provider_checkout_source`

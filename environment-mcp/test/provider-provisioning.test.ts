@@ -8,17 +8,24 @@ import { OperationRefusal } from "../src/domain/operation.ts";
 import { startSharedServer } from "../src/services/shared-server.ts";
 import { createHttpUiCapabilityApi } from "../src/ui/http-capability-api.ts";
 
-test("provider confirmation publishes a durable checkout only for the enabled client", async () => {
+test("server-wide provisioning publishes a durable checkout only for the creating client", async () => {
 	const root = fs.realpathSync(
 		fs.mkdtempSync(path.join(os.tmpdir(), "provider-onboarding-")),
 	);
 	const directory = path.join(root, "state");
 	const workspaceRoot = path.join(root, "workspaces");
+	const overrideRoot = path.join(root, "override");
 	const existing = path.join(root, "existing");
 	const configDir = path.join(root, "config");
 	const clients = path.join(root, "clients.json");
 	const environments = path.join(configDir, "environments.json");
-	for (const folder of [configDir, existing, workspaceRoot, directory])
+	for (const folder of [
+		configDir,
+		existing,
+		workspaceRoot,
+		overrideRoot,
+		directory,
+	])
 		fs.mkdirSync(folder, { mode: 0o700 });
 	const alpha = "a".repeat(32);
 	const beta = "b".repeat(32);
@@ -26,21 +33,36 @@ test("provider confirmation publishes a durable checkout only for the enabled cl
 	const betaFile = path.join(root, "beta");
 	fs.writeFileSync(alphaFile, alpha, { mode: 0o600 });
 	fs.writeFileSync(betaFile, beta, { mode: 0o600 });
-	fs.writeFileSync(
-		clients,
-		JSON.stringify({
-			version: 1,
-			clients: [
-				{
-					id: "alpha",
-					repository: existing,
-					tokenFile: alphaFile,
-					provisioning: { workspaceRoot },
-				},
-				{ id: "beta", repository: existing, tokenFile: betaFile },
-			],
-		}),
-	);
+	const alphaClient = {
+		id: "alpha",
+		repository: existing,
+		tokenFile: alphaFile,
+	};
+	const betaClient = { id: "beta", repository: existing, tokenFile: betaFile };
+	const writeClients = (
+		defaultRoot?: string,
+		alphaRoot?: string,
+		betaRoot?: string,
+	) => {
+		fs.writeFileSync(
+			clients,
+			JSON.stringify({
+				version: 1,
+				workspaceRoot: defaultRoot,
+				clients: [
+					{
+						...alphaClient,
+						provisioning: alphaRoot ? { workspaceRoot: alphaRoot } : undefined,
+					},
+					{
+						...betaClient,
+						provisioning: betaRoot ? { workspaceRoot: betaRoot } : undefined,
+					},
+				],
+			}),
+		);
+	};
+	writeClients(workspaceRoot, undefined, overrideRoot);
 	fs.writeFileSync(
 		path.join(configDir, "config.json"),
 		JSON.stringify({
@@ -114,9 +136,9 @@ test("provider confirmation publishes a durable checkout only for the enabled cl
 		expect((await creator.list()).map((entry) => entry.name)).toContain(
 			"env_app_provision",
 		);
-		expect((await other.list()).map((entry) => entry.name)).not.toContain(
-			"env_app_provision",
-		);
+		const overridePreview = await other.invoke("env_app_provision", input);
+		expect(overridePreview.status).toBe("confirmation-required");
+		expect(path.dirname(String(overridePreview.repository))).toBe(overrideRoot);
 		const preview = await creator.invoke("env_app_provision", input);
 		const repository = String(preview.repository);
 		expect(preview).toMatchObject({
@@ -177,6 +199,7 @@ test("provider confirmation publishes a durable checkout only for the enabled cl
 			}),
 		).rejects.toMatchObject({ code: "repository-unauthorized" });
 		await server.stop();
+		writeClients(undefined, workspaceRoot);
 		server = await startSharedServer(options, adapters);
 		const resumed = createHttpUiCapabilityApi({
 			url: server.url,
@@ -186,6 +209,12 @@ test("provider confirmation publishes a durable checkout only for the enabled cl
 			url: server.url,
 			token: beta,
 		});
+		expect((await resumed.list()).map((entry) => entry.name)).toContain(
+			"env_app_provision",
+		);
+		expect((await unaffected.list()).map((entry) => entry.name)).not.toContain(
+			"env_app_provision",
+		);
 		expect(await resumed.invoke("env_status", { repository })).toMatchObject({
 			scope: { state: "active" },
 		});
@@ -223,6 +252,7 @@ test("provider confirmation publishes a durable checkout only for the enabled cl
 			repositories: [existing],
 		});
 		await server.stop();
+		writeClients(workspaceRoot, undefined, path.join(root, "missing"));
 		server = await startSharedServer(options, adapters);
 		const quarantined = createHttpUiCapabilityApi({
 			url: server.url,
@@ -232,6 +262,9 @@ test("provider confirmation publishes a durable checkout only for the enabled cl
 			url: server.url,
 			token: beta,
 		});
+		expect((await unrelated.list()).map((entry) => entry.name)).not.toContain(
+			"env_app_provision",
+		);
 		expect(await unrelated.invoke("env_list", {})).toMatchObject({
 			apps: [],
 			repositories: [existing],
