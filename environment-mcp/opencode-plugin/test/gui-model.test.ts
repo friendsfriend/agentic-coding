@@ -5,6 +5,7 @@ import {
 	buildPathTree,
 	classifyGitRef,
 	collectLinearRebaseRange,
+	detectAgentGitToolPart,
 	extractFileDiffFromPatch,
 	filesInFolder,
 	filterApps,
@@ -1038,5 +1039,55 @@ describe("environment-mcp gui model", () => {
 		]);
 
 		expect(formatDurationMs(1250)).toBe("1.25s");
+	});
+
+	test("detects active and completed agent Git operations from MCP and shell tool parts", () => {
+		expect(
+			detectAgentGitToolPart({
+				type: "tool",
+				callID: "call-1",
+				tool: "environment-mcp_env_git_write",
+				state: { status: "running", input: { action: "push" } },
+			}),
+		).toEqual({
+			id: "call-1",
+			active: true,
+			label: "Agent: Git push",
+		});
+		expect(
+			detectAgentGitToolPart({
+				type: "tool",
+				callID: "call-1",
+				tool: "environment-mcp_env_git_write",
+				state: { status: "completed", input: { action: "push" } },
+			}),
+		).toEqual({
+			id: "call-1",
+			active: false,
+			label: "Agent: Git push",
+		});
+		expect(
+			detectAgentGitToolPart({
+				type: "tool",
+				callID: "call-2",
+				tool: "shell",
+				state: {
+					status: "running",
+					input: { command: "git add -A && git commit -m 'msg'" },
+				},
+			}),
+		).toEqual({
+			id: "call-2",
+			active: true,
+			label: "Agent: git add",
+		});
+		expect(
+			detectAgentGitToolPart({
+				type: "tool",
+				callID: "call-3",
+				tool: "shell",
+				state: { status: "running", input: { command: "git status --short" } },
+			}),
+		).toBeNull();
 	});
 });

@@ -151,6 +151,58 @@ export default {
 				diagnostics: async () => JSON.parse(JSON.stringify(health)),
 			})
 			.catch(() => undefined);
+		const activeGitOps = new Map<
+			string,
+			{ label: string; source: "user" | "agent" }
+		>();
+		let gitOpCounter = 0;
+		const gitOpLabel = (
+			source: "user" | "agent",
+			name: string,
+			input: unknown,
+		) => {
+			const action =
+				input &&
+				typeof input === "object" &&
+				typeof (input as Record<string, unknown>).action === "string"
+					? (input as Record<string, unknown>).action
+					: "";
+			const prefix = source === "agent" ? "Agent: Git" : "Git";
+			if (action) return `${prefix} ${action}`;
+			return name === "env_git_write"
+				? `${prefix} write`
+				: `${prefix} operation`;
+		};
+		const emitGitActivity = () => {
+			if (!uiRpc || disposed) return;
+			const current = [...activeGitOps.values()].at(-1);
+			void uiRpc.events
+				.emit("git-activity", {
+					active: Boolean(current),
+					label: current?.label ?? "",
+					source: current?.source ?? "agent",
+				})
+				.catch(() => {});
+		};
+		const trackGitOp = async <T>(
+			source: "user" | "agent",
+			name: string,
+			input: unknown,
+			run: () => Promise<T>,
+		): Promise<T> => {
+			const id = `${source}:${++gitOpCounter}`;
+			activeGitOps.set(id, {
+				label: gitOpLabel(source, name, input),
+				source,
+			});
+			emitGitActivity();
+			try {
+				return await run();
+			} finally {
+				activeGitOps.delete(id);
+				emitGitActivity();
+			}
+		};
 		const uiRpc = await context.rpc
 			?.register(uiCapabilityRpc, {
 				list: async () => ({
@@ -158,13 +210,19 @@ export default {
 						...(await createEnvironmentApi(context.options).list()),
 					],
 				}),
-				invoke: async ({ name, input }, call) => ({
-					result: await createEnvironmentApi(context.options).invoke(
-						name,
-						input,
-						{ signal: call.signal },
-					),
-				}),
+				invoke: async ({ name, input }, call) => {
+					const run = async () => ({
+						result: await createEnvironmentApi(context.options).invoke(
+							name,
+							input,
+							{ signal: call.signal },
+						),
+					});
+					if (name === "env_git_action" || name === "env_git_write") {
+						return trackGitOp("user", name, input, run);
+					}
+					return run();
+				},
 			})
 			.catch(() => undefined);
 		let disposed = false;
@@ -275,11 +333,18 @@ export default {
 		try {
 			registration = await context.tool.transform((editor) => {
 				for (const tool of editor.list()) {
-					if (
-						tool.options?.namespace !== server ||
-						!["env_execute", "env_launch"].includes(tool.name)
-					)
+					if (tool.options?.namespace !== server) continue;
+					if (tool.name === "env_git_action" || tool.name === "env_git_write") {
+						editor.update(tool.id, (current) => {
+							const execute = current.execute;
+							current.execute = async (input, call) =>
+								trackGitOp("agent", tool.name, input, () =>
+									execute(input, call),
+								);
+						});
 						continue;
+					}
+					if (!["env_execute", "env_launch"].includes(tool.name)) continue;
 					editor.update(tool.id, (current) => {
 						const execute = current.execute;
 						current.execute = async (input, call) => {

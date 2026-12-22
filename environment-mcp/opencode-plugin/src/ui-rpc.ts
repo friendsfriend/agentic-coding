@@ -22,5 +22,13 @@ export const uiCapabilityRpc = {
 			}),
 		},
 	},
-	events: {},
+	events: {
+		"git-activity": {
+			schema: z.strictObject({
+				active: z.boolean(),
+				label: z.string(),
+				source: z.enum(["user", "agent"]),
+			}),
+		},
+	},
 } as const satisfies Rpc.Definition;

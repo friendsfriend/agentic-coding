@@ -83,6 +83,7 @@ interface PendingConfirmation {
 export interface GitViewController {
 	loadForDirectory(directory: string, tab?: GitSubTab): void;
 	setSubTab(tab: GitSubTab, directory: string): void;
+	setExternalGitBusy(label: string | null): void;
 	focusActiveList(): void;
 	summary(): GitStatusSummary | null;
 	version(): string;
@@ -192,7 +193,105 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	let worktreesError = "";
 	let worktreesAttempt = 0;
 
+	let localBusy = false;
+	let externalBusyLabel = "";
 	let busy = false;
+	let activeLoadingToast: ToastHandle | null = null;
+	let activeLoadingTitle = "";
+
+	function syncBusy() {
+		busy = localBusy || externalBusyLabel.length > 0;
+	}
+
+	function showLoadingToast(title: string, description: string) {
+		if (activeLoadingToast && activeLoadingTitle === title) return;
+		activeLoadingTitle = title;
+		const spec: ToastSpec = {
+			title,
+			description,
+			variant: "loading",
+			persistent: true,
+		};
+		if (activeLoadingToast) {
+			activeLoadingToast.Update(spec);
+		} else {
+			activeLoadingToast = Toast.Show(spec);
+		}
+	}
+
+	function clearLoadingToast() {
+		if (activeLoadingToast) {
+			activeLoadingToast.Dismiss();
+			activeLoadingToast = null;
+		}
+		activeLoadingTitle = "";
+	}
+
+	function startLocalGitOp(label: string) {
+		localBusy = true;
+		syncBusy();
+		keyboardMenu = null;
+		showLoadingToast(
+			`Git: ${label}`,
+			"Running Git operation — other Git actions are paused.",
+		);
+		changed.Fire();
+	}
+
+	function finishLocalGitOp(outcome?: { ok: boolean; message: string }) {
+		localBusy = false;
+		syncBusy();
+		if (activeLoadingToast) {
+			const handle = activeLoadingToast;
+			activeLoadingToast = null;
+			activeLoadingTitle = "";
+			if (outcome) {
+				handle.Update({
+					title: "Git",
+					description: outcome.message,
+					variant: outcome.ok ? "success" : "error",
+					persistent: false,
+					duration: 4,
+				});
+			} else {
+				handle.Dismiss();
+			}
+		} else if (outcome) {
+			if (outcome.ok) Toast.Success("Git", outcome.message);
+			else Toast.Error("Git", outcome.message);
+		}
+		if (externalBusyLabel) {
+			showLoadingToast(
+				externalBusyLabel,
+				"Running Git operation — other Git actions are paused.",
+			);
+		}
+		changed.Fire();
+	}
+
+	function setExternalGitBusy(label: string | null) {
+		const next = label?.trim() ?? "";
+		if (next === externalBusyLabel) return;
+		const wasExternalBusy = externalBusyLabel.length > 0;
+		externalBusyLabel = next;
+		syncBusy();
+		if (externalBusyLabel) {
+			keyboardMenu = null;
+			if (!localBusy) {
+				showLoadingToast(
+					externalBusyLabel,
+					"Running Git operation — other Git actions are paused.",
+				);
+			}
+		} else if (wasExternalBusy && !localBusy) {
+			clearLoadingToast();
+			if (loadedDirectory) {
+				refreshCurrentTab(loadedDirectory);
+			}
+		}
+		changed.Fire();
+	}
+
 	let pendingConfirm: PendingConfirmation | null = null;
 	const collapsedChangeDirs = new Set<string>();
 	const markedChangePaths = new Set<string>();
@@ -263,17 +362,34 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		focusKey(() => GIT_MENU_KEY);
 	}
 
+	function isReadOnlyGitMenuItem(id: string): boolean {
+		return id === "view" || id.startsWith("copy-");
+	}
+
 	function openMenuWithMode(
 		pos: MenuPosition | "keyboard",
 		label: string,
 		items: MenuEntry[],
 		onPick: (picked: string) => void | Promise<void>,
 	) {
+		const effectiveItems: MenuEntry[] = busy
+			? items.map((entry) =>
+					"kind" in entry && entry.kind === "separator"
+						? entry
+						: {
+								...entry,
+								enabled:
+									entry.enabled !== false &&
+									isReadOnlyGitMenuItem(entry.id ?? ""),
+							},
+				)
+			: items;
 		if (pos === "keyboard") {
 			openKeyboardActionMenu(
 				label,
-				items as readonly KeyboardMenuItem[],
+				effectiveItems as readonly KeyboardMenuItem[],
 				(picked) => {
+					if (busy && !isReadOnlyGitMenuItem(picked)) return;
 					task.spawn(async () => {
 						await onPick(picked);
 					});
@@ -285,9 +401,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			const picked = await Menu.OpenAsync({
 				...menuPlacement(pos),
 				label,
-				items,
+				items: effectiveItems,
 			});
 			if (!picked) return;
+			if (busy && !isReadOnlyGitMenuItem(picked)) return;
 			await onPick(picked);
 		});
 	}
@@ -628,8 +745,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		onSuccess?: () => void,
 	) {
 		if (busy) return;
-		busy = true;
-		changed.Fire();
+		startLocalGitOp(label);
 		const actionName = typeof payload.action === "string" ? payload.action : "";
 		const supportsPassphrase = actionName === "fetch" || actionName === "pull";
 		task.spawn(async () => {
@@ -647,9 +763,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					directory,
 				);
 				if (!res.ok) {
-					busy = false;
-					Toast.Error("Git", res.error);
-					changed.Fire();
+					finishLocalGitOp({ ok: false, message: res.error });
 					return;
 				}
 				const rec =
@@ -669,30 +783,31 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				) {
 					const nextPassphrase = await promptPassphrase(label, attempt > 0);
 					if (!nextPassphrase || directory !== loadedDirectory) {
-						busy = false;
-						changed.Fire();
+						finishLocalGitOp();
 						return;
 					}
 					passphrase = nextPassphrase;
 					attempt += 1;
 					continue;
 				}
-				busy = false;
-				if (status === "refused" || status === "failed") {
-					Toast.Error("Git", output || reason || `${label} ${status}.`);
-				} else {
-					Toast.Success("Git", `${label} completed.`);
-					if (directory === loadedDirectory) {
-						onSuccess?.();
-					}
+				const failed = status === "refused" || status === "failed";
+				if (!failed && directory === loadedDirectory) {
+					onSuccess?.();
 				}
+				finishLocalGitOp(
+					failed
+						? {
+								ok: false,
+								message: output || reason || `${label} ${status}.`,
+							}
+						: { ok: true, message: `${label} completed.` },
+				);
 				if (directory === loadedDirectory) {
 					refreshCurrentTab(directory);
 					if (refreshDiffPath && refreshDiffPath === selectedFilePath) {
 						loadFileDiff(directory, refreshDiffPath, diffSide);
 					}
 				}
-				changed.Fire();
 				return;
 			}
 		});
@@ -707,8 +822,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		skipConfirmBanner?: boolean,
 	) {
 		if (busy) return;
-		busy = true;
-		changed.Fire();
+		startLocalGitOp(label);
 		const payloadAction =
 			typeof payload.action === "string" ? payload.action : "";
 		const supportsPassphrase =
@@ -727,9 +841,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			};
 			const res = await invokeCapability("env_git_write", input, directory);
 			if (!res.ok) {
-				busy = false;
-				Toast.Error("Git", res.error);
-				changed.Fire();
+				finishLocalGitOp({ ok: false, message: res.error });
 				return;
 			}
 			let parsed = parseGitWriteOutcome(res.result);
@@ -752,14 +864,11 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						directory,
 					);
 					if (!applyRes.ok) {
-						busy = false;
-						Toast.Error("Git", applyRes.error);
-						changed.Fire();
+						finishLocalGitOp({ ok: false, message: applyRes.error });
 						return;
 					}
 					parsed = parseGitWriteOutcome(applyRes.result);
 				} else {
-					busy = false;
 					if (directory === loadedDirectory) {
 						pendingConfirm = {
 							label,
@@ -770,7 +879,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							target: parsed.target,
 						};
 					}
-					changed.Fire();
+					finishLocalGitOp();
 					return;
 				}
 			}
@@ -791,8 +900,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			) {
 				const nextPassphrase = await promptPassphrase(label, attempt > 0);
 				if (!nextPassphrase || directory !== loadedDirectory) {
-					busy = false;
-					changed.Fire();
+					finishLocalGitOp();
 					return;
 				}
 				requestId = nextRequestId();
@@ -809,15 +917,12 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					directory,
 				);
 				if (!retryRes.ok) {
-					busy = false;
-					Toast.Error("Git", retryRes.error);
-					changed.Fire();
+					finishLocalGitOp({ ok: false, message: retryRes.error });
 					return;
 				}
 				parsed = parseGitWriteOutcome(retryRes.result);
 				attempt += 1;
 			}
-			busy = false;
 			if (parsed && parsed.status === "confirmation-required") {
 				if (directory === loadedDirectory) {
 					pendingConfirm = {
@@ -829,28 +934,31 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						target: parsed.target,
 					};
 				}
-				Toast.Error("Git", `${label} requires fresh confirmation.`);
+				finishLocalGitOp({
+					ok: false,
+					message: `${label} requires fresh confirmation.`,
+				});
 			} else if (
 				parsed &&
 				(parsed.outcomeStatus === "refused" ||
 					parsed.outcomeStatus === "failed")
 			) {
-				Toast.Error(
-					"Git",
-					parsed.output.trim() ||
+				finishLocalGitOp({
+					ok: false,
+					message:
+						parsed.output.trim() ||
 						parsed.reason ||
 						`${label} ${parsed.outcomeStatus}.`,
-				);
+				});
 			} else {
-				Toast.Success("Git", `${label} completed.`);
 				if (directory === loadedDirectory) {
 					onSuccess?.();
 				}
+				finishLocalGitOp({ ok: true, message: `${label} completed.` });
 			}
 			if (directory === loadedDirectory) {
 				refreshCurrentTab(directory);
 			}
-			changed.Fire();
 		});
 	}
 
@@ -894,14 +1002,12 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			}
 			return;
 		}
-		busy = true;
-		changed.Fire();
+		startLocalGitOp(label);
 		task.spawn(async () => {
 			let failedError = "";
 			for (const filePath of paths) {
 				if (directory !== loadedDirectory) {
-					busy = false;
-					changed.Fire();
+					finishLocalGitOp();
 					return;
 				}
 				const res = await invokeCapability(
@@ -924,22 +1030,20 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					break;
 				}
 			}
-			busy = false;
-			if (failedError) {
-				Toast.Error("Git", failedError);
-			} else {
-				Toast.Success("Git", `${label} completed.`);
-				if (directory === loadedDirectory) {
-					onSuccess?.();
-				}
+			if (!failedError && directory === loadedDirectory) {
+				onSuccess?.();
 			}
+			finishLocalGitOp(
+				failedError
+					? { ok: false, message: failedError }
+					: { ok: true, message: `${label} completed.` },
+			);
 			if (directory === loadedDirectory) {
 				loadStatus(directory);
 				if (selectedFilePath && paths.includes(selectedFilePath)) {
 					loadFileDiff(directory, selectedFilePath, diffSide);
 				}
 			}
-			changed.Fire();
 		});
 	}
 
@@ -3705,6 +3809,9 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					icon: "refresh",
 					size: "small",
 					variant: "ghost",
+					disabled:
+						busy ||
+						(historySubTab === "commits" ? commitsLoading : stashesLoading),
 					onPress: view.Handler(() => {
 						if (historySubTab === "commits") loadCommits(directory);
 						else loadStashes(directory);
@@ -4204,6 +4311,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					label: "Refresh",
 					size: "small",
 					variant: "ghost",
+					disabled: busy || worktreesLoading,
 					onPress: view.Handler(() => loadWorktrees(directory)),
 				}),
 			]),
@@ -5100,13 +5208,14 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		setSubTab(tab: GitSubTab, directory: string) {
 			switchSubTab(tab, directory);
 		},
+		setExternalGitBusy,
 		focusActiveList,
 		summary() {
 			return statusSummary;
 		},
 		version() {
 			const menuState = keyboardMenu ? `m:${keyboardMenu.selectedIndex}` : "";
-			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}:${menuState}`;
+			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}:${menuState}:${busy ? "1" : "0"}:${externalBusyLabel}`;
 		},
 		render(view: View, directory: string, width: number): UiNode {
 			if (directory && directory !== loadedDirectory && !statusLoading) {
@@ -5198,7 +5307,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							help: "Refresh Git",
 							size: "small",
 							variant: "ghost",
-							disabled: statusLoading,
+							disabled: busy || statusLoading,
 							onPress: view.Handler(() => refreshCurrentTab(directory)),
 						}),
 					]),
@@ -5274,6 +5383,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 										text: "Cancel",
 										size: "small",
 										variant: "ghost",
+										disabled: busy,
 										onPress: view.Handler(() => {
 											pendingConfirm = null;
 											changed.Fire();

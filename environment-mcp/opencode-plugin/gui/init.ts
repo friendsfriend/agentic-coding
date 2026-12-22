@@ -21,6 +21,7 @@ import {
 	type AppTargetSummary,
 	applyOwnedStatus,
 	type ContainerStatRow,
+	detectAgentGitToolPart,
 	type EnvTab,
 	filterApps,
 	filterTelemetryAppOptions,
@@ -1033,9 +1034,77 @@ export default plugin.defineWindow((ctx) => {
 		openUrlInBrowser(url, sessionId);
 	}
 
+	let rpcAgentGitLabel = "";
+	const activeAgentGitToolOps = new Map<string, string>();
+
+	function syncExternalGitBusy() {
+		const toolLabel = [...activeAgentGitToolOps.values()].at(-1) ?? "";
+		gitView.setExternalGitBusy(rpcAgentGitLabel || toolLabel || null);
+	}
+
 	Server.OnEvent("rpc.environment-push-v1.changed").Connect(() => {
 		loadPushHealth();
 		loadApps();
+	});
+
+	Server.OnEvent("rpc.environment-ui-v1.git-activity").Connect((ev) => {
+		const data =
+			ev?.data && typeof ev.data === "object"
+				? (ev.data as { active?: unknown; label?: unknown; source?: unknown })
+				: undefined;
+		if (!data) return;
+		if (data.source === "agent") {
+			rpcAgentGitLabel =
+				data.active === true
+					? typeof data.label === "string" && data.label.trim()
+						? data.label.trim()
+						: "Agent: Git operation"
+					: "";
+			syncExternalGitBusy();
+		}
+	});
+
+	Server.OnEvent("message.part.updated").Connect((ev) => {
+		const data =
+			ev?.data && typeof ev.data === "object"
+				? (ev.data as { part?: unknown })
+				: undefined;
+		const parsed = detectAgentGitToolPart(data?.part);
+		if (parsed) {
+			if (parsed.active) {
+				activeAgentGitToolOps.set(parsed.id, parsed.label);
+			} else {
+				activeAgentGitToolOps.delete(parsed.id);
+			}
+			syncExternalGitBusy();
+			return;
+		}
+		const part =
+			data?.part && typeof data.part === "object"
+				? (data.part as {
+						type?: unknown;
+						callID?: unknown;
+						id?: unknown;
+						state?: { status?: unknown };
+					})
+				: undefined;
+		if (part?.type === "tool") {
+			const id =
+				(typeof part.callID === "string" && part.callID) ||
+				(typeof part.id === "string" && part.id) ||
+				"";
+			const status =
+				typeof part.state?.status === "string"
+					? part.state.status.toLowerCase()
+					: "";
+			if (
+				id &&
+				(status === "completed" || status === "error") &&
+				activeAgentGitToolOps.delete(id)
+			) {
+				syncExternalGitBusy();
+			}
+		}
 	});
 
 	Server.Connected.Connect((connected) => {
@@ -1045,6 +1114,9 @@ export default plugin.defineWindow((ctx) => {
 			loadApps();
 		} else {
 			mcpConnected = false;
+			rpcAgentGitLabel = "";
+			activeAgentGitToolOps.clear();
+			syncExternalGitBusy();
 		}
 		changed.Fire();
 	});

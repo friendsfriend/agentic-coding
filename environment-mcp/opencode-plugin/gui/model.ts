@@ -2445,3 +2445,62 @@ export function filterTelemetryMetrics(
 		);
 	});
 }
+
+export interface AgentGitToolEvent {
+	readonly id: string;
+	readonly active: boolean;
+	readonly label: string;
+}
+
+const MUTATING_GIT_SHELL_RE =
+	/(?:^|[;&|]\s*|\n\s*)git\s+(?:-[A-Za-z]\s+\S+\s+)*(commit|push|pull|fetch|checkout|switch|merge|rebase|cherry-pick|revert|reset|stash|add|rm|mv|tag|branch|worktree|apply|am|clean|restore)\b/i;
+
+export function detectAgentGitToolPart(
+	part: unknown,
+): AgentGitToolEvent | null {
+	const rec = asRecord(part);
+	if (rec?.type !== "tool") return null;
+	const id = asString(rec.callID) || asString(rec.id);
+	if (!id) return null;
+	const toolName = asString(rec.tool).toLowerCase();
+	const state = asRecord(rec.state);
+	const status = asString(state?.status).toLowerCase();
+	if (
+		status !== "pending" &&
+		status !== "running" &&
+		status !== "completed" &&
+		status !== "error"
+	) {
+		return null;
+	}
+	const active = status === "pending" || status === "running";
+	const input = asRecord(state?.input);
+
+	if (
+		toolName === "env_git_write" ||
+		toolName === "env_git_action" ||
+		toolName.endsWith("env_git_write") ||
+		toolName.endsWith("env_git_action")
+	) {
+		const action = asString(input?.action);
+		return {
+			id,
+			active,
+			label: action ? `Agent: Git ${action}` : "Agent: Git operation",
+		};
+	}
+
+	if (toolName === "shell" || toolName === "bash") {
+		const command = asString(input?.command);
+		const match = MUTATING_GIT_SHELL_RE.exec(command);
+		if (!match) return null;
+		const subcommand = match[1]?.toLowerCase() ?? "operation";
+		return {
+			id,
+			active,
+			label: `Agent: git ${subcommand}`,
+		};
+	}
+
+	return null;
+}
