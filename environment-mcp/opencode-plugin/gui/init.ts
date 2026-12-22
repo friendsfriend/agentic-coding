@@ -32,12 +32,13 @@ const UI_RPC = "environment-ui-v1";
 const PUSH_RPC = "environment-push-v1";
 
 export default plugin.defineWindow((ctx) => {
-	const Browser = ctx.GetService("Browser");
+	const Contracts = ctx.GetService("Contracts");
 	const Layout = ctx.GetService("Layout");
 	const Server = ctx.GetService("Server");
 	const Sessions = ctx.GetService("Sessions");
 	const System = ctx.GetService("System");
 	const Toast = ctx.GetService("Toast");
+	const browserContract = Contracts.Use("browser");
 	const changed = ctx.CreateSignal();
 
 	const filterEditor = ctx.CreateEditor("");
@@ -50,6 +51,7 @@ export default plugin.defineWindow((ctx) => {
 	let requestCounter = 0;
 
 	let mcpConnected = false;
+	let reconnectScheduled = false;
 	let capabilities = new Set<string>();
 	let apps: AppSummary[] = [];
 	let appsLoading = false;
@@ -132,23 +134,42 @@ export default plugin.defineWindow((ctx) => {
 		nextRequestId,
 	});
 
+	function scheduleReconnect() {
+		if (reconnectScheduled || mcpConnected || !Server.IsLive()) return;
+		reconnectScheduled = true;
+		task.delay(5, () => {
+			reconnectScheduled = false;
+			if (mcpConnected || !Server.IsLive()) return;
+			loadCapabilities();
+			loadPushHealth();
+			loadApps();
+		});
+	}
+
 	function loadCapabilities() {
 		if (!Server.IsLive()) return;
 		task.spawn(async () => {
 			const res = await Server.RpcAsync(UI_RPC, "list", {}, rpcOptions());
-			if (!res.ok) return;
+			if (!res.ok) {
+				scheduleReconnect();
+				return;
+			}
 			const body = unwrapRpcOutput(res.json) as
 				| { capabilities?: unknown[] }
 				| undefined;
 			const next = new Set<string>();
+			let count = 0;
 			for (const entry of body?.capabilities ?? []) {
 				if (entry && typeof entry === "object" && "name" in entry) {
 					const name = (entry as { name?: unknown }).name;
-					if (typeof name === "string") next.add(name);
+					if (typeof name === "string") {
+						next.add(name);
+						count += 1;
+					}
 				}
 			}
 			capabilities = next;
-			if (next.size > 0) mcpConnected = true;
+			if (count > 0) mcpConnected = true;
 			changed.Fire();
 		});
 	}
@@ -178,6 +199,7 @@ export default plugin.defineWindow((ctx) => {
 					appsLoading = false;
 					appsError = res.error;
 					mcpConnected = false;
+					scheduleReconnect();
 					changed.Fire();
 					return;
 				}
@@ -330,8 +352,9 @@ export default plugin.defineWindow((ctx) => {
 		if (!targetSessionId) return;
 		Layout.OpenPanel("git", { sessionId: targetSessionId });
 		if (targetDirectory) {
-			gitView.loadForDirectory(targetDirectory, "changes");
+			gitView.loadForDirectory(targetDirectory);
 		}
+		gitView.focusActiveList();
 		changed.Fire();
 	}
 
@@ -363,13 +386,35 @@ export default plugin.defineWindow((ctx) => {
 			return;
 		}
 		const targetSessionId = sessionId ?? Sessions.Routed()?.id;
+		const contract = browserContract.Get();
+		if (contract && targetSessionId && contract.canOpen(targetSessionId)) {
+			try {
+				contract.open(targetSessionId, url);
+				return;
+			} catch {
+				// Fall through to Browser.OpenAsync below.
+			}
+		}
 		task.spawn(async () => {
-			const tab = await Browser.OpenAsync({
-				url,
-				...(targetSessionId ? { sessionId: targetSessionId } : {}),
-			});
-			if (!tab) {
-				Toast.Error("Environment", `Could not open ${url} in browser.`);
+			try {
+				const browser = ctx.GetService("Browser");
+				const tab = await browser.OpenAsync({
+					url,
+					...(targetSessionId ? { sessionId: targetSessionId } : {}),
+					pane: "side",
+				});
+				if (!tab) {
+					const engine = browser.Engine();
+					const reason = engine.message
+						? `${engine.state}: ${engine.message}`
+						: `engine=${engine.state}, available=${String(browser.Available())}, contract=${browserContract.State()}`;
+					Toast.Error(
+						"Environment",
+						`Could not open ${url} in browser (${reason}).`,
+					);
+				}
+			} catch {
+				Toast.Error("Environment", `Built-in browser unavailable for ${url}.`);
 			}
 		});
 	}
@@ -392,6 +437,10 @@ export default plugin.defineWindow((ctx) => {
 
 	Sessions.RoutedChanged.Connect((session) => {
 		if (session) {
+			if (!mcpConnected && !appsLoading) {
+				loadCapabilities();
+				loadApps();
+			}
 			if (
 				activeTab === "git" ||
 				Layout.PanelState("git", session.id) === "visible"
@@ -407,6 +456,7 @@ export default plugin.defineWindow((ctx) => {
 
 	loadCapabilities();
 	loadPushHealth();
+	loadApps();
 
 	ctx.AddCommand({
 		id: "open",
@@ -424,7 +474,7 @@ export default plugin.defineWindow((ctx) => {
 		title: "Git changes for current directory",
 		description: "Open Git changes, diffs, and branches in the sidebar",
 		group: "Environment",
-		bind: "mod+shift+g",
+		bind: "mod+g",
 		slash: { name: "git" },
 		requiresSession: true,
 		run: () => openGitPanel(),
@@ -488,11 +538,10 @@ export default plugin.defineWindow((ctx) => {
 
 	ctx.AddSlot({
 		id: "workloads",
-		at: "sidebar.section",
+		at: "sidebar.footer",
 		order: 10,
 		render: (view) => {
 			const routed = Sessions.Routed();
-			if (!routed) return null;
 			if (!appsLoading && appsAttempt === 0) loadApps();
 			if (!mcpConnected) return null;
 			const summary = summarizeWorkloads(apps);
@@ -502,140 +551,153 @@ export default plugin.defineWindow((ctx) => {
 			);
 			return view.Memo(
 				"env-sidebar",
-				`${routed.id}:${mcpConnected}:${collapsed}:${appsLoading}:${summary.total}:${summary.running}:${summary.ownedResources}:${pushOk}:${changed.Version()}`,
+				`${routed?.id ?? "none"}:${mcpConnected}:${collapsed}:${appsLoading}:${summary.total}:${summary.running}:${summary.ownedResources}:${pushOk}:${changed.Version()}`,
 				() =>
-					ui.col({ w: "full", px: 10, py: 6, gap: 6 }, [
-						ui.row({ w: "full", gap: 6, align: "center" }, [
-							ui.button({
-								text: `${collapsed ? "▸" : "▾"} Environments`,
-								size: "small",
-								variant: "ghost",
-								onPress: view.Handler(() => {
-									collapsed = !collapsed;
-									changed.Fire();
-								}),
-							}),
-							summary.running > 0
-								? ui.badge({
-										text: `${summary.running} up`,
-										variant: "success",
-									})
-								: null,
-							!pushOk ? ui.badge({ text: "push", variant: "warning" }) : null,
-							ui.spacer(),
-							ui.iconButton({
-								icon: "refresh",
-								label: "Refresh environments",
-								size: "small",
-								variant: "ghost",
-								onPress: view.Handler(() => {
-									loadApps();
-									loadPushHealth();
-								}),
-							}),
-						]),
-						collapsed
-							? null
-							: ui.col({ w: "full", gap: 4 }, [
-									!pushOk && pushHealth
-										? ui.frame(
-												{
-													direction: "row",
-													w: "full",
-													px: 8,
-													py: 4,
-													gap: 6,
-													align: "center",
-													fill: "status-warning-bg",
-													radius: 6,
-												},
-												[
-													ui.text(
-														`Push: ${pushHealth.completion.lifecycle}/${pushHealth.runtimeExit.lifecycle}`,
-														{ size: 11, color: "status-warning" },
-													),
-												],
-											)
-										: null,
-									appsLoading && apps.length === 0
-										? ui.row({ gap: 6, align: "center" }, [
-												ui.loader({ size: 10 }),
-												ui.text("Loading…", { size: 12, color: "text-weak" }),
-											])
-										: appsError
-											? ui.text(appsError, {
-													size: 11,
-													color: "status-warning",
-													wrap: true,
-												})
-											: activeApps.length === 0
-												? ui.text(
-														`${summary.total} configured · none started`,
-														{ size: 11, color: "text-weak" },
-													)
-												: ui.col(
-														{ w: "full", gap: 4 },
-														activeApps.map((app) => {
-															const openUrl = firstOpenUrlForApp(app);
-															const portLabel = openUrl
-																? formatUrlPortLabel(openUrl)
-																: null;
-															return ui.frame(
-																{
-																	direction: "row",
-																	w: "full",
-																	px: 8,
-																	py: 5,
-																	gap: 6,
-																	align: "center",
-																	fill: "surface-1",
-																	border: "border-weak",
-																	borderWidth: 1,
-																	radius: 6,
-																	help: openUrl
-																		? `Open ${openUrl} in browser`
-																		: "Open in Environment dashboard",
-																	onPress: view.Handler(() => {
-																		openAppInBrowser(app, routed.id);
-																	}),
-																},
-																[
-																	openUrl
-																		? ui.icon("globe", {
-																				size: 12,
-																				color: "status-success",
-																			})
-																		: null,
-																	ui.text(app.id, {
-																		size: 12,
-																		color: "text-strong",
-																		truncate: true,
-																		grow: 1,
-																		minW: 0,
-																	}),
-																	portLabel
-																		? ui.text(portLabel, {
-																				size: 11,
-																				mono: true,
-																				tabular: true,
-																				color: "text-weak",
-																			})
-																		: ui.badge({
-																				text: app.status,
-																				variant: statusBadgeVariant(app.status),
-																			}),
-																],
-															);
-														}),
-													),
-									ui.button({
-										text: "Open Dashboard",
-										size: "small",
-										variant: "ghost",
-										onPress: view.Handler(() => openTab("apps")),
+					ui.frame(
+						{
+							direction: "col",
+							w: "full",
+							px: 10,
+							py: 6,
+							gap: 6,
+							border: "border-weak",
+							borderSides: [1, 0, 0, 0],
+						},
+						[
+							ui.row({ w: "full", gap: 6, align: "center" }, [
+								ui.button({
+									text: `${collapsed ? "▸" : "▾"} Environments`,
+									size: "small",
+									variant: "ghost",
+									onPress: view.Handler(() => {
+										collapsed = !collapsed;
+										changed.Fire();
 									}),
-								]),
-					]),
+								}),
+								summary.running > 0
+									? ui.badge({
+											text: `${summary.running} up`,
+											variant: "success",
+										})
+									: null,
+								!pushOk ? ui.badge({ text: "push", variant: "warning" }) : null,
+								ui.spacer(),
+								ui.iconButton({
+									icon: "refresh",
+									label: "Refresh environments",
+									size: "small",
+									variant: "ghost",
+									onPress: view.Handler(() => {
+										loadApps();
+										loadPushHealth();
+									}),
+								}),
+							]),
+							collapsed
+								? null
+								: ui.col({ w: "full", gap: 4 }, [
+										!pushOk && pushHealth
+											? ui.frame(
+													{
+														direction: "row",
+														w: "full",
+														px: 8,
+														py: 4,
+														gap: 6,
+														align: "center",
+														fill: "status-warning-bg",
+														radius: 6,
+													},
+													[
+														ui.text(
+															`Push: ${pushHealth.completion.lifecycle}/${pushHealth.runtimeExit.lifecycle}`,
+															{ size: 11, color: "status-warning" },
+														),
+													],
+												)
+											: null,
+										appsLoading && apps.length === 0
+											? ui.row({ gap: 6, align: "center" }, [
+													ui.loader({ size: 10 }),
+													ui.text("Loading…", { size: 12, color: "text-weak" }),
+												])
+											: appsError
+												? ui.text(appsError, {
+														size: 11,
+														color: "status-warning",
+														wrap: true,
+													})
+												: activeApps.length === 0
+													? ui.text(
+															`${summary.total} configured · none started`,
+															{ size: 11, color: "text-weak" },
+														)
+													: ui.col(
+															{ w: "full", gap: 4 },
+															activeApps.map((app) => {
+																const openUrl = firstOpenUrlForApp(app);
+																const portLabel = openUrl
+																	? formatUrlPortLabel(openUrl)
+																	: null;
+																return ui.frame(
+																	{
+																		direction: "row",
+																		w: "full",
+																		px: 8,
+																		py: 5,
+																		gap: 6,
+																		align: "center",
+																		fill: "surface-1",
+																		border: "border-weak",
+																		borderWidth: 1,
+																		radius: 6,
+																		help: openUrl
+																			? `Open ${openUrl} in browser`
+																			: "Open in Environment dashboard",
+																		onPress: view.Handler(() => {
+																			openAppInBrowser(app, routed?.id);
+																		}),
+																	},
+																	[
+																		openUrl
+																			? ui.icon("globe", {
+																					size: 12,
+																					color: "status-success",
+																				})
+																			: null,
+																		ui.text(app.id, {
+																			size: 12,
+																			color: "text-strong",
+																			truncate: true,
+																			grow: 1,
+																			minW: 0,
+																		}),
+																		portLabel
+																			? ui.text(portLabel, {
+																					size: 11,
+																					mono: true,
+																					tabular: true,
+																					color: "text-weak",
+																				})
+																			: ui.badge({
+																					text: app.status,
+																					variant: statusBadgeVariant(
+																						app.status,
+																					),
+																				}),
+																	],
+																);
+															}),
+														),
+										ui.button({
+											text: "Open Dashboard",
+											size: "small",
+											variant: "ghost",
+											onPress: view.Handler(() => openTab("apps")),
+										}),
+									]),
+						],
+					),
 			);
 		},
 	});
@@ -1317,6 +1379,7 @@ export default plugin.defineWindow((ctx) => {
 			if (props.directory) {
 				gitView.loadForDirectory(props.directory);
 			}
+			gitView.focusActiveList();
 		},
 		render: (view, props) => {
 			const gitVersion = gitView.version();

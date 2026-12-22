@@ -236,7 +236,10 @@ export default {
 						...connection,
 						name,
 						storage: context.storage,
-						onEvent: (event) => manager.event(event),
+						onEvent: (event) => {
+							changed();
+							return manager.event(event);
+						},
 						onHealth: (state) => {
 							updateHealth(
 								stream,

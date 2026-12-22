@@ -368,6 +368,23 @@ export function parseOwnedFromStatus(payload: unknown): OwnedResourceSummary[] {
 	return result;
 }
 
+function isFiniteNumber(value: unknown): value is number {
+	return typeof value === "number" && value >= -1e308 && value <= 1e308;
+}
+
+function isPortNumber(port: number): boolean {
+	return (
+		isFiniteNumber(port) &&
+		Math.floor(port) === port &&
+		port > 0 &&
+		port <= 65535
+	);
+}
+
+function addUnique(list: string[], value: string) {
+	if (!list.includes(value)) list.push(value);
+}
+
 function normalizeHttpUrl(raw: string): string | null {
 	const trimmed = raw.trim();
 	if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
@@ -377,7 +394,7 @@ function normalizeHttpUrl(raw: string): string | null {
 }
 
 function buildLocalPortUrl(port: number, address?: string): string | null {
-	if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+	if (!isPortNumber(port)) return null;
 	const cleanAddr = address?.trim() ?? "";
 	const rawHost =
 		cleanAddr && cleanAddr !== "0.0.0.0" && cleanAddr !== "::"
@@ -424,12 +441,26 @@ function charAt(str: string, index: number): string {
 	return str.slice(index, index + 1);
 }
 
-function extractPortsFromSlice(slice: string, out: Set<string>) {
+function findNextKey(slice: string, key: string, from: number): number {
+	const plain = slice.indexOf(`${key}:`, from);
+	const quoted = slice.indexOf(`"${key}":`, from);
+	if (plain < 0) return quoted;
+	if (quoted < 0) return plain;
+	return Math.min(plain, quoted);
+}
+
+function keyAfterColon(slice: string, key: string, idx: number): number {
+	return charAt(slice, idx) === '"'
+		? idx + key.length + 3
+		: idx + key.length + 1;
+}
+
+function extractPortsFromSlice(slice: string, out: string[]) {
 	let cursor = 0;
 	while (cursor < slice.length) {
-		const idx = slice.indexOf("ports:", cursor);
+		const idx = findNextKey(slice, "ports", cursor);
 		if (idx < 0) break;
-		let pos = idx + 6;
+		let pos = keyAfterColon(slice, "ports", idx);
 		while (
 			pos < slice.length &&
 			(charAt(slice, pos) === " " || charAt(slice, pos) === "\t")
@@ -442,7 +473,7 @@ function extractPortsFromSlice(slice: string, out: Set<string>) {
 			const inner = slice.slice(pos + 1, end);
 			for (const entry of inner.split(",")) {
 				const url = parseComposePortToken(entry);
-				if (url) out.add(url);
+				if (url) addUnique(out, url);
 			}
 			cursor = end + 1;
 			continue;
@@ -455,7 +486,7 @@ function extractPortsFromSlice(slice: string, out: Set<string>) {
 				if (!trimmed) continue;
 				if (!trimmed.startsWith("-")) break;
 				const url = parseComposePortToken(trimmed.slice(1));
-				if (url) out.add(url);
+				if (url) addUnique(out, url);
 			}
 		}
 		cursor = pos + 1;
@@ -464,10 +495,9 @@ function extractPortsFromSlice(slice: string, out: Set<string>) {
 
 function findServiceBlock(source: string, serviceName: string): string | null {
 	if (!serviceName) return null;
-	const needle = `${serviceName}:`;
 	let searchFrom = 0;
 	while (searchFrom < source.length) {
-		const idx = source.indexOf(needle, searchFrom);
+		const idx = findNextKey(source, serviceName, searchFrom);
 		if (idx < 0) return null;
 		const prev = idx > 0 ? charAt(source, idx - 1) : " ";
 		const validPrefix =
@@ -476,7 +506,7 @@ function findServiceBlock(source: string, serviceName: string): string | null {
 			prev === "\n" ||
 			prev === "{" ||
 			prev === ",";
-		let after = idx + needle.length;
+		let after = keyAfterColon(source, serviceName, idx);
 		while (
 			after < source.length &&
 			(charAt(source, after) === " " || charAt(source, after) === "\t")
@@ -503,19 +533,19 @@ function findServiceBlock(source: string, serviceName: string): string | null {
 		) {
 			return source.slice(after);
 		}
-		searchFrom = idx + needle.length;
+		searchFrom = after;
 	}
 	return null;
 }
 
 function extractComposeUrls(source: string, appId: string): string[] {
-	const urls = new Set<string>();
+	const urls: string[] = [];
 	const serviceBlock = findServiceBlock(source, appId);
 	if (serviceBlock) {
 		extractPortsFromSlice(serviceBlock, urls);
 	}
 	extractPortsFromSlice(source, urls);
-	return [...urls];
+	return urls;
 }
 
 function extractTargetOpenUrls(
@@ -523,10 +553,10 @@ function extractTargetOpenUrls(
 	targetEndpoints: readonly string[],
 	appId: string,
 ): string[] {
-	const urls = new Set<string>();
+	const urls: string[] = [];
 	for (const endpoint of targetEndpoints) {
 		const normalized = normalizeHttpUrl(endpoint);
-		if (normalized) urls.add(normalized);
+		if (normalized) addUnique(urls, normalized);
 	}
 	const executable = asRecord(target.executable);
 	if (executable) {
@@ -538,18 +568,21 @@ function extractTargetOpenUrls(
 				const host = typeof rec.host === "number" ? rec.host : Number(rec.host);
 				const address = asString(rec.address);
 				const url = buildLocalPortUrl(host, address);
-				if (url) urls.add(url);
+				if (url) addUnique(urls, url);
 			}
 		} else if (kind === "compose") {
 			const source = asString(executable.source);
 			if (source) {
 				for (const url of extractComposeUrls(source, appId)) {
-					urls.add(url);
+					addUnique(urls, url);
 				}
 			}
+		} else if (kind === "process") {
+			const readyUrl = normalizeHttpUrl(asString(executable.readyUrl));
+			if (readyUrl) addUnique(urls, readyUrl);
 		}
 	}
-	return [...urls];
+	return urls;
 }
 
 export function firstOpenUrlForApp(app: AppSummary): string | null {
@@ -599,7 +632,7 @@ export function formatUrlPortLabel(url: string): string | null {
 	if (colonIdx < 0) return null;
 	const portStr = authority.slice(colonIdx + 1).trim();
 	const port = Number(portStr);
-	if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+	if (!isPortNumber(port)) return null;
 	return `:${port}`;
 }
 
@@ -620,8 +653,8 @@ export function parseListPage(payload: unknown): {
 		const repository = asString(rec.repository);
 		const defaults = asRecord(rec.defaults);
 		const defaultRunTarget = asString(defaults?.run);
-		const endpointsSet = new Set<string>();
-		const openUrlsSet = new Set<string>();
+		const endpointsList: string[] = [];
+		const openUrlsList: string[] = [];
 		const targets: AppTargetSummary[] = [];
 		if (Array.isArray(rec.targets)) {
 			for (const rawTarget of rec.targets) {
@@ -635,12 +668,12 @@ export function parseListPage(payload: unknown): {
 					for (const value of Object.values(epMap)) {
 						if (typeof value === "string" && value) {
 							targetEndpoints.push(value);
-							endpointsSet.add(value);
+							addUnique(endpointsList, value);
 						}
 					}
 				}
 				const targetOpenUrls = extractTargetOpenUrls(t, targetEndpoints, id);
-				for (const url of targetOpenUrls) openUrlsSet.add(url);
+				for (const url of targetOpenUrls) addUnique(openUrlsList, url);
 				const profile = asString(t.profile);
 				targets.push({
 					id: tid,
@@ -660,15 +693,12 @@ export function parseListPage(payload: unknown): {
 			status: "stopped",
 			ownedCount: 0,
 			...(defaultRunTarget ? { defaultRunTarget } : {}),
-			endpoints: [...endpointsSet],
-			openUrls: [...openUrlsSet],
+			endpoints: endpointsList,
+			openUrls: openUrlsList,
 			targets,
 		});
 	}
-	const nextOffset =
-		typeof root.nextOffset === "number" && Number.isFinite(root.nextOffset)
-			? root.nextOffset
-			: null;
+	const nextOffset = isFiniteNumber(root.nextOffset) ? root.nextOffset : null;
 	return { apps, nextOffset };
 }
 

@@ -685,6 +685,46 @@ describe("environment-mcp gui model", () => {
 					],
 				},
 				{
+					id: "grid-allocation-frontend",
+					kind: "app",
+					repository: "/repo/grid-fe",
+					defaults: { run: "run-compose-default" },
+					targets: [
+						{
+							id: "run-compose-default",
+							action: "run",
+							runtime: "compose",
+							endpoints: {},
+							executable: {
+								kind: "compose",
+								source: JSON.stringify({
+									services: {
+										"grid-allocation-frontend": {
+											ports: ["127.0.0.1:5173:8080"],
+										},
+									},
+								}),
+							},
+						},
+					],
+				},
+				{
+					id: "vite-proc",
+					kind: "app",
+					repository: "/repo/vite",
+					targets: [
+						{
+							id: "run-shell",
+							action: "run",
+							runtime: "shell",
+							executable: {
+								kind: "process",
+								readyUrl: "http://127.0.0.1:5174/",
+							},
+						},
+					],
+				},
+				{
 					id: "no-ports",
 					kind: "app",
 					repository: "/repo/worker",
@@ -699,6 +739,8 @@ describe("environment-mcp gui model", () => {
 			{ id: "r2", app: "frontend", kind: "container" },
 			{ id: "r3", app: "explicit-ep", kind: "process" },
 			{ id: "r4", app: "ipv6-app", kind: "container" },
+			{ id: "r5", app: "grid-allocation-frontend", kind: "compose" },
+			{ id: "r6", app: "vite-proc", kind: "process" },
 		]);
 
 		const mwUrl = apps[0] ? firstOpenUrlForApp(apps[0]) : null;
@@ -717,6 +759,14 @@ describe("environment-mcp gui model", () => {
 		expect(ipv6Url).toBe("http://[::1]:8081");
 		expect(ipv6Url ? formatUrlPortLabel(ipv6Url) : null).toBe(":8081");
 
-		expect(apps[4] ? firstOpenUrlForApp(apps[4]) : null).toBeNull();
+		const gridUrl = apps[4] ? firstOpenUrlForApp(apps[4]) : null;
+		expect(gridUrl).toBe("http://127.0.0.1:5173");
+		expect(gridUrl ? formatUrlPortLabel(gridUrl) : null).toBe(":5173");
+
+		const viteUrl = apps[5] ? firstOpenUrlForApp(apps[5]) : null;
+		expect(viteUrl).toBe("http://127.0.0.1:5174/");
+		expect(viteUrl ? formatUrlPortLabel(viteUrl) : null).toBe(":5174");
+
+		expect(apps[6] ? firstOpenUrlForApp(apps[6]) : null).toBeNull();
 	});
 });

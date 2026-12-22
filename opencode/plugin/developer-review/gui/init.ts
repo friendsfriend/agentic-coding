@@ -46,7 +46,9 @@ interface SessionReviewState {
 	fileFilter: FileFilter;
 	treeWidth: number;
 	narrowTreeHeight: number;
+	generalHeight: number;
 	generalCollapsed: boolean;
+	changesCollapsed: boolean;
 	collapsedDirs: Set<string>;
 	draftStart?: Anchor;
 	draftEnd?: Anchor;
@@ -61,21 +63,302 @@ interface SessionReviewState {
 	error: string;
 }
 
+interface SummaryLink {
+	label: string;
+	url: string;
+	portLabel: string | null;
+}
+
+type MarkdownSegment =
+	| { kind: "markdown"; source: string }
+	| { kind: "link-pills"; indented: boolean; links: SummaryLink[] };
+
+function extractUrlPortLabel(url: string): string | null {
+	const schemeIdx = url.indexOf("://");
+	if (schemeIdx < 0) return null;
+	const hostStart = schemeIdx + 3;
+	const slashIdx = url.indexOf("/", hostStart);
+	const authority =
+		slashIdx >= 0 ? url.slice(hostStart, slashIdx) : url.slice(hostStart);
+	const colonIdx = authority.lastIndexOf(":");
+	if (colonIdx < 0) return null;
+	const portStr = authority.slice(colonIdx + 1).trim();
+	const port = Number(portStr);
+	if (
+		typeof port !== "number" ||
+		!(port >= 1 && port <= 65535) ||
+		Math.floor(port) !== port
+	) {
+		return null;
+	}
+	return `:${port}`;
+}
+
+function scanLineHttpLinks(line: string): {
+	links: SummaryLink[];
+	standalone: boolean;
+} {
+	const links: SummaryLink[] = [];
+	const seen: string[] = [];
+	let hasNonLinkText = false;
+	let inCode = false;
+	let cursor = 0;
+
+	while (cursor < line.length) {
+		const ch = line.slice(cursor, cursor + 1);
+		if (ch === "`") {
+			inCode = !inCode;
+			hasNonLinkText = true;
+			cursor += 1;
+			continue;
+		}
+		if (!inCode && ch === "[") {
+			const closeBracket = line.indexOf("](", cursor + 1);
+			if (closeBracket > cursor) {
+				const rawLabel = line.slice(cursor + 1, closeBracket);
+				const closeParen = line.indexOf(")", closeBracket + 2);
+				if (
+					closeParen > closeBracket + 2 &&
+					!rawLabel.includes("]") &&
+					!rawLabel.includes("[") &&
+					!rawLabel.includes("`")
+				) {
+					const rawUrl = line.slice(closeBracket + 2, closeParen).trim();
+					if (
+						(rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) &&
+						!rawUrl.includes(" ") &&
+						!rawUrl.includes("`")
+					) {
+						if (!seen.includes(rawUrl)) {
+							seen.push(rawUrl);
+							links.push({
+								label: rawLabel.trim() || rawUrl,
+								url: rawUrl,
+								portLabel: extractUrlPortLabel(rawUrl),
+							});
+						}
+						cursor = closeParen + 1;
+						continue;
+					}
+				}
+			}
+		}
+		if (ch !== " " && ch !== "\t") {
+			hasNonLinkText = true;
+		}
+		cursor += 1;
+	}
+
+	return {
+		links,
+		standalone: links.length > 0 && !hasNonLinkText,
+	};
+}
+
+function splitMarkdownWithLinks(markdown: string): MarkdownSegment[] {
+	const lines = markdown.split("\n");
+	const segments: MarkdownSegment[] = [];
+	let mdLines: string[] = [];
+	let inFence = false;
+
+	function flushMarkdown() {
+		if (mdLines.length === 0) return;
+		const source = mdLines.join("\n").trim();
+		if (source) {
+			segments.push({ kind: "markdown", source });
+		}
+		mdLines = [];
+	}
+
+	for (const line of lines) {
+		const trimmed = line.trim();
+		if (trimmed.startsWith("```")) {
+			inFence = !inFence;
+			mdLines.push(line);
+			continue;
+		}
+		if (!inFence) {
+			let bullet = false;
+			let body = trimmed;
+			if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+				bullet = true;
+				body = trimmed.slice(2).trim();
+			}
+			const { links, standalone } = scanLineHttpLinks(body);
+			if (links.length > 0) {
+				if (standalone) {
+					flushMarkdown();
+					segments.push({ kind: "link-pills", indented: bullet, links });
+					continue;
+				}
+				mdLines.push(line);
+				flushMarkdown();
+				segments.push({ kind: "link-pills", indented: bullet, links });
+				continue;
+			}
+		}
+		mdLines.push(line);
+	}
+	flushMarkdown();
+	return segments;
+}
+
 const RPC_ID = "developer-review";
 const ROW_STEP_PX = 20;
 
 export default plugin.defineWindow((ctx) => {
+	const Contracts = ctx.GetService("Contracts");
 	const Layout = ctx.GetService("Layout");
 	const Server = ctx.GetService("Server");
 	const Sessions = ctx.GetService("Sessions");
+	const System = ctx.GetService("System");
 	const Toast = ctx.GetService("Toast");
+	const browserContract = Contracts.Use("browser");
 	const changed = ctx.CreateSignal();
+
+	function openReviewLink(href: string, sessionId: string) {
+		const trimmed = href.trim();
+		if (!trimmed) return;
+		if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+			return;
+		}
+		const contract = browserContract.Get();
+		if (contract && sessionId && contract.canOpen(sessionId)) {
+			try {
+				contract.open(sessionId, trimmed);
+				return;
+			} catch {
+				// Fall through to Browser.OpenAsync below.
+			}
+		}
+		task.spawn(async () => {
+			try {
+				const browser = ctx.GetService("Browser");
+				const tab = await browser.OpenAsync({
+					url: trimmed,
+					...(sessionId ? { sessionId } : {}),
+					pane: "side",
+				});
+				if (!tab) {
+					System.OpenExternal(trimmed);
+				}
+			} catch {
+				System.OpenExternal(trimmed);
+			}
+		});
+	}
 
 	const generalEditor = ctx.CreateEditor("");
 	const inlineEditor = ctx.CreateEditor("");
 	let activeEditorSessionId = "";
 	const states = new Map<string, SessionReviewState>();
 	const openedReviews = new Set<string>();
+
+	function renderRichMarkdown(
+		view: View,
+		source: string,
+		sessionId: string,
+		keyPrefix: string,
+	): UiNode {
+		const segments = splitMarkdownWithLinks(source);
+		if (segments.length === 0) {
+			return ui.markdown({
+				source,
+				size: "small",
+				w: "full",
+				onLink: view.Handler((ev) => {
+					if (typeof ev.href === "string" && ev.href) {
+						openReviewLink(ev.href, sessionId);
+					}
+				}),
+			});
+		}
+		if (segments.length === 1 && segments[0]?.kind === "markdown") {
+			return ui.markdown({
+				source: segments[0].source,
+				size: "small",
+				w: "full",
+				onLink: view.Handler((ev) => {
+					if (typeof ev.href === "string" && ev.href) {
+						openReviewLink(ev.href, sessionId);
+					}
+				}),
+			});
+		}
+		return ui.col(
+			{ w: "full", gap: 6 },
+			segments.map((segment, segIdx) => {
+				if (segment.kind === "markdown") {
+					return ui.markdown({
+						key: `${keyPrefix}-md-${segIdx}`,
+						source: segment.source,
+						size: "small",
+						w: "full",
+						onLink: view.Handler((ev) => {
+							if (typeof ev.href === "string" && ev.href) {
+								openReviewLink(ev.href, sessionId);
+							}
+						}),
+					});
+				}
+				return ui.row(
+					{
+						key: `${keyPrefix}-lp-${segIdx}`,
+						w: "full",
+						gap: 6,
+						wrap: true,
+						align: "center",
+						pl: segment.indented ? 16 : 0,
+					},
+					segment.links.map((link, linkIdx) =>
+						ui.frame(
+							{
+								key: `${keyPrefix}-l-${segIdx}-${linkIdx}`,
+								direction: "row",
+								px: 8,
+								py: 3,
+								gap: 6,
+								align: "center",
+								fill: "surface-1",
+								hover: "surface-hover",
+								border: "border-weak",
+								borderWidth: 1,
+								radius: 6,
+								help: `Open ${link.url} in built-in browser`,
+								onPress: view.Handler(() => {
+									openReviewLink(link.url, sessionId);
+								}),
+							},
+							[
+								ui.icon("globe", {
+									size: 12,
+									color: "status-success",
+								}),
+								ui.text(link.label, {
+									size: 12,
+									weight: "medium",
+									color: "text-strong",
+									truncate: true,
+								}),
+								link.portLabel
+									? ui.text(link.portLabel, {
+											size: 11,
+											mono: true,
+											tabular: true,
+											color: "text-weak",
+										})
+									: null,
+								ui.icon("arrow-up-right", {
+									size: 11,
+									color: "text-weak",
+								}),
+							],
+						),
+					),
+				);
+			}),
+		);
+	}
 
 	function getState(sessionId: string): SessionReviewState {
 		let state = states.get(sessionId);
@@ -98,7 +381,9 @@ export default plugin.defineWindow((ctx) => {
 				fileFilter: "all",
 				treeWidth: 260,
 				narrowTreeHeight: 190,
+				generalHeight: 260,
 				generalCollapsed: false,
+				changesCollapsed: false,
 				collapsedDirs: new Set<string>(),
 				dragging: false,
 				dragMoved: false,
@@ -945,26 +1230,34 @@ export default plugin.defineWindow((ctx) => {
 			key: string;
 			render: () => UiNode;
 			inFocusedHunk: boolean;
-			isFocusedFeedbackLine: boolean;
+			inFocusedFeedback: boolean;
 		}> = [];
-		let scrollToIndex: number | undefined;
+		let targetBottomIdx: number | undefined;
 		const pushItem = (
 			key: string,
 			render: () => UiNode,
 			opts?: {
 				inFocusedHunk?: boolean;
-				isFocusedFeedbackLine?: boolean;
+				inFocusedFeedback?: boolean;
 				scrollHere?: boolean;
 			},
 		) => {
-			if (opts?.scrollHere) {
-				scrollToIndex = rawItems.length;
+			const idx = rawItems.length;
+			if (state.focusedKind === "hunk" && opts?.inFocusedHunk) {
+				targetBottomIdx = idx;
+			} else if (
+				state.focusedKind === "feedback" &&
+				(opts?.inFocusedFeedback || opts?.scrollHere)
+			) {
+				targetBottomIdx = idx;
+			} else if (opts?.scrollHere) {
+				targetBottomIdx = idx;
 			}
 			rawItems.push({
 				key,
 				render,
 				inFocusedHunk: Boolean(opts?.inFocusedHunk),
-				isFocusedFeedbackLine: Boolean(opts?.isFocusedFeedbackLine),
+				inFocusedFeedback: Boolean(opts?.inFocusedFeedback),
 			});
 		};
 
@@ -1093,8 +1386,7 @@ export default plugin.defineWindow((ctx) => {
 						]),
 					{
 						inFocusedHunk,
-						isFocusedFeedbackLine:
-							isFocusedRow && state.focusedKind === "feedback",
+						inFocusedFeedback: isFocusedRow && state.focusedKind === "feedback",
 						scrollHere: isFocusedRow && state.focusedKind === "hunk",
 					},
 				);
@@ -1121,6 +1413,8 @@ export default plugin.defineWindow((ctx) => {
 						if (renderExtra) {
 							pushItem(`sn-${sIdx}-${eIdx}`, renderExtra, {
 								inFocusedHunk,
+								inFocusedFeedback:
+									isFocusedRow && state.focusedKind === "feedback",
 								scrollHere: isFocusedRow && state.focusedKind === "feedback",
 							});
 						}
@@ -1193,8 +1487,7 @@ export default plugin.defineWindow((ctx) => {
 					},
 					{
 						inFocusedHunk,
-						isFocusedFeedbackLine:
-							isFocusedRow && state.focusedKind === "feedback",
+						inFocusedFeedback: isFocusedRow && state.focusedKind === "feedback",
 						scrollHere: isFocusedRow && state.focusedKind === "hunk",
 					},
 				);
@@ -1216,6 +1509,8 @@ export default plugin.defineWindow((ctx) => {
 						if (renderExtra) {
 							pushItem(`un-${row.index}-${eIdx}`, renderExtra, {
 								inFocusedHunk,
+								inFocusedFeedback:
+									isFocusedRow && state.focusedKind === "feedback",
 								scrollHere: isFocusedRow && state.focusedKind === "feedback",
 							});
 						}
@@ -1244,7 +1539,11 @@ export default plugin.defineWindow((ctx) => {
 						),
 				};
 			}
-			if (item.isFocusedFeedbackLine) {
+			if (item.inFocusedFeedback) {
+				const prevIn = rawItems[i - 1]?.inFocusedFeedback ?? false;
+				const nextIn = rawItems[i + 1]?.inFocusedFeedback ?? false;
+				const top = prevIn ? 0 : 2;
+				const bottom = nextIn ? 0 : 2;
 				return {
 					key: item.key,
 					render: () =>
@@ -1253,7 +1552,7 @@ export default plugin.defineWindow((ctx) => {
 								direction: "col",
 								w: "full",
 								border: "accent",
-								borderSides: [0, 0, 0, 3],
+								borderSides: [top, 2, bottom, 2],
 							},
 							[item.render()],
 						),
@@ -1262,8 +1561,20 @@ export default plugin.defineWindow((ctx) => {
 			return { key: item.key, render: item.render };
 		});
 
+		items.push({
+			key: "__bottom-pad__",
+			render: () => ui.row({ w: "full", h: 12 }),
+		});
+
+		const isFocusedFile =
+			state.focusedRowPath === file.path && targetBottomIdx !== undefined;
+		const scrollToIndex =
+			state.focusedRowPath === file.path && targetBottomIdx !== undefined
+				? Math.min(items.length - 1, targetBottomIdx + 1)
+				: undefined;
+
 		return ui.virtualList({
-			key: `${placement}:${review.id}:${file.path}:${state.viewMode}`,
+			key: `${placement}:${review.id}:${file.path}:${state.viewMode}:${isFocusedFile ? state.focusToken : 0}`,
 			w: "full",
 			grow: 1,
 			minH: 0,
@@ -1597,7 +1908,8 @@ export default plugin.defineWindow((ctx) => {
 										direction: "row",
 										align: "center",
 										gap: 2,
-										px: 4,
+										pl: 8,
+										pr: 4,
 										py: 1,
 										fill: "bg-weak",
 										border: "border-weak",
@@ -1662,7 +1974,8 @@ export default plugin.defineWindow((ctx) => {
 										direction: "row",
 										align: "center",
 										gap: 2,
-										px: 4,
+										pl: 8,
+										pr: 4,
 										py: 1,
 										fill: "bg-weak",
 										border: "border-weak",
@@ -1835,8 +2148,10 @@ export default plugin.defineWindow((ctx) => {
 						]),
 						ui.spacer(),
 						canExpandInline
-							? ui.button({
-									text: "In Transcript",
+							? ui.iconButton({
+									icon: "speech-bubble",
+									label: "In Transcript",
+									help: "Open review inline in the transcript",
 									size: "small",
 									variant: "ghost",
 									onPress: view.Handler(() => {
@@ -1900,6 +2215,7 @@ export default plugin.defineWindow((ctx) => {
 				? ui.splitPane(
 						{
 							w: "full",
+							h: "full",
 							grow: 1,
 							minH: 0,
 							dir: narrow ? "vertical" : "horizontal",
@@ -1919,8 +2235,9 @@ export default plugin.defineWindow((ctx) => {
 				: ui.splitPane(
 						{
 							w: "full",
-							h: 460,
-							minH: 320,
+							h: state.generalCollapsed ? 460 : "full",
+							grow: state.generalCollapsed ? undefined : 1,
+							minH: state.generalCollapsed ? 320 : 180,
 							dir: "horizontal",
 							size: Math.min(state.treeWidth, 420),
 							minSize: 180,
@@ -1935,91 +2252,230 @@ export default plugin.defineWindow((ctx) => {
 						[fileTreePane, diffPane],
 					);
 
+		const changesHeaderBar = ui.frame(
+			{
+				direction: "row",
+				w: "full",
+				px: placement === "panel" ? 16 : 12,
+				py: 6,
+				gap: 8,
+				align: "center",
+				fill: "surface-1",
+				border: "border-weak",
+				borderSides: state.changesCollapsed ? [1, 0, 0, 0] : [0, 0, 1, 0],
+			},
+			[
+				ui.frame(
+					{
+						direction: "row",
+						px: 6,
+						py: 2,
+						gap: 6,
+						align: "center",
+						radius: 4,
+						hover: "surface-hover",
+						onPress: view.Handler(() => {
+							state.changesCollapsed = !state.changesCollapsed;
+							changed.Fire();
+						}),
+					},
+					[
+						ui.text(state.changesCollapsed ? "▸" : "▾", {
+							size: 12,
+							color: "text-weak",
+						}),
+						ui.text("Changes", {
+							size: 12,
+							weight: "semibold",
+							color: "text-strong",
+						}),
+					],
+				),
+				ui.badge({
+					text: `${parsedFiles.length} ${parsedFiles.length === 1 ? "file" : "files"}`,
+					variant: "neutral",
+				}),
+				ui.row({ gap: 6, align: "center" }, [
+					totalAdd > 0
+						? ui.text(`+${totalAdd}`, {
+								size: 11,
+								mono: true,
+								tabular: true,
+								color: "status-success",
+							})
+						: null,
+					totalDel > 0
+						? ui.text(`-${totalDel}`, {
+								size: 11,
+								mono: true,
+								tabular: true,
+								color: "status-danger",
+							})
+						: null,
+				]),
+				ui.spacer(),
+			],
+		);
+
+		const changesPane = state.changesCollapsed
+			? changesHeaderBar
+			: ui.col(
+					{
+						w: "full",
+						h:
+							placement === "panel" || !state.generalCollapsed
+								? "full"
+								: undefined,
+						grow:
+							placement === "panel" || !state.generalCollapsed ? 1 : undefined,
+						minH: 0,
+					},
+					[changesHeaderBar, splitPane],
+				);
+
+		if (state.generalCollapsed) {
+			return ui.col(
+				placement === "panel"
+					? { w: "full", h: "full", fill: "bg-base" }
+					: { w: "full", fill: "bg-base" },
+				[
+					ui.frame(
+						{
+							direction: "col",
+							w: "full",
+							px: placement === "panel" ? 20 : 14,
+							py: placement === "panel" ? 12 : 10,
+							gap: 10,
+							fill: "surface-1",
+							border: "border-weak",
+							borderSides: [0, 0, 1, 0],
+						},
+						[
+							overviewHeaderRow,
+							state.error
+								? ui.text(state.error, {
+										size: 12,
+										color: "status-danger",
+									})
+								: null,
+						],
+					),
+					changesPane,
+				],
+			);
+		}
+
+		const overviewPane = ui.frame(
+			{
+				direction: "col",
+				w: "full",
+				h: "full",
+				grow: state.changesCollapsed ? 1 : undefined,
+				minH: 0,
+				px: placement === "panel" ? 20 : 14,
+				py: placement === "panel" ? 12 : 10,
+				gap: 10,
+				fill: "surface-1",
+				border: "border-weak",
+				borderSides: [0, 0, 1, 0],
+			},
+			[
+				overviewHeaderRow,
+				state.error
+					? ui.text(state.error, {
+							size: 12,
+							color: "status-danger",
+						})
+					: null,
+				ui.col(
+					{ w: "full", grow: 1, minH: 0, scrollY: true, px: 6, gap: 10, py: 2 },
+					[
+						renderRichMarkdown(
+							view,
+							review.summary,
+							sessionId,
+							`summary-${review.id}`,
+						),
+						...generalComments.map((note, idx) =>
+							ui.row({ w: "full", gap: 8, align: "start" }, [
+								ui.badge({ text: "General", variant: "accent" }),
+								ui.col({ grow: 1, minW: 0 }, [
+									renderRichMarkdown(view, note.text, sessionId, `note-${idx}`),
+								]),
+							]),
+						),
+					],
+				),
+				readOnly
+					? null
+					: ui.col({ w: "full", px: 6, gap: 8 }, [
+							ui.field({
+								editor: generalEditor,
+								placeholder:
+									"General feedback draft (leave empty to accept, or type to request changes)…",
+								multiline: true,
+								minH: 52,
+								w: "full",
+							}),
+							ui.row({ w: "full", justify: "end", gap: 8 }, [
+								!willRequestChanges
+									? ui.button({
+											text: "Create PR",
+											size: "small",
+											variant: "outline",
+											disabled: state.busy,
+											onPress: view.Handler(() =>
+												finishAndCreatePR(sessionId, directory),
+											),
+										})
+									: null,
+								ui.button({
+									text: willRequestChanges ? "Request Changes" : "Accept",
+									size: "small",
+									variant: willRequestChanges ? "danger" : "primary",
+									disabled: state.busy,
+									onPress: view.Handler(() =>
+										finishReview(sessionId, directory),
+									),
+								}),
+							]),
+						]),
+			],
+		);
+
+		if (state.changesCollapsed) {
+			return ui.col(
+				placement === "panel"
+					? { w: "full", h: "full", fill: "bg-base" }
+					: { w: "full", h: 420, fill: "bg-base" },
+				[overviewPane, changesHeaderBar],
+			);
+		}
+
 		return ui.col(
 			placement === "panel"
 				? { w: "full", h: "full", fill: "bg-base" }
-				: { w: "full", fill: "bg-base" },
+				: { w: "full", h: 680, fill: "bg-base" },
 			[
-				// Header & collapsible overview section
-				ui.frame(
+				ui.splitPane(
 					{
-						direction: "col",
 						w: "full",
-						px: placement === "panel" ? 20 : 14,
-						py: placement === "panel" ? 12 : 10,
-						gap: 10,
-						fill: "surface-1",
-						border: "border-weak",
-						borderSides: [0, 0, 1, 0],
+						h: "full",
+						grow: 1,
+						minH: 0,
+						dir: "vertical",
+						size: state.generalHeight,
+						minSize: 140,
+						maxSize: placement === "panel" ? 600 : 440,
+						onResize: view.Handler((ev) => {
+							if (typeof ev.size === "number") {
+								state.generalHeight = ev.size;
+								changed.Fire();
+							}
+						}),
 					},
-					[
-						overviewHeaderRow,
-						state.error
-							? ui.text(state.error, {
-									size: 12,
-									color: "status-danger",
-								})
-							: null,
-						state.generalCollapsed
-							? null
-							: ui.col({ w: "full", px: 6, gap: 10, pt: 2 }, [
-									ui.markdown({
-										source: review.summary,
-										size: "small",
-										w: "full",
-									}),
-									readOnly
-										? null
-										: ui.field({
-												editor: generalEditor,
-												placeholder:
-													"General feedback draft (leave empty to accept, or type to request changes)…",
-												multiline: true,
-												minH: 64,
-												w: "full",
-											}),
-									...generalComments.map((note) =>
-										ui.row({ w: "full", gap: 8, align: "start" }, [
-											ui.badge({ text: "General", variant: "accent" }),
-											ui.markdown({
-												source: note.text,
-												size: "small",
-												grow: 1,
-												minW: 0,
-											}),
-										]),
-									),
-									readOnly
-										? null
-										: ui.row({ w: "full", justify: "end", gap: 8 }, [
-												!willRequestChanges
-													? ui.button({
-															text: "Create PR",
-															size: "small",
-															variant: "outline",
-															disabled: state.busy,
-															onPress: view.Handler(() =>
-																finishAndCreatePR(sessionId, directory),
-															),
-														})
-													: null,
-												ui.button({
-													text: willRequestChanges
-														? "Request Changes"
-														: "Accept",
-													size: "small",
-													variant: willRequestChanges ? "danger" : "primary",
-													disabled: state.busy,
-													onPress: view.Handler(() =>
-														finishReview(sessionId, directory),
-													),
-												}),
-											]),
-								]),
-					],
+					[overviewPane, changesPane],
 				),
-				// Resizable body
-				splitPane,
 			],
 		);
 	}
@@ -2141,17 +2597,20 @@ export default plugin.defineWindow((ctx) => {
 											ui.spacer(),
 										],
 									),
-									ui.button({
-										text: "Sidebar",
+									ui.iconButton({
 										icon: "layout-right",
+										label: "Open in sidebar",
+										help: "Open in sidebar",
 										size: "small",
 										variant: "ghost",
 										onPress: view.Handler(() => {
 											openReviewInSidebar(props.sessionId, entry.id);
 										}),
 									}),
-									ui.button({
-										text: isExpanded ? "Collapse" : "Expand",
+									ui.iconButton({
+										icon: isExpanded ? "collapse" : "expand",
+										label: isExpanded ? "Collapse review" : "Expand review",
+										help: isExpanded ? "Collapse review" : "Expand review",
 										size: "small",
 										variant:
 											!isExpanded && entry.status === "pending"
@@ -2360,17 +2819,20 @@ export default plugin.defineWindow((ctx) => {
 									ui.spacer(),
 								],
 							),
-							ui.button({
-								text: "Sidebar",
+							ui.iconButton({
 								icon: "layout-right",
+								label: "Open in sidebar",
+								help: "Open in sidebar",
 								size: "small",
 								variant: "ghost",
 								onPress: view.Handler(() => {
 									openReviewInSidebar(sessionId, review.id, props.directory);
 								}),
 							}),
-							ui.button({
-								text: isExpanded ? "Collapse" : "Expand",
+							ui.iconButton({
+								icon: isExpanded ? "collapse" : "expand",
+								label: isExpanded ? "Collapse review" : "Expand review",
+								help: isExpanded ? "Collapse review" : "Expand review",
 								size: "small",
 								variant: isExpanded ? "ghost" : "primary",
 								onPress: view.Handler(() => {
@@ -2459,7 +2921,7 @@ export default plugin.defineWindow((ctx) => {
 			const collapsedKey = [...state.collapsedDirs].sort().join(",");
 			return view.Memo(
 				"dev-review-panel",
-				`${props.sessionId}:${props.width}:${state.loading}:${state.viewLoading}:${state.busy}:${state.error}:${isViewingHistory}:${isExpandedInline}:${review?.id ?? ""}:${review?.status ?? ""}:${review?.comments.length ?? 0}:${state.selectedFile}:${state.viewMode}:${state.fileFilter}:${state.treeWidth}:${state.narrowTreeHeight}:${state.generalCollapsed}:${collapsedKey}:${draftKey}:${editorVersions}:${changed.Version()}`,
+				`${props.sessionId}:${props.width}:${state.loading}:${state.viewLoading}:${state.busy}:${state.error}:${isViewingHistory}:${isExpandedInline}:${review?.id ?? ""}:${review?.status ?? ""}:${review?.comments.length ?? 0}:${state.selectedFile}:${state.viewMode}:${state.fileFilter}:${state.treeWidth}:${state.narrowTreeHeight}:${state.generalHeight}:${state.generalCollapsed}:${state.changesCollapsed}:${collapsedKey}:${draftKey}:${editorVersions}:${changed.Version()}`,
 				() => {
 					if ((state.loading || state.viewLoading) && !review) {
 						return ui.col(

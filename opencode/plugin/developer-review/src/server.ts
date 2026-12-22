@@ -88,7 +88,7 @@ export default Plugin.define({
 				editor.add({
 					name: "developer_review",
 					description:
-						"Wait for an explicit developer review of a frozen Git checkout. Use direct for uncommitted changes against HEAD; use feature with the full original branch-off commit SHA, not a moving ref. Write a clear Markdown summary covering what changed and why. Actively use annotations to highlight key changes, non-obvious decisions, risky areas, or questions directly on specific diff lines (using exact captured oldLine/newLine coordinates) so the developer can jump straight to what matters most.",
+						"Wait for an explicit developer review of a frozen Git checkout. Use direct for uncommitted changes against HEAD; use feature with the full original branch-off commit SHA, not a moving ref. Write a clear Markdown summary covering what changed and why. When relevant local environments or apps are running for verification, include Markdown links (e.g. `[app](http://127.0.0.1:5173)`) with brief verification hints in the summary — clicking them opens directly in OpenCode's built-in browser. Actively use annotations to highlight key changes, non-obvious decisions, risky areas, or questions directly on specific diff lines (using exact captured oldLine/newLine coordinates) so the developer can jump straight to what matters most.",
 					input: request,
 					async execute(input, call) {
 						const signal = call.signal;
