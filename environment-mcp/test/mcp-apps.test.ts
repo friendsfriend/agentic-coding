@@ -5,7 +5,10 @@ import * as z from "zod/v4";
 import {
 	type Capability,
 	ENVIRONMENT_APPLICATIONS_APP_URI,
+	ENVIRONMENT_HISTORY_APP_URI,
 	ENVIRONMENT_LAUNCH_APP_URI,
+	ENVIRONMENT_LOGS_APP_URI,
+	ENVIRONMENT_STATUS_APP_URI,
 	type EnvironmentCapabilities,
 } from "../src/interface/capabilities.ts";
 import { mcpAppMimeType } from "../src/mcp/apps.ts";
@@ -84,19 +87,145 @@ const envLaunch: Capability = {
 	}),
 };
 
+const statusResult = {
+	scope: {
+		id: "00000000-0000-4000-8000-000000000002",
+		state: "active",
+		revision: 3,
+	},
+	owned: [
+		{
+			id: "00000000-0000-4000-8000-000000000003",
+			app: "api",
+			kind: "container",
+			runtimeId: "0123456789abcdef",
+			createdAt: 1760000000000,
+			workspace: "/fixture/repo",
+		},
+	],
+	authority:
+		"Observation only; borrowed dependencies are absent from this list and are never stopped here.",
+};
+
+const historyResult = {
+	operations: [
+		{
+			id: "00000000-0000-4000-8000-000000000004",
+			scope: "00000000-0000-4000-8000-000000000002",
+			kind: "launch",
+			digest: "a".repeat(64),
+			state: "completed",
+			revision: 4,
+			createdAt: 1760000000000,
+			updatedAt: 1760000005000,
+			subject: {
+				app: "api",
+				target: "start",
+				action: "run",
+				repository: "/fixture/repo",
+			},
+			historical: false,
+			inspectionRequired: false,
+			hasResult: true,
+			outcome: "completed",
+		},
+	],
+	total: 1,
+	nextOffset: null,
+};
+
+const logsResult = {
+	app: "api",
+	tail: 200,
+	historical: false,
+	output: "line one\nERROR boom",
+};
+
+const envStatus: Capability = {
+	name: "env_status",
+	description: "Read scope state and owned resources.",
+	inputSchema: z.strictObject({
+		repository: z.string().optional(),
+		workspace: z.string().optional(),
+		appFamily: z.boolean().optional(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Show scope status" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_STATUS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => statusResult,
+};
+
+const envHistory: Capability = {
+	name: "env_history",
+	description: "List durable operation summaries.",
+	inputSchema: z.strictObject({
+		offset: z.number().int().min(0).max(128).default(0),
+		limit: z.number().int().min(1).max(20).default(20),
+		repository: z.string().optional(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Operation history" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_HISTORY_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => historyResult,
+};
+
+const envLogs: Capability = {
+	name: "env_logs",
+	description: "Read bounded owned logs.",
+	inputSchema: z.strictObject({
+		app: z.string(),
+		tail: z.number().int().min(1).max(1000).default(200),
+		grep: z.string().optional(),
+		repository: z.string().optional(),
+		worktree: z.string().optional(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Show owned logs" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_LOGS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => logsResult,
+};
+
 const capabilities: EnvironmentCapabilities = {
-	list: () => [envList, envLaunch],
-	invoke: async (name) =>
-		name === "env_launch"
-			? {
-					operation: {
-						id: "00000000-0000-4000-8000-000000000001",
-						state: "issued",
-						subject: { app: "api", target: "start" },
-					},
-					receipt: null,
-				}
-			: applications,
+	list: () => [envList, envLaunch, envStatus, envHistory, envLogs],
+	invoke: async (name) => {
+		if (name === "env_launch")
+			return {
+				operation: {
+					id: "00000000-0000-4000-8000-000000000001",
+					state: "issued",
+					subject: { app: "api", target: "start" },
+				},
+				receipt: null,
+			};
+		if (name === "env_status") return statusResult;
+		if (name === "env_history") return historyResult;
+		if (name === "env_logs") return logsResult;
+		return applications;
+	},
 };
 
 async function connect() {
@@ -161,6 +290,107 @@ test("env_list advertises its app view, serves the self-contained view resource,
 		expect(result.content).toEqual([
 			{ type: "text", text: JSON.stringify(applications) },
 		]);
+	} finally {
+		await client.close();
+		await server.close();
+	}
+});
+
+test("read-only status, history and logs views advertise, serve and keep text fallbacks", async () => {
+	const { server, client } = await connect();
+	try {
+		const { tools } = await client.listTools();
+		const { resources } = await client.listResources();
+		const views = [
+			{
+				tool: "env_status",
+				uri: ENVIRONMENT_STATUS_APP_URI,
+				name: "Environment status",
+				title: "Environment status",
+				arguments: { repository: "/fixture/repo" },
+				snippets: [
+					"<title>Environment status</title>",
+					"env_status",
+					"Authorized scopes",
+					"Owned resources",
+					"containerDimensions",
+				],
+				result: statusResult,
+			},
+			{
+				tool: "env_history",
+				uri: ENVIRONMENT_HISTORY_APP_URI,
+				name: "Operation history",
+				title: "Operation history",
+				arguments: { offset: 0, limit: 20 },
+				snippets: [
+					"<title>Operation history</title>",
+					"env_history",
+					"env_operation",
+					"Previous",
+					"Next",
+					"containerDimensions",
+				],
+				result: historyResult,
+			},
+			{
+				tool: "env_logs",
+				uri: ENVIRONMENT_LOGS_APP_URI,
+				name: "Owned logs",
+				title: "Owned logs",
+				arguments: { app: "api" },
+				snippets: [
+					"<title>Owned logs</title>",
+					"env_logs",
+					"Filter log lines",
+					"tok-error",
+					"containerDimensions",
+				],
+				result: logsResult,
+			},
+		];
+		for (const view of views) {
+			expect(tools.find((tool) => tool.name === view.tool)?._meta).toEqual({
+				ui: {
+					resourceUri: view.uri,
+					visibility: ["model", "app"],
+				},
+			});
+			expect(resources).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						uri: view.uri,
+						name: view.name,
+						title: view.title,
+						mimeType: mcpAppMimeType,
+					}),
+				]),
+			);
+			const read = await client.readResource({ uri: view.uri });
+			const [content] = read.contents;
+			if (!content || !("text" in content))
+				throw new Error("Expected a text UI resource");
+			expect(content).toMatchObject({
+				uri: view.uri,
+				mimeType: mcpAppMimeType,
+				_meta: { ui: { csp: {} } },
+			});
+			expect(content.text).toContain("ui/initialize");
+			for (const snippet of view.snippets) {
+				expect(content.text).toContain(snippet);
+			}
+			expect(content.text).not.toMatch(/https?:\/\//);
+
+			const result = await client.callTool({
+				name: view.tool,
+				arguments: view.arguments,
+			});
+			expect(result.isError).not.toBe(true);
+			expect(result.structuredContent).toEqual(view.result);
+			expect(result.content).toEqual([
+				{ type: "text", text: JSON.stringify(view.result) },
+			]);
+		}
 	} finally {
 		await client.close();
 		await server.close();

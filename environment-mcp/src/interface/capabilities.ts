@@ -45,6 +45,9 @@ export type CapabilityMcpApp = {
 export const ENVIRONMENT_APPLICATIONS_APP_URI =
 	"ui://environment-mcp/applications";
 export const ENVIRONMENT_LAUNCH_APP_URI = "ui://environment-mcp/launch";
+export const ENVIRONMENT_STATUS_APP_URI = "ui://environment-mcp/status";
+export const ENVIRONMENT_HISTORY_APP_URI = "ui://environment-mcp/history";
+export const ENVIRONMENT_LOGS_APP_URI = "ui://environment-mcp/logs";
 export type Capability = {
 	name: string;
 	description: string;
@@ -2946,6 +2949,10 @@ export function createCapabilities(deps: {
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 				async ({ offset, limit, repository }) =>
 					history(offset, limit, repository),
+				{
+					resourceUri: ENVIRONMENT_HISTORY_APP_URI,
+					visibility: ["model", "app"],
+				},
 			),
 		);
 	}
@@ -3142,6 +3149,10 @@ export function createCapabilities(deps: {
 						throw error;
 					}
 				},
+				{
+					resourceUri: ENVIRONMENT_STATUS_APP_URI,
+					visibility: ["model", "app"],
+				},
 			),
 			capability(
 				"env_container_stats",
@@ -3233,6 +3244,10 @@ export function createCapabilities(deps: {
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 				async ({ app, tail, grep, repository, worktree }, { signal }) =>
 					execution.logs(app, tail, signal, grep, repository, worktree),
+				{
+					resourceUri: ENVIRONMENT_LOGS_APP_URI,
+					visibility: ["model", "app"],
+				},
 			),
 		);
 	}

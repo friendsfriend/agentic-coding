@@ -4,15 +4,23 @@ import type {
 } from "@modelcontextprotocol/server";
 import {
 	ENVIRONMENT_APPLICATIONS_APP_URI,
+	ENVIRONMENT_HISTORY_APP_URI,
 	ENVIRONMENT_LAUNCH_APP_URI,
+	ENVIRONMENT_LOGS_APP_URI,
+	ENVIRONMENT_STATUS_APP_URI,
 	type EnvironmentCapabilities,
 } from "../interface/capabilities.ts";
 import applicationsHtml from "./apps/available-applications.html.txt" with {
 	type: "text",
 };
+import historyViewHtml from "./apps/history-view.html.txt" with {
+	type: "text",
+};
 import launchConsoleHtml from "./apps/launch-console.html.txt" with {
 	type: "text",
 };
+import logsViewHtml from "./apps/logs-view.html.txt" with { type: "text" };
+import statusViewHtml from "./apps/status-view.html.txt" with { type: "text" };
 
 export const mcpAppMimeType = "text/html;profile=mcp-app";
 
@@ -59,6 +67,54 @@ const resources: ReadonlyMap<string, McpAppResource> = new Map([
 				_meta: { ui: { csp: {} } },
 			},
 			html: launchConsoleHtml,
+		},
+	],
+	[
+		ENVIRONMENT_STATUS_APP_URI,
+		{
+			uri: ENVIRONMENT_STATUS_APP_URI,
+			name: "Environment status",
+			config: {
+				title: "Environment status",
+				description:
+					"Read-only scope state, owned resources and observed workspace workloads.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: statusViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_HISTORY_APP_URI,
+		{
+			uri: ENVIRONMENT_HISTORY_APP_URI,
+			name: "Operation history",
+			config: {
+				title: "Operation history",
+				description:
+					"Paged durable operation summaries with read-only receipt detail.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: historyViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_LOGS_APP_URI,
+		{
+			uri: ENVIRONMENT_LOGS_APP_URI,
+			name: "Owned logs",
+			config: {
+				title: "Owned logs",
+				description:
+					"Read-only current or retained logs for one owned application instance.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: logsViewHtml,
 		},
 	],
 ]);

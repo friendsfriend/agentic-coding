@@ -1,0 +1,1128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Owned logs</title>
+<style>
+:root {
+	--ct-base: #eff1f5;
+	--ct-mantle: #e6e9ef;
+	--ct-crust: #dce0e8;
+	--ct-surface0: #ccd0da;
+	--ct-surface1: #bcc0cc;
+	--ct-surface2: #acb0be;
+	--ct-text: #4c4f69;
+	--ct-text-strong: #3e4159;
+	--ct-subtext1: #50536b;
+	--ct-subtext0: #595c74;
+	--ct-overlay1: #5c5f77;
+	--ct-overlay0: #6c6f85;
+	--ct-lavender: #3545a8;
+	--ct-green: #0f6210;
+	--ct-yellow: #7f4c00;
+	--ct-red: #a80c2e;
+	--ct-mauve: #6a2fae;
+	--ct-teal: #0e5f68;
+	--ct-radius: 10px;
+	color-scheme: light;
+	font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+	font-size: 13px;
+	line-height: 1.45;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme]) {
+		--ct-base: #1e1e2e;
+		--ct-mantle: #181825;
+		--ct-crust: #11111b;
+		--ct-surface0: #313244;
+		--ct-surface1: #45475a;
+		--ct-surface2: #585b70;
+		--ct-text: #cdd6f4;
+		--ct-text-strong: #cdd6f4;
+		--ct-subtext1: #bac2de;
+		--ct-subtext0: #a6adc8;
+		--ct-overlay1: #7f849c;
+		--ct-overlay0: #6c7086;
+		--ct-lavender: #b4befe;
+		--ct-green: #a6e3a1;
+		--ct-yellow: #f9e2af;
+		--ct-red: #f38ba8;
+		--ct-mauve: #cba6f7;
+		--ct-teal: #94e2d5;
+		color-scheme: dark;
+	}
+}
+:root[data-theme="dark"] {
+	--ct-base: #1e1e2e;
+	--ct-mantle: #181825;
+	--ct-crust: #11111b;
+	--ct-surface0: #313244;
+	--ct-surface1: #45475a;
+	--ct-surface2: #585b70;
+	--ct-text: #cdd6f4;
+	--ct-text-strong: #cdd6f4;
+	--ct-subtext1: #bac2de;
+	--ct-subtext0: #a6adc8;
+	--ct-overlay1: #7f849c;
+	--ct-overlay0: #6c7086;
+	--ct-lavender: #b4befe;
+	--ct-green: #a6e3a1;
+	--ct-yellow: #f9e2af;
+	--ct-red: #f38ba8;
+	--ct-mauve: #cba6f7;
+	--ct-teal: #94e2d5;
+	color-scheme: dark;
+}
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+[hidden] {
+	display: none !important;
+}
+html,
+body {
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	background: var(--ct-base);
+}
+body {
+	color: var(--ct-text);
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+}
+.mono {
+	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace);
+}
+button {
+	height: 26px;
+	padding: 0 9px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 6px;
+	background: var(--ct-surface0);
+	color: var(--ct-subtext1);
+	font: inherit;
+	cursor: pointer;
+}
+button:hover:not(:disabled) {
+	background: var(--ct-surface1);
+	color: var(--ct-text-strong);
+}
+button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+button:focus-visible {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: 1px;
+}
+#view {
+	padding: 8px;
+	background: var(--ct-base);
+}
+.panel {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	background: var(--ct-mantle);
+	border: 1px solid var(--ct-surface0);
+	border-radius: var(--ct-radius);
+	overflow: hidden;
+}
+.panel-header {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 10px;
+	flex-shrink: 0;
+	padding: 10px 12px;
+	background: var(--ct-crust);
+	border-bottom: 1px solid var(--ct-surface0);
+}
+.header-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.title-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 7px;
+	min-width: 0;
+}
+.eyebrow {
+	color: var(--ct-subtext0);
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	line-height: 16px;
+	text-transform: uppercase;
+}
+h1 {
+	margin: 0;
+	color: var(--ct-text);
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 19px;
+	overflow-wrap: anywhere;
+}
+.state-chip {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+	padding: 0 7px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 999px;
+	background: var(--ct-surface0);
+	color: var(--ct-subtext1);
+	font-size: 11px;
+	line-height: 18px;
+	white-space: nowrap;
+}
+.state-chip[data-tone="success"] {
+	color: var(--ct-green);
+}
+.state-chip[data-tone="warning"] {
+	color: var(--ct-yellow);
+}
+.state-chip[data-tone="error"] {
+	color: var(--ct-red);
+}
+.context-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+}
+.context-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	padding: 2px 7px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 7px;
+	background: var(--ct-surface0);
+	color: var(--ct-text);
+	line-height: 16px;
+}
+.context-key {
+	color: var(--ct-subtext1);
+	font-size: 9px;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	line-height: 14px;
+	text-transform: uppercase;
+}
+.context-value {
+	color: var(--ct-text);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.context-primary .context-value {
+	color: var(--ct-lavender);
+}
+.header-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: 0 1 220px;
+	min-width: 0;
+}
+.search {
+	flex: 1;
+	min-width: 0;
+	height: 28px;
+	padding: 0 9px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 7px;
+	background: var(--ct-mantle);
+	color: var(--ct-text);
+	font: inherit;
+	font-size: 12px;
+	line-height: 16px;
+	-webkit-appearance: none;
+	appearance: none;
+}
+.search::placeholder {
+	color: var(--ct-subtext0);
+}
+.search:focus {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: 1px;
+	border-color: var(--ct-lavender);
+}
+.search::-webkit-search-cancel-button {
+	cursor: pointer;
+}
+.icon-button {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--ct-subtext0);
+}
+.icon-button:hover:not(:disabled) {
+	background: var(--ct-surface0);
+	color: var(--ct-lavender);
+}
+.error {
+	margin: 8px 12px 0;
+	padding: 7px 9px;
+	border: 1px solid var(--ct-red);
+	border-radius: 7px;
+	background: var(--ct-crust);
+	color: var(--ct-red);
+	font-size: 12px;
+	line-height: 17px;
+	overflow-wrap: anywhere;
+	flex-shrink: 0;
+}
+.panel-body {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	flex: 1 1 auto;
+	padding: 10px 12px;
+	overflow: hidden;
+}
+.log-pane {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	flex: 1 1 auto;
+	border: 1px solid var(--ct-surface0);
+	border-radius: 8px;
+	background: var(--ct-mantle);
+	overflow: hidden;
+}
+.log-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 34px;
+	flex-shrink: 0;
+	padding: 4px 10px;
+	background: var(--ct-crust);
+	border-bottom: 1px solid var(--ct-surface0);
+}
+.log-title {
+	color: var(--ct-text);
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 16px;
+	white-space: nowrap;
+}
+.log-meta {
+	min-width: 0;
+	color: var(--ct-subtext0);
+	font-size: 11px;
+	line-height: 16px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.log-output {
+	margin: 0;
+	height: 420px;
+	min-height: 120px;
+	flex: 1 1 auto;
+	padding: 9px 10px;
+	overflow: auto;
+	background: var(--ct-mantle);
+	color: var(--ct-subtext1);
+	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace);
+	font-size: 11px;
+	line-height: 16px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	scrollbar-width: thin;
+	scrollbar-color: var(--ct-surface1) transparent;
+}
+.log-output:focus-visible {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: -2px;
+}
+.log-output:empty::before {
+	content: attr(data-placeholder);
+	color: var(--ct-overlay1);
+}
+.log-output::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+.log-output::-webkit-scrollbar-thumb {
+	background: var(--ct-surface1);
+	border-radius: 999px;
+}
+.log-output::-webkit-scrollbar-track {
+	background: transparent;
+}
+.tok-time {
+	color: var(--ct-subtext0);
+}
+.tok-info {
+	color: var(--ct-lavender);
+}
+.tok-warn {
+	color: var(--ct-yellow);
+}
+.tok-error {
+	color: var(--ct-red);
+}
+.tok-ok {
+	color: var(--ct-green);
+}
+.tok-step {
+	color: var(--ct-mauve);
+	font-weight: 600;
+}
+.tok-key {
+	color: var(--ct-teal);
+}
+.tok-string {
+	color: var(--ct-green);
+}
+.tok-url {
+	color: var(--ct-lavender);
+}
+.tok-number {
+	color: var(--ct-yellow);
+}
+.tok-debug {
+	color: var(--ct-teal);
+}
+.footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-shrink: 0;
+	padding: 6px 12px;
+	background: var(--ct-crust);
+	border-top: 1px solid var(--ct-surface0);
+}
+.footer-status {
+	min-width: 0;
+	color: var(--ct-subtext0);
+	font-size: 12px;
+	line-height: 16px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.footer-status:empty {
+	display: none;
+}
+.footer-meta {
+	flex-shrink: 0;
+	color: var(--ct-overlay1);
+	font-size: 11px;
+	line-height: 16px;
+	white-space: nowrap;
+}
+@media (max-width: 700px) {
+	.panel-header {
+		flex-wrap: wrap;
+		padding: 8px 10px;
+	}
+	.header-actions {
+		flex: 1 1 100%;
+	}
+	.search {
+		width: auto;
+	}
+	.error {
+		margin: 8px 10px 0;
+	}
+	.panel-body {
+		padding: 8px 10px;
+	}
+	.log-output {
+		height: 320px;
+	}
+	.footer {
+		padding: 6px 10px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	* {
+		transition: none !important;
+	}
+}
+</style>
+</head>
+<body>
+<div id="view">
+	<section id="panel" class="panel" aria-label="Owned logs">
+		<header class="panel-header">
+			<div class="header-main">
+				<div class="title-line">
+					<span class="eyebrow">Logs</span>
+					<h1 id="title">Owned logs</h1>
+					<span id="state-chip" class="state-chip" hidden></span>
+				</div>
+				<div id="context-line" class="context-line"></div>
+			</div>
+			<div class="header-actions">
+				<input id="filter" class="search" type="search" placeholder="Filter log lines" aria-label="Filter log lines" autocomplete="off" spellcheck="false">
+				<button id="refresh" class="icon-button" type="button" aria-label="Reload logs" title="Reload logs">
+					<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+						<path d="M13.25 8A5.25 5.25 0 1 1 11.7 4.24M13.25 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+					</svg>
+				</button>
+			</div>
+		</header>
+		<div id="error" class="error" role="alert" hidden></div>
+		<div class="panel-body">
+			<section class="log-pane" aria-label="Owned logs">
+				<div class="log-header">
+					<span class="log-title">Owned logs</span>
+					<span id="log-meta" class="log-meta"></span>
+				</div>
+				<pre id="log-output" class="log-output" tabindex="0" aria-label="Owned application logs" data-placeholder="No log lines returned."></pre>
+			</section>
+		</div>
+		<footer class="footer">
+			<span id="footer-status" class="footer-status" role="status"></span>
+			<span id="footer-meta" class="footer-meta mono"></span>
+		</footer>
+	</section>
+</div>
+<script>
+(function () {
+	"use strict";
+
+	var parentWindow = window.parent;
+	var nextId = 1;
+	var pending = new Map();
+	var lastHeight = -1;
+	var state = {
+		input: null,
+		result: null,
+		loading: false,
+		requestSeq: 0,
+		filter: "",
+		containerHeight: 0,
+		containerMaxHeight: 0
+	};
+
+	var els = {
+		view: document.getElementById("view"),
+		panel: document.getElementById("panel"),
+		title: document.getElementById("title"),
+		stateChip: document.getElementById("state-chip"),
+		contextLine: document.getElementById("context-line"),
+		filter: document.getElementById("filter"),
+		refresh: document.getElementById("refresh"),
+		error: document.getElementById("error"),
+		logMeta: document.getElementById("log-meta"),
+		logOutput: document.getElementById("log-output"),
+		footerStatus: document.getElementById("footer-status"),
+		footerMeta: document.getElementById("footer-meta")
+	};
+
+	function send(message) {
+		parentWindow.postMessage(message, "*");
+	}
+
+	function request(method, params) {
+		return new Promise(function (resolve, reject) {
+			var id = nextId++;
+			pending.set(id, { resolve: resolve, reject: reject });
+			send({
+				jsonrpc: "2.0",
+				id: id,
+				method: method,
+				params: params || {}
+			});
+		});
+	}
+
+	function notify(method, params) {
+		send({ jsonrpc: "2.0", method: method, params: params || {} });
+	}
+
+	function reportHeight() {
+		var height = Math.ceil(els.view.getBoundingClientRect().height);
+		if (height > 0 && height !== lastHeight) {
+			lastHeight = height;
+			notify("ui/notifications/size-changed", { height: height });
+		}
+	}
+
+	function fitToContainer() {
+		var limit =
+			state.containerHeight > 0
+				? state.containerHeight
+				: state.containerMaxHeight;
+		if (!(limit > 0)) {
+			els.panel.style.maxHeight = "";
+			return;
+		}
+		els.panel.style.maxHeight = Math.max(0, Math.floor(limit - 16)) + "px";
+	}
+
+	var heightFrame = 0;
+	var scheduleHeight = function () {
+		fitToContainer();
+		reportHeight();
+		if (heightFrame) cancelAnimationFrame(heightFrame);
+		heightFrame = requestAnimationFrame(function () {
+			heightFrame = 0;
+			fitToContainer();
+			reportHeight();
+		});
+	};
+
+	if (typeof ResizeObserver === "function") {
+		new ResizeObserver(scheduleHeight).observe(els.view);
+	}
+	window.addEventListener("resize", scheduleHeight);
+
+	function applyHostContext(context) {
+		if (!context || typeof context !== "object") return;
+		if (context.theme === "dark" || context.theme === "light") {
+			document.documentElement.setAttribute("data-theme", context.theme);
+		}
+		if ("containerDimensions" in context) {
+			var dimensions =
+				context.containerDimensions &&
+				typeof context.containerDimensions === "object"
+					? context.containerDimensions
+					: {};
+			state.containerHeight =
+				typeof dimensions.height === "number" &&
+				Number.isFinite(dimensions.height) &&
+				dimensions.height > 0
+					? dimensions.height
+					: 0;
+			state.containerMaxHeight =
+				!state.containerHeight &&
+				typeof dimensions.maxHeight === "number" &&
+				Number.isFinite(dimensions.maxHeight) &&
+				dimensions.maxHeight > 0
+					? dimensions.maxHeight
+					: 0;
+		}
+		var styles = context.styles;
+		if (styles && typeof styles === "object") {
+			if (styles.variables && typeof styles.variables === "object") {
+				Object.keys(styles.variables).forEach(function (name) {
+					if (name.slice(0, 2) !== "--") return;
+					var value = styles.variables[name];
+					if (typeof value === "string") {
+						document.documentElement.style.setProperty(name, value);
+					}
+				});
+			}
+			if (
+				styles.css &&
+				typeof styles.css.fonts === "string" &&
+				!document.getElementById("host-fonts")
+			) {
+				var fontStyle = document.createElement("style");
+				fontStyle.id = "host-fonts";
+				fontStyle.textContent = styles.css.fonts;
+				document.head.appendChild(fontStyle);
+			}
+		}
+		scheduleHeight();
+	}
+
+	function text(value) {
+		return typeof value === "string" ? value : "";
+	}
+
+	function element(tag, className, content) {
+		var node = document.createElement(tag);
+		if (className) node.className = className;
+		if (content !== undefined) node.textContent = content;
+		return node;
+	}
+
+	function clear(node) {
+		node.textContent = "";
+	}
+
+	function inputObject(params) {
+		if (!params || typeof params !== "object") return null;
+		return params.arguments && typeof params.arguments === "object"
+			? params.arguments
+			: params;
+	}
+
+	function resultText(result) {
+		if (!result || !Array.isArray(result.content)) return "";
+		return result.content
+			.filter(function (part) {
+				return part && part.type === "text" && typeof part.text === "string";
+			})
+			.map(function (part) {
+				return part.text;
+			})
+			.join(" ");
+	}
+
+	function payloadFrom(result) {
+		if (!result || typeof result !== "object") return null;
+		if (result.isError === true) {
+			throw new Error(
+				resultText(result) || "The environment server refused the request."
+			);
+		}
+		if (
+			result.structuredContent &&
+			typeof result.structuredContent === "object"
+		) {
+			return result.structuredContent;
+		}
+		var raw = resultText(result);
+		if (!raw) return null;
+		try {
+			var parsed = JSON.parse(raw);
+			return parsed && typeof parsed === "object" ? parsed : null;
+		} catch (error) {
+			return null;
+		}
+	}
+
+	function shortRepository(path) {
+		if (typeof path !== "string" || !path) return "";
+		var trimmed = path.replace(/\/+$/, "");
+		var index = trimmed.lastIndexOf("/");
+		return index >= 0 && index < trimmed.length - 1
+			? trimmed.slice(index + 1)
+			: trimmed;
+	}
+
+	function formatWhen(value) {
+		if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+			return "";
+		try {
+			return new Date(value).toLocaleString([], {
+				month: "short",
+				day: "numeric",
+				hour: "2-digit",
+				minute: "2-digit"
+			});
+		} catch (error) {
+			return "";
+		}
+	}
+
+	function sanitizeOutput(value) {
+		if (typeof value !== "string" || !value) return "";
+		return value
+			.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+			.replace(/\r\n?/g, "\n");
+	}
+
+	function splitLines(value) {
+		if (!value) return [];
+		var lines = value.split("\n");
+		if (lines.length && lines[lines.length - 1] === "") lines.pop();
+		return lines;
+	}
+
+	function showError(message) {
+		if (!message) {
+			els.error.hidden = true;
+			els.error.textContent = "";
+			return;
+		}
+		els.error.hidden = false;
+		els.error.textContent = message;
+	}
+
+	function appendContext(key, value, full) {
+		if (!value) return;
+		var chip = element("span", "context-chip context-primary");
+		chip.appendChild(element("span", "context-key", key));
+		chip.appendChild(element("span", "context-value", value));
+		if (full && full !== value) chip.title = full;
+		els.contextLine.appendChild(chip);
+	}
+
+	var logTokenPattern =
+		/(==>|=>|\[\+\]|Step \d+(?:\/\d+)?|#\d+|\[\d+\/\d+\]|\[[A-Za-z0-9_.-]+\])|(https?:\/\/[^\s"'<>]+)|(\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?\b|\[\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\]|\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\b)|(\b(?:FATAL|CRITICAL|ERROR|ERR|FAILED|FAILURE|FAIL)\b)|(\bWARN(?:ING)?\b)|(\bDEBUG\b|\bTRACE\b)|(\bINFO\b|\bNOTICE\b)|(\bOK\b|\bSUCCESS\b|\bDONE\b|\bREADY\b)|("[^"\n]*"|'[^'\n]*')|(\b[A-Za-z_][A-Za-z0-9_.-]*(?=\s*=))|(\b\d+(?:\.\d+)?(?:ms|µs|us|ns|s|m|h|KB|KiB|MB|MiB|GB|GiB|B|%)\b|\b\d+(?:\.\d+)?\b)/gi;
+	var logTokenClasses = [
+		null,
+		"tok-step",
+		"tok-url",
+		"tok-time",
+		"tok-error",
+		"tok-warn",
+		"tok-debug",
+		"tok-info",
+		"tok-ok",
+		"tok-string",
+		"tok-key",
+		"tok-number"
+	];
+
+	function appendHighlightedLine(fragment, line) {
+		if (!line) return;
+		logTokenPattern.lastIndex = 0;
+		var lastIndex = 0;
+		var match;
+		while ((match = logTokenPattern.exec(line)) !== null) {
+			if (match.index > lastIndex) {
+				fragment.appendChild(
+					document.createTextNode(line.slice(lastIndex, match.index))
+				);
+			}
+			var className = "";
+			for (var group = 1; group < match.length; group++) {
+				if (match[group] !== undefined) {
+					className = logTokenClasses[group] || "";
+					break;
+				}
+			}
+			if (className) {
+				fragment.appendChild(element("span", className, match[0]));
+			} else {
+				fragment.appendChild(document.createTextNode(match[0]));
+			}
+			lastIndex = match.index + match[0].length;
+			if (match[0].length === 0) logTokenPattern.lastIndex++;
+		}
+		if (lastIndex < line.length) {
+			fragment.appendChild(document.createTextNode(line.slice(lastIndex)));
+		}
+	}
+
+	function renderLogOutput(output, value) {
+		if (output._renderedLog === value) return;
+		var hadOutput = output._renderedLog !== undefined;
+		var wasAtBottom =
+			!hadOutput ||
+			output.scrollHeight -
+				output.scrollTop -
+				output.clientHeight <=
+				8;
+		var previousTop = output.scrollTop;
+		output._renderedLog = value;
+		output.textContent = "";
+		if (value) {
+			var fragment = document.createDocumentFragment();
+			var lines = value.split("\n");
+			for (var index = 0; index < lines.length; index++) {
+				if (index > 0) {
+					fragment.appendChild(document.createTextNode("\n"));
+				}
+				appendHighlightedLine(fragment, lines[index]);
+			}
+			output.appendChild(fragment);
+		}
+		if (wasAtBottom) output.scrollTop = output.scrollHeight;
+		else output.scrollTop = Math.min(previousTop, output.scrollHeight);
+	}
+
+	function renderHeader() {
+		var input =
+			state.input && typeof state.input === "object" ? state.input : {};
+		var result =
+			state.result && typeof state.result === "object" ? state.result : null;
+		els.title.textContent =
+			text(result && result.app) || text(input.app) || "Owned logs";
+		clear(els.contextLine);
+		var worktree = text(input.worktree);
+		var repository = text(input.repository);
+		if (worktree && worktree !== repository) {
+			appendContext("Worktree", shortRepository(worktree), worktree);
+		} else if (repository) {
+			appendContext("Repository", shortRepository(repository), repository);
+		} else if (worktree) {
+			appendContext("Worktree", shortRepository(worktree), worktree);
+		}
+		if (result && typeof result.historical === "boolean") {
+			els.stateChip.hidden = false;
+			els.stateChip.textContent = result.historical
+				? "Historical"
+				: "Current";
+			els.stateChip.setAttribute(
+				"data-tone",
+				result.historical ? "warning" : "success"
+			);
+		} else {
+			els.stateChip.hidden = true;
+			els.stateChip.textContent = "";
+			els.stateChip.removeAttribute("data-tone");
+		}
+	}
+
+	function filteredLines(lines) {
+		var needle = state.filter;
+		if (!needle) return lines;
+		var lower = needle.toLowerCase();
+		return lines.filter(function (line) {
+			return line.toLowerCase().indexOf(lower) !== -1;
+		});
+	}
+
+	function renderContent() {
+		var result =
+			state.result && typeof state.result === "object" ? state.result : null;
+		if (!result) {
+			els.logMeta.textContent = state.loading ? "Loading…" : "Unavailable";
+			els.logOutput.setAttribute(
+				"data-placeholder",
+				state.loading ? "Loading logs…" : "Logs unavailable."
+			);
+			renderLogOutput(els.logOutput, "");
+			return;
+		}
+		var raw = sanitizeOutput(text(result.output));
+		var lines = splitLines(raw);
+		var visible = filteredLines(lines);
+		var placeholder = "No log lines returned.";
+		if (lines.length && !visible.length) {
+			placeholder = "No lines match the filter.";
+		}
+		els.logOutput.setAttribute("data-placeholder", placeholder);
+		if (!lines.length) {
+			els.logMeta.textContent = "0 lines";
+		} else if (state.filter) {
+			els.logMeta.textContent =
+				visible.length + " of " + lines.length + " lines";
+		} else {
+			els.logMeta.textContent =
+				lines.length + (lines.length === 1 ? " line" : " lines");
+		}
+		renderLogOutput(els.logOutput, visible.join("\n"));
+	}
+
+	function renderFooter() {
+		els.refresh.disabled = state.loading;
+		var input =
+			state.input && typeof state.input === "object" ? state.input : {};
+		var result =
+			state.result && typeof state.result === "object" ? state.result : null;
+		var status = "";
+		var meta = [];
+		var statusTitle = "";
+		if (state.loading) {
+			status = "Refreshing…";
+		} else if (result) {
+			if (result.historical === true) {
+				var retained = formatWhen(result.retainedAt);
+				status = retained
+					? "Retained after stop · " + retained
+					: "Retained after stop";
+				statusTitle = retained
+					? "Historical logs retained at " + retained
+					: "Historical logs retained after stop";
+			} else {
+				status = "Current owned output · server-redacted";
+			}
+		}
+		var tailValue =
+			retainedTail(input, result);
+		if (tailValue !== null) meta.push("tail " + tailValue);
+		if (text(input.grep)) meta.push("grep \"" + text(input.grep) + "\"");
+		var metaText = meta.join(" · ");
+		if (status !== els.footerStatus.textContent) {
+			els.footerStatus.textContent = status;
+		}
+		if (statusTitle) els.footerStatus.title = statusTitle;
+		else els.footerStatus.removeAttribute("title");
+		if (metaText !== els.footerMeta.textContent) {
+			els.footerMeta.textContent = metaText;
+		}
+		if (metaText) els.footerMeta.title = metaText;
+		else els.footerMeta.removeAttribute("title");
+	}
+
+	function retainedTail(input, result) {
+		if (typeof input.tail === "number" && Number.isFinite(input.tail))
+			return input.tail;
+		if (result && typeof result.tail === "number" && Number.isFinite(result.tail))
+			return result.tail;
+		return null;
+	}
+
+	function renderAll() {
+		renderHeader();
+		renderContent();
+		renderFooter();
+		scheduleHeight();
+	}
+
+	function toolArguments() {
+		var source =
+			state.input && typeof state.input === "object" ? state.input : {};
+		var args = {};
+		if (typeof source.app === "string") args.app = source.app;
+		else if (state.result && typeof state.result.app === "string")
+			args.app = state.result.app;
+		if (typeof source.tail === "number") args.tail = source.tail;
+		if (typeof source.grep === "string" && source.grep)
+			args.grep = source.grep;
+		if (typeof source.repository === "string")
+			args.repository = source.repository;
+		if (typeof source.worktree === "string")
+			args.worktree = source.worktree;
+		return args;
+	}
+
+	function refresh() {
+		if (state.loading) return;
+		state.loading = true;
+		showError("");
+		renderFooter();
+		scheduleHeight();
+		var seq = state.requestSeq + 1;
+		state.requestSeq = seq;
+		request("tools/call", {
+			name: "env_logs",
+			arguments: toolArguments()
+		})
+			.then(function (result) {
+				if (seq !== state.requestSeq) return;
+				state.loading = false;
+				try {
+					var payload = payloadFrom(result);
+					if (!payload || typeof payload !== "object")
+						throw new Error(
+							"The environment server returned unreadable logs."
+						);
+					state.result = payload;
+					showError("");
+					renderAll();
+				} catch (error) {
+					showError(
+						error && error.message ? error.message : String(error)
+					);
+					renderAll();
+				}
+			})
+			.catch(function (error) {
+				if (seq !== state.requestSeq) return;
+				state.loading = false;
+				showError(
+					"Could not reload logs: " +
+						(error && error.message ? error.message : String(error))
+				);
+				renderAll();
+			});
+	}
+
+	function applyToolInput(params) {
+		var input = inputObject(params);
+		if (!input) return;
+		state.input = input;
+		if (!state.result) state.loading = true;
+		renderAll();
+	}
+
+	function adoptResult(result) {
+		var payload = payloadFrom(result);
+		if (!payload || typeof payload !== "object") {
+			throw new Error("The environment server returned unreadable logs.");
+		}
+		state.result = payload;
+		state.loading = false;
+		showError("");
+		renderAll();
+	}
+
+	els.refresh.addEventListener("click", refresh);
+	els.filter.addEventListener("input", function () {
+		state.filter = els.filter.value;
+		renderContent();
+		scheduleHeight();
+	});
+
+	window.addEventListener("message", function (event) {
+		if (event.source !== parentWindow) return;
+		var data = event.data;
+		if (!data || typeof data !== "object") return;
+		if (
+			data.id !== undefined &&
+			data.method === undefined &&
+			pending.has(data.id)
+		) {
+			var entry = pending.get(data.id);
+			pending.delete(data.id);
+			if (data.error) {
+				entry.reject(
+					new Error(
+						data.error && data.error.message
+							? data.error.message
+							: "Request failed"
+					)
+				);
+			} else {
+				entry.resolve(data.result);
+			}
+			return;
+		}
+		if (data.method === "ui/notifications/tool-input") {
+			applyToolInput(data.params);
+			return;
+		}
+		if (data.method === "ui/notifications/tool-result") {
+			try {
+				adoptResult(data.params);
+			} catch (error) {
+				state.loading = false;
+				showError(error && error.message ? error.message : String(error));
+				renderAll();
+			}
+			return;
+		}
+		if (data.method === "ui/notifications/host-context-changed") {
+			applyHostContext(data.params);
+			return;
+		}
+		if (data.method === "ui/resource-teardown" && data.id !== undefined) {
+			send({ jsonrpc: "2.0", id: data.id, result: {} });
+		}
+	});
+
+	async function initialize() {
+		try {
+			var result = await request("ui/initialize", {
+				protocolVersion: "2026-01-26",
+				capabilities: {},
+				clientInfo: {
+					name: "environment-mcp-logs",
+					version: "0.1.0"
+				}
+			});
+			applyHostContext(
+				result && result.hostContext ? result.hostContext : {}
+			);
+		} catch (error) {
+			showError(
+				"Could not initialize the logs view: " +
+					(error && error.message ? error.message : String(error))
+			);
+		}
+		notify("ui/notifications/initialized", {});
+		renderAll();
+	}
+
+	renderAll();
+	initialize();
+})();
+</script>
+</body>
+</html>

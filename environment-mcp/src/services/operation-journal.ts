@@ -18,6 +18,7 @@ import {
 	type OperationEventRecord,
 	operationEventData,
 	operationEventSchema,
+	operationOutcome,
 } from "../domain/operation-event.ts";
 import type { SharedService } from "../domain/shared-service.ts";
 import {
@@ -587,7 +588,11 @@ export function openOperationJournal(
 							.slice(offset, offset + limit)
 							.map((operation) => {
 								const { result, ...view } = operationView(operation, host);
-								return { ...view, hasResult: result !== undefined };
+								return {
+									...view,
+									outcome: operationOutcome(operation),
+									hasResult: result !== undefined,
+								};
 							}),
 						total: operations.length,
 						nextOffset:

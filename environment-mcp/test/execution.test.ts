@@ -337,9 +337,17 @@ test("direct command/compose execution is one-use, fails closed and stops only o
 				(operation) =>
 					operation.kind === "executable" &&
 					operation.state === "completed" &&
+					operation.outcome === "completed" &&
 					operation.hasResult,
 			),
 		).toBe(true);
+		expect(
+			history.operations.find((operation) => operation.id === failed.id),
+		).toMatchObject({
+			state: "completed",
+			outcome: "failed",
+			hasResult: true,
+		});
 		expect(JSON.stringify(agent.history())).not.toContain("plan");
 		// Borrowed PostgreSQL is never in the owned ledger or stop list.
 		expect(calls.some((call) => call.includes("postgres"))).toBe(false);

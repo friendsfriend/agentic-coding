@@ -83,11 +83,13 @@ Agents are not required to poll as a permanent workflow.
 
 ## MCP Apps view (experimental)
 
-`env_list` and `env_launch` declare MCP Apps tool views through
-`_meta.ui.resourceUri`. The same capability registry entry supplies the MCP
-tool metadata, so there is no separate app action table. The server serves the
-self-contained HTML documents at `ui://environment-mcp/applications` and
-`ui://environment-mcp/launch` from `resources/list` and `resources/read` with
+`env_list`, `env_launch`, `env_status`, `env_history` and `env_logs` declare
+MCP Apps tool views through `_meta.ui.resourceUri`. The same capability
+registry entry supplies the MCP tool metadata, so there is no separate app
+action table. The server serves the self-contained HTML documents at
+`ui://environment-mcp/applications`, `ui://environment-mcp/launch`,
+`ui://environment-mcp/status`, `ui://environment-mcp/history` and
+`ui://environment-mcp/logs` from `resources/list` and `resources/read` with
 MIME type `text/html;profile=mcp-app` and an empty CSP origin allow-list. The
 built server embeds the documents, so standalone and stdio-bridge deployments
 serve the same bytes.
@@ -121,15 +123,35 @@ tracks the latest output across the sequential flow, scrolls away from the
 bottom to pause, and re-enables when the user scrolls back to the bottom. A
 completed launch automatically focuses Startup logs loaded through `env_logs`
 with a Reload control. The console stays read-only: it does not stop, retry or
-approve the operation. Both views size the frame to their content without page
-scrollbars and shrink the launch log area when the host container reports a
-lower maximum height; only log panes and the detail body scroll internally.
+approve the operation.
 
-Controls in both views call tools back through the host's `tools/call` proxy,
-so the existing session/scope authorization and tool permission flow still
-apply; the views never receive credentials or runtime handles. Views appear
-inline under the tool call and can be moved to the side panel by the desktop
-host.
+`env_status` renders the same themed read-only frame for scope and workspace
+observations. Single-scope results list owned resources with kind, runtime ID,
+worktree and creation time; workspace results list bounded owned workloads
+with running/exited/unknown chips, source, engine health, worktree and
+operation attribution. Aggregated multi-repository status adds one card per
+authorized scope with its state, revision and owned count. Truncation and
+unmanaged-workspace notes are surfaced, and Refresh re-reads `env_status`.
+
+`env_history` lists durable receipt summaries newest first with state, kind,
+subject, worktree, time and operation ID, marking inspection holds and
+historical receipts. Previous and Next page through `env_history` while
+preserving the repository filter, and Refresh reloads the current page.
+Selecting an entry opens a read-only detail screen loaded through
+`env_operation` that shows stages and Readiness with the same color semantics,
+artifacts, endpoints, failure details and syntax-highlighted receipt output;
+Back returns to the list. `env_logs` shows bounded current or retained logs in
+a syntax-highlighted pane with app/worktree context, a Current/Historical chip
+and a local line filter; Refresh calls `env_logs` again with the original tail
+and grep, and retained windows report when they were captured.
+
+All views size the frame to their content without page scrollbars, cap
+themselves to the host `containerDimensions` maximum height, and scroll only
+the detail/list body or log/output panes internally. Controls in every view
+call existing tools back through the host's `tools/call` proxy, so the
+existing session/scope authorization and tool permission flow still apply; the
+views never receive credentials or runtime handles. Views appear inline under
+the tool call and can be moved to the side panel by the desktop host.
 
 Hosts without MCP Apps support (TUI, web, ACP, or the flag disabled) keep the
 ordinary text and `structuredContent` result, and MCP Apps is desktop-only in

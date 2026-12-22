@@ -1,0 +1,1394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Environment status</title>
+<style>
+:root {
+	--ct-base: #eff1f5;
+	--ct-mantle: #e6e9ef;
+	--ct-crust: #dce0e8;
+	--ct-surface0: #ccd0da;
+	--ct-surface1: #bcc0cc;
+	--ct-surface2: #acb0be;
+	--ct-text: #4c4f69;
+	--ct-text-strong: #3e4159;
+	--ct-subtext1: #50536b;
+	--ct-subtext0: #595c74;
+	--ct-overlay1: #5c5f77;
+	--ct-overlay0: #6c6f85;
+	--ct-lavender: #3545a8;
+	--ct-green: #0f6210;
+	--ct-yellow: #7f4c00;
+	--ct-red: #a80c2e;
+	--ct-mauve: #6a2fae;
+	--ct-teal: #0e5f68;
+	--ct-radius: 10px;
+	color-scheme: light;
+	font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+	font-size: 13px;
+	line-height: 1.45;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme]) {
+		--ct-base: #1e1e2e;
+		--ct-mantle: #181825;
+		--ct-crust: #11111b;
+		--ct-surface0: #313244;
+		--ct-surface1: #45475a;
+		--ct-surface2: #585b70;
+		--ct-text: #cdd6f4;
+		--ct-text-strong: #cdd6f4;
+		--ct-subtext1: #bac2de;
+		--ct-subtext0: #a6adc8;
+		--ct-overlay1: #7f849c;
+		--ct-overlay0: #6c7086;
+		--ct-lavender: #b4befe;
+		--ct-green: #a6e3a1;
+		--ct-yellow: #f9e2af;
+		--ct-red: #f38ba8;
+		--ct-mauve: #cba6f7;
+		--ct-teal: #94e2d5;
+		color-scheme: dark;
+	}
+}
+:root[data-theme="dark"] {
+	--ct-base: #1e1e2e;
+	--ct-mantle: #181825;
+	--ct-crust: #11111b;
+	--ct-surface0: #313244;
+	--ct-surface1: #45475a;
+	--ct-surface2: #585b70;
+	--ct-text: #cdd6f4;
+	--ct-text-strong: #cdd6f4;
+	--ct-subtext1: #bac2de;
+	--ct-subtext0: #a6adc8;
+	--ct-overlay1: #7f849c;
+	--ct-overlay0: #6c7086;
+	--ct-lavender: #b4befe;
+	--ct-green: #a6e3a1;
+	--ct-yellow: #f9e2af;
+	--ct-red: #f38ba8;
+	--ct-mauve: #cba6f7;
+	--ct-teal: #94e2d5;
+	color-scheme: dark;
+}
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+[hidden] {
+	display: none !important;
+}
+html,
+body {
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	background: var(--ct-base);
+}
+body {
+	color: var(--ct-text);
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+}
+.mono {
+	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace);
+}
+button {
+	height: 26px;
+	padding: 0 9px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 6px;
+	background: var(--ct-surface0);
+	color: var(--ct-subtext1);
+	font: inherit;
+	cursor: pointer;
+}
+button:hover:not(:disabled) {
+	background: var(--ct-surface1);
+	color: var(--ct-text-strong);
+}
+button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+button:focus-visible {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: 1px;
+}
+#view {
+	padding: 8px;
+	background: var(--ct-base);
+}
+.panel {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	background: var(--ct-mantle);
+	border: 1px solid var(--ct-surface0);
+	border-radius: var(--ct-radius);
+	overflow: hidden;
+}
+.panel-header {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 10px;
+	flex-shrink: 0;
+	padding: 10px 12px;
+	background: var(--ct-crust);
+	border-bottom: 1px solid var(--ct-surface0);
+}
+.header-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+}
+.title-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 7px;
+	min-width: 0;
+}
+.eyebrow {
+	color: var(--ct-subtext0);
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	line-height: 16px;
+	text-transform: uppercase;
+}
+h1 {
+	margin: 0;
+	color: var(--ct-text);
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 19px;
+	overflow-wrap: anywhere;
+}
+.state-chip {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+	padding: 0 7px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 999px;
+	background: var(--ct-surface0);
+	color: var(--ct-subtext1);
+	font-size: 11px;
+	line-height: 18px;
+	white-space: nowrap;
+}
+.state-chip[data-tone="success"] {
+	color: var(--ct-green);
+}
+.state-chip[data-tone="warning"] {
+	color: var(--ct-yellow);
+}
+.state-chip[data-tone="error"] {
+	color: var(--ct-red);
+}
+.context-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+}
+.context-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	padding: 2px 7px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 7px;
+	background: var(--ct-surface0);
+	color: var(--ct-text);
+	line-height: 16px;
+}
+.context-key {
+	color: var(--ct-subtext1);
+	font-size: 9px;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	line-height: 14px;
+	text-transform: uppercase;
+}
+.context-value {
+	color: var(--ct-text);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.context-primary .context-value {
+	color: var(--ct-lavender);
+}
+.icon-button {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--ct-subtext0);
+}
+.icon-button:hover:not(:disabled) {
+	background: var(--ct-surface0);
+	color: var(--ct-lavender);
+}
+.error,
+.notice {
+	margin: 8px 12px 0;
+	padding: 7px 9px;
+	border: 1px solid var(--ct-red);
+	border-radius: 7px;
+	background: var(--ct-crust);
+	color: var(--ct-red);
+	font-size: 12px;
+	line-height: 17px;
+	overflow-wrap: anywhere;
+	flex-shrink: 0;
+}
+.notice {
+	margin: 0;
+	border-color: var(--ct-yellow);
+	color: var(--ct-yellow);
+	font-size: 11px;
+	line-height: 16px;
+}
+.panel-body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-height: 0;
+	flex: 1 1 auto;
+	padding: 10px 12px 12px;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	scrollbar-color: var(--ct-surface1) transparent;
+}
+.panel-body::-webkit-scrollbar {
+	width: 8px;
+}
+.panel-body::-webkit-scrollbar-thumb {
+	background: var(--ct-surface1);
+	border-radius: 999px;
+}
+.panel-body::-webkit-scrollbar-track {
+	background: transparent;
+}
+.metrics {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.metric {
+	--tone: var(--ct-subtext0);
+	display: flex;
+	flex-direction: column;
+	min-width: 88px;
+	padding: 5px 9px 6px;
+	border: 1px solid var(--tone);
+	border-radius: 7px;
+	background: var(--ct-crust);
+}
+.metric[data-tone="accent"] {
+	--tone: var(--ct-lavender);
+}
+.metric[data-tone="success"] {
+	--tone: var(--ct-green);
+}
+.metric[data-tone="warning"] {
+	--tone: var(--ct-yellow);
+}
+.metric[data-tone="error"] {
+	--tone: var(--ct-red);
+}
+.metric-value {
+	color: var(--tone);
+	font-size: 14px;
+	font-weight: 700;
+	line-height: 18px;
+}
+.metric-label {
+	color: var(--ct-subtext1);
+	font-size: 10px;
+	line-height: 14px;
+}
+.section {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+}
+.section-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+	min-width: 0;
+}
+.section-title {
+	margin: 0;
+	color: var(--ct-text);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 17px;
+}
+.section-meta {
+	color: var(--ct-subtext0);
+	font-size: 11px;
+	line-height: 16px;
+	white-space: nowrap;
+}
+.items {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.item {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 10px;
+	min-width: 0;
+	padding: 8px 10px;
+	border: 1px solid var(--ct-surface0);
+	border-radius: 8px;
+	background: var(--ct-base);
+}
+.item-main {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	flex: 1;
+}
+.item-title {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+}
+.app-name {
+	color: var(--ct-text);
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 18px;
+	overflow-wrap: anywhere;
+}
+.kind-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 0 6px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 999px;
+	background: var(--ct-surface0);
+	color: var(--ct-subtext1);
+	font-size: 10px;
+	line-height: 16px;
+	white-space: nowrap;
+}
+.item-sub {
+	color: var(--ct-subtext0);
+	font-size: 11px;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-shrink: 0;
+	padding: 6px 12px;
+	background: var(--ct-crust);
+	border-top: 1px solid var(--ct-surface0);
+}
+.footer-status {
+	min-width: 0;
+	color: var(--ct-subtext0);
+	font-size: 12px;
+	line-height: 16px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.footer-status:empty {
+	display: none;
+}
+.footer-meta {
+	flex-shrink: 0;
+	color: var(--ct-overlay1);
+	font-size: 11px;
+	line-height: 16px;
+	white-space: nowrap;
+}
+.empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 3px;
+	margin: auto 0;
+	padding: 24px 12px;
+	text-align: center;
+}
+.empty strong {
+	color: var(--ct-text);
+	font-size: 13px;
+	font-weight: 600;
+}
+.empty-detail {
+	max-width: 440px;
+	color: var(--ct-subtext0);
+	font-size: 12px;
+	line-height: 17px;
+}
+@media (max-width: 700px) {
+	.panel-header {
+		padding: 8px 10px;
+	}
+	.panel-body {
+		padding: 8px 10px 10px;
+	}
+	.error {
+		margin: 8px 10px 0;
+	}
+	.footer {
+		padding: 6px 10px;
+	}
+	.item {
+		padding: 7px 8px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	* {
+		transition: none !important;
+	}
+}
+</style>
+</head>
+<body>
+<div id="view">
+	<section id="panel" class="panel" aria-label="Environment status">
+		<header class="panel-header">
+			<div class="header-main">
+				<div class="title-line">
+					<span class="eyebrow">Status</span>
+					<h1 id="title">Environment status</h1>
+					<span id="state-chip" class="state-chip" hidden></span>
+				</div>
+				<div id="context-line" class="context-line"></div>
+			</div>
+			<button id="refresh" class="icon-button" type="button" aria-label="Refresh status" title="Refresh">
+				<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+					<path d="M13.25 8A5.25 5.25 0 1 1 11.7 4.24M13.25 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+				</svg>
+			</button>
+		</header>
+		<div id="error" class="error" role="alert" hidden></div>
+		<div id="body" class="panel-body">
+			<div id="metrics" class="metrics" aria-label="Status summary" hidden></div>
+			<div id="notice" class="notice" role="status" hidden></div>
+			<section id="scopes-section" class="section" aria-label="Authorized scopes" hidden>
+				<div class="section-head">
+					<h2 class="section-title">Authorized scopes</h2>
+					<span id="scopes-meta" class="section-meta"></span>
+				</div>
+				<div id="scopes" class="items"></div>
+			</section>
+			<section id="details-section" class="section" aria-label="Status details" hidden>
+				<div class="section-head">
+					<h2 id="section-title" class="section-title">Owned resources</h2>
+					<span id="section-meta" class="section-meta"></span>
+				</div>
+				<div id="items" class="items"></div>
+			</section>
+			<div id="empty" class="empty" hidden>
+				<strong id="empty-title"></strong>
+				<div id="empty-detail" class="empty-detail"></div>
+			</div>
+		</div>
+		<footer class="footer">
+			<span id="footer-status" class="footer-status" role="status"></span>
+			<span id="footer-meta" class="footer-meta mono"></span>
+		</footer>
+	</section>
+</div>
+<script>
+(function () {
+	"use strict";
+
+	var parentWindow = window.parent;
+	var nextId = 1;
+	var pending = new Map();
+	var lastHeight = -1;
+	var state = {
+		input: null,
+		result: null,
+		loading: false,
+		requestSeq: 0,
+		containerHeight: 0,
+		containerMaxHeight: 0
+	};
+
+	var els = {
+		view: document.getElementById("view"),
+		panel: document.getElementById("panel"),
+		title: document.getElementById("title"),
+		stateChip: document.getElementById("state-chip"),
+		contextLine: document.getElementById("context-line"),
+		refresh: document.getElementById("refresh"),
+		error: document.getElementById("error"),
+		metrics: document.getElementById("metrics"),
+		notice: document.getElementById("notice"),
+		scopesSection: document.getElementById("scopes-section"),
+		scopesMeta: document.getElementById("scopes-meta"),
+		scopes: document.getElementById("scopes"),
+		detailsSection: document.getElementById("details-section"),
+		sectionTitle: document.getElementById("section-title"),
+		sectionMeta: document.getElementById("section-meta"),
+		items: document.getElementById("items"),
+		empty: document.getElementById("empty"),
+		emptyTitle: document.getElementById("empty-title"),
+		emptyDetail: document.getElementById("empty-detail"),
+		footerStatus: document.getElementById("footer-status"),
+		footerMeta: document.getElementById("footer-meta")
+	};
+
+	function send(message) {
+		parentWindow.postMessage(message, "*");
+	}
+
+	function request(method, params) {
+		return new Promise(function (resolve, reject) {
+			var id = nextId++;
+			pending.set(id, { resolve: resolve, reject: reject });
+			send({
+				jsonrpc: "2.0",
+				id: id,
+				method: method,
+				params: params || {}
+			});
+		});
+	}
+
+	function notify(method, params) {
+		send({ jsonrpc: "2.0", method: method, params: params || {} });
+	}
+
+	function reportHeight() {
+		var height = Math.ceil(els.view.getBoundingClientRect().height);
+		if (height > 0 && height !== lastHeight) {
+			lastHeight = height;
+			notify("ui/notifications/size-changed", { height: height });
+		}
+	}
+
+	function fitToContainer() {
+		var limit =
+			state.containerHeight > 0
+				? state.containerHeight
+				: state.containerMaxHeight;
+		if (!(limit > 0)) {
+			els.panel.style.maxHeight = "";
+			return;
+		}
+		els.panel.style.maxHeight = Math.max(0, Math.floor(limit - 16)) + "px";
+	}
+
+	var heightFrame = 0;
+	var scheduleHeight = function () {
+		fitToContainer();
+		reportHeight();
+		if (heightFrame) cancelAnimationFrame(heightFrame);
+		heightFrame = requestAnimationFrame(function () {
+			heightFrame = 0;
+			fitToContainer();
+			reportHeight();
+		});
+	};
+
+	if (typeof ResizeObserver === "function") {
+		new ResizeObserver(scheduleHeight).observe(els.view);
+	}
+	window.addEventListener("resize", scheduleHeight);
+
+	function applyHostContext(context) {
+		if (!context || typeof context !== "object") return;
+		if (context.theme === "dark" || context.theme === "light") {
+			document.documentElement.setAttribute("data-theme", context.theme);
+		}
+		if ("containerDimensions" in context) {
+			var dimensions =
+				context.containerDimensions &&
+				typeof context.containerDimensions === "object"
+					? context.containerDimensions
+					: {};
+			state.containerHeight =
+				typeof dimensions.height === "number" &&
+				Number.isFinite(dimensions.height) &&
+				dimensions.height > 0
+					? dimensions.height
+					: 0;
+			state.containerMaxHeight =
+				!state.containerHeight &&
+				typeof dimensions.maxHeight === "number" &&
+				Number.isFinite(dimensions.maxHeight) &&
+				dimensions.maxHeight > 0
+					? dimensions.maxHeight
+					: 0;
+		}
+		var styles = context.styles;
+		if (styles && typeof styles === "object") {
+			if (styles.variables && typeof styles.variables === "object") {
+				Object.keys(styles.variables).forEach(function (name) {
+					if (name.slice(0, 2) !== "--") return;
+					var value = styles.variables[name];
+					if (typeof value === "string") {
+						document.documentElement.style.setProperty(name, value);
+					}
+				});
+			}
+			if (
+				styles.css &&
+				typeof styles.css.fonts === "string" &&
+				!document.getElementById("host-fonts")
+			) {
+				var fontStyle = document.createElement("style");
+				fontStyle.id = "host-fonts";
+				fontStyle.textContent = styles.css.fonts;
+				document.head.appendChild(fontStyle);
+			}
+		}
+		scheduleHeight();
+	}
+
+	function text(value) {
+		return typeof value === "string" ? value : "";
+	}
+
+	function element(tag, className, content) {
+		var node = document.createElement(tag);
+		if (className) node.className = className;
+		if (content !== undefined) node.textContent = content;
+		return node;
+	}
+
+	function clear(node) {
+		node.textContent = "";
+	}
+
+	function capitalize(value) {
+		return value ? value.charAt(0).toUpperCase() + value.slice(1) : "";
+	}
+
+	function inputObject(params) {
+		if (!params || typeof params !== "object") return null;
+		return params.arguments && typeof params.arguments === "object"
+			? params.arguments
+			: params;
+	}
+
+	function resultText(result) {
+		if (!result || !Array.isArray(result.content)) return "";
+		return result.content
+			.filter(function (part) {
+				return part && part.type === "text" && typeof part.text === "string";
+			})
+			.map(function (part) {
+				return part.text;
+			})
+			.join(" ");
+	}
+
+	function payloadFrom(result) {
+		if (!result || typeof result !== "object") return null;
+		if (result.isError === true) {
+			throw new Error(
+				resultText(result) || "The environment server refused the request."
+			);
+		}
+		if (
+			result.structuredContent &&
+			typeof result.structuredContent === "object"
+		) {
+			return result.structuredContent;
+		}
+		var raw = resultText(result);
+		if (!raw) return null;
+		try {
+			var parsed = JSON.parse(raw);
+			return parsed && typeof parsed === "object" ? parsed : null;
+		} catch (error) {
+			return null;
+		}
+	}
+
+	function shortRepository(path) {
+		if (typeof path !== "string" || !path) return "";
+		var trimmed = path.replace(/\/+$/, "");
+		var index = trimmed.lastIndexOf("/");
+		return index >= 0 && index < trimmed.length - 1
+			? trimmed.slice(index + 1)
+			: trimmed;
+	}
+
+	function shortRuntimeId(value) {
+		if (!value) return "";
+		if (/^[0-9a-f]{64}$/i.test(value)) return value.slice(0, 12) + "…";
+		return value;
+	}
+
+	function formatWhen(value) {
+		if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+			return "";
+		try {
+			return new Date(value).toLocaleString([], {
+				month: "short",
+				day: "numeric",
+				hour: "2-digit",
+				minute: "2-digit"
+			});
+		} catch (error) {
+			return "";
+		}
+	}
+
+	function showError(message) {
+		if (!message) {
+			els.error.hidden = true;
+			els.error.textContent = "";
+			return;
+		}
+		els.error.hidden = false;
+		els.error.textContent = message;
+	}
+
+	function toolArguments() {
+		var source =
+			state.input && typeof state.input === "object" ? state.input : {};
+		var args = {};
+		if (typeof source.repository === "string")
+			args.repository = source.repository;
+		if (typeof source.workspace === "string")
+			args.workspace = source.workspace;
+		if (source.appFamily === true) args.appFamily = true;
+		return args;
+	}
+
+	function appendContext(key, value, full, primary) {
+		if (!value) return;
+		var chip = element(
+			"span",
+			"context-chip" + (primary ? " context-primary" : "")
+		);
+		chip.appendChild(element("span", "context-key", key));
+		chip.appendChild(element("span", "context-value", value));
+		if (full && full !== value) chip.title = full;
+		els.contextLine.appendChild(chip);
+	}
+
+	function appendMetric(value, label, tone) {
+		var box = element("div", "metric");
+		if (tone) box.setAttribute("data-tone", tone);
+		box.appendChild(element("span", "metric-value", String(value)));
+		box.appendChild(element("span", "metric-label", label));
+		els.metrics.appendChild(box);
+	}
+
+	function appendJoined(parts, separator) {
+		var row = element("div", "item-sub");
+		parts.forEach(function (part, index) {
+			if (!part) return;
+			if (row.childNodes.length) {
+				row.appendChild(document.createTextNode(separator));
+			}
+			if (typeof part === "string") {
+				row.appendChild(document.createTextNode(part));
+			} else {
+				row.appendChild(part);
+			}
+		});
+		return row;
+	}
+
+	function showEmpty(title, detail) {
+		els.empty.hidden = false;
+		els.emptyTitle.textContent = title;
+		els.emptyDetail.textContent = detail;
+	}
+
+	function stateTone(value) {
+		if (value === "active" || value === "running") return "success";
+		if (value === "closing" || value === "unknown" || value === "starting")
+			return "warning";
+		if (value === "interrupted") return "error";
+		return "neutral";
+	}
+
+	function renderHeader() {
+		var input =
+			state.input && typeof state.input === "object" ? state.input : {};
+		var payload =
+			state.result && typeof state.result === "object" ? state.result : null;
+		var workspaceMode = Boolean(payload && Array.isArray(payload.workloads));
+		var scopes =
+			!workspaceMode &&
+			payload &&
+			!text(input.repository) &&
+			Array.isArray(payload.scopes)
+				? payload.scopes
+				: [];
+		var locationPath = workspaceMode
+			? text(input.workspace)
+			: text(input.repository) || text(input.workspace);
+		els.title.textContent = locationPath
+			? shortRepository(locationPath)
+			: scopes.length
+				? "All scopes"
+				: workspaceMode
+					? "Workspace workloads"
+					: "Scope status";
+		clear(els.contextLine);
+		if (workspaceMode) {
+			if (text(input.workspace))
+				appendContext(
+					"Workspace",
+					shortRepository(input.workspace),
+					input.workspace,
+					true
+				);
+			if (input.appFamily === true)
+				appendContext(
+					"Scope",
+					"App family",
+					"Includes all authorized worktrees in this Git family"
+				);
+		} else if (text(input.repository)) {
+			appendContext(
+				"Repository",
+				shortRepository(input.repository),
+				input.repository,
+				true
+			);
+		} else if (scopes.length) {
+			appendContext(
+				"Scopes",
+				scopes.length + (scopes.length === 1 ? " repository" : " repositories"),
+				"All authorized repository scopes",
+				true
+			);
+		} else if (payload && payload.scope && text(payload.scope.id)) {
+			appendContext(
+				"Scope",
+				payload.scope.id.slice(0, 8),
+				payload.scope.id,
+				true
+			);
+		}
+		if (
+			payload &&
+			payload.scope &&
+			text(payload.scope.state) &&
+			!scopes.length
+		) {
+			var scopeState = text(payload.scope.state);
+			els.stateChip.hidden = false;
+			els.stateChip.textContent = capitalize(scopeState);
+			els.stateChip.setAttribute("data-tone", stateTone(scopeState));
+		} else {
+			els.stateChip.hidden = true;
+			els.stateChip.textContent = "";
+			els.stateChip.removeAttribute("data-tone");
+		}
+	}
+
+	function renderMetrics(owned, workloads, scopeCount) {
+		clear(els.metrics);
+		if (Array.isArray(workloads)) {
+			if (!workloads.length) {
+				els.metrics.hidden = true;
+				return;
+			}
+			var running = 0;
+			var exited = 0;
+			var unknown = 0;
+			workloads.forEach(function (workload) {
+				if (!workload || typeof workload !== "object") return;
+				if (workload.state === "running") running += 1;
+				else if (workload.state === "exited") exited += 1;
+				else unknown += 1;
+			});
+			appendMetric(workloads.length, "Workloads", "accent");
+			appendMetric(running, "Running", "success");
+			appendMetric(exited, "Exited", "neutral");
+			appendMetric(unknown, "Unknown", "warning");
+			els.metrics.hidden = false;
+			return;
+		}
+		var hasScopes = typeof scopeCount === "number" && scopeCount > 0;
+		if (!owned.length && !hasScopes) {
+			els.metrics.hidden = true;
+			return;
+		}
+		if (hasScopes) appendMetric(scopeCount, "Scopes", "neutral");
+		var containers = 0;
+		var processes = 0;
+		var other = 0;
+		owned.forEach(function (entry) {
+			if (!entry || typeof entry !== "object") return;
+			if (entry.kind === "container") containers += 1;
+			else if (entry.kind === "process") processes += 1;
+			else other += 1;
+		});
+		appendMetric(owned.length, "Owned", "accent");
+		appendMetric(containers, "Containers", "neutral");
+		appendMetric(processes, "Processes", "neutral");
+		appendMetric(other, "Other", "neutral");
+		els.metrics.hidden = false;
+	}
+
+	function renderScopeItem(scope) {
+		var item = element("div", "item");
+		var main = element("div", "item-main");
+		var title = element("div", "item-title");
+		var repository = text(scope.repository);
+		var name = element(
+			"span",
+			"app-name",
+			repository ? shortRepository(repository) : "Scope"
+		);
+		if (repository) name.title = repository;
+		title.appendChild(name);
+		title.appendChild(element("span", "kind-badge", "scope"));
+		main.appendChild(title);
+		var parts = [];
+		if (text(scope.id)) {
+			var idNode = element("span", "mono", scope.id.slice(0, 8));
+			idNode.title = scope.id;
+			parts.push(idNode);
+		}
+		if (typeof scope.revision === "number") {
+			parts.push("rev " + scope.revision);
+		}
+		var owned = typeof scope.owned === "number" ? scope.owned : null;
+		if (owned !== null) parts.push(owned + " owned");
+		if (parts.length) main.appendChild(appendJoined(parts, " · "));
+		item.appendChild(main);
+		var scopeState = text(scope.state) || "unknown";
+		var chip = element("span", "state-chip", capitalize(scopeState));
+		chip.setAttribute("data-tone", stateTone(scopeState));
+		item.appendChild(chip);
+		return item;
+	}
+
+	function renderResourceItem(resource) {
+		var item = element("div", "item");
+		var main = element("div", "item-main");
+		var title = element("div", "item-title");
+		title.appendChild(
+			element("span", "app-name", text(resource.app) || "Resource")
+		);
+		title.appendChild(
+			element("span", "kind-badge", text(resource.kind) || "resource")
+		);
+		main.appendChild(title);
+		var parts = [];
+		if (text(resource.runtimeId)) {
+			var runtime = element(
+				"span",
+				"mono",
+				shortRuntimeId(text(resource.runtimeId))
+			);
+			runtime.title = text(resource.runtimeId);
+			parts.push(runtime);
+		}
+		var workspace = text(resource.workspace) || text(resource.instance);
+		if (workspace) {
+			var workspaceNode = element("span", "", shortRepository(workspace));
+			workspaceNode.title = workspace;
+			parts.push(workspaceNode);
+		}
+		var created = formatWhen(resource.createdAt);
+		if (created) {
+			var createdNode = element("span", "", "created " + created);
+			try {
+				createdNode.title = new Date(resource.createdAt).toISOString();
+			} catch (error) {
+				/* Keep the formatted label without a tooltip. */
+			}
+			parts.push(createdNode);
+		}
+		if (parts.length) main.appendChild(appendJoined(parts, " · "));
+		item.appendChild(main);
+		if (text(resource.id)) item.title = "Resource " + text(resource.id);
+		return item;
+	}
+
+	function renderWorkloadItem(workload) {
+		var item = element("div", "item");
+		var main = element("div", "item-main");
+		var title = element("div", "item-title");
+		title.appendChild(
+			element("span", "app-name", text(workload.app) || "Workload")
+		);
+		title.appendChild(
+			element("span", "kind-badge", text(workload.kind) || "workload")
+		);
+		if (text(workload.service)) {
+			title.appendChild(
+				element("span", "kind-badge mono", text(workload.service))
+			);
+		}
+		main.appendChild(title);
+		var parts = [];
+		if (text(workload.source))
+			parts.push(element("span", "mono", text(workload.source)));
+		if (text(workload.engineHealth)) {
+			parts.push("engine " + text(workload.engineHealth));
+		}
+		if (
+			workload.worktree &&
+			typeof workload.worktree === "object" &&
+			text(workload.worktree.directory)
+		) {
+			var worktree = element(
+				"span",
+				"",
+				shortRepository(workload.worktree.directory) +
+					(workload.worktree.main === true ? " · main" : "")
+			);
+			worktree.title = workload.worktree.directory;
+			parts.push(worktree);
+		}
+		if (text(workload.operationId)) {
+			var operation = element(
+				"span",
+				"mono",
+				"op " + workload.operationId.slice(0, 8)
+			);
+			operation.title = workload.operationId;
+			parts.push(operation);
+		}
+		if (parts.length) main.appendChild(appendJoined(parts, " · "));
+		item.appendChild(main);
+		var workloadState = text(workload.state) || "unknown";
+		var chip = element("span", "state-chip", capitalize(workloadState));
+		chip.setAttribute("data-tone", stateTone(workloadState));
+		item.appendChild(chip);
+		return item;
+	}
+
+	function renderBody() {
+		clear(els.metrics);
+		clear(els.items);
+		els.metrics.hidden = true;
+		els.notice.hidden = true;
+		els.notice.textContent = "";
+		clear(els.scopes);
+		els.scopesMeta.textContent = "";
+		els.scopesSection.hidden = true;
+		els.detailsSection.hidden = true;
+		els.empty.hidden = true;
+		els.emptyTitle.textContent = "";
+		els.emptyDetail.textContent = "";
+		if (!state.result || typeof state.result !== "object") {
+			showEmpty(
+				state.loading ? "Loading status…" : "Status unavailable",
+				state.loading
+					? "Reading the current environment observation."
+					: "Open the tool call again to load status details."
+			);
+			return;
+		}
+		var payload = state.result;
+		if (Array.isArray(payload.workloads)) {
+			if (text(payload.note) === "workspace-not-managed") {
+				showEmpty(
+					"Workspace not managed",
+					"This worktree is outside this controller's managed scope or has no configured app directory."
+				);
+				return;
+			}
+			renderMetrics(null, payload.workloads);
+			if (payload.truncated === true) {
+				els.notice.hidden = false;
+				els.notice.textContent =
+					"Additional workloads were truncated by the observation limit.";
+			}
+			var workloadCount = payload.workloads.length;
+			els.sectionTitle.textContent = "Owned workloads";
+			els.sectionMeta.textContent =
+				workloadCount + (workloadCount === 1 ? " workload" : " workloads");
+			if (!workloadCount) {
+				showEmpty(
+					"No owned workloads",
+					"No controller-owned processes, containers or Helm releases are recorded for this workspace."
+				);
+				return;
+			}
+			payload.workloads.forEach(function (workload) {
+				if (!workload || typeof workload !== "object") return;
+				els.items.appendChild(renderWorkloadItem(workload));
+			});
+			els.detailsSection.hidden = false;
+			return;
+		}
+		if (payload.scope && typeof payload.scope === "object") {
+			var owned = Array.isArray(payload.owned) ? payload.owned : [];
+			var scopes = Array.isArray(payload.scopes) ? payload.scopes : [];
+			renderMetrics(owned, null, scopes.length);
+			if (scopes.length) {
+				els.scopesMeta.textContent =
+					scopes.length + (scopes.length === 1 ? " repository" : " repositories");
+				scopes.forEach(function (scope) {
+					if (!scope || typeof scope !== "object") return;
+					els.scopes.appendChild(renderScopeItem(scope));
+				});
+				els.scopesSection.hidden = false;
+			}
+			els.sectionTitle.textContent = "Owned resources";
+			els.sectionMeta.textContent =
+				owned.length + (owned.length === 1 ? " resource" : " resources");
+			if (!owned.length) {
+				showEmpty(
+					"No owned resources",
+					"This scope has no owned containers, processes, Helm releases or networks. Borrowed dependencies are not listed here."
+				);
+				return;
+			}
+			owned.forEach(function (resource) {
+				if (!resource || typeof resource !== "object") return;
+				els.items.appendChild(renderResourceItem(resource));
+			});
+			els.detailsSection.hidden = false;
+			return;
+		}
+		showEmpty(
+			"No status details",
+			"The status result did not include scope or workload observations."
+		);
+	}
+
+	function renderFooter() {
+		els.refresh.disabled = state.loading;
+		var payload =
+			state.result && typeof state.result === "object" ? state.result : null;
+		var status = "";
+		var meta = "";
+		var statusTitle = "";
+		var metaTitle = "";
+		if (state.loading) {
+			status = payload ? "Refreshing…" : "Loading status…";
+		} else if (payload) {
+			if (Array.isArray(payload.workloads)) {
+				status = "Observation only; running is not application health.";
+				var workloads = Array.isArray(payload.workloads)
+					? payload.workloads.length
+					: 0;
+				meta =
+					workloads +
+					(workloads === 1 ? " workload" : " workloads") +
+					(payload.truncated === true ? " · truncated" : "");
+			} else if (
+				Array.isArray(payload.scopes) &&
+				payload.scopes.length
+			) {
+				status = "Observation only; borrowed dependencies are absent.";
+				statusTitle =
+					text(payload.authority) || status;
+				var scopedOwned = Array.isArray(payload.owned)
+					? payload.owned.length
+					: 0;
+				meta =
+					payload.scopes.length +
+					(payload.scopes.length === 1 ? " scope" : " scopes") +
+					" · " +
+					scopedOwned +
+					" owned";
+			} else if (payload.scope && typeof payload.scope === "object") {
+				status = "Observation only; borrowed dependencies are absent.";
+				statusTitle = text(payload.authority) || status;
+				var scopeId = text(payload.scope.id);
+				var revision =
+					typeof payload.scope.revision === "number"
+						? payload.scope.revision
+						: null;
+				meta =
+					(revision !== null ? "revision " + revision : "") +
+					(scopeId ? (revision !== null ? " · " : "") + scopeId.slice(0, 8) : "");
+				if (scopeId) metaTitle = "Scope " + scopeId;
+			}
+		}
+		if (status !== els.footerStatus.textContent) {
+			els.footerStatus.textContent = status;
+		}
+		if (!statusTitle) statusTitle = status;
+		if (statusTitle) els.footerStatus.title = statusTitle;
+		else els.footerStatus.removeAttribute("title");
+		if (meta !== els.footerMeta.textContent) {
+			els.footerMeta.textContent = meta;
+		}
+		if (metaTitle) els.footerMeta.title = metaTitle;
+		else els.footerMeta.removeAttribute("title");
+	}
+
+	function renderAll() {
+		renderHeader();
+		renderBody();
+		renderFooter();
+		scheduleHeight();
+	}
+
+	function refresh() {
+		if (state.loading) return;
+		state.loading = true;
+		showError("");
+		renderFooter();
+		scheduleHeight();
+		var seq = state.requestSeq + 1;
+		state.requestSeq = seq;
+		request("tools/call", {
+			name: "env_status",
+			arguments: toolArguments()
+		})
+			.then(function (result) {
+				if (seq !== state.requestSeq) return;
+				state.loading = false;
+				try {
+					var payload = payloadFrom(result);
+					if (!payload || typeof payload !== "object")
+						throw new Error(
+							"The environment server returned unreadable status."
+						);
+					state.result = payload;
+					showError("");
+					renderAll();
+				} catch (error) {
+					showError(
+						error && error.message ? error.message : String(error)
+					);
+					renderAll();
+				}
+			})
+			.catch(function (error) {
+				if (seq !== state.requestSeq) return;
+				state.loading = false;
+				showError(
+					"Could not refresh status: " +
+						(error && error.message ? error.message : String(error))
+				);
+				renderAll();
+			});
+	}
+
+	function applyToolInput(params) {
+		var input = inputObject(params);
+		if (!input) return;
+		state.input = input;
+		if (!state.result) state.loading = true;
+		renderAll();
+	}
+
+	function adoptResult(result) {
+		var payload = payloadFrom(result);
+		if (!payload || typeof payload !== "object") {
+			throw new Error("The environment server returned unreadable status.");
+		}
+		state.result = payload;
+		state.loading = false;
+		showError("");
+		renderAll();
+	}
+
+	els.refresh.addEventListener("click", refresh);
+
+	window.addEventListener("message", function (event) {
+		if (event.source !== parentWindow) return;
+		var data = event.data;
+		if (!data || typeof data !== "object") return;
+		if (
+			data.id !== undefined &&
+			data.method === undefined &&
+			pending.has(data.id)
+		) {
+			var entry = pending.get(data.id);
+			pending.delete(data.id);
+			if (data.error) {
+				entry.reject(
+					new Error(
+						data.error && data.error.message
+							? data.error.message
+							: "Request failed"
+					)
+				);
+			} else {
+				entry.resolve(data.result);
+			}
+			return;
+		}
+		if (data.method === "ui/notifications/tool-input") {
+			applyToolInput(data.params);
+			return;
+		}
+		if (data.method === "ui/notifications/tool-result") {
+			try {
+				adoptResult(data.params);
+			} catch (error) {
+				state.loading = false;
+				showError(error && error.message ? error.message : String(error));
+				renderAll();
+			}
+			return;
+		}
+		if (data.method === "ui/notifications/host-context-changed") {
+			applyHostContext(data.params);
+			return;
+		}
+		if (data.method === "ui/resource-teardown" && data.id !== undefined) {
+			send({ jsonrpc: "2.0", id: data.id, result: {} });
+		}
+	});
+
+	async function initialize() {
+		try {
+			var result = await request("ui/initialize", {
+				protocolVersion: "2026-01-26",
+				capabilities: {},
+				clientInfo: {
+					name: "environment-mcp-status",
+					version: "0.1.0"
+				}
+			});
+			applyHostContext(
+				result && result.hostContext ? result.hostContext : {}
+			);
+		} catch (error) {
+			showError(
+				"Could not initialize the status view: " +
+					(error && error.message ? error.message : String(error))
+			);
+		}
+		notify("ui/notifications/initialized", {});
+		renderAll();
+	}
+
+	renderAll();
+	initialize();
+})();
+</script>
+</body>
+</html>
