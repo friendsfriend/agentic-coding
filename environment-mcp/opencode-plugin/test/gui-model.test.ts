@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import {
 	applyOwnedStatus,
+	buildGitGraphRows,
 	buildPathTree,
+	classifyGitRef,
 	filesInFolder,
 	filterApps,
 	filterGitBranches,
 	filterGitFiles,
+	firstOpenUrlForApp,
 	formatBytes,
+	formatUrlPortLabel,
 	gitFileLineSummary,
 	gitKindGlyph,
 	gitWriteNeedsConfirmation,
@@ -350,5 +354,153 @@ describe("environment-mcp gui model", () => {
 					)
 				: [],
 		).toEqual(["bbbb222", "cccc333"]);
+
+		expect(classifyGitRef("HEAD -> main")).toEqual({
+			label: "main",
+			kind: "head",
+		});
+		expect(classifyGitRef("tag: v1.0")).toEqual({
+			label: "v1.0",
+			kind: "tag",
+		});
+		const graph = buildGitGraphRows([
+			{
+				sha: "m1",
+				shortSha: "m1",
+				subject: "merge feat",
+				author: "dev",
+				refs: ["HEAD -> main"],
+				parents: ["c1", "f1"],
+			},
+			{
+				sha: "f1",
+				shortSha: "f1",
+				subject: "feat commit",
+				author: "dev",
+				refs: ["feat/ui"],
+				parents: ["c1"],
+			},
+			{
+				sha: "c1",
+				shortSha: "c1",
+				subject: "base",
+				author: "dev",
+				refs: [],
+				parents: [],
+			},
+		]);
+		expect(graph.map((r) => r.cells.map((c) => c.glyph).join(""))).toEqual([
+			"◆╮",
+			"├●",
+			"●",
+		]);
+		expect(graph.map((r) => r.branch)).toEqual(["main", "feat/ui", "main"]);
+	});
+
+	test("resolves first open browser URL from endpoints, container-run ports, and compose services", () => {
+		const page = parseListPage({
+			apps: [
+				{
+					id: "customer-external-mw",
+					kind: "app",
+					repository: "/repo/mw",
+					defaults: { run: "run-compose" },
+					targets: [
+						{
+							id: "run-compose",
+							action: "run",
+							runtime: "compose",
+							endpoints: {},
+							executable: {
+								kind: "compose",
+								source:
+									"{services: {redis: {ports: [6379:6379]}, postgres: {ports: [5433:5432]}, customer-external-mw: {ports: [8090:8080]}}}",
+							},
+						},
+					],
+				},
+				{
+					id: "frontend",
+					kind: "app",
+					repository: "/repo/fe",
+					defaults: { run: "run-docker" },
+					targets: [
+						{
+							id: "run-docker",
+							action: "run",
+							runtime: "docker",
+							endpoints: {},
+							executable: {
+								kind: "container-run",
+								ports: [{ host: 8075, container: 80, address: "127.0.0.1" }],
+							},
+						},
+					],
+				},
+				{
+					id: "explicit-ep",
+					kind: "app",
+					repository: "/repo/ep",
+					targets: [
+						{
+							id: "dev",
+							action: "run",
+							runtime: "shell",
+							endpoints: { web: "http://localhost:3000/app" },
+						},
+					],
+				},
+				{
+					id: "ipv6-app",
+					kind: "app",
+					repository: "/repo/ipv6",
+					defaults: { run: "run-docker" },
+					targets: [
+						{
+							id: "run-docker",
+							action: "run",
+							runtime: "docker",
+							endpoints: {},
+							executable: {
+								kind: "container-run",
+								ports: [{ host: 8081, container: 8080, address: "::1" }],
+							},
+						},
+					],
+				},
+				{
+					id: "no-ports",
+					kind: "app",
+					repository: "/repo/worker",
+					targets: [{ id: "run", action: "run", runtime: "shell" }],
+				},
+			],
+			nextOffset: null,
+		});
+
+		const apps = applyOwnedStatus(page.apps, [
+			{ id: "r1", app: "customer-external-mw", kind: "compose" },
+			{ id: "r2", app: "frontend", kind: "container" },
+			{ id: "r3", app: "explicit-ep", kind: "process" },
+			{ id: "r4", app: "ipv6-app", kind: "container" },
+		]);
+
+		const mwUrl = apps[0] ? firstOpenUrlForApp(apps[0]) : null;
+		expect(mwUrl).toBe("http://localhost:8090");
+		expect(mwUrl ? formatUrlPortLabel(mwUrl) : null).toBe(":8090");
+
+		const feUrl = apps[1] ? firstOpenUrlForApp(apps[1]) : null;
+		expect(feUrl).toBe("http://127.0.0.1:8075");
+		expect(feUrl ? formatUrlPortLabel(feUrl) : null).toBe(":8075");
+
+		const epUrl = apps[2] ? firstOpenUrlForApp(apps[2]) : null;
+		expect(epUrl).toBe("http://localhost:3000/app");
+		expect(epUrl ? formatUrlPortLabel(epUrl) : null).toBe(":3000");
+
+		const ipv6Url = apps[3] ? firstOpenUrlForApp(apps[3]) : null;
+		expect(ipv6Url).toBe("http://[::1]:8081");
+		expect(ipv6Url ? formatUrlPortLabel(ipv6Url) : null).toBe(":8081");
+
+		expect(apps[4] ? firstOpenUrlForApp(apps[4]) : null).toBeNull();
 	});
 });

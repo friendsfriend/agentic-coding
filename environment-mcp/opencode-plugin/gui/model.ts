@@ -22,6 +22,7 @@ export interface AppTargetSummary {
 	readonly profile?: string;
 	readonly status: string;
 	readonly endpoints: readonly string[];
+	readonly openUrls: readonly string[];
 }
 
 export interface AppSummary {
@@ -30,7 +31,9 @@ export interface AppSummary {
 	readonly repository: string;
 	readonly status: string;
 	readonly ownedCount: number;
+	readonly defaultRunTarget?: string;
 	readonly endpoints: readonly string[];
+	readonly openUrls: readonly string[];
 	readonly targets: readonly AppTargetSummary[];
 }
 
@@ -128,6 +131,20 @@ export interface GitCommitSummary {
 	readonly author: string;
 	readonly date?: string;
 	readonly refs: readonly string[];
+	readonly parents: readonly string[];
+}
+
+export interface GitGraphCell {
+	readonly glyph: string;
+	readonly colorIdx: number;
+}
+
+export interface GitGraphRow {
+	readonly commit: GitCommitSummary;
+	readonly lane: number;
+	readonly colorIdx: number;
+	readonly branch?: string;
+	readonly cells: readonly GitGraphCell[];
 }
 
 export interface GitCommitDetail extends GitCommitSummary {
@@ -336,6 +353,241 @@ export function parseOwnedFromStatus(payload: unknown): OwnedResourceSummary[] {
 	return result;
 }
 
+function normalizeHttpUrl(raw: string): string | null {
+	const trimmed = raw.trim();
+	if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+		return trimmed;
+	}
+	return null;
+}
+
+function buildLocalPortUrl(port: number, address?: string): string | null {
+	if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+	const cleanAddr = address?.trim() ?? "";
+	const rawHost =
+		cleanAddr && cleanAddr !== "0.0.0.0" && cleanAddr !== "::"
+			? cleanAddr
+			: "localhost";
+	const host =
+		rawHost.includes(":") && !rawHost.startsWith("[")
+			? `[${rawHost}]`
+			: rawHost;
+	return `http://${host}:${port}`;
+}
+
+function stripQuotes(raw: string): string {
+	let s = raw.trim();
+	if (
+		s.length >= 2 &&
+		((s.startsWith('"') && s.endsWith('"')) ||
+			(s.startsWith("'") && s.endsWith("'")))
+	) {
+		s = s.slice(1, -1).trim();
+	}
+	return s;
+}
+
+function parseComposePortToken(token: string): string | null {
+	let cleaned = stripQuotes(token);
+	if (!cleaned) return null;
+	const slash = cleaned.indexOf("/");
+	if (slash >= 0) cleaned = cleaned.slice(0, slash).trim();
+	const parts = cleaned.split(":");
+	if (parts.length === 2) {
+		const hostPort = Number(parts[0]?.trim());
+		return buildLocalPortUrl(hostPort);
+	}
+	if (parts.length === 3) {
+		const address = parts[0]?.trim();
+		const hostPort = Number(parts[1]?.trim());
+		return buildLocalPortUrl(hostPort, address);
+	}
+	return null;
+}
+
+function charAt(str: string, index: number): string {
+	return str.slice(index, index + 1);
+}
+
+function extractPortsFromSlice(slice: string, out: Set<string>) {
+	let cursor = 0;
+	while (cursor < slice.length) {
+		const idx = slice.indexOf("ports:", cursor);
+		if (idx < 0) break;
+		let pos = idx + 6;
+		while (
+			pos < slice.length &&
+			(charAt(slice, pos) === " " || charAt(slice, pos) === "\t")
+		) {
+			pos += 1;
+		}
+		if (charAt(slice, pos) === "[") {
+			const end = slice.indexOf("]", pos + 1);
+			if (end < 0) break;
+			const inner = slice.slice(pos + 1, end);
+			for (const entry of inner.split(",")) {
+				const url = parseComposePortToken(entry);
+				if (url) out.add(url);
+			}
+			cursor = end + 1;
+			continue;
+		}
+		if (charAt(slice, pos) === "\n" || charAt(slice, pos) === "\r") {
+			const rest = slice.slice(pos + 1);
+			const lines = rest.split("\n");
+			for (const line of lines) {
+				const trimmed = line.trim();
+				if (!trimmed) continue;
+				if (!trimmed.startsWith("-")) break;
+				const url = parseComposePortToken(trimmed.slice(1));
+				if (url) out.add(url);
+			}
+		}
+		cursor = pos + 1;
+	}
+}
+
+function findServiceBlock(source: string, serviceName: string): string | null {
+	if (!serviceName) return null;
+	const needle = `${serviceName}:`;
+	let searchFrom = 0;
+	while (searchFrom < source.length) {
+		const idx = source.indexOf(needle, searchFrom);
+		if (idx < 0) return null;
+		const prev = idx > 0 ? charAt(source, idx - 1) : " ";
+		const validPrefix =
+			prev === " " ||
+			prev === "\t" ||
+			prev === "\n" ||
+			prev === "{" ||
+			prev === ",";
+		let after = idx + needle.length;
+		while (
+			after < source.length &&
+			(charAt(source, after) === " " || charAt(source, after) === "\t")
+		) {
+			after += 1;
+		}
+		if (validPrefix && charAt(source, after) === "{") {
+			let depth = 0;
+			for (let i = after; i < source.length; i += 1) {
+				const ch = charAt(source, i);
+				if (ch === "{") depth += 1;
+				else if (ch === "}") {
+					depth -= 1;
+					if (depth === 0) {
+						return source.slice(after, i + 1);
+					}
+				}
+			}
+			return source.slice(after);
+		}
+		if (
+			validPrefix &&
+			(charAt(source, after) === "\n" || charAt(source, after) === "\r")
+		) {
+			return source.slice(after);
+		}
+		searchFrom = idx + needle.length;
+	}
+	return null;
+}
+
+function extractComposeUrls(source: string, appId: string): string[] {
+	const urls = new Set<string>();
+	const serviceBlock = findServiceBlock(source, appId);
+	if (serviceBlock) {
+		extractPortsFromSlice(serviceBlock, urls);
+	}
+	extractPortsFromSlice(source, urls);
+	return [...urls];
+}
+
+function extractTargetOpenUrls(
+	target: Record<string, unknown>,
+	targetEndpoints: readonly string[],
+	appId: string,
+): string[] {
+	const urls = new Set<string>();
+	for (const endpoint of targetEndpoints) {
+		const normalized = normalizeHttpUrl(endpoint);
+		if (normalized) urls.add(normalized);
+	}
+	const executable = asRecord(target.executable);
+	if (executable) {
+		const kind = asString(executable.kind);
+		if (kind === "container-run" && Array.isArray(executable.ports)) {
+			for (const entry of executable.ports) {
+				const rec = asRecord(entry);
+				if (!rec) continue;
+				const host = typeof rec.host === "number" ? rec.host : Number(rec.host);
+				const address = asString(rec.address);
+				const url = buildLocalPortUrl(host, address);
+				if (url) urls.add(url);
+			}
+		} else if (kind === "compose") {
+			const source = asString(executable.source);
+			if (source) {
+				for (const url of extractComposeUrls(source, appId)) {
+					urls.add(url);
+				}
+			}
+		}
+	}
+	return [...urls];
+}
+
+export function firstOpenUrlForApp(app: AppSummary): string | null {
+	const defaultRun = app.defaultRunTarget;
+	const runningTargets = app.targets.filter(
+		(target) => target.status.toLowerCase() === "running",
+	);
+	const orderedCandidates: AppTargetSummary[] = [
+		...runningTargets.filter(
+			(target) => defaultRun && target.id === defaultRun,
+		),
+		...runningTargets.filter(
+			(target) => target.action === "run" && target.id !== defaultRun,
+		),
+		...runningTargets.filter((target) => target.action !== "run"),
+		...app.targets.filter((target) => defaultRun && target.id === defaultRun),
+		...app.targets.filter(
+			(target) => target.action === "run" && target.id !== defaultRun,
+		),
+		...app.targets,
+	];
+	for (const target of orderedCandidates) {
+		if (target.openUrls.length > 0) {
+			return target.openUrls[0] ?? null;
+		}
+		for (const ep of target.endpoints) {
+			const normalized = normalizeHttpUrl(ep);
+			if (normalized) return normalized;
+		}
+	}
+	if (app.openUrls.length > 0) return app.openUrls[0] ?? null;
+	for (const ep of app.endpoints) {
+		const normalized = normalizeHttpUrl(ep);
+		if (normalized) return normalized;
+	}
+	return null;
+}
+
+export function formatUrlPortLabel(url: string): string | null {
+	const schemeIdx = url.indexOf("://");
+	if (schemeIdx < 0) return null;
+	const hostStart = schemeIdx + 3;
+	const slashIdx = url.indexOf("/", hostStart);
+	const authority =
+		slashIdx >= 0 ? url.slice(hostStart, slashIdx) : url.slice(hostStart);
+	const colonIdx = authority.lastIndexOf(":");
+	if (colonIdx < 0) return null;
+	const portStr = authority.slice(colonIdx + 1).trim();
+	const port = Number(portStr);
+	if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+	return `:${port}`;
+}
+
 export function parseListPage(payload: unknown): {
 	apps: AppSummary[];
 	nextOffset: number | null;
@@ -351,7 +603,10 @@ export function parseListPage(payload: unknown): {
 		if (!id) continue;
 		const kind = asString(rec.kind, "app");
 		const repository = asString(rec.repository);
+		const defaults = asRecord(rec.defaults);
+		const defaultRunTarget = asString(defaults?.run);
 		const endpointsSet = new Set<string>();
+		const openUrlsSet = new Set<string>();
 		const targets: AppTargetSummary[] = [];
 		if (Array.isArray(rec.targets)) {
 			for (const rawTarget of rec.targets) {
@@ -369,6 +624,8 @@ export function parseListPage(payload: unknown): {
 						}
 					}
 				}
+				const targetOpenUrls = extractTargetOpenUrls(t, targetEndpoints, id);
+				for (const url of targetOpenUrls) openUrlsSet.add(url);
 				const profile = asString(t.profile);
 				targets.push({
 					id: tid,
@@ -377,6 +634,7 @@ export function parseListPage(payload: unknown): {
 					...(profile ? { profile } : {}),
 					status: "stopped",
 					endpoints: targetEndpoints,
+					openUrls: targetOpenUrls,
 				});
 			}
 		}
@@ -386,7 +644,9 @@ export function parseListPage(payload: unknown): {
 			repository,
 			status: "stopped",
 			ownedCount: 0,
+			...(defaultRunTarget ? { defaultRunTarget } : {}),
 			endpoints: [...endpointsSet],
+			openUrls: [...openUrlsSet],
 			targets,
 		});
 	}
@@ -635,6 +895,11 @@ function parseGitCommitList(raw: unknown): GitCommitSummary[] {
 		const refs = Array.isArray(rec.refs)
 			? rec.refs.filter((r): r is string => typeof r === "string" && Boolean(r))
 			: [];
+		const parents = Array.isArray(rec.parents)
+			? rec.parents.filter(
+					(p): p is string => typeof p === "string" && Boolean(p),
+				)
+			: [];
 		commits.push({
 			sha,
 			shortSha: asString(rec.shortSha, sha.slice(0, 7)),
@@ -642,6 +907,7 @@ function parseGitCommitList(raw: unknown): GitCommitSummary[] {
 			author: asString(rec.author),
 			...(date ? { date } : {}),
 			refs,
+			parents,
 		});
 	}
 	return commits;
@@ -697,6 +963,202 @@ export function orderedCherryPickShas(
 		.map((commit) => commit.sha);
 }
 
+export function classifyGitRef(ref: string): {
+	readonly label: string;
+	readonly kind: "head" | "local" | "remote" | "tag";
+} {
+	const trimmed = ref.trim();
+	if (trimmed.startsWith("HEAD -> ")) {
+		return { label: trimmed.slice("HEAD -> ".length), kind: "head" };
+	}
+	if (trimmed === "HEAD") {
+		return { label: "HEAD", kind: "head" };
+	}
+	if (trimmed.startsWith("tag: ")) {
+		return { label: trimmed.slice("tag: ".length), kind: "tag" };
+	}
+	if (trimmed.includes("/")) {
+		return { label: trimmed, kind: "remote" };
+	}
+	return { label: trimmed, kind: "local" };
+}
+
+function primaryBranchFromRefs(refs: readonly string[]): string | undefined {
+	let fallback: string | undefined;
+	for (const ref of refs) {
+		const info = classifyGitRef(ref);
+		if (info.kind === "head") return info.label;
+		if (info.kind === "local" && !fallback) fallback = info.label;
+		if (info.kind === "remote" && !fallback) fallback = info.label;
+	}
+	return fallback;
+}
+
+export function buildGitGraphRows(
+	commits: readonly GitCommitSummary[],
+): GitGraphRow[] {
+	interface ActiveLane {
+		sha: string;
+		colorIdx: number;
+		branch?: string;
+	}
+
+	const lanes: (ActiveLane | null)[] = [];
+	let nextColor = 0;
+	const rows: GitGraphRow[] = [];
+
+	const allocLane = (entry: ActiveLane): number => {
+		const emptyIdx = lanes.indexOf(null);
+		if (emptyIdx >= 0) {
+			lanes[emptyIdx] = entry;
+			return emptyIdx;
+		}
+		lanes.push(entry);
+		return lanes.length - 1;
+	};
+
+	for (const commit of commits) {
+		const matching: number[] = [];
+		for (let i = 0; i < lanes.length; i += 1) {
+			if (lanes[i]?.sha === commit.sha) {
+				matching.push(i);
+			}
+		}
+
+		let lane: number;
+		let laneColor: number;
+		let laneBranch: string | undefined;
+		const converging = new Map<number, number>();
+
+		if (matching.length > 0) {
+			lane = matching[0] ?? 0;
+			const primary = lanes[lane];
+			laneColor = primary?.colorIdx ?? nextColor++;
+			laneBranch = primary?.branch;
+			for (const idx of matching.slice(1)) {
+				const extra = lanes[idx];
+				if (extra) converging.set(idx, extra.colorIdx);
+				lanes[idx] = null;
+			}
+			lanes[lane] = null;
+		} else {
+			laneColor = nextColor++;
+			lane = allocLane({ sha: commit.sha, colorIdx: laneColor });
+			lanes[lane] = null;
+		}
+
+		const refBranch = primaryBranchFromRefs(commit.refs);
+		if (refBranch) {
+			laneBranch = refBranch;
+		}
+
+		const spawned = new Map<number, number>();
+		const joining = new Map<number, number>();
+		const firstParent = commit.parents[0];
+		if (firstParent) {
+			const existingFirst = lanes.findIndex((l) => l?.sha === firstParent);
+			if (existingFirst >= 0) {
+				joining.set(existingFirst, laneColor);
+			} else {
+				lanes[lane] = {
+					sha: firstParent,
+					colorIdx: laneColor,
+					...(laneBranch ? { branch: laneBranch } : {}),
+				};
+			}
+		}
+
+		for (const parent of commit.parents.slice(1)) {
+			const existing = lanes.findIndex((l) => l?.sha === parent);
+			if (existing >= 0) {
+				joining.set(existing, lanes[existing]?.colorIdx ?? laneColor);
+			} else {
+				const color = nextColor++;
+				const idx = allocLane({ sha: parent, colorIdx: color });
+				spawned.set(idx, color);
+			}
+		}
+
+		while (lanes.length > 0 && lanes[lanes.length - 1] === null) {
+			lanes.pop();
+		}
+
+		let maxCol = lane;
+		for (const col of converging.keys()) {
+			if (col > maxCol) maxCol = col;
+		}
+		for (const col of joining.keys()) {
+			if (col > maxCol) maxCol = col;
+		}
+		for (const col of spawned.keys()) {
+			if (col > maxCol) maxCol = col;
+		}
+		if (lanes.length - 1 > maxCol) {
+			maxCol = lanes.length - 1;
+		}
+
+		const spanMin = Math.min(
+			lane,
+			...converging.keys(),
+			...joining.keys(),
+			...spawned.keys(),
+		);
+		const spanMax = Math.max(
+			lane,
+			...converging.keys(),
+			...joining.keys(),
+			...spawned.keys(),
+		);
+
+		const cells: GitGraphCell[] = [];
+		for (let col = 0; col <= maxCol; col += 1) {
+			if (col === lane) {
+				cells.push({
+					glyph: commit.parents.length > 1 ? "◆" : "●",
+					colorIdx: laneColor,
+				});
+			} else if (joining.has(col)) {
+				cells.push({
+					glyph: col < lane ? "├" : "┤",
+					colorIdx: lanes[col]?.colorIdx ?? joining.get(col) ?? laneColor,
+				});
+			} else if (converging.has(col)) {
+				cells.push({
+					glyph: col > lane ? "╯" : "╰",
+					colorIdx: converging.get(col) ?? laneColor,
+				});
+			} else if (spawned.has(col)) {
+				cells.push({
+					glyph: col > lane ? "╮" : "╭",
+					colorIdx: spawned.get(col) ?? laneColor,
+				});
+			} else if (lanes[col]) {
+				cells.push({
+					glyph: "│",
+					colorIdx: lanes[col]?.colorIdx ?? 0,
+				});
+			} else if (col > spanMin && col < spanMax) {
+				cells.push({
+					glyph: "─",
+					colorIdx: laneColor,
+				});
+			} else {
+				cells.push({ glyph: " ", colorIdx: -1 });
+			}
+		}
+
+		rows.push({
+			commit,
+			lane,
+			colorIdx: laneColor,
+			...(laneBranch ? { branch: laneBranch } : {}),
+			cells,
+		});
+	}
+
+	return rows;
+}
+
 export function parseGitCommitDetail(payload: unknown): GitCommitDetail | null {
 	const rec = asRecord(payload);
 	if (!rec) return null;
@@ -735,6 +1197,7 @@ export function parseGitCommitDetail(payload: unknown): GitCommitDetail | null {
 		...(email ? { email } : {}),
 		...(date ? { date } : {}),
 		refs,
+		parents: asStringList(rec.parents),
 		body: asString(rec.body),
 		diff: asString(rec.diff),
 		truncated: rec.truncated === true,

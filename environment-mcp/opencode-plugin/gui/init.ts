@@ -7,8 +7,10 @@ import {
 	type ContainerStatRow,
 	type EnvTab,
 	filterApps,
+	firstOpenUrlForApp,
 	formatBytes,
 	formatOutputText,
+	formatUrlPortLabel,
 	type HistoryRow,
 	isPushHealthy,
 	type ProviderItem,
@@ -30,6 +32,7 @@ const UI_RPC = "environment-ui-v1";
 const PUSH_RPC = "environment-push-v1";
 
 export default plugin.defineWindow((ctx) => {
+	const Browser = ctx.GetService("Browser");
 	const Layout = ctx.GetService("Layout");
 	const Server = ctx.GetService("Server");
 	const Sessions = ctx.GetService("Sessions");
@@ -46,6 +49,7 @@ export default plugin.defineWindow((ctx) => {
 	let selectedTargetId = "";
 	let requestCounter = 0;
 
+	let mcpConnected = false;
 	let capabilities = new Set<string>();
 	let apps: AppSummary[] = [];
 	let appsLoading = false;
@@ -144,6 +148,7 @@ export default plugin.defineWindow((ctx) => {
 				}
 			}
 			capabilities = next;
+			if (next.size > 0) mcpConnected = true;
 			changed.Fire();
 		});
 	}
@@ -172,6 +177,7 @@ export default plugin.defineWindow((ctx) => {
 				if (!res.ok) {
 					appsLoading = false;
 					appsError = res.error;
+					mcpConnected = false;
 					changed.Fire();
 					return;
 				}
@@ -183,6 +189,7 @@ export default plugin.defineWindow((ctx) => {
 			const statusRes = await invokeCapability("env_status", {});
 			if (attempt !== appsAttempt) return;
 			appsLoading = false;
+			mcpConnected = true;
 			const owned = statusRes.ok ? parseOwnedFromStatus(statusRes.result) : [];
 			apps = applyOwnedStatus(collected, owned);
 			if (!selectedAppId || !apps.some((app) => app.id === selectedAppId)) {
@@ -347,8 +354,29 @@ export default plugin.defineWindow((ctx) => {
 		changed.Fire();
 	}
 
+	function openAppInBrowser(app: AppSummary, sessionId?: string) {
+		const url = firstOpenUrlForApp(app);
+		if (!url) {
+			selectedAppId = app.id;
+			selectedTargetId = app.targets[0]?.id ?? "";
+			openTab("apps");
+			return;
+		}
+		const targetSessionId = sessionId ?? Sessions.Routed()?.id;
+		task.spawn(async () => {
+			const tab = await Browser.OpenAsync({
+				url,
+				...(targetSessionId ? { sessionId: targetSessionId } : {}),
+			});
+			if (!tab) {
+				Toast.Error("Environment", `Could not open ${url} in browser.`);
+			}
+		});
+	}
+
 	Server.OnEvent("rpc.environment-push-v1.changed").Connect(() => {
 		loadPushHealth();
+		loadApps();
 	});
 
 	Server.Connected.Connect((connected) => {
@@ -356,6 +384,8 @@ export default plugin.defineWindow((ctx) => {
 			loadCapabilities();
 			loadPushHealth();
 			loadApps();
+		} else {
+			mcpConnected = false;
 		}
 		changed.Fire();
 	});
@@ -464,19 +494,20 @@ export default plugin.defineWindow((ctx) => {
 			const routed = Sessions.Routed();
 			if (!routed) return null;
 			if (!appsLoading && appsAttempt === 0) loadApps();
+			if (!mcpConnected) return null;
 			const summary = summarizeWorkloads(apps);
 			const pushOk = isPushHealthy(pushHealth);
-			const activeApps = apps
-				.filter((app) => app.status.toLowerCase() === "running")
-				.slice(0, 5);
+			const activeApps = apps.filter(
+				(app) => app.status.toLowerCase() === "running",
+			);
 			return view.Memo(
 				"env-sidebar",
-				`${routed.id}:${collapsed}:${appsLoading}:${summary.total}:${summary.running}:${summary.ownedResources}:${pushOk}:${changed.Version()}`,
+				`${routed.id}:${mcpConnected}:${collapsed}:${appsLoading}:${summary.total}:${summary.running}:${summary.ownedResources}:${pushOk}:${changed.Version()}`,
 				() =>
 					ui.col({ w: "full", px: 10, py: 6, gap: 6 }, [
 						ui.row({ w: "full", gap: 6, align: "center" }, [
 							ui.button({
-								text: `${collapsed ? "▸" : "▾"} Environment`,
+								text: `${collapsed ? "▸" : "▾"} Environments`,
 								size: "small",
 								variant: "ghost",
 								onPress: view.Handler(() => {
@@ -539,13 +570,17 @@ export default plugin.defineWindow((ctx) => {
 												})
 											: activeApps.length === 0
 												? ui.text(
-														`${summary.total} configured · none running`,
+														`${summary.total} configured · none started`,
 														{ size: 11, color: "text-weak" },
 													)
 												: ui.col(
 														{ w: "full", gap: 4 },
-														activeApps.map((app) =>
-															ui.frame(
+														activeApps.map((app) => {
+															const openUrl = firstOpenUrlForApp(app);
+															const portLabel = openUrl
+																? formatUrlPortLabel(openUrl)
+																: null;
+															return ui.frame(
 																{
 																	direction: "row",
 																	w: "full",
@@ -557,13 +592,20 @@ export default plugin.defineWindow((ctx) => {
 																	border: "border-weak",
 																	borderWidth: 1,
 																	radius: 6,
+																	help: openUrl
+																		? `Open ${openUrl} in browser`
+																		: "Open in Environment dashboard",
 																	onPress: view.Handler(() => {
-																		selectedAppId = app.id;
-																		selectedTargetId = app.targets[0]?.id ?? "";
-																		openTab("apps");
+																		openAppInBrowser(app, routed.id);
 																	}),
 																},
 																[
+																	openUrl
+																		? ui.icon("globe", {
+																				size: 12,
+																				color: "status-success",
+																			})
+																		: null,
 																	ui.text(app.id, {
 																		size: 12,
 																		color: "text-strong",
@@ -571,13 +613,20 @@ export default plugin.defineWindow((ctx) => {
 																		grow: 1,
 																		minW: 0,
 																	}),
-																	ui.badge({
-																		text: app.status,
-																		variant: statusBadgeVariant(app.status),
-																	}),
+																	portLabel
+																		? ui.text(portLabel, {
+																				size: 11,
+																				mono: true,
+																				tabular: true,
+																				color: "text-weak",
+																			})
+																		: ui.badge({
+																				text: app.status,
+																				variant: statusBadgeVariant(app.status),
+																			}),
 																],
-															),
-														),
+															);
+														}),
 													),
 									ui.button({
 										text: "Open Dashboard",
