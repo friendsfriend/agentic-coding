@@ -2635,11 +2635,12 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				d: `M ${fromX} ${MID_Y} L ${toX - dir * r} ${MID_Y} Q ${toX} ${MID_Y} ${toX} ${MID_Y + r} L ${toX} ${ROW_H}`,
 				stroke: color,
 				strokeWidth: STROKE,
+				...(edge.dashed ? { dash: [3, 2] } : {}),
 			});
 		}
 
 		shapes.push(
-			row.isMerge
+			row.isMerge || row.isSquashMerge
 				? {
 						kind: "circle",
 						center: [nx, MID_Y],
@@ -2969,16 +2970,24 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				detail?.note ||
 					(selectedCommitFilePath
 						? `No text diff available for ${selectedCommitFilePath}.`
-						: "No diff content for this commit."),
+						: selectedCommitSha.startsWith("stash@{")
+							? "No diff content for this stash."
+							: "No diff content for this commit."),
 				{ size: 12, color: "text-weak" },
 			);
 		};
 
+		const isStashDetail = selectedCommitSha.startsWith("stash@{");
 		return ui.col({ w: "full", grow: 1, minH: 0, gap: 6 }, [
 			ui.row({ w: "full", gap: 6, align: "center" }, [
 				ui.iconButton({
 					icon: "arrow-left",
-					label: narrow && viewingDiff ? "Back to files" : "Back to commits",
+					label:
+						narrow && viewingDiff
+							? "Back to files"
+							: isStashDetail
+								? "Back to stashes"
+								: "Back to commits",
 					size: "small",
 					variant: "ghost",
 					onPress: view.Handler(() => {
@@ -3001,8 +3010,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					narrow && selectedCommitFilePath && !showFullCommitDiff
 						? selectedCommitFilePath
 						: detail
-							? `${detail.shortSha} · ${detail.subject}`
-							: selectedCommitSha.slice(0, 7),
+							? `${isStashDetail ? selectedCommitSha : detail.shortSha} · ${detail.subject}`
+							: isStashDetail
+								? selectedCommitSha
+								: selectedCommitSha.slice(0, 7),
 					{
 						size: 12,
 						weight: "semibold",
@@ -3088,6 +3099,12 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	) {
 		const items: MenuEntry[] = [
 			{
+				id: "view",
+				title: "View files & diff",
+				icon: "file",
+			},
+			{ kind: "separator" },
+			{
 				id: "apply",
 				title: "Apply stash",
 				icon: "check",
@@ -3123,7 +3140,9 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				items,
 			});
 			if (!picked || directory !== loadedDirectory) return;
-			if (picked === "apply") {
+			if (picked === "view") {
+				loadCommitDetail(directory, stash.ref);
+			} else if (picked === "apply") {
 				executeGitWrite(`Apply ${stash.ref}`, directory, {
 					action: "stash-apply",
 					index: stash.index,
@@ -3194,7 +3213,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						])
 					: commitsError
 						? ui.text(commitsError, { size: 12, color: "status-danger" })
-						: selectedCommitSha
+						: selectedCommitSha && !selectedCommitSha.startsWith("stash@{")
 							? renderCommitDetailView(view, width)
 							: commits.length === 0
 								? ui.text("No commits found.", {
@@ -3317,68 +3336,73 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						])
 					: stashesError
 						? ui.text(stashesError, { size: 12, color: "status-danger" })
-						: stashes.length === 0
-							? ui.text("No stashes saved.", {
-									size: 12,
-									color: "text-weak",
-								})
-							: ui.frame(
-									{
-										direction: "col",
-										w: "full",
-										grow: 1,
-										minH: 0,
-										gap: 1,
-										px: 6,
-										py: 6,
-										fill: "bg-weak",
-										border: "border-weak",
-										borderWidth: 1,
-										radius: 6,
-										scrollY: true,
-									},
-									stashes.map((s) =>
-										ui.frame(
-											{
-												direction: "row",
-												w: "full",
-												px: 8,
-												py: 5,
-												gap: 6,
-												align: "center",
-												radius: 4,
-												hover: "surface-hover",
-												key: `git-stash-${s.index}`,
-												help: s.branch
-													? `${s.ref} (${s.branch}) — ${s.message}`
-													: `${s.ref} — ${s.message}`,
-												onContextMenu: view.Handler((ev) =>
-													openStashContextMenu(directory, s, {
-														anchorKey: `git-stash-${s.index}`,
-														x: ev.x,
-														y: ev.y,
+						: selectedCommitSha.startsWith("stash@{")
+							? renderCommitDetailView(view, width)
+							: stashes.length === 0
+								? ui.text("No stashes saved.", {
+										size: 12,
+										color: "text-weak",
+									})
+								: ui.frame(
+										{
+											direction: "col",
+											w: "full",
+											grow: 1,
+											minH: 0,
+											gap: 1,
+											px: 6,
+											py: 6,
+											fill: "bg-weak",
+											border: "border-weak",
+											borderWidth: 1,
+											radius: 6,
+											scrollY: true,
+										},
+										stashes.map((s) =>
+											ui.frame(
+												{
+													direction: "row",
+													w: "full",
+													px: 8,
+													py: 5,
+													gap: 6,
+													align: "center",
+													radius: 4,
+													hover: "surface-hover",
+													key: `git-stash-${s.index}`,
+													help: s.branch
+														? `${s.ref} (${s.branch}) — ${s.message}`
+														: `${s.ref} — ${s.message}`,
+													onPress: view.Handler(() =>
+														loadCommitDetail(directory, s.ref),
+													),
+													onContextMenu: view.Handler((ev) =>
+														openStashContextMenu(directory, s, {
+															anchorKey: `git-stash-${s.index}`,
+															x: ev.x,
+															y: ev.y,
+														}),
+													),
+												},
+												[
+													ui.badge({ text: s.ref, variant: "neutral" }),
+													s.branch
+														? ui.badge({
+																text: s.branch,
+																variant: "accent",
+															})
+														: null,
+													ui.text(s.message, {
+														size: 12,
+														color: "text-base",
+														truncate: true,
+														grow: 1,
+														minW: 0,
 													}),
-												),
-											},
-											[
-												ui.badge({ text: s.ref, variant: "neutral" }),
-												s.branch
-													? ui.badge({
-															text: s.branch,
-															variant: "accent",
-														})
-													: null,
-												ui.text(s.message, {
-													size: 12,
-													color: "text-base",
-													truncate: true,
-													grow: 1,
-													minW: 0,
-												}),
-											],
+												],
+											),
 										),
 									),
-								),
 		]);
 	}
 

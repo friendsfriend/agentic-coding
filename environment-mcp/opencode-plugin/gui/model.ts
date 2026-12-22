@@ -132,12 +132,14 @@ export interface GitCommitSummary {
 	readonly date?: string;
 	readonly refs: readonly string[];
 	readonly parents: readonly string[];
+	readonly squashParents?: readonly string[];
 }
 
 export interface GitGraphEdge {
 	readonly fromCol: number;
 	readonly toCol: number;
 	readonly colorIdx: number;
+	readonly dashed?: boolean;
 }
 
 export interface GitGraphLaneLine {
@@ -151,6 +153,7 @@ export interface GitGraphRow {
 	readonly colorIdx: number;
 	readonly branch?: string;
 	readonly isMerge: boolean;
+	readonly isSquashMerge: boolean;
 	readonly hasTop: boolean;
 	readonly hasBottom: boolean;
 	readonly passThrough: readonly GitGraphLaneLine[];
@@ -912,6 +915,11 @@ function parseGitCommitList(raw: unknown): GitCommitSummary[] {
 					(p): p is string => typeof p === "string" && Boolean(p),
 				)
 			: [];
+		const squashParents = Array.isArray(rec.squashParents)
+			? rec.squashParents.filter(
+					(p): p is string => typeof p === "string" && Boolean(p),
+				)
+			: [];
 		commits.push({
 			sha,
 			shortSha: asString(rec.shortSha, sha.slice(0, 7)),
@@ -920,6 +928,7 @@ function parseGitCommitList(raw: unknown): GitCommitSummary[] {
 			...(date ? { date } : {}),
 			refs,
 			parents,
+			...(squashParents.length > 0 ? { squashParents } : {}),
 		});
 	}
 	return commits;
@@ -1101,14 +1110,15 @@ export function buildGitGraphRows(
 		}
 
 		const outgoing: GitGraphEdge[] = [];
-		for (const parent of commit.parents.slice(1)) {
-			if (parent === firstParent) continue;
+		const addOutgoingParent = (parent: string, dashed: boolean) => {
+			if (parent === firstParent) return;
 			const existing = lanes.findIndex((l) => l?.sha === parent);
 			if (existing >= 0 && existing !== lane) {
 				outgoing.push({
 					fromCol: lane,
 					toCol: existing,
 					colorIdx: lanes[existing]?.colorIdx ?? laneColor,
+					...(dashed ? { dashed: true } : {}),
 				});
 			} else {
 				const color = nextColor++;
@@ -1117,8 +1127,16 @@ export function buildGitGraphRows(
 					fromCol: lane,
 					toCol: idx,
 					colorIdx: color,
+					...(dashed ? { dashed: true } : {}),
 				});
 			}
+		};
+		for (const parent of commit.parents.slice(1)) {
+			addOutgoingParent(parent, false);
+		}
+		for (const squashParent of commit.squashParents ?? []) {
+			if (commit.parents.includes(squashParent)) continue;
+			addOutgoingParent(squashParent, true);
 		}
 
 		while (lanes.length > 0 && lanes[lanes.length - 1] === null) {
@@ -1144,6 +1162,7 @@ export function buildGitGraphRows(
 			colorIdx: laneColor,
 			...(laneBranch ? { branch: laneBranch } : {}),
 			isMerge: commit.parents.length > 1,
+			isSquashMerge: (commit.squashParents?.length ?? 0) > 0,
 			hasTop,
 			hasBottom,
 			passThrough,

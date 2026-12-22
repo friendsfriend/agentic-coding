@@ -2386,14 +2386,16 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_commit",
 			"Read repository commit",
-			"Read one commit by full SHA with metadata, parents, up to 200 changed-file stats and a bounded 48 KiB unified diff.",
+			"Read one commit by full SHA or stash ref (stash@{N}) with metadata, parents, up to 200 changed-file stats and a bounded 48 KiB unified diff.",
 			z.strictObject({
 				repository: localRepository,
 				session: sessionFlag,
 				sha: z
 					.string()
-					.regex(/^[a-f0-9]{40,64}$/)
-					.describe("Full 40- or 64-char hex commit SHA."),
+					.regex(/^([a-f0-9]{40,64}|stash@\{\d{1,3}\})$/)
+					.describe(
+						"Full 40- or 64-char hex commit SHA, or stash ref such as stash@{0}.",
+					),
 			}),
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async ({ repository, session, sha }, { signal }) => {

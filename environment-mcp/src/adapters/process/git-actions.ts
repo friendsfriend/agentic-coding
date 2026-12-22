@@ -207,6 +207,225 @@ export async function readGitBranches(
 	}
 }
 
+async function computeGitPatchId(
+	repository: string,
+	diffArgs: readonly string[],
+	signal: AbortSignal,
+): Promise<string> {
+	if (signal.aborted) return "";
+	let diffProc: ReturnType<typeof Bun.spawn> | undefined;
+	let pidProc: ReturnType<typeof Bun.spawn> | undefined;
+	const killBoth = () => {
+		try {
+			diffProc?.kill("SIGKILL");
+		} catch {
+			// Process already exited.
+		}
+		try {
+			pidProc?.kill("SIGKILL");
+		} catch {
+			// Process already exited.
+		}
+	};
+	signal.addEventListener("abort", killBoth, { once: true });
+	const timer = setTimeout(killBoth, 3000);
+	try {
+		diffProc = Bun.spawn(["git", "-C", repository, ...diffArgs], {
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "ignore",
+		});
+		pidProc = Bun.spawn(["git", "patch-id", "--stable"], {
+			stdin: diffProc.stdout as ReadableStream<Uint8Array>,
+			stdout: "pipe",
+			stderr: "ignore",
+		});
+		if (signal.aborted) {
+			killBoth();
+			return "";
+		}
+		const [diffCode, pidCode, stdout] = await Promise.all([
+			diffProc.exited,
+			pidProc.exited,
+			new Response(pidProc.stdout as ReadableStream<Uint8Array>).text(),
+		]);
+		if (diffCode !== 0 || pidCode !== 0) return "";
+		return stdout.trim().split(/\s+/)[0] ?? "";
+	} catch {
+		killBoth();
+		return "";
+	} finally {
+		clearTimeout(timer);
+		signal.removeEventListener("abort", killBoth);
+	}
+}
+
+async function attachSquashParents(
+	repository: string,
+	commits: GitCommit[],
+	signal: AbortSignal,
+): Promise<void> {
+	try {
+		if (signal.aborted || commits.length < 2) return;
+		const headCommit = commits.find((c) =>
+			c.refs?.some((r) => r === "HEAD" || r.startsWith("HEAD -> ")),
+		);
+		if (!headCommit) return;
+		const bySha = new Map<string, GitCommit>();
+		const indexBySha = new Map<string, number>();
+		const hasChild = new Set<string>();
+		for (let i = 0; i < commits.length; i += 1) {
+			const c = commits[i];
+			if (!c) continue;
+			bySha.set(c.sha, c);
+			indexBySha.set(c.sha, i);
+			for (const p of c.parents ?? []) hasChild.add(p);
+		}
+		const headChain: string[] = [];
+		const headIndex = new Map<string, number>();
+		let cursor: string | undefined = headCommit.sha;
+		while (cursor && bySha.has(cursor) && !headIndex.has(cursor)) {
+			headIndex.set(cursor, headChain.length);
+			headChain.push(cursor);
+			cursor = bySha.get(cursor)?.parents?.[0];
+		}
+		const tips = commits
+			.filter((c) => c.sha !== headCommit.sha && !hasChild.has(c.sha))
+			.slice(0, 20);
+		if (tips.length === 0) return;
+
+		const tipBases: { tip: GitCommit; base: string; baseHeadIdx: number }[] =
+			[];
+		let deepestBaseIdx = -1;
+		for (const tip of tips) {
+			let walk: string | undefined = tip.parents?.[0];
+			let steps = 0;
+			while (walk && !headIndex.has(walk) && steps < 50) {
+				walk = bySha.get(walk)?.parents?.[0];
+				steps += 1;
+			}
+			if (!walk) continue;
+			const baseHeadIdx = headIndex.get(walk);
+			if (baseHeadIdx === undefined || baseHeadIdx <= 0) continue;
+			if (baseHeadIdx > deepestBaseIdx) deepestBaseIdx = baseHeadIdx;
+			tipBases.push({ tip, base: walk, baseHeadIdx });
+		}
+		if (tipBases.length === 0 || deepestBaseIdx <= 0) return;
+
+		const oldestBase = headChain[deepestBaseIdx];
+		if (!oldestBase) return;
+
+		const [mainFilesRes, ...tipFileResults] = await Promise.all([
+			capture(
+				repository,
+				[
+					"log",
+					"--first-parent",
+					"--name-only",
+					"--format=>>>%H",
+					`${oldestBase}..${headCommit.sha}`,
+				],
+				signal,
+				3000,
+			),
+			...tipBases.map((tb) =>
+				capture(
+					repository,
+					["diff", "--name-only", tb.base, tb.tip.sha],
+					signal,
+					3000,
+				),
+			),
+		]);
+		if (mainFilesRes.timedOut || mainFilesRes.code !== 0) return;
+
+		const mainByFiles = new Map<string, string[]>();
+		let currentSha = "";
+		let currentFiles: string[] = [];
+		const flushMain = () => {
+			if (currentSha && currentFiles.length > 0) {
+				const key = currentFiles.sort().join("\0");
+				const list = mainByFiles.get(key) ?? [];
+				list.push(currentSha);
+				mainByFiles.set(key, list);
+			}
+		};
+		for (const line of mainFilesRes.stdout.split("\n")) {
+			if (line.startsWith(">>>")) {
+				flushMain();
+				currentSha = line.slice(3).trim();
+				currentFiles = [];
+			} else if (line.trim()) {
+				currentFiles.push(line.trim());
+			}
+		}
+		flushMain();
+
+		const mainPatchIds = new Map<string, string>();
+		const getMainPatchId = async (sha: string): Promise<string> => {
+			const cached = mainPatchIds.get(sha);
+			if (cached !== undefined) return cached;
+			const pid = await computeGitPatchId(
+				repository,
+				["diff-tree", "-p", "--no-ext-diff", "--no-textconv", sha],
+				signal,
+			);
+			mainPatchIds.set(sha, pid);
+			return pid;
+		};
+
+		for (let i = 0; i < tipBases.length; i += 1) {
+			if (signal.aborted) return;
+			const tb = tipBases[i];
+			const tipFilesRes = tipFileResults[i];
+			if (!tb || !tipFilesRes || tipFilesRes.timedOut || tipFilesRes.code !== 0)
+				continue;
+			const filesKey = tipFilesRes.stdout
+				.split("\n")
+				.map((f) => f.trim())
+				.filter(Boolean)
+				.sort()
+				.join("\0");
+			if (!filesKey) continue;
+			const tipRowIdx = indexBySha.get(tb.tip.sha);
+			if (tipRowIdx === undefined) continue;
+			const candidates = (mainByFiles.get(filesKey) ?? []).filter((candSha) => {
+				const candRowIdx = indexBySha.get(candSha);
+				const candHeadIdx = headIndex.get(candSha);
+				return (
+					candRowIdx !== undefined &&
+					candRowIdx < tipRowIdx &&
+					candHeadIdx !== undefined &&
+					candHeadIdx < tb.baseHeadIdx
+				);
+			});
+			if (candidates.length === 0) continue;
+			const tipPid = await computeGitPatchId(
+				repository,
+				["diff", "--no-ext-diff", "--no-textconv", tb.base, tb.tip.sha],
+				signal,
+			);
+			if (!tipPid) continue;
+			for (const candSha of candidates) {
+				if (signal.aborted) return;
+				const candPid = await getMainPatchId(candSha);
+				if (candPid && candPid === tipPid) {
+					const candCommit = bySha.get(candSha);
+					if (candCommit && !candCommit.parents?.includes(tb.tip.sha)) {
+						const existing = candCommit.squashParents ?? [];
+						if (!existing.includes(tb.tip.sha)) {
+							candCommit.squashParents = [...existing, tb.tip.sha];
+						}
+					}
+					break;
+				}
+			}
+		}
+	} catch {
+		// Squash-merge edge detection is best-effort for graph presentation.
+	}
+}
+
 async function readGitLogRef(
 	repository: string,
 	ref: string | undefined,
@@ -270,6 +489,9 @@ async function readGitLogRef(
 				...(parents.length ? { parents } : {}),
 			});
 			if (commits.length >= 50) break;
+		}
+		if (!ref) {
+			await attachSquashParents(repository, commits, signal);
 		}
 		return { repository, commits };
 	} catch {
@@ -593,23 +815,37 @@ export async function readGitCommit(
 			body = "",
 		] = metadata.stdout.split("\0");
 		if (!full) return unavailable();
+		const isStash = /^stash@\{\d{1,3}\}$/.test(sha);
 		const [filesResult, diffResult] = await Promise.all([
 			capture(
 				repository,
-				["show", "--numstat", "--format=", sha],
+				isStash
+					? ["stash", "show", "--include-untracked", "--numstat", sha]
+					: ["show", "--numstat", "--format=", sha],
 				signal,
 				64 * 1024,
 			),
 			capture(
 				repository,
-				[
-					"show",
-					"--no-ext-diff",
-					"--no-textconv",
-					"--unified=3",
-					"--format=",
-					sha,
-				],
+				isStash
+					? [
+							"stash",
+							"show",
+							"--include-untracked",
+							"-p",
+							"--no-ext-diff",
+							"--no-textconv",
+							"--unified=3",
+							sha,
+						]
+					: [
+							"show",
+							"--no-ext-diff",
+							"--no-textconv",
+							"--unified=3",
+							"--format=",
+							sha,
+						],
 				signal,
 				48 * 1024,
 			),

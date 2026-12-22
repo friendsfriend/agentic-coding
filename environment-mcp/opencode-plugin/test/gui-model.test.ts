@@ -471,6 +471,44 @@ describe("environment-mcp gui model", () => {
 				branch: "main",
 			},
 		]);
+		const squashGraph = buildGitGraphRows([
+			{
+				sha: "sq1",
+				shortSha: "sq1",
+				subject: "squash feat",
+				author: "dev",
+				refs: ["HEAD -> main"],
+				parents: ["c1"],
+				squashParents: ["f1"],
+			},
+			{
+				sha: "f1",
+				shortSha: "f1",
+				subject: "feat commit",
+				author: "dev",
+				refs: ["feat/squash"],
+				parents: ["c1"],
+			},
+			{
+				sha: "c1",
+				shortSha: "c1",
+				subject: "base",
+				author: "dev",
+				refs: [],
+				parents: [],
+			},
+		]);
+		expect(squashGraph[0]?.isMerge).toBe(false);
+		expect(squashGraph[0]?.isSquashMerge).toBe(true);
+		expect(squashGraph[0]?.outgoing).toEqual([
+			{ fromCol: 0, toCol: 1, colorIdx: 1, dashed: true },
+		]);
+		expect(squashGraph[1]?.lane).toBe(1);
+		expect(squashGraph[1]?.hasTop).toBe(true);
+		expect(squashGraph[1]?.hasBottom).toBe(true);
+		expect(squashGraph[2]?.incoming).toEqual([
+			{ fromCol: 1, toCol: 0, colorIdx: 1 },
+		]);
 		expect(
 			extractFileDiffFromPatch(
 				[

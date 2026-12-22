@@ -50,6 +50,7 @@ export type GitCommit = {
 	date?: string;
 	refs?: readonly string[];
 	parents?: readonly string[];
+	squashParents?: readonly string[];
 };
 
 export type GitCommitFile = {
