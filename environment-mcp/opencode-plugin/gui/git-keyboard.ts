@@ -8,6 +8,8 @@ import type {
 
 export type GitWorktreeSubTab = "worktrees" | "remotes";
 
+export type AppDetailSubTab = "targets" | "endpoints" | "logs" | "stats";
+
 export interface KeyboardTreeItem {
 	readonly key: string;
 	readonly kind: "folder" | "leaf";
@@ -47,18 +49,19 @@ export const GIT_WORKTREE_SUBTABS: readonly GitWorktreeSubTab[] = [
 	"remotes",
 ];
 
-export const ENV_TABS: readonly EnvTab[] = [
-	"apps",
-	"git",
-	"provider",
-	"history",
-	"telemetry",
-];
+export const ENV_TABS: readonly EnvTab[] = ["apps", "provider", "history"];
 
 export const ENV_PROVIDER_SUBTABS: readonly ProviderSubTab[] = [
 	"issues",
 	"changes",
 	"pipelines",
+];
+
+export const ENV_APP_DETAIL_SUBTABS: readonly AppDetailSubTab[] = [
+	"targets",
+	"endpoints",
+	"logs",
+	"stats",
 ];
 
 export function cycleValue<T>(

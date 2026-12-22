@@ -1,4 +1,4 @@
-export type EnvTab = "apps" | "git" | "provider" | "history" | "telemetry";
+export type EnvTab = "apps" | "provider" | "history";
 export type ProviderSubTab = "issues" | "changes" | "pipelines";
 export type GitSubTab = "changes" | "branches" | "history" | "worktrees";
 export type GitBranchSubTab = "local" | "remote" | "tags";
@@ -702,21 +702,108 @@ export function parseListPage(payload: unknown): {
 	return { apps, nextOffset };
 }
 
+function targetMatchesOwnedKind(
+	target: AppTargetSummary,
+	kind: string,
+): boolean {
+	if (target.action !== "run") return false;
+	const normalizedKind = kind.toLowerCase();
+	const runtime = target.runtime.toLowerCase();
+	if (normalizedKind === "container" || normalizedKind === "compose") {
+		return (
+			runtime === "compose" || runtime === "docker" || runtime === "container"
+		);
+	}
+	if (normalizedKind === "process") {
+		return (
+			runtime === "shell" || runtime === "systemshell" || runtime === "process"
+		);
+	}
+	if (normalizedKind === "helm-release") {
+		return runtime === "helm" || runtime === "kubernetes";
+	}
+	if (normalizedKind === "image" || normalizedKind === "network") {
+		return false;
+	}
+	return true;
+}
+
+export function parseStartedTargetsFromHistory(
+	payload: unknown,
+): Record<string, string> {
+	const root = asRecord(payload);
+	const raw = Array.isArray(root?.operations) ? root.operations : [];
+	const candidates: Array<{
+		app: string;
+		target: string;
+		createdAt: number;
+		order: number;
+	}> = [];
+	for (let i = 0; i < raw.length; i += 1) {
+		const rec = asRecord(raw[i]);
+		if (!rec || rec.historical === true) continue;
+		const state = asString(rec.state).toLowerCase();
+		if (state !== "completed" && state !== "running" && state !== "issued") {
+			continue;
+		}
+		const kind = asString(rec.kind).toLowerCase();
+		if (kind === "stop") continue;
+		const subject = asRecord(rec.subject);
+		if (!subject) continue;
+		const action = asString(subject.action).toLowerCase();
+		if (action === "build" || action === "test") continue;
+		const app = asString(subject.app);
+		const target = asString(subject.target);
+		if (!app || !target) continue;
+		candidates.push({
+			app,
+			target,
+			createdAt: asNumber(rec.createdAt, 0),
+			order: i,
+		});
+	}
+	candidates.sort((a, b) => b.createdAt - a.createdAt || a.order - b.order);
+	const result: Record<string, string> = {};
+	for (const entry of candidates) {
+		if (!result[entry.app]) {
+			result[entry.app] = entry.target;
+		}
+	}
+	return result;
+}
+
 export function applyOwnedStatus(
 	apps: readonly AppSummary[],
 	owned: readonly OwnedResourceSummary[],
+	startedTargetsByApp?: Readonly<Record<string, string>>,
 ): AppSummary[] {
 	return apps.map((app) => {
 		const matching = owned.filter((item) => item.app === app.id);
-		const targets = app.targets.map((target) => {
-			const running = matching.some(
-				(item) => !item.target || item.target === target.id,
+		const runningTargetIds = new Set<string>();
+		for (const item of matching) {
+			if (item.target) {
+				runningTargetIds.add(item.target);
+				continue;
+			}
+			const compatible = app.targets.filter((target) =>
+				targetMatchesOwnedKind(target, item.kind),
 			);
-			return {
-				...target,
-				status: running ? "running" : "stopped",
-			};
-		});
+			const startedId = startedTargetsByApp?.[app.id];
+			if (startedId && compatible.some((target) => target.id === startedId)) {
+				runningTargetIds.add(startedId);
+			} else if (
+				app.defaultRunTarget &&
+				compatible.some((target) => target.id === app.defaultRunTarget)
+			) {
+				runningTargetIds.add(app.defaultRunTarget);
+			} else if (compatible.length === 1 && compatible[0]) {
+				runningTargetIds.add(compatible[0].id);
+			}
+		}
+		const targets = app.targets.map((target) => ({
+			...target,
+			status: runningTargetIds.has(target.id) ? "running" : "stopped",
+		}));
 		return {
 			...app,
 			status: matching.length > 0 ? "running" : "stopped",
@@ -1825,4 +1912,81 @@ export function formatOutputText(result: unknown): string {
 	} catch {
 		return String(result);
 	}
+}
+
+export type LogTokenKind =
+	| "plain"
+	| "timestamp"
+	| "error"
+	| "warn"
+	| "info"
+	| "debug"
+	| "success"
+	| "url"
+	| "string"
+	| "key";
+
+export interface LogToken {
+	readonly text: string;
+	readonly kind: LogTokenKind;
+}
+
+export function isJsonDocument(content: string): boolean {
+	const trimmed = content.trim();
+	if (
+		!(trimmed.startsWith("{") && trimmed.endsWith("}")) &&
+		!(trimmed.startsWith("[") && trimmed.endsWith("]"))
+	) {
+		return false;
+	}
+	try {
+		JSON.parse(trimmed);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+const LOG_TOKEN_RE =
+	/(\[\d{2}\/[A-Za-z]{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s+[+-]\d{4}\]|\d{4}[/-]\d{2}[/-]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)|(\[(?:error|crit|alert|emerg|fatal)\]|(?:\b(?:ERROR|FATAL|PANIC|CRITICAL|ERR)\b))|(\[(?:warn|warning)\]|(?:\b(?:WARN|WARNING)\b))|(\[(?:notice|info)\]|(?:\b(?:INFO|NOTICE)\b))|(\[(?:debug|trace)\]|(?:\b(?:DEBUG|TRACE)\b))|(\b(?:DONE|READY|PASSED|SUCCESS)\b)|(https?:\/\/[^\s"',)]+)|("[^"\n]*")|(\b(?:client|server|request|upstream|host|referrer|referer|status|error|duration|method|path|service|level|msg):)|((?<="\s)(?:[23]\d{2}|4\d{2}|5\d{2})(?=\s))/g;
+
+export function tokenizeLogLine(line: string): LogToken[] {
+	if (!line) return [];
+	const tokens: LogToken[] = [];
+	let lastIndex = 0;
+	LOG_TOKEN_RE.lastIndex = 0;
+	for (
+		let match = LOG_TOKEN_RE.exec(line);
+		match;
+		match = LOG_TOKEN_RE.exec(line)
+	) {
+		const start = match.index;
+		if (start > lastIndex) {
+			tokens.push({ text: line.slice(lastIndex, start), kind: "plain" });
+		}
+		const text = match[0];
+		let kind: LogTokenKind = "plain";
+		if (match[1]) kind = "timestamp";
+		else if (match[2]) kind = "error";
+		else if (match[3]) kind = "warn";
+		else if (match[4]) kind = "info";
+		else if (match[5]) kind = "debug";
+		else if (match[6]) kind = "success";
+		else if (match[7]) kind = "url";
+		else if (match[8]) kind = "string";
+		else if (match[9]) kind = "key";
+		else if (match[10]) {
+			kind = text.startsWith("5")
+				? "error"
+				: text.startsWith("4")
+					? "warn"
+					: "success";
+		}
+		tokens.push({ text, kind });
+		lastIndex = start + text.length;
+	}
+	if (lastIndex < line.length) {
+		tokens.push({ text: line.slice(lastIndex), kind: "plain" });
+	}
+	return tokens;
 }

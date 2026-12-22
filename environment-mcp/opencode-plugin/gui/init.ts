@@ -1,7 +1,9 @@
 import plugin from "@opencode/plugin";
 import ui from "@opencode/ui";
 import {
+	type AppDetailSubTab,
 	cycleValue,
+	ENV_APP_DETAIL_SUBTABS,
 	ENV_PROVIDER_SUBTABS,
 	ENV_TABS,
 	firstSelectableMenuIndex,
@@ -14,6 +16,7 @@ import {
 import { createGitView } from "./git-view";
 import {
 	type AppSummary,
+	type AppTargetSummary,
 	applyOwnedStatus,
 	type ContainerStatRow,
 	type EnvTab,
@@ -23,7 +26,9 @@ import {
 	formatOutputText,
 	formatUrlPortLabel,
 	type HistoryRow,
+	isJsonDocument,
 	isPushHealthy,
+	type LogTokenKind,
 	type ProviderItem,
 	type ProviderMatch,
 	type ProviderSubTab,
@@ -35,8 +40,10 @@ import {
 	parseProviderItems,
 	parseProviderMatches,
 	parsePushHealth,
+	parseStartedTargetsFromHistory,
 	statusBadgeVariant,
 	summarizeWorkloads,
+	tokenizeLogLine,
 } from "./model";
 
 const UI_RPC = "environment-ui-v1";
@@ -45,6 +52,9 @@ const PUSH_RPC = "environment-push-v1";
 const ENV_ROOT_KEY = "env-panel-root";
 const ENV_LIST_KEY = "env-active-list";
 const ENV_MENU_KEY = "env-keyboard-menu";
+const TELEMETRY_ROOT_KEY = "env-telemetry-root";
+const TELEMETRY_LIST_KEY = "env-telemetry-list";
+const TELEMETRY_MENU_KEY = "env-telemetry-menu";
 const ENV_PANEL_KEYS: string[] = [
 	"j",
 	"k",
@@ -59,6 +69,15 @@ const ENV_PANEL_KEYS: string[] = [
 	"/",
 	"a",
 ];
+const TELEMETRY_PANEL_KEYS: string[] = [
+	"j",
+	"k",
+	"ArrowDown",
+	"ArrowUp",
+	"Enter",
+	"Escape",
+	"a",
+];
 
 type EnvMenuPosition = {
 	readonly anchorKey?: string;
@@ -67,10 +86,84 @@ type EnvMenuPosition = {
 };
 
 interface EnvKeyboardMenuState {
+	readonly panel: "main" | "telemetry";
 	readonly label: string;
 	readonly items: readonly KeyboardMenuItem[];
 	readonly onPick: (id: string) => void;
 	selectedIndex: number;
+}
+
+function renderHighlightedOutput(content: string): UiNode {
+	const sliced = content.slice(0, 12000);
+	if (isJsonDocument(sliced)) {
+		return ui.code({
+			content: sliced,
+			language: "json",
+			wrap: true,
+			w: "full",
+		});
+	}
+	const tokenColor = (kind: LogTokenKind): Color | undefined => {
+		switch (kind) {
+			case "timestamp":
+				return "text-weaker";
+			case "error":
+				return "status-danger";
+			case "warn":
+				return "status-warning";
+			case "info":
+				return "status-info";
+			case "debug":
+				return "text-weak";
+			case "success":
+				return "status-success";
+			case "url":
+				return "text-interactive";
+			case "string":
+				return "text-strong";
+			case "key":
+				return "text-weak";
+			default:
+				return undefined;
+		}
+	};
+	const lines = sliced.split("\n");
+	const items: UiRichItem[] = [];
+	for (let i = 0; i < lines.length; i += 1) {
+		if (i > 0) items.push("\n");
+		const line = lines[i] ?? "";
+		for (const tok of tokenizeLogLine(line)) {
+			const color = tokenColor(tok.kind);
+			if (!color) {
+				items.push(tok.text);
+			} else {
+				items.push({
+					text: tok.text,
+					color,
+					bold:
+						tok.kind === "error" ||
+						tok.kind === "warn" ||
+						tok.kind === "info" ||
+						tok.kind === "success",
+				});
+			}
+		}
+	}
+	return ui.rich(items, {
+		mono: true,
+		size: 11,
+		lineHeight: 16,
+		color: "text-base",
+		wrap: true,
+		selectable: true,
+		w: "full",
+	});
+}
+
+function formatContainerDisplayName(stat: ContainerStatRow): string {
+	if (stat.service) return stat.service;
+	if (/^[a-f0-9]{16,}$/i.test(stat.name)) return stat.name.slice(0, 12);
+	return stat.name;
 }
 
 export default plugin.defineWindow((ctx) => {
@@ -93,6 +186,8 @@ export default plugin.defineWindow((ctx) => {
 	let selectedAppId = "";
 	let openedAppId = "";
 	let selectedTargetId = "";
+	let appDetailSubTab: AppDetailSubTab = "targets";
+	let detailOutputOpen = false;
 	let requestCounter = 0;
 	const activeEnvKeys: Record<string, string> = {};
 	let envActiveListMounted = false;
@@ -123,7 +218,14 @@ export default plugin.defineWindow((ctx) => {
 
 	let containerStats: ContainerStatRow[] = [];
 	let telemetryLoading = false;
+	let telemetryLoaded = false;
 	let telemetryError = "";
+
+	let appLogsAppId = "";
+	let appLogsLoading = false;
+	let appLogsError = "";
+	let appLogsContent = "";
+	let appLogsAttempt = 0;
 
 	let pushHealth: PushHealthSnapshot | null = null;
 
@@ -132,7 +234,7 @@ export default plugin.defineWindow((ctx) => {
 	}
 
 	function resolveEnvActiveListKey(): string {
-		if (envKeyboardMenu) return ENV_MENU_KEY;
+		if (envKeyboardMenu?.panel === "main") return ENV_MENU_KEY;
 		return envActiveListMounted ? ENV_LIST_KEY : ENV_ROOT_KEY;
 	}
 
@@ -146,11 +248,6 @@ export default plugin.defineWindow((ctx) => {
 	}
 
 	function focusEnvActiveList() {
-		if (activeTab === "git") {
-			cancelEnvPendingFocus();
-			gitView.focusActiveList();
-			return;
-		}
 		focusEnvKey(resolveEnvActiveListKey);
 	}
 
@@ -187,16 +284,23 @@ export default plugin.defineWindow((ctx) => {
 		return pos.anchorKey ? { anchorKey: pos.anchorKey } : {};
 	}
 
+	function focusTelemetryList() {
+		focusEnvKey(() => TELEMETRY_LIST_KEY);
+	}
+
 	function openEnvKeyboardActionMenu(
 		label: string,
 		items: readonly KeyboardMenuItem[],
 		onPick: (id: string) => void,
+		panel: "main" | "telemetry" = "main",
 	) {
 		const selectedIndex = firstSelectableMenuIndex(items);
 		if (selectedIndex < 0) return;
-		envKeyboardMenu = { label, items, onPick, selectedIndex };
+		envKeyboardMenu = { panel, label, items, onPick, selectedIndex };
 		changed.Fire();
-		focusEnvKey(() => ENV_MENU_KEY);
+		focusEnvKey(() =>
+			panel === "telemetry" ? TELEMETRY_MENU_KEY : ENV_MENU_KEY,
+		);
 	}
 
 	function openEnvMenuWithMode(
@@ -204,6 +308,7 @@ export default plugin.defineWindow((ctx) => {
 		label: string,
 		items: MenuEntry[],
 		onPick: (picked: string) => void | Promise<void>,
+		panel: "main" | "telemetry" = "main",
 	) {
 		if (pos === "keyboard") {
 			openEnvKeyboardActionMenu(
@@ -214,6 +319,7 @@ export default plugin.defineWindow((ctx) => {
 						await onPick(picked);
 					});
 				},
+				panel,
 			);
 			return;
 		}
@@ -234,14 +340,115 @@ export default plugin.defineWindow((ctx) => {
 			: null;
 	}
 
-	function openAppDetail(app: AppSummary) {
+	function collectAppEndpoints(app: AppSummary): string[] {
+		const urls: string[] = [];
+		const seen = new Set<string>();
+		for (const url of [...app.openUrls, ...app.endpoints]) {
+			if (url && !seen.has(url)) {
+				seen.add(url);
+				urls.push(url);
+			}
+		}
+		return urls;
+	}
+
+	function loadAppLogs(app: AppSummary) {
+		const attempt = ++appLogsAttempt;
+		if (appLogsAppId !== app.id) {
+			appLogsContent = "";
+		}
+		appLogsAppId = app.id;
+		appLogsLoading = true;
+		appLogsError = "";
+		changed.Fire();
+		task.spawn(async () => {
+			const res = await invokeCapability("env_logs", {
+				app: app.id,
+				tail: 100,
+				...(app.repository ? { repository: app.repository } : {}),
+			});
+			if (attempt !== appLogsAttempt) return;
+			appLogsLoading = false;
+			if (!res.ok) {
+				appLogsError = res.error;
+				changed.Fire();
+				return;
+			}
+			appLogsContent = formatOutputText(res.result);
+			changed.Fire();
+		});
+	}
+
+	function switchAppDetailSubTab(next: AppDetailSubTab, app: AppSummary) {
+		appDetailSubTab = next;
+		detailOutputOpen = false;
+		if (
+			next === "logs" &&
+			!appLogsLoading &&
+			(appLogsAppId !== app.id || !appLogsContent)
+		) {
+			loadAppLogs(app);
+		} else if (next === "stats" && !telemetryLoading) {
+			loadTelemetry();
+		}
+		changed.Fire();
+		focusEnvActiveList();
+	}
+
+	function openAppDetail(app: AppSummary, subTab?: AppDetailSubTab) {
+		const switchingApp = openedAppId !== app.id;
 		openedAppId = app.id;
 		selectedAppId = app.id;
 		activeEnvKeys.apps = `app:${app.id}`;
+		detailOutputOpen = false;
+		if (switchingApp) {
+			appDetailSubTab = subTab ?? "targets";
+			appLogsAttempt += 1;
+			appLogsAppId = "";
+			appLogsContent = "";
+			appLogsError = "";
+			appLogsLoading = false;
+		} else if (subTab) {
+			appDetailSubTab = subTab;
+		}
 		if (!app.targets.some((t) => t.id === selectedTargetId)) {
 			selectedTargetId = app.targets[0]?.id ?? "";
 		}
+		if (appDetailSubTab === "logs") {
+			loadAppLogs(app);
+		} else if (appDetailSubTab === "stats" && !telemetryLoading) {
+			loadTelemetry();
+		}
 		changed.Fire();
+		focusEnvActiveList();
+	}
+
+	function runTargetWithChildOutput(
+		app: AppSummary,
+		targetId: string,
+		capability: "env_execute" | "env_launch",
+	) {
+		const label =
+			capability === "env_launch"
+				? `Launch ${app.id}:${targetId}`
+				: `Execute ${app.id}:${targetId}`;
+		openedAppId = app.id;
+		selectedAppId = app.id;
+		selectedTargetId = targetId;
+		activeEnvKeys.apps = `app:${app.id}`;
+		detailOutputOpen = true;
+		actionOutput = "";
+		runAppAction(
+			label,
+			capability,
+			{
+				app: app.id,
+				target: targetId,
+				...(app.repository ? { repository: app.repository } : {}),
+				requestId: nextRequestId(),
+			},
+			"apps",
+		);
 		focusEnvActiveList();
 	}
 
@@ -375,18 +582,28 @@ export default plugin.defineWindow((ctx) => {
 				if (parsed.nextOffset === null || parsed.nextOffset <= offset) break;
 				offset = parsed.nextOffset;
 			}
-			const statusRes = await invokeCapability("env_status", {});
+			const [statusRes, historyRes] = await Promise.all([
+				invokeCapability("env_status", {}),
+				invokeCapability("env_history", { limit: 50 }),
+			]);
 			if (attempt !== appsAttempt) return;
 			appsLoading = false;
 			mcpConnected = true;
 			const owned = statusRes.ok ? parseOwnedFromStatus(statusRes.result) : [];
-			apps = applyOwnedStatus(collected, owned);
+			const startedTargets = historyRes.ok
+				? parseStartedTargetsFromHistory(historyRes.result)
+				: {};
+			apps = applyOwnedStatus(collected, owned, startedTargets);
 			if (openedAppId && !apps.some((app) => app.id === openedAppId)) {
 				openedAppId = "";
+				detailOutputOpen = false;
 			}
 			if (!selectedAppId || !apps.some((app) => app.id === selectedAppId)) {
 				selectedAppId = apps[0]?.id ?? "";
 				selectedTargetId = apps[0]?.targets[0]?.id ?? "";
+			}
+			if (appDetailSubTab === "stats" && openedAppId && !telemetryLoading) {
+				loadTelemetry();
 			}
 			changed.Fire();
 		});
@@ -476,6 +693,7 @@ export default plugin.defineWindow((ctx) => {
 		task.spawn(async () => {
 			const res = await invokeCapability("env_container_stats", {});
 			telemetryLoading = false;
+			telemetryLoaded = true;
 			if (!res.ok) {
 				telemetryError = res.error;
 				changed.Fire();
@@ -528,6 +746,18 @@ export default plugin.defineWindow((ctx) => {
 		changed.Fire();
 	}
 
+	function openTelemetryPanel(sessionId?: string) {
+		const routed = Sessions.Routed();
+		const targetSessionId = sessionId ?? routed?.id;
+		if (!targetSessionId) return;
+		envKeyboardMenu = null;
+		Layout.OpenPanel("telemetry", { sessionId: targetSessionId });
+		loadTelemetry();
+		loadPushHealth();
+		changed.Fire();
+		focusTelemetryList();
+	}
+
 	function openTab(tab: EnvTab, subTab?: ProviderSubTab) {
 		activeTab = tab;
 		if (subTab) providerSubTab = subTab;
@@ -536,14 +766,9 @@ export default plugin.defineWindow((ctx) => {
 		if (routed) {
 			Layout.OpenPanel("main", { sessionId: routed.id });
 			if (tab === "apps") loadApps();
-			else if (tab === "git") gitView.loadForDirectory(routed.directory);
 			else if (tab === "provider") {
 				loadProvider(routed.directory, providerSubTab);
 			} else if (tab === "history") loadHistory();
-			else if (tab === "telemetry") {
-				loadTelemetry();
-				loadPushHealth();
-			}
 		}
 		changed.Fire();
 		focusEnvActiveList();
@@ -553,13 +778,7 @@ export default plugin.defineWindow((ctx) => {
 		openTab(activeTab);
 	}
 
-	function openAppInBrowser(app: AppSummary, sessionId?: string) {
-		const url = firstOpenUrlForApp(app);
-		if (!url) {
-			openAppDetail(app);
-			openTab("apps");
-			return;
-		}
+	function openUrlInBrowser(url: string, sessionId?: string) {
 		const targetSessionId = sessionId ?? Sessions.Routed()?.id;
 		const contract = browserContract.Get();
 		if (contract && targetSessionId && contract.canOpen(targetSessionId)) {
@@ -594,6 +813,16 @@ export default plugin.defineWindow((ctx) => {
 		});
 	}
 
+	function openAppInBrowser(app: AppSummary, sessionId?: string) {
+		const url = firstOpenUrlForApp(app);
+		if (!url) {
+			openAppDetail(app);
+			openTab("apps");
+			return;
+		}
+		openUrlInBrowser(url, sessionId);
+	}
+
 	Server.OnEvent("rpc.environment-push-v1.changed").Connect(() => {
 		loadPushHealth();
 		loadApps();
@@ -616,10 +845,7 @@ export default plugin.defineWindow((ctx) => {
 				loadCapabilities();
 				loadApps();
 			}
-			if (
-				activeTab === "git" ||
-				Layout.PanelState("git", session.id) === "visible"
-			) {
+			if (Layout.PanelState("git", session.id) === "visible") {
 				gitView.loadForDirectory(session.directory);
 			}
 			if (activeTab === "provider") {
@@ -673,6 +899,16 @@ export default plugin.defineWindow((ctx) => {
 		slash: { name: "changes" },
 		requiresSession: true,
 		run: () => openTab("provider", "changes"),
+	});
+
+	ctx.AddCommand({
+		id: "telemetry",
+		title: "Telemetry",
+		description: "Open running container stats and push stream health",
+		group: "Environment",
+		slash: { name: "telemetry" },
+		requiresSession: true,
+		run: () => openTelemetryPanel(),
 	});
 
 	ctx.AddSlot({
@@ -970,46 +1206,12 @@ export default plugin.defineWindow((ctx) => {
 				openAppInBrowser(app);
 			} else if (picked.startsWith("execute:")) {
 				const targetId = picked.slice("execute:".length);
-				selectedAppId = app.id;
-				selectedTargetId = targetId;
-				runAppAction(
-					`Execute ${app.id}:${targetId}`,
-					"env_execute",
-					{
-						app: app.id,
-						target: targetId,
-						...(app.repository ? { repository: app.repository } : {}),
-						requestId: nextRequestId(),
-					},
-					"apps",
-				);
+				runTargetWithChildOutput(app, targetId, "env_execute");
 			} else if (picked.startsWith("launch:")) {
 				const targetId = picked.slice("launch:".length);
-				selectedAppId = app.id;
-				selectedTargetId = targetId;
-				runAppAction(
-					`Launch ${app.id}:${targetId}`,
-					"env_launch",
-					{
-						app: app.id,
-						target: targetId,
-						...(app.repository ? { repository: app.repository } : {}),
-						requestId: nextRequestId(),
-					},
-					"apps",
-				);
+				runTargetWithChildOutput(app, targetId, "env_launch");
 			} else if (picked === "logs") {
-				openAppDetail(app);
-				runAppAction(
-					`Logs · ${app.id}`,
-					"env_logs",
-					{
-						app: app.id,
-						tail: 100,
-						...(app.repository ? { repository: app.repository } : {}),
-					},
-					"none",
-				);
+				openAppDetail(app, "logs");
 			} else if (picked === "status") {
 				runAppAction("Environment Status", "env_status", {}, "apps");
 			} else if (picked === "stop") {
@@ -1030,6 +1232,124 @@ export default plugin.defineWindow((ctx) => {
 				Toast.Success("Environment", "Copied repository path");
 			}
 		});
+	}
+
+	function openTargetContextMenu(
+		app: AppSummary,
+		target: AppTargetSummary,
+		pos: EnvMenuPosition | "keyboard",
+	) {
+		const canExecute =
+			capabilities.size === 0 || capabilities.has("env_execute");
+		const canLaunch = capabilities.size === 0 || capabilities.has("env_launch");
+		const canStop = capabilities.size === 0 || capabilities.has("env_stop");
+		const canLogs = capabilities.size === 0 || capabilities.has("env_logs");
+		const targetUrl = target.openUrls[0] ?? target.endpoints[0] ?? "";
+		const items: MenuEntry[] = [];
+		if (canExecute) {
+			items.push({
+				id: "execute",
+				title: `Execute ${target.id} (${target.action})`,
+				icon: "terminal",
+				enabled: !actionBusy,
+			});
+		}
+		if (canLaunch && target.action === "run") {
+			items.push({
+				id: "launch",
+				title: `Launch ${target.id}`,
+				icon: "terminal",
+				enabled: !actionBusy,
+			});
+		}
+		if (targetUrl) {
+			items.push({
+				id: "open-url",
+				title: `Open ${formatUrlPortLabel(targetUrl) || targetUrl}`,
+				icon: "globe",
+			});
+		}
+		if (canLogs || canStop) {
+			if (items.length > 0) items.push({ kind: "separator" });
+			if (canLogs) {
+				items.push({
+					id: "logs",
+					title: "View logs (tail 100)",
+					icon: "file",
+					enabled: !actionBusy,
+				});
+			}
+			if (canStop) {
+				items.push({
+					id: "stop",
+					title: `Stop ${app.id}`,
+					icon: "stop",
+					danger: true,
+					enabled: !actionBusy,
+				});
+			}
+		}
+		if (items.length > 0) items.push({ kind: "separator" });
+		items.push({ id: "copy-id", title: "Copy target ID", icon: "copy" });
+		openEnvMenuWithMode(
+			pos,
+			`${app.id}:${target.id} · ${target.action}`,
+			items,
+			(picked) => {
+				if (picked === "execute") {
+					runTargetWithChildOutput(app, target.id, "env_execute");
+				} else if (picked === "launch") {
+					runTargetWithChildOutput(app, target.id, "env_launch");
+				} else if (picked === "open-url" && targetUrl) {
+					openUrlInBrowser(targetUrl);
+				} else if (picked === "logs") {
+					openAppDetail(app, "logs");
+				} else if (picked === "stop") {
+					runAppAction(
+						`Stop ${app.id}`,
+						"env_stop",
+						{
+							app: app.id,
+							...(app.repository ? { repository: app.repository } : {}),
+						},
+						"apps",
+					);
+				} else if (picked === "copy-id") {
+					System.CopyText(target.id);
+					Toast.Success("Environment", `Copied ${target.id}`);
+				}
+			},
+		);
+	}
+
+	function openEndpointContextMenu(
+		url: string,
+		pos: EnvMenuPosition | "keyboard",
+	) {
+		openEnvMenuWithMode(
+			pos,
+			url,
+			[
+				{ id: "open-browser", title: "Open in Rune browser", icon: "globe" },
+				{
+					id: "open-external",
+					title: "Open in system browser",
+					icon: "square-arrow-top-right",
+				},
+				{ kind: "separator" },
+				{ id: "copy-url", title: "Copy URL", icon: "copy" },
+			],
+			(picked) => {
+				if (picked === "open-browser") {
+					openUrlInBrowser(url);
+				} else if (picked === "open-external") {
+					System.OpenExternal(url);
+				} else if (picked === "copy-url") {
+					System.CopyText(url);
+					Toast.Success("Environment", "Copied URL");
+				}
+			},
+		);
 	}
 
 	function openProviderItemMenu(
@@ -1105,20 +1425,27 @@ export default plugin.defineWindow((ctx) => {
 	function openTelemetryStatMenu(
 		stat: ContainerStatRow,
 		pos: EnvMenuPosition | "keyboard",
+		panel: "main" | "telemetry" = "main",
 	) {
 		const items: MenuEntry[] = [
 			{ id: "copy-name", title: "Copy container name", icon: "copy" },
 			{ id: "refresh", title: "Refresh telemetry", icon: "refresh" },
 		];
-		openEnvMenuWithMode(pos, stat.name, items, (picked) => {
-			if (picked === "copy-name") {
-				System.CopyText(stat.name);
-				Toast.Success("Environment", `Copied ${stat.name}`);
-			} else if (picked === "refresh") {
-				loadTelemetry();
-				loadPushHealth();
-			}
-		});
+		openEnvMenuWithMode(
+			pos,
+			formatContainerDisplayName(stat),
+			items,
+			(picked) => {
+				if (picked === "copy-name") {
+					System.CopyText(stat.name);
+					Toast.Success("Environment", `Copied ${stat.name}`);
+				} else if (picked === "refresh") {
+					loadTelemetry();
+					loadPushHealth();
+				}
+			},
+			panel,
+		);
 	}
 
 	function renderAppsTab(view: View, width: number): UiNode {
@@ -1130,7 +1457,6 @@ export default plugin.defineWindow((ctx) => {
 			openedApp?.targets[0];
 		const canExecute =
 			capabilities.size === 0 || capabilities.has("env_execute");
-		const canLaunch = capabilities.size === 0 || capabilities.has("env_launch");
 		const canStop = capabilities.size === 0 || capabilities.has("env_stop");
 		const canLogs = capabilities.size === 0 || capabilities.has("env_logs");
 		const canStatus = capabilities.size === 0 || capabilities.has("env_status");
@@ -1289,14 +1615,648 @@ export default plugin.defineWindow((ctx) => {
 		const detailColumn = openedApp
 			? (() => {
 					const openUrl = firstOpenUrlForApp(openedApp);
+					const isRunning = openedApp.status.toLowerCase() === "running";
+					const allEndpoints = collectAppEndpoints(openedApp);
+					const appStats = containerStats.filter(
+						(stat) => stat.app === openedApp.id,
+					);
+
+					if (detailOutputOpen) {
+						if (!split) {
+							envActiveListMounted = true;
+						}
+						return ui.col(
+							{
+								w: "full",
+								grow: 1,
+								minW: 0,
+								minH: 0,
+								gap: 8,
+							},
+							[
+								ui.frame(
+									{
+										direction: "row",
+										w: "full",
+										px: 8,
+										py: 6,
+										gap: 6,
+										align: "center",
+										fill: "bg-weak",
+										border: "border-weak",
+										borderWidth: 1,
+										radius: 6,
+									},
+									[
+										ui.button({
+											text: openedApp.id,
+											icon: "arrow-left",
+											size: "small",
+											variant: "ghost",
+											onPress: view.Handler(() => {
+												detailOutputOpen = false;
+												changed.Fire();
+												focusEnvActiveList();
+											}),
+										}),
+										actionBusy ? ui.loader({ size: 11 }) : null,
+										ui.text(actionOutputTitle || "Target output", {
+											size: 12,
+											weight: "semibold",
+											color: "text-strong",
+											truncate: true,
+											grow: 1,
+											minW: 0,
+										}),
+										canLogs
+											? ui.iconButton({
+													icon: "refresh",
+													label: "Fetch latest logs",
+													help: "Fetch latest app logs",
+													size: "small",
+													variant: "ghost",
+													disabled: actionBusy,
+													onPress: view.Handler(() =>
+														runAppAction(
+															`Logs · ${openedApp.id}`,
+															"env_logs",
+															{
+																app: openedApp.id,
+																tail: 100,
+																...(openedApp.repository
+																	? { repository: openedApp.repository }
+																	: {}),
+															},
+															"none",
+														),
+													),
+												})
+											: null,
+										actionOutput
+											? ui.iconButton({
+													icon: "copy",
+													label: "Copy output",
+													help: "Copy output",
+													size: "small",
+													variant: "ghost",
+													onPress: view.Handler(() => {
+														System.CopyText(actionOutput);
+														Toast.Success("Environment", "Copied output");
+													}),
+												})
+											: null,
+										ui.iconButton({
+											icon: "close",
+											label: "Close output",
+											help: "Back to app detail",
+											size: "small",
+											variant: "ghost",
+											onPress: view.Handler(() => {
+												detailOutputOpen = false;
+												changed.Fire();
+												focusEnvActiveList();
+											}),
+										}),
+									],
+								),
+								ui.frame(
+									{
+										...(!split ? { key: ENV_LIST_KEY, focusable: true } : {}),
+										direction: "col",
+										w: "full",
+										grow: 1,
+										minH: 0,
+										px: 10,
+										py: 8,
+										gap: 6,
+										fill: "bg-weak",
+										border: "border-weak",
+										borderWidth: 1,
+										radius: 6,
+										scrollY: true,
+									},
+									[
+										actionOutput
+											? renderHighlightedOutput(actionOutput)
+											: ui.row({ gap: 6, align: "center", py: 6 }, [
+													actionBusy ? ui.loader({ size: 12 }) : null,
+													ui.text(
+														actionBusy
+															? "Running target…"
+															: "No output recorded.",
+														{ size: 12, color: "text-weak" },
+													),
+												]),
+									],
+								),
+							],
+						);
+					}
+
+					const targetActiveKey = resolveActiveKey(
+						openedApp.targets.map((t) => `target:${t.id}`),
+						selectedTargetId
+							? `target:${selectedTargetId}`
+							: (activeEnvKeys["app-targets"] ?? ""),
+					);
+					const endpointActiveKey = resolveActiveKey(
+						allEndpoints.map((ep) => `ep:${ep}`),
+						activeEnvKeys["app-endpoints"] ?? "",
+					);
+					const statActiveKey = resolveActiveKey(
+						appStats.map((s) => `stat:${s.name}`),
+						activeEnvKeys["app-stats"] ?? "",
+					);
+					if (!split) {
+						envActiveListMounted = true;
+						if (appDetailSubTab === "targets" && targetActiveKey) {
+							activeEnvKeys["app-targets"] = targetActiveKey;
+						} else if (appDetailSubTab === "endpoints" && endpointActiveKey) {
+							activeEnvKeys["app-endpoints"] = endpointActiveKey;
+						} else if (appDetailSubTab === "stats" && statActiveKey) {
+							activeEnvKeys["app-stats"] = statActiveKey;
+						}
+					}
+
+					const renderEndpointCard = (
+						ep: string,
+						opts?: { readonly active?: boolean; readonly scopeKey?: string },
+					): UiNode => {
+						const rowKey = `env-ep:${openedApp.id}:${opts?.scopeKey ?? "top"}:${ep}`;
+						const portLabel = formatUrlPortLabel(ep);
+						const isActive = Boolean(opts?.active);
+						return ui.frame(
+							{
+								key: rowKey,
+								direction: "row",
+								w: "full",
+								px: 8,
+								py: 5,
+								gap: 6,
+								align: "center",
+								fill: isActive ? "surface-selected" : "surface-1",
+								border: isActive ? "border-strong" : "border-weak",
+								borderWidth: 1,
+								radius: 6,
+								hover: isActive ? undefined : "surface-hover",
+								help: `Open ${ep} in browser (right-click for options)`,
+								onPress: view.Handler(() => {
+									if (opts?.scopeKey === "tab") {
+										handleEnvRowClick(
+											"app-endpoints",
+											`ep:${ep}`,
+											endpointActiveKey,
+											() => openUrlInBrowser(ep),
+										);
+										return;
+									}
+									openUrlInBrowser(ep);
+								}),
+								onContextMenu: view.Handler((ev) => {
+									if (opts?.scopeKey === "tab") {
+										activeEnvKeys["app-endpoints"] = `ep:${ep}`;
+									}
+									openEndpointContextMenu(ep, {
+										anchorKey: rowKey,
+										x: ev.x,
+										y: ev.y,
+									});
+								}),
+							},
+							[
+								ui.icon("globe", {
+									size: 12,
+									color: isRunning ? "status-success" : "icon-weak",
+								}),
+								ui.text(ep, {
+									size: 12,
+									color: "text-strong",
+									truncate: true,
+									grow: 1,
+									minW: 0,
+								}),
+								portLabel
+									? ui.text(portLabel, {
+											size: 11,
+											mono: true,
+											tabular: true,
+											color: "text-weak",
+										})
+									: null,
+							],
+						);
+					};
+
+					const subTabBody: UiNode =
+						appDetailSubTab === "targets"
+							? openedApp.targets.length === 0
+								? ui.frame(
+										{
+											...(!split ? { key: ENV_LIST_KEY, focusable: true } : {}),
+											direction: "col",
+											w: "full",
+											grow: 1,
+											minH: 0,
+											px: 8,
+											py: 8,
+											fill: "bg-weak",
+											border: "border-weak",
+											borderWidth: 1,
+											radius: 6,
+										},
+										[
+											ui.text("No targets configured for this application.", {
+												size: 12,
+												color: "text-weak",
+											}),
+										],
+									)
+								: ui.frame(
+										{
+											...(!split ? { key: ENV_LIST_KEY, focusable: true } : {}),
+											direction: "col",
+											w: "full",
+											grow: 1,
+											minH: 0,
+											gap: 1,
+											px: 6,
+											py: 6,
+											fill: "bg-weak",
+											border: "border-weak",
+											borderWidth: 1,
+											radius: 6,
+											scrollY: true,
+										},
+										openedApp.targets.map((t) => {
+											const navKey = `target:${t.id}`;
+											const isActive = navKey === targetActiveKey;
+											const rowKey = `env-target:${openedApp.id}:${t.id}`;
+											const tRunning = t.status.toLowerCase() === "running";
+											const runtimeLabel = t.profile
+												? `${t.runtime} · ${t.profile}`
+												: t.runtime;
+											return ui.frame(
+												{
+													key: rowKey,
+													direction: "row",
+													w: "full",
+													px: 8,
+													py: 5,
+													gap: 6,
+													align: "center",
+													radius: 4,
+													fill: isActive ? "surface-selected" : undefined,
+													hover: isActive ? undefined : "surface-hover",
+													help: `${t.id} (${t.action}) · ${runtimeLabel} (click to select, click again or press a for actions)`,
+													onPress: view.Handler(() => {
+														if (selectedTargetId !== t.id) {
+															selectedTargetId = t.id;
+															activeEnvKeys["app-targets"] = navKey;
+															changed.Fire();
+															if (!split) focusEnvActiveList();
+															return;
+														}
+														activeEnvKeys["app-targets"] = navKey;
+														openTargetContextMenu(openedApp, t, "keyboard");
+													}),
+													onContextMenu: view.Handler((ev) => {
+														selectedTargetId = t.id;
+														activeEnvKeys["app-targets"] = navKey;
+														openTargetContextMenu(openedApp, t, {
+															anchorKey: rowKey,
+															x: ev.x,
+															y: ev.y,
+														});
+													}),
+												},
+												[
+													ui.text(tRunning ? "●" : "◦", {
+														size: 10,
+														color: tRunning ? "status-success" : "text-weaker",
+													}),
+													ui.text(t.id, {
+														size: 12,
+														mono: true,
+														weight: isActive ? "semibold" : "regular",
+														color: isActive ? "text-strong" : "text-base",
+														truncate: true,
+														grow: 1,
+														minW: 0,
+													}),
+													t.id === openedApp.defaultRunTarget
+														? ui.badge({
+																text: "default",
+																variant: "accent",
+															})
+														: null,
+													ui.text(runtimeLabel, {
+														size: 10,
+														mono: true,
+														color: "text-weaker",
+													}),
+													ui.badge({
+														text: t.action,
+														variant: "neutral",
+													}),
+													ui.badge({
+														text: t.status,
+														variant: statusBadgeVariant(t.status),
+													}),
+												],
+											);
+										}),
+									)
+							: appDetailSubTab === "endpoints"
+								? allEndpoints.length === 0
+									? ui.frame(
+											{
+												...(!split
+													? { key: ENV_LIST_KEY, focusable: true }
+													: {}),
+												direction: "col",
+												w: "full",
+												grow: 1,
+												minH: 0,
+												px: 8,
+												py: 8,
+												fill: "bg-weak",
+												border: "border-weak",
+												borderWidth: 1,
+												radius: 6,
+											},
+											[
+												ui.text("No endpoints declared for this application.", {
+													size: 12,
+													color: "text-weak",
+												}),
+											],
+										)
+									: ui.frame(
+											{
+												...(!split
+													? { key: ENV_LIST_KEY, focusable: true }
+													: {}),
+												direction: "col",
+												w: "full",
+												grow: 1,
+												minH: 0,
+												gap: 4,
+												scrollY: true,
+											},
+											allEndpoints.map((ep) =>
+												renderEndpointCard(ep, {
+													active: `ep:${ep}` === endpointActiveKey,
+													scopeKey: "tab",
+												}),
+											),
+										)
+								: appDetailSubTab === "logs"
+									? ui.frame(
+											{
+												...(!split
+													? { key: ENV_LIST_KEY, focusable: true }
+													: {}),
+												direction: "col",
+												w: "full",
+												grow: 1,
+												minH: 0,
+												px: 10,
+												py: 8,
+												gap: 6,
+												fill: "bg-weak",
+												border: "border-weak",
+												borderWidth: 1,
+												radius: 6,
+												scrollY: true,
+											},
+											[
+												appLogsLoading && !appLogsContent
+													? ui.row({ gap: 6, align: "center", py: 6 }, [
+															ui.loader({ size: 12 }),
+															ui.text("Loading logs…", {
+																size: 12,
+																color: "text-weak",
+															}),
+														])
+													: appLogsError
+														? ui.text(appLogsError, {
+																size: 12,
+																color: "status-danger",
+																wrap: true,
+															})
+														: appLogsContent
+															? renderHighlightedOutput(appLogsContent)
+															: ui.text(
+																	"No logs reported for this application.",
+																	{
+																		size: 12,
+																		color: "text-weak",
+																	},
+																),
+											],
+										)
+									: telemetryLoading && appStats.length === 0
+										? ui.frame(
+												{
+													...(!split
+														? { key: ENV_LIST_KEY, focusable: true }
+														: {}),
+													direction: "col",
+													w: "full",
+													grow: 1,
+													minH: 0,
+													px: 8,
+													py: 8,
+													fill: "bg-weak",
+													border: "border-weak",
+													borderWidth: 1,
+													radius: 6,
+												},
+												[
+													ui.row({ gap: 6, align: "center" }, [
+														ui.loader({ size: 12 }),
+														ui.text("Loading stats…", {
+															size: 12,
+															color: "text-weak",
+														}),
+													]),
+												],
+											)
+										: telemetryError
+											? ui.frame(
+													{
+														...(!split
+															? { key: ENV_LIST_KEY, focusable: true }
+															: {}),
+														direction: "col",
+														w: "full",
+														grow: 1,
+														minH: 0,
+														px: 8,
+														py: 8,
+														fill: "bg-weak",
+														border: "border-weak",
+														borderWidth: 1,
+														radius: 6,
+													},
+													[
+														ui.text(telemetryError, {
+															size: 12,
+															color: "status-warning",
+														}),
+													],
+												)
+											: appStats.length === 0
+												? ui.frame(
+														{
+															...(!split
+																? { key: ENV_LIST_KEY, focusable: true }
+																: {}),
+															direction: "col",
+															w: "full",
+															grow: 1,
+															minH: 0,
+															px: 8,
+															py: 8,
+															fill: "bg-weak",
+															border: "border-weak",
+															borderWidth: 1,
+															radius: 6,
+														},
+														[
+															ui.text(
+																"No running container stats reported for this application.",
+																{ size: 12, color: "text-weak" },
+															),
+														],
+													)
+												: ui.frame(
+														{
+															...(!split
+																? { key: ENV_LIST_KEY, focusable: true }
+																: {}),
+															direction: "col",
+															w: "full",
+															grow: 1,
+															minH: 0,
+															gap: 2,
+															px: 6,
+															py: 6,
+															fill: "bg-weak",
+															border: "border-weak",
+															borderWidth: 1,
+															radius: 6,
+															scrollY: true,
+														},
+														appStats.map((stat) => {
+															const navKey = `stat:${stat.name}`;
+															const isActive = navKey === statActiveKey;
+															const rowKey = `env-app-stat:${openedApp.id}:${stat.name}`;
+															const memRatio =
+																stat.memoryLimitBytes > 0
+																	? Math.min(
+																			100,
+																			(stat.memoryBytes /
+																				stat.memoryLimitBytes) *
+																				100,
+																		)
+																	: 0;
+															return ui.frame(
+																{
+																	key: rowKey,
+																	direction: "col",
+																	w: "full",
+																	px: 8,
+																	py: 6,
+																	gap: 4,
+																	radius: 4,
+																	fill: isActive
+																		? "surface-selected"
+																		: undefined,
+																	hover: isActive ? undefined : "surface-hover",
+																	onPress: view.Handler(() => {
+																		handleEnvRowClick(
+																			"app-stats",
+																			navKey,
+																			statActiveKey,
+																			() =>
+																				openTelemetryStatMenu(stat, "keyboard"),
+																		);
+																	}),
+																	onContextMenu: view.Handler((ev) => {
+																		activeEnvKeys["app-stats"] = navKey;
+																		openTelemetryStatMenu(stat, {
+																			anchorKey: rowKey,
+																			x: ev.x,
+																			y: ev.y,
+																		});
+																	}),
+																},
+																[
+																	ui.row(
+																		{ w: "full", gap: 6, align: "center" },
+																		[
+																			ui.text(
+																				formatContainerDisplayName(stat),
+																				{
+																					size: 12,
+																					weight: isActive
+																						? "semibold"
+																						: "regular",
+																					color: isActive
+																						? "text-strong"
+																						: "text-base",
+																					mono: !stat.service,
+																					truncate: true,
+																					grow: 1,
+																					minW: 0,
+																				},
+																			),
+																			ui.text(
+																				`CPU ${stat.cpuPercent.toFixed(1)}%`,
+																				{
+																					size: 10,
+																					mono: true,
+																					color: "text-weaker",
+																				},
+																			),
+																			ui.text(
+																				stat.memoryLimitBytes > 0
+																					? `${formatBytes(stat.memoryBytes)} / ${formatBytes(stat.memoryLimitBytes)}`
+																					: formatBytes(stat.memoryBytes),
+																				{
+																					size: 10,
+																					mono: true,
+																					color: "text-weaker",
+																				},
+																			),
+																		],
+																	),
+																	stat.memoryLimitBytes > 0
+																		? ui.progressBar({
+																				value: memRatio,
+																				max: 100,
+																				tone:
+																					memRatio > 85
+																						? "danger"
+																						: memRatio > 65
+																							? "warning"
+																							: "success",
+																				height: 4,
+																			})
+																		: null,
+																],
+															);
+														}),
+													);
+
 					return ui.col(
 						{
 							w: "full",
 							grow: 1,
 							minW: 0,
 							minH: 0,
-							gap: 8,
-							scrollY: true,
+							gap: 10,
 						},
 						[
 							ui.frame(
@@ -1321,11 +2281,16 @@ export default plugin.defineWindow((ctx) => {
 												variant: "ghost",
 												onPress: view.Handler(() => {
 													openedAppId = "";
+													detailOutputOpen = false;
 													changed.Fire();
 													focusEnvActiveList();
 												}),
 											})
 										: null,
+									ui.text(isRunning ? "●" : "◦", {
+										size: 10,
+										color: isRunning ? "status-success" : "text-weaker",
+									}),
 									ui.text(openedApp.id, {
 										size: 13,
 										weight: "semibold",
@@ -1360,6 +2325,76 @@ export default plugin.defineWindow((ctx) => {
 												),
 											})
 										: null,
+									canExecute && target
+										? ui.iconButton({
+												icon: "terminal",
+												label: `Execute ${target.id}`,
+												help: `Execute ${openedApp.id}:${target.id} (${target.action})`,
+												size: "small",
+												variant: "ghost",
+												disabled: actionBusy,
+												onPress: view.Handler(() =>
+													runTargetWithChildOutput(
+														openedApp,
+														target.id,
+														"env_execute",
+													),
+												),
+											})
+										: null,
+									canLogs
+										? ui.iconButton({
+												icon: "file",
+												label: `Logs · ${openedApp.id}`,
+												help: "View app logs",
+												size: "small",
+												variant: "ghost",
+												onPress: view.Handler(() =>
+													switchAppDetailSubTab("logs", openedApp),
+												),
+											})
+										: null,
+									canStop
+										? ui.iconButton({
+												icon: "stop",
+												label: `Stop ${openedApp.id}`,
+												help: `Stop ${openedApp.id}`,
+												size: "small",
+												variant: "ghost",
+												disabled: actionBusy,
+												onPress: view.Handler(() =>
+													runAppAction(
+														`Stop ${openedApp.id}`,
+														"env_stop",
+														{
+															app: openedApp.id,
+															...(openedApp.repository
+																? { repository: openedApp.repository }
+																: {}),
+														},
+														"apps",
+													),
+												),
+											})
+										: null,
+									canStatus
+										? ui.iconButton({
+												icon: "refresh",
+												label: "Refresh status",
+												help: "Refresh environment status",
+												size: "small",
+												variant: "ghost",
+												disabled: actionBusy,
+												onPress: view.Handler(() =>
+													runAppAction(
+														"Environment Status",
+														"env_status",
+														{},
+														"apps",
+													),
+												),
+											})
+										: null,
 									split
 										? ui.iconButton({
 												icon: "close",
@@ -1368,6 +2403,7 @@ export default plugin.defineWindow((ctx) => {
 												variant: "ghost",
 												onPress: view.Handler(() => {
 													openedAppId = "";
+													detailOutputOpen = false;
 													changed.Fire();
 													focusEnvActiveList();
 												}),
@@ -1376,199 +2412,85 @@ export default plugin.defineWindow((ctx) => {
 								],
 							),
 							openedApp.repository
-								? ui.text(openedApp.repository, {
-										size: 11,
-										mono: true,
-										color: "text-weak",
-										truncate: true,
-									})
-								: null,
-							openedApp.targets.length > 0
-								? ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
-										ui.text("Targets:", { size: 12, color: "text-weak" }),
-										...openedApp.targets.map((t) =>
-											ui.button({
-												text: `${t.id} (${t.action})`,
-												size: "small",
-												variant: t.id === target?.id ? "primary" : "ghost",
-												onPress: view.Handler(() => {
-													selectedTargetId = t.id;
-													changed.Fire();
-												}),
+								? ui.row({ w: "full", px: 4, gap: 6, align: "center" }, [
+										ui.text(openedApp.repository, {
+											size: 11,
+											mono: true,
+											color: "text-weaker",
+											truncate: true,
+											grow: 1,
+											minW: 0,
+										}),
+										ui.iconButton({
+											icon: "copy",
+											label: "Copy repository path",
+											help: "Copy repository path",
+											size: "small",
+											variant: "ghost",
+											onPress: view.Handler(() => {
+												System.CopyText(openedApp.repository);
+												Toast.Success("Environment", "Copied repository path");
 											}),
-										),
+										}),
 									])
 								: null,
-							ui.row({ w: "full", gap: 6, wrap: true }, [
-								canExecute && target
-									? ui.button({
-											text: `Execute (${target.id})`,
-											icon: "terminal",
-											size: "small",
-											variant: "primary",
-											disabled: actionBusy,
-											onPress: view.Handler(() =>
-												runAppAction(
-													`Execute ${openedApp.id}:${target.id}`,
-													"env_execute",
-													{
-														app: openedApp.id,
-														target: target.id,
-														...(openedApp.repository
-															? { repository: openedApp.repository }
-															: {}),
-														requestId: nextRequestId(),
-													},
-													"apps",
-												),
-											),
-										})
-									: null,
-								canLaunch && target && target.action === "run"
-									? ui.button({
-											text: "Launch",
-											icon: "terminal",
+							ui.row({ w: "full", gap: 6, align: "center" }, [
+								ui.segmented({
+									value: appDetailSubTab,
+									items: [
+										{ id: "targets", label: "Targets" },
+										{ id: "endpoints", label: "Endpoints" },
+										{ id: "logs", label: "Logs" },
+										{ id: "stats", label: "Stats" },
+									],
+									onChange: view.Handler((ev) => {
+										const next: AppDetailSubTab =
+											ev.value === "endpoints" ||
+											ev.value === "logs" ||
+											ev.value === "stats"
+												? ev.value
+												: "targets";
+										switchAppDetailSubTab(next, openedApp);
+									}),
+								}),
+								ui.spacer(),
+								appDetailSubTab === "logs" && appLogsContent
+									? ui.iconButton({
+											icon: "copy",
+											label: "Copy logs",
+											help: "Copy logs",
 											size: "small",
 											variant: "ghost",
-											disabled: actionBusy,
-											onPress: view.Handler(() =>
-												runAppAction(
-													`Launch ${openedApp.id}:${target.id}`,
-													"env_launch",
-													{
-														app: openedApp.id,
-														target: target.id,
-														...(openedApp.repository
-															? { repository: openedApp.repository }
-															: {}),
-														requestId: nextRequestId(),
-													},
-													"apps",
-												),
-											),
+											onPress: view.Handler(() => {
+												System.CopyText(appLogsContent);
+												Toast.Success("Environment", "Copied logs");
+											}),
 										})
 									: null,
-								canStop
-									? ui.button({
-											text: "Stop",
-											icon: "stop",
-											size: "small",
-											variant: "ghost",
-											disabled: actionBusy,
-											onPress: view.Handler(() =>
-												runAppAction(
-													`Stop ${openedApp.id}`,
-													"env_stop",
-													{
-														app: openedApp.id,
-														...(openedApp.repository
-															? { repository: openedApp.repository }
-															: {}),
-													},
-													"apps",
-												),
-											),
-										})
-									: null,
-								canLogs
-									? ui.button({
-											text: "Logs",
-											icon: "file",
-											size: "small",
-											variant: "ghost",
-											disabled: actionBusy,
-											onPress: view.Handler(() =>
-												runAppAction(
-													`Logs · ${openedApp.id}`,
-													"env_logs",
-													{
-														app: openedApp.id,
-														tail: 100,
-														...(openedApp.repository
-															? { repository: openedApp.repository }
-															: {}),
-													},
-													"none",
-												),
-											),
-										})
-									: null,
-								canStatus
-									? ui.button({
-											text: "Status",
+								appDetailSubTab === "logs"
+									? ui.iconButton({
 											icon: "refresh",
+											label: "Refresh logs",
+											help: "Refresh logs",
 											size: "small",
 											variant: "ghost",
-											disabled: actionBusy,
-											onPress: view.Handler(() =>
-												runAppAction(
-													"Environment Status",
-													"env_status",
-													{},
-													"apps",
-												),
-											),
+											disabled: appLogsLoading,
+											onPress: view.Handler(() => loadAppLogs(openedApp)),
+										})
+									: null,
+								appDetailSubTab === "stats"
+									? ui.iconButton({
+											icon: "refresh",
+											label: "Refresh stats",
+											help: "Refresh container stats",
+											size: "small",
+											variant: "ghost",
+											disabled: telemetryLoading,
+											onPress: view.Handler(() => loadTelemetry()),
 										})
 									: null,
 							]),
-							openedApp.endpoints.length > 0
-								? ui.col({ w: "full", gap: 4 }, [
-										ui.text("Endpoints", {
-											size: 12,
-											weight: "semibold",
-											color: "text-strong",
-										}),
-										...openedApp.endpoints.map((ep) =>
-											ui.button({
-												text: ep,
-												icon: "square-arrow-top-right",
-												size: "small",
-												variant: "ghost",
-												onPress: view.Handler(() => System.OpenExternal(ep)),
-											}),
-										),
-									])
-								: null,
-							actionOutput
-								? ui.frame(
-										{
-											direction: "col",
-											w: "full",
-											pad: 10,
-											gap: 6,
-											fill: "bg-weak",
-											border: "border-weak",
-											borderWidth: 1,
-											radius: 6,
-										},
-										[
-											ui.row({ w: "full", align: "center", gap: 6 }, [
-												ui.text(actionOutputTitle || "Output", {
-													size: 12,
-													weight: "semibold",
-													color: "text-strong",
-												}),
-												ui.spacer(),
-												ui.button({
-													text: "Clear",
-													size: "small",
-													variant: "ghost",
-													onPress: view.Handler(() => {
-														actionOutput = "";
-														actionOutputTitle = "";
-														changed.Fire();
-													}),
-												}),
-											]),
-											ui.code({
-												content: actionOutput.slice(0, 8000),
-												language: "text",
-												wrap: true,
-												w: "full",
-											}),
-										],
-									)
-								: null,
+							subTabBody,
 						],
 					);
 				})()
@@ -1852,16 +2774,13 @@ export default plugin.defineWindow((ctx) => {
 		]);
 	}
 
-	function renderTelemetryTab(view: View): UiNode {
+	function renderTelemetryPanel(view: View): UiNode {
 		const activeKey = resolveActiveKey(
 			containerStats.map((stat) => `stat:${stat.name}`),
 			activeEnvKeys.telemetry ?? "",
 		);
 		if (activeKey && !activeEnvKeys.telemetry) {
 			activeEnvKeys.telemetry = activeKey;
-		}
-		if (!telemetryLoading && !telemetryError && containerStats.length > 0) {
-			envActiveListMounted = true;
 		}
 		return ui.col({ w: "full", grow: 1, minH: 0, pad: 10, gap: 8 }, [
 			ui.row({ w: "full", align: "center" }, [
@@ -1913,24 +2832,81 @@ export default plugin.defineWindow((ctx) => {
 						],
 					)
 				: null,
-			telemetryLoading
-				? ui.row({ gap: 6, align: "center", py: 8 }, [
-						ui.loader({ size: 12 }),
-						ui.text("Loading container stats…", {
-							size: 12,
-							color: "text-weak",
-						}),
-					])
+			telemetryLoading && containerStats.length === 0
+				? ui.frame(
+						{
+							key: TELEMETRY_LIST_KEY,
+							focusable: true,
+							direction: "col",
+							w: "full",
+							grow: 1,
+							minH: 0,
+							px: 8,
+							py: 8,
+							fill: "bg-weak",
+							border: "border-weak",
+							borderWidth: 1,
+							radius: 6,
+						},
+						[
+							ui.row({ gap: 6, align: "center" }, [
+								ui.loader({ size: 12 }),
+								ui.text("Loading container stats…", {
+									size: 12,
+									color: "text-weak",
+								}),
+							]),
+						],
+					)
 				: telemetryError
-					? ui.text(telemetryError, { size: 12, color: "status-warning" })
+					? ui.frame(
+							{
+								key: TELEMETRY_LIST_KEY,
+								focusable: true,
+								direction: "col",
+								w: "full",
+								grow: 1,
+								minH: 0,
+								px: 8,
+								py: 8,
+								fill: "bg-weak",
+								border: "border-weak",
+								borderWidth: 1,
+								radius: 6,
+							},
+							[
+								ui.text(telemetryError, {
+									size: 12,
+									color: "status-warning",
+								}),
+							],
+						)
 					: containerStats.length === 0
-						? ui.text("No running containers reported.", {
-								size: 12,
-								color: "text-weak",
-							})
+						? ui.frame(
+								{
+									key: TELEMETRY_LIST_KEY,
+									focusable: true,
+									direction: "col",
+									w: "full",
+									grow: 1,
+									minH: 0,
+									px: 8,
+									py: 8,
+									fill: "bg-weak",
+									border: "border-weak",
+									borderWidth: 1,
+									radius: 6,
+								},
+								[
+									ui.text("No running containers reported.", {
+										size: 12,
+										color: "text-weak",
+									}),
+								],
+							)
 						: ui.frame(
 								{
-									key: ENV_LIST_KEY,
+									key: TELEMETRY_LIST_KEY,
 									focusable: true,
 									direction: "col",
 									w: "full",
@@ -1968,25 +2944,34 @@ export default plugin.defineWindow((ctx) => {
 											fill: isActive ? "surface-selected" : undefined,
 											hover: isActive ? undefined : "surface-hover",
 											onPress: view.Handler(() => {
-												handleEnvRowClick("telemetry", navKey, activeKey, () =>
-													openTelemetryStatMenu(stat, "keyboard"),
-												);
+												if (activeKey === navKey) {
+													openTelemetryStatMenu(stat, "keyboard", "telemetry");
+												} else {
+													activeEnvKeys.telemetry = navKey;
+													changed.Fire();
+													focusTelemetryList();
+												}
 											}),
 											onContextMenu: view.Handler((ev) => {
 												activeEnvKeys.telemetry = navKey;
-												openTelemetryStatMenu(stat, {
-													anchorKey: rowKey,
-													x: ev.x,
-													y: ev.y,
-												});
+												openTelemetryStatMenu(
+													stat,
+													{
+														anchorKey: rowKey,
+														x: ev.x,
+														y: ev.y,
+													},
+													"telemetry",
+												);
 											}),
 										},
 										[
 											ui.row({ w: "full", gap: 6, align: "center" }, [
-												ui.text(stat.name, {
+												ui.text(formatContainerDisplayName(stat), {
 													size: 12,
 													weight: isActive ? "semibold" : "regular",
 													color: isActive ? "text-strong" : "text-base",
+													mono: !stat.service,
 													truncate: true,
 													grow: 1,
 													minW: 0,
@@ -2032,15 +3017,87 @@ export default plugin.defineWindow((ctx) => {
 	interface EnvActiveListContext {
 		readonly scope: string;
 		readonly keys: readonly string[];
+		readonly onSelect?: (activeKey: string) => void;
 		readonly onEnter?: (activeKey: string) => void;
 		readonly onAction?: (activeKey: string) => void;
 	}
 
 	function getEnvActiveListContext(width: number): EnvActiveListContext | null {
 		if (activeTab === "apps") {
-			const hasOpenedApp = Boolean(findOpenedApp());
+			const openedApp = findOpenedApp();
+			const hasOpenedApp = Boolean(openedApp);
 			const split = width >= 720 && hasOpenedApp;
-			if (hasOpenedApp && !split) return null;
+			if (openedApp && !split) {
+				if (detailOutputOpen) return null;
+				if (appDetailSubTab === "targets") {
+					return {
+						scope: "app-targets",
+						keys: openedApp.targets.map((t) => `target:${t.id}`),
+						onSelect: (key) => {
+							if (key.startsWith("target:")) {
+								selectedTargetId = key.slice("target:".length);
+							}
+						},
+						onEnter: (key) => {
+							if (!key.startsWith("target:")) return;
+							const id = key.slice("target:".length);
+							const target = openedApp.targets.find((t) => t.id === id);
+							if (target) {
+								selectedTargetId = target.id;
+								openTargetContextMenu(openedApp, target, "keyboard");
+							}
+						},
+						onAction: (key) => {
+							if (!key.startsWith("target:")) return;
+							const id = key.slice("target:".length);
+							const target = openedApp.targets.find((t) => t.id === id);
+							if (target) {
+								selectedTargetId = target.id;
+								openTargetContextMenu(openedApp, target, "keyboard");
+							}
+						},
+					};
+				}
+				if (appDetailSubTab === "endpoints") {
+					const allEndpoints = collectAppEndpoints(openedApp);
+					return {
+						scope: "app-endpoints",
+						keys: allEndpoints.map((ep) => `ep:${ep}`),
+						onEnter: (key) => {
+							if (!key.startsWith("ep:")) return;
+							const url = key.slice("ep:".length);
+							if (url) openUrlInBrowser(url);
+						},
+						onAction: (key) => {
+							if (!key.startsWith("ep:")) return;
+							const url = key.slice("ep:".length);
+							if (url) openEndpointContextMenu(url, "keyboard");
+						},
+					};
+				}
+				if (appDetailSubTab === "stats") {
+					const appStats = containerStats.filter(
+						(stat) => stat.app === openedApp.id,
+					);
+					return {
+						scope: "app-stats",
+						keys: appStats.map((stat) => `stat:${stat.name}`),
+						onEnter: (key) => {
+							if (!key.startsWith("stat:")) return;
+							const name = key.slice("stat:".length);
+							const stat = appStats.find((s) => s.name === name);
+							if (stat) openTelemetryStatMenu(stat, "keyboard");
+						},
+						onAction: (key) => {
+							if (!key.startsWith("stat:")) return;
+							const name = key.slice("stat:".length);
+							const stat = appStats.find((s) => s.name === name);
+							if (stat) openTelemetryStatMenu(stat, "keyboard");
+						},
+					};
+				}
+				return null;
+			}
 			const filtered = filterApps(apps, filterEditor.Text());
 			return {
 				scope: "apps",
@@ -2099,34 +3156,18 @@ export default plugin.defineWindow((ctx) => {
 				},
 			};
 		}
-		if (activeTab === "telemetry") {
-			return {
-				scope: "telemetry",
-				keys: containerStats.map((stat) => `stat:${stat.name}`),
-				onEnter: (key) => {
-					if (!key.startsWith("stat:")) return;
-					const name = key.slice("stat:".length);
-					const stat = containerStats.find((s) => s.name === name);
-					if (stat) openTelemetryStatMenu(stat, "keyboard");
-				},
-				onAction: (key) => {
-					if (!key.startsWith("stat:")) return;
-					const name = key.slice("stat:".length);
-					const stat = containerStats.find((s) => s.name === name);
-					if (stat) openTelemetryStatMenu(stat, "keyboard");
-				},
-			};
-		}
 		return null;
 	}
 
 	function handleEnvKeyboardMenuKey(rawKey: string | undefined) {
 		if (!envKeyboardMenu) return;
 		const key = normalizeGitKeyName(rawKey);
+		const panel = envKeyboardMenu.panel;
 		if (key === "Escape") {
 			envKeyboardMenu = null;
 			changed.Fire();
-			focusEnvActiveList();
+			if (panel === "telemetry") focusTelemetryList();
+			else focusEnvActiveList();
 			return;
 		}
 		if (key === "j" || key === "ArrowDown") {
@@ -2153,10 +3194,51 @@ export default plugin.defineWindow((ctx) => {
 			envKeyboardMenu = null;
 			cancelEnvPendingFocus();
 			changed.Fire();
-			Layout.Focus(resolveEnvActiveListKey());
+			Layout.Focus(
+				panel === "telemetry" ? TELEMETRY_LIST_KEY : resolveEnvActiveListKey(),
+			);
 			if (item?.id && item.enabled !== false) {
 				menu.onPick(item.id);
 			}
+		}
+	}
+
+	function handleTelemetryPanelKey(rawKey: string | undefined) {
+		if (envKeyboardMenu?.panel === "telemetry") {
+			handleEnvKeyboardMenuKey(rawKey);
+			return;
+		}
+		const key = normalizeGitKeyName(rawKey);
+		if (!key) return;
+		if (key === "Escape") {
+			cancelEnvPendingFocus();
+			Composer.Focus();
+			return;
+		}
+		const keys = containerStats.map((stat) => `stat:${stat.name}`);
+		if (keys.length === 0) return;
+		const activeKey = resolveActiveKey(keys, activeEnvKeys.telemetry ?? "");
+		if (key === "j" || key === "ArrowDown") {
+			const next = stepListSelection(keys, activeKey, 1);
+			if (next) {
+				activeEnvKeys.telemetry = next;
+				changed.Fire();
+			}
+			return;
+		}
+		if (key === "k" || key === "ArrowUp") {
+			const next = stepListSelection(keys, activeKey, -1);
+			if (next) {
+				activeEnvKeys.telemetry = next;
+				changed.Fire();
+			}
+			return;
+		}
+		if (key === "Enter" || key === "a") {
+			if (!activeKey.startsWith("stat:")) return;
+			const name = activeKey.slice("stat:".length);
+			const stat = containerStats.find((s) => s.name === name);
+			if (stat) openTelemetryStatMenu(stat, "keyboard", "telemetry");
 		}
 	}
 
@@ -2165,7 +3247,7 @@ export default plugin.defineWindow((ctx) => {
 		width: number,
 		rawKey: string | undefined,
 	) {
-		if (envKeyboardMenu) {
+		if (envKeyboardMenu?.panel === "main") {
 			handleEnvKeyboardMenuKey(rawKey);
 			return;
 		}
@@ -2193,16 +3275,15 @@ export default plugin.defineWindow((ctx) => {
 				loadProvider(directory, providerSubTab);
 				changed.Fire();
 				focusEnvActiveList();
-			} else if (activeTab === "apps" && openedAppId) {
-				const app = apps.find((a) => a.id === openedAppId);
-				if (app && app.targets.length > 1) {
-					const targetIds = app.targets.map((t) => t.id);
-					selectedTargetId = cycleValue(
-						targetIds,
-						selectedTargetId || (targetIds[0] ?? ""),
+			} else if (activeTab === "apps") {
+				const app = findOpenedApp();
+				if (app && !detailOutputOpen) {
+					const next = cycleValue(
+						ENV_APP_DETAIL_SUBTABS,
+						appDetailSubTab,
 						delta,
 					);
-					changed.Fire();
+					switchAppDetailSubTab(next, app);
 				}
 			}
 			return;
@@ -2221,13 +3302,26 @@ export default plugin.defineWindow((ctx) => {
 		}
 
 		if (key === "Escape") {
+			if (activeTab === "apps" && detailOutputOpen) {
+				detailOutputOpen = false;
+				changed.Fire();
+				focusEnvActiveList();
+				return;
+			}
+			const openedApp = activeTab === "apps" ? findOpenedApp() : null;
+			if (openedApp && width < 720) {
+				openedAppId = "";
+				changed.Fire();
+				focusEnvActiveList();
+				return;
+			}
 			if (activeTab === "apps" && filterEditor.Text().length > 0) {
 				filterEditor.SetText("");
 				changed.Fire();
 				focusEnvActiveList();
 				return;
 			}
-			if (activeTab === "apps" && findOpenedApp()) {
+			if (openedApp) {
 				openedAppId = "";
 				changed.Fire();
 				focusEnvActiveList();
@@ -2246,20 +3340,16 @@ export default plugin.defineWindow((ctx) => {
 		);
 
 		if (key === "j" || key === "ArrowDown") {
-			activeEnvKeys[listCtx.scope] = stepListSelection(
-				listCtx.keys,
-				activeKey,
-				1,
-			);
+			const nextKey = stepListSelection(listCtx.keys, activeKey, 1);
+			activeEnvKeys[listCtx.scope] = nextKey;
+			listCtx.onSelect?.(nextKey);
 			changed.Fire();
 			return;
 		}
 		if (key === "k" || key === "ArrowUp") {
-			activeEnvKeys[listCtx.scope] = stepListSelection(
-				listCtx.keys,
-				activeKey,
-				-1,
-			);
+			const nextKey = stepListSelection(listCtx.keys, activeKey, -1);
+			activeEnvKeys[listCtx.scope] = nextKey;
+			listCtx.onSelect?.(nextKey);
 			changed.Fire();
 			return;
 		}
@@ -2278,12 +3368,16 @@ export default plugin.defineWindow((ctx) => {
 		}
 	}
 
-	function renderEnvKeyboardActionMenu(view: View): UiNode | null {
-		if (!envKeyboardMenu) return null;
+	function renderEnvKeyboardActionMenu(
+		view: View,
+		panel: "main" | "telemetry",
+	): UiNode | null {
+		if (!envKeyboardMenu || envKeyboardMenu.panel !== panel) return null;
 		const menu = envKeyboardMenu;
+		const menuKey = panel === "telemetry" ? TELEMETRY_MENU_KEY : ENV_MENU_KEY;
 		return ui.frame(
 			{
-				key: ENV_MENU_KEY,
+				key: menuKey,
 				focusable: true,
 				direction: "col",
 				pin: { top: 44, left: 12, right: 12 },
@@ -2320,7 +3414,8 @@ export default plugin.defineWindow((ctx) => {
 						onPress: view.Handler(() => {
 							envKeyboardMenu = null;
 							changed.Fire();
-							focusEnvActiveList();
+							if (panel === "telemetry") focusTelemetryList();
+							else focusEnvActiveList();
 						}),
 					}),
 				]),
@@ -2354,7 +3449,11 @@ export default plugin.defineWindow((ctx) => {
 								envKeyboardMenu = null;
 								cancelEnvPendingFocus();
 								changed.Fire();
-								Layout.Focus(resolveEnvActiveListKey());
+								Layout.Focus(
+									panel === "telemetry"
+										? TELEMETRY_LIST_KEY
+										: resolveEnvActiveListKey(),
+								);
 								onPick(picked);
 							}),
 						},
@@ -2428,17 +3527,15 @@ export default plugin.defineWindow((ctx) => {
 
 	ctx.AddPanel({
 		id: "main",
-		title: "Environment",
+		title: "Apps",
 		description:
-			"Environment MCP dashboard for apps, Git, provider, history, and telemetry",
+			"Inspect and control Environment MCP applications, providers, and history",
 		icon: "server",
 		wide: true,
 		launcher: true,
-		onFocus: (props) => {
+		onFocus: () => {
 			if (activeTab === "apps" && !appsLoading && appsAttempt === 0) {
 				loadApps();
-			} else if (activeTab === "git" && props.directory) {
-				gitView.loadForDirectory(props.directory);
 			}
 			focusEnvActiveList();
 		},
@@ -2446,26 +3543,30 @@ export default plugin.defineWindow((ctx) => {
 			if (!appsLoading && appsAttempt === 0) loadApps();
 			const pushOk = isPushHealthy(pushHealth);
 			const filterVersion = filterEditor.Version();
-			const gitVersion = gitView.version();
 			const activeKeyForTab = activeEnvKeys[activeTab] ?? "";
-			const menuVersion = envKeyboardMenu
-				? `m:${envKeyboardMenu.selectedIndex}`
-				: "";
+			const activeDetailKey =
+				appDetailSubTab === "targets"
+					? (activeEnvKeys["app-targets"] ?? "")
+					: appDetailSubTab === "endpoints"
+						? (activeEnvKeys["app-endpoints"] ?? "")
+						: appDetailSubTab === "stats"
+							? (activeEnvKeys["app-stats"] ?? "")
+							: "";
+			const menuVersion =
+				envKeyboardMenu?.panel === "main"
+					? `m:${envKeyboardMenu.selectedIndex}`
+					: "";
 			return view.Memo(
 				"env-panel",
-				`${props.sessionId}:${props.directory}:${props.width}:${activeTab}:${providerSubTab}:${selectedAppId}:${openedAppId}:${selectedTargetId}:${activeKeyForTab}:${menuVersion}:${appsLoading}:${apps.length}:${actionBusy}:${actionOutput.length}:${providerLoading}:${historyLoading}:${telemetryLoading}:${pushOk}:${filterVersion}:${gitVersion}:${changed.Version()}`,
+				`${props.sessionId}:${props.directory}:${props.width}:${activeTab}:${providerSubTab}:${selectedAppId}:${openedAppId}:${selectedTargetId}:${appDetailSubTab}:${detailOutputOpen}:${activeKeyForTab}:${activeDetailKey}:${menuVersion}:${appsLoading}:${apps.length}:${actionBusy}:${actionOutput.length}:${appLogsLoading}:${appLogsContent.length}:${appLogsError}:${providerLoading}:${historyLoading}:${telemetryLoading}:${telemetryLoaded}:${containerStats.length}:${pushOk}:${filterVersion}:${changed.Version()}`,
 				() => {
 					envActiveListMounted = false;
 					const content =
 						activeTab === "apps"
 							? renderAppsTab(view, props.width)
-							: activeTab === "git"
-								? gitView.render(view, props.directory, props.width)
-								: activeTab === "provider"
-									? renderProviderTab(view, props.directory)
-									: activeTab === "history"
-										? renderHistoryTab(view)
-										: renderTelemetryTab(view);
+							: activeTab === "provider"
+								? renderProviderTab(view, props.directory)
+								: renderHistoryTab(view);
 					return ui.frame(
 						{
 							key: ENV_ROOT_KEY,
@@ -2474,51 +3575,35 @@ export default plugin.defineWindow((ctx) => {
 							w: "full",
 							h: "full",
 							fill: "bg-base",
-							...(activeTab === "git"
-								? {}
-								: {
-										keys: ENV_PANEL_KEYS,
-										onKey: view.Handler((ev) =>
-											handleEnvPanelKey(
-												props.directory,
-												props.width,
-												ev.keyName,
-											),
-										),
-									}),
+							keys: ENV_PANEL_KEYS,
+							onKey: view.Handler((ev) =>
+								handleEnvPanelKey(props.directory, props.width, ev.keyName),
+							),
 						},
 						[
-							ui.frame(
+							ui.row(
 								{
-									direction: "row",
 									w: "full",
-									px: 12,
-									py: 6,
+									px: 10,
+									pt: 10,
+									pb: 0,
 									gap: 8,
 									align: "center",
-									fill: "surface-1",
-									border: "border-weak",
-									borderSides: [0, 0, 1, 0],
 								},
 								[
-									ui.tabs({
+									ui.segmented({
 										value: activeTab,
-										variant: "underline",
 										items: [
 											{ id: "apps", label: "Apps" },
-											{ id: "git", label: "Git" },
-											{ id: "provider", label: "Provider" },
+											{ id: "provider", label: "Providers" },
 											{ id: "history", label: "History" },
-											{ id: "telemetry", label: "Telemetry" },
 										],
 										onChange: view.Handler((ev) => {
 											const next = ev.value as EnvTab | undefined;
 											if (
 												next === "apps" ||
-												next === "git" ||
 												next === "provider" ||
-												next === "history" ||
-												next === "telemetry"
+												next === "history"
 											) {
 												openTab(next);
 											}
@@ -2538,10 +3623,54 @@ export default plugin.defineWindow((ctx) => {
 								],
 							),
 							content,
-							renderEnvKeyboardActionMenu(view),
+							renderEnvKeyboardActionMenu(view, "main"),
 						],
 					);
 				},
+			);
+		},
+	});
+
+	ctx.AddPanel({
+		id: "telemetry",
+		title: "Telemetry",
+		description: "Monitor running container stats and push stream health",
+		icon: "waveform",
+		width: 480,
+		launcher: true,
+		onFocus: () => {
+			if (!telemetryLoading) loadTelemetry();
+			loadPushHealth();
+			focusTelemetryList();
+		},
+		render: (view, props) => {
+			if (!telemetryLoading && !telemetryLoaded) loadTelemetry();
+			const pushOk = isPushHealthy(pushHealth);
+			const activeKey = activeEnvKeys.telemetry ?? "";
+			const menuVersion =
+				envKeyboardMenu?.panel === "telemetry"
+					? `m:${envKeyboardMenu.selectedIndex}`
+					: "";
+			return view.Memo(
+				"env-telemetry-panel",
+				`${props.sessionId}:${props.width}:${activeKey}:${menuVersion}:${telemetryLoading}:${telemetryLoaded}:${telemetryError}:${containerStats.length}:${pushOk}:${changed.Version()}`,
+				() =>
+					ui.frame(
+						{
+							key: TELEMETRY_ROOT_KEY,
+							focusable: true,
+							direction: "col",
+							w: "full",
+							h: "full",
+							fill: "bg-base",
+							keys: TELEMETRY_PANEL_KEYS,
+							onKey: view.Handler((ev) => handleTelemetryPanelKey(ev.keyName)),
+						},
+						[
+							renderTelemetryPanel(view),
+							renderEnvKeyboardActionMenu(view, "telemetry"),
+						],
+					),
 			);
 		},
 	});

@@ -16,6 +16,7 @@ import {
 	gitFileLineSummary,
 	gitKindGlyph,
 	gitWriteNeedsConfirmation,
+	isJsonDocument,
 	isPushHealthy,
 	orderedCherryPickShas,
 	parseContainerStats,
@@ -36,7 +37,9 @@ import {
 	parseProviderItems,
 	parseProviderMatches,
 	parsePushHealth,
+	parseStartedTargetsFromHistory,
 	summarizeWorkloads,
+	tokenizeLogLine,
 	validateRebasePlan,
 } from "../gui/model";
 
@@ -768,5 +771,112 @@ describe("environment-mcp gui model", () => {
 		expect(viteUrl ? formatUrlPortLabel(viteUrl) : null).toBe(":5174");
 
 		expect(apps[6] ? firstOpenUrlForApp(apps[6]) : null).toBeNull();
+	});
+
+	test("marks only the actually started/compatible run target as running for untargeted owned resources", () => {
+		const page = parseListPage({
+			apps: [
+				{
+					id: "grid-allocation-frontend",
+					kind: "app",
+					repository: "/repo/grid-fe",
+					defaults: {
+						build: "build-docker-default",
+						test: "test-shell",
+						run: "run-compose-default",
+					},
+					targets: [
+						{ id: "build-shell", action: "build", runtime: "shell" },
+						{ id: "test-shell", action: "test", runtime: "shell" },
+						{ id: "run-shell-default", action: "run", runtime: "shell" },
+						{ id: "build-docker-default", action: "build", runtime: "docker" },
+						{ id: "run-compose-default", action: "run", runtime: "compose" },
+						{ id: "run-guided-poc", action: "run", runtime: "shell" },
+					],
+				},
+			],
+			nextOffset: null,
+		});
+		const owned = parseOwnedFromStatus({
+			owned: [
+				{ id: "owned-1", app: "grid-allocation-frontend", kind: "container" },
+			],
+		});
+		const started = parseStartedTargetsFromHistory({
+			operations: [
+				{
+					id: "op-build",
+					kind: "executable",
+					state: "completed",
+					historical: false,
+					createdAt: 200,
+					subject: {
+						app: "grid-allocation-frontend",
+						target: "build-docker-default",
+						action: "build",
+					},
+				},
+				{
+					id: "op-launch",
+					kind: "launch",
+					state: "completed",
+					historical: false,
+					createdAt: 100,
+					subject: {
+						app: "grid-allocation-frontend",
+						target: "run-compose-default",
+					},
+				},
+			],
+		});
+		expect(started).toEqual({
+			"grid-allocation-frontend": "run-compose-default",
+		});
+
+		const apps = applyOwnedStatus(page.apps, owned, started);
+		const runningIds = (apps[0]?.targets ?? [])
+			.filter((t) => t.status === "running")
+			.map((t) => t.id);
+		expect(runningIds).toEqual(["run-compose-default"]);
+
+		// Process owned resource with history pointing to a non-default shell run target
+		const processOwned = parseOwnedFromStatus({
+			owned: [
+				{ id: "owned-2", app: "grid-allocation-frontend", kind: "process" },
+			],
+		});
+		const processApps = applyOwnedStatus(page.apps, processOwned, {
+			"grid-allocation-frontend": "run-guided-poc",
+		});
+		expect(
+			(processApps[0]?.targets ?? [])
+				.filter((t) => t.status === "running")
+				.map((t) => t.id),
+		).toEqual(["run-guided-poc"]);
+	});
+
+	test("tokenizes log lines for syntax highlighting and detects JSON documents", () => {
+		expect(isJsonDocument('{"status":"completed"}')).toBe(true);
+		expect(isJsonDocument("2026/12/22 12:53:01 [error] boom")).toBe(false);
+
+		const errorTokens = tokenizeLogLine(
+			'2026/12/22 12:53:01 [error] 29#29: upstream: "http://192.168.65.254:8083/api"',
+		);
+		expect(errorTokens.some((t) => t.kind === "timestamp")).toBe(true);
+		expect(
+			errorTokens.some((t) => t.kind === "error" && t.text === "[error]"),
+		).toBe(true);
+		expect(
+			errorTokens.some((t) => t.kind === "key" && t.text === "upstream:"),
+		).toBe(true);
+		expect(errorTokens.some((t) => t.kind === "string")).toBe(true);
+
+		const accessTokens = tokenizeLogLine(
+			'172.20.0.1 - - [22/Dec/2026:12:53:01 +0000] "GET /api HTTP/1.1" 502 559',
+		);
+		expect(accessTokens.some((t) => t.kind === "timestamp")).toBe(true);
+		expect(
+			accessTokens.some((t) => t.kind === "error" && t.text === "502"),
+		).toBe(true);
 	});
 });
