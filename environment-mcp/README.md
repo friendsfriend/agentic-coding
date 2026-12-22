@@ -83,18 +83,14 @@ Agents are not required to poll as a permanent workflow.
 
 ## MCP Apps view (experimental)
 
-`env_list`, `env_launch`, `env_status`, `env_workspaces`, `env_services`,
-`env_history`, `env_operation` and `env_logs` declare MCP Apps tool views through
-`_meta.ui.resourceUri`. The same capability registry entry supplies the MCP
-tool metadata, so there is no separate app action table. The server serves the
-self-contained HTML documents at `ui://environment-mcp/applications`,
-`ui://environment-mcp/launch`, `ui://environment-mcp/status`,
-`ui://environment-mcp/workspaces`, `ui://environment-mcp/services`,
-`ui://environment-mcp/history`, `ui://environment-mcp/operation` and
-`ui://environment-mcp/logs` from
-`resources/list` and `resources/read` with MIME type `text/html;profile=mcp-app`
-and an empty CSP origin allow-list. The built server embeds the documents, so
-standalone and stdio-bridge deployments serve the same bytes.
+48 of the 77 registered tools declare MCP Apps views through
+`_meta.ui.resourceUri` (the exact coverage matrix is below). The same
+capability registry entry supplies the MCP tool metadata, so there is no
+separate app action table. The server serves the self-contained HTML documents
+at their `ui://environment-mcp/...` resources from `resources/list` and
+`resources/read` with MIME type `text/html;profile=mcp-app` and an empty CSP
+origin allow-list. The built server embeds the documents, so standalone and
+stdio-bridge deployments serve the same bytes.
 
 On desktop OpenCode/Rune with the experimental `mcp_apps` flag enabled
 (`experimental.mcp_apps: true` in config, `OPENCODE_FLAGS=mcp_apps`, or Desktop
@@ -177,6 +173,94 @@ visible without approving, retrying or stopping anything.
 a syntax-highlighted pane with app/worktree context, a Current/Historical chip
 and a local line filter; Refresh calls `env_logs` again with the original tail
 and grep, and retained windows report when they were captured.
+
+`env_container_stats` lists observed containers with CPU, memory usage/limit
+and percent, network RX/TX, PIDs, read time, unavailable counts and a local
+filter. `env_telemetry` renders captured OTLP logs and trace summaries with
+error/severity chips, a local filter and trace drill-down loaded through
+`env_telemetry` with the trace ID and a Back control; the trace screen shows
+sorted spans, duration, status, IDs, attributes and nested span trees.
+`env_notifications` lists retained workspace errors with outcome, app,
+diagnosis, action, acknowledgeability, operation link, expiry and a filter; it
+never acknowledges notifications (that stays `env_acknowledge_notification`).
+`env_workspace_retirement` shows the retirement preflight with dirty-file,
+owned-resource, lease, active-operation and commit-retention metrics, blockers,
+instance directories, owned and foreign resources, leases, pending admissions
+and the read-only guidance; it never removes a worktree or branch.
+`env_config_revision` shows the current `environments.json` digest,
+application/target counts, provisioning state and authorized repositories.
+
+The 13 read-only Git views (`env_git`, `env_git_changes`, `env_git_diff`,
+`env_git_branches`, `env_git_worktrees`, `env_git_remotes`, `env_git_log`,
+`env_git_reflog`, `env_git_commit`, `env_git_operation`, `env_git_cherry_plan`,
+`env_git_tags` and `env_git_stashes`) mirror the sidebar Git panel's compact
+presentation: status glyphs (`A/M/D/R/C/U`), green `+n` and red `-n` line
+stats, `~n/+n/-n/!n` summaries, labels such as `staged`, `current`, `gone`,
+`annotated` and `split push`, collapsible directory trees with counts, and
+branch/commit/tag/stash/worktree/remote rows. Each view has a local filter,
+filtered tree or diff output, internal scrolling and a read-only footer; none
+stages, discards, checks out, resets or pushes.
+
+The six read-only Kubernetes views (`env_clusters`, `env_cluster_resources`,
+`env_cluster_namespaces`, `env_cluster_events`, `env_cluster_describe`,
+`env_pod_logs`) show authorized clusters, bounded namespace resource tables,
+namespace lists, events, describe output and pod logs with cluster/namespace
+context, status tone, metrics, local filters and truncation notices. They never
+apply, delete, scale, forward or provision cluster resources.
+
+The 16 provider read views (`env_providers`, `env_provider_repos`,
+`env_provider_checkout_source`, `env_provider_repository`,
+`env_provider_changes`, `env_provider_change`, `env_provider_change_files`,
+`env_provider_change_versions`, `env_provider_issues`, `env_provider_issue`,
+`env_provider_discussions`, `env_provider_issue_comments`,
+`env_provider_pipelines`, `env_provider_jobs`, `env_provider_job_logs` and
+`env_provider_writes`) render configured providers, repository search and
+resolution, change and issue lists and details, files and patches, versions,
+discussions, comments, pipelines, jobs, bounded job logs and recent write
+receipts. They apply local filters, internal scrolling, status/label tone and
+truncation notices to server-redacted results; provider mutation tools remain
+direct model calls.
+
+### Tool coverage
+
+| Area | App view tools | Count |
+| --- | --- | --- |
+| Applications, launch, status | `env_list`, `env_launch`, `env_status` | 3 |
+| Workspaces, services, retirement | `env_workspaces`, `env_services`, `env_workspace_retirement` | 3 |
+| History, operation, logs, notifications | `env_history`, `env_operation`, `env_logs`, `env_notifications` | 4 |
+| Runtime stats, telemetry, configuration | `env_container_stats`, `env_telemetry`, `env_config_revision` | 3 |
+| Git read views | `env_git`, `env_git_changes`, `env_git_diff`, `env_git_branches`, `env_git_worktrees`, `env_git_remotes`, `env_git_log`, `env_git_reflog`, `env_git_commit`, `env_git_operation`, `env_git_cherry_plan`, `env_git_tags`, `env_git_stashes` | 13 |
+| Kubernetes reads | `env_clusters`, `env_cluster_resources`, `env_cluster_namespaces`, `env_cluster_events`, `env_cluster_describe`, `env_pod_logs` | 6 |
+| Provider reads and write receipts | `env_providers`, `env_provider_repos`, `env_provider_checkout_source`, `env_provider_repository`, `env_provider_changes`, `env_provider_change`, `env_provider_change_files`, `env_provider_change_versions`, `env_provider_issues`, `env_provider_issue`, `env_provider_discussions`, `env_provider_issue_comments`, `env_provider_pipelines`, `env_provider_jobs`, `env_provider_job_logs`, `env_provider_writes` | 16 |
+
+The remaining 29 capabilities intentionally have no App view because they
+mutate configuration, repository state, provider state, workspace resources or
+the server/runtime lifecycle, or require the host's explicit preview/confirm
+and refusal flow. They stay direct tool calls with text/structured results:
+
+- Provider mutation/control (14): `env_provider_comment_change`,
+  `env_provider_comment_issue`, `env_provider_approve_change`,
+  `env_provider_merge_change`, `env_provider_set_issue_state`,
+  `env_provider_rebase_change`, `env_provider_unapprove_change`,
+  `env_provider_reply_discussion`, `env_provider_set_discussion_resolved`,
+  `env_provider_add_labels`, `env_provider_set_assignees`,
+  `env_provider_retry_job`, `env_provider_retry_pipeline`,
+  `env_provider_cancel_pipeline`.
+- Configuration writes (7): `env_app_create`, `env_app_update`,
+  `env_app_delete`, `env_target_create`, `env_target_update`,
+  `env_target_delete`, `env_app_provision`.
+- Execution and lifecycle (4): `env_execute`, `env_stop`,
+  `env_workspace_retire`, `env_inspection_resolve`.
+- Git writes (2): `env_git_action`, `env_git_write`.
+- Server/workspace control (2): `env_refresh`,
+  `env_acknowledge_notification`.
+
+`env_launch` keeps a view even though it starts an operation: the launch
+console only observes the operation that was already invoked and does not
+start, retry, approve or stop it. Keeping mutation out of the view surfaces
+prevents an observation panel from becoming a second, unaudited action entry
+point; each mutation continues through the capability registry and host tool
+permission flow.
 
 All views size the frame to their content without page scrollbars, cap
 themselves to the host `containerDimensions` maximum height, and scroll only
