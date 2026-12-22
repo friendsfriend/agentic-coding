@@ -4,6 +4,7 @@ import {
 	buildGitGraphRows,
 	buildPathTree,
 	classifyGitRef,
+	extractFileDiffFromPatch,
 	filesInFolder,
 	filterApps,
 	filterGitBranches,
@@ -468,6 +469,46 @@ describe("environment-mcp gui model", () => {
 				branch: "main",
 			},
 		]);
+		expect(
+			extractFileDiffFromPatch(
+				[
+					"diff --git a/src/a.ts b/src/a.ts",
+					"--- a/src/a.ts",
+					"+++ b/src/a.ts",
+					"@@ -1 +1 @@",
+					"-old",
+					"+new",
+					"diff --git a/src/b.ts b/src/b.ts",
+					"--- a/src/b.ts",
+					"+++ b/src/b.ts",
+					"@@ -1 +1 @@",
+					"-x",
+					"+y",
+				].join("\n"),
+				"src/b.ts",
+			),
+		).toBe(
+			[
+				"diff --git a/src/b.ts b/src/b.ts",
+				"--- a/src/b.ts",
+				"+++ b/src/b.ts",
+				"@@ -1 +1 @@",
+				"-x",
+				"+y",
+			].join("\n"),
+		);
+		expect(
+			extractFileDiffFromPatch(
+				[
+					"diff --git a/src/old.ts b/src/sub/new.ts",
+					"similarity index 100%",
+					"rename from src/old.ts",
+					"rename to src/sub/new.ts",
+				].join("\n"),
+				"src/{old.ts => sub/new.ts}",
+			),
+		).toContain("rename to src/sub/new.ts");
+		expect(gitWriteNeedsConfirmation("revert")).toBe(true);
 	});
 
 	test("resolves first open browser URL from endpoints, container-run ports, and compose services", () => {

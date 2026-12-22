@@ -2649,6 +2649,11 @@ export function createCapabilities(deps: {
 						...gitWriteBase,
 						action: z.literal("branch-create"),
 						name: z.string().min(1).max(255).describe("New branch name."),
+						from: z
+							.string()
+							.regex(/^[a-f0-9]{40,64}$/)
+							.optional()
+							.describe("Optional start commit SHA."),
 					}),
 					z.strictObject({
 						...gitWriteBase,
@@ -2829,6 +2834,14 @@ export function createCapabilities(deps: {
 					z.strictObject({
 						...gitWriteBase,
 						action: z.literal("rebase-abort"),
+					}),
+					z.strictObject({
+						...gitWriteBase,
+						action: z.literal("revert"),
+						sha: z
+							.string()
+							.regex(/^[a-f0-9]{40,64}$/)
+							.describe("Commit SHA to revert."),
 					}),
 				]),
 				{

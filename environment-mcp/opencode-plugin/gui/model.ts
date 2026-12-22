@@ -208,7 +208,7 @@ export interface GitRemoteInfo {
 }
 
 export interface GitOperationInfo {
-	readonly operation: "cherry-pick" | "rebase" | "merge";
+	readonly operation: "cherry-pick" | "rebase" | "merge" | "revert";
 	readonly current?: string;
 	readonly source?: string;
 	readonly onto?: string;
@@ -1297,7 +1297,12 @@ export function parseGitOperation(payload: unknown): GitOperationInfo | null {
 	const op = asRecord(rec?.operation) ?? rec;
 	if (!op) return null;
 	const kind = op.operation;
-	if (kind !== "cherry-pick" && kind !== "rebase" && kind !== "merge") {
+	if (
+		kind !== "cherry-pick" &&
+		kind !== "rebase" &&
+		kind !== "merge" &&
+		kind !== "revert"
+	) {
 		return null;
 	}
 	const current = asString(op.current);
@@ -1351,10 +1356,69 @@ export function gitWriteNeedsConfirmation(action: string): boolean {
 	return (
 		action === "push-force" ||
 		action === "rebase" ||
+		action === "revert" ||
 		action === "tag-delete" ||
 		action === "stash-drop" ||
 		action === "discard-paths"
 	);
+}
+
+function expandNumstatRenamePaths(filePath: string): string[] {
+	const clean = (value: string) =>
+		value.replace(/\/{2,}/g, "/").replace(/^\/+/, "");
+	const braced = /^(.*)\{([^{}]*) => ([^{}]*)\}(.*)$/.exec(filePath);
+	if (braced) {
+		const [, prefix = "", oldPart = "", newPart = "", suffix = ""] = braced;
+		return [
+			clean(`${prefix}${newPart}${suffix}`),
+			clean(`${prefix}${oldPart}${suffix}`),
+		].filter(Boolean);
+	}
+	const arrow = filePath.indexOf(" => ");
+	if (arrow >= 0) {
+		return [
+			clean(filePath.slice(arrow + 4)),
+			clean(filePath.slice(0, arrow)),
+		].filter(Boolean);
+	}
+	return [clean(filePath)].filter(Boolean);
+}
+
+export function extractFileDiffFromPatch(
+	diff: string,
+	filePath: string,
+): string {
+	if (!diff || !filePath) return "";
+	const sections = diff.split(/(?=^diff --git )/m);
+	const candidates = expandNumstatRenamePaths(filePath);
+	for (const section of sections) {
+		if (!section.startsWith("diff --git ")) continue;
+		const lines = section.split("\n", 8);
+		const header = lines[0] ?? "";
+		for (const candidate of candidates) {
+			if (
+				header.endsWith(` b/${candidate}`) ||
+				header.endsWith(` "b/${candidate}"`) ||
+				header.includes(` a/${candidate} b/`) ||
+				header.includes(` "a/${candidate}" `)
+			) {
+				return section.trimEnd();
+			}
+			for (const line of lines.slice(1)) {
+				if (
+					line === `+++ b/${candidate}` ||
+					line === `+++ "b/${candidate}"` ||
+					line === `--- a/${candidate}` ||
+					line === `--- "a/${candidate}"` ||
+					line === `rename to ${candidate}` ||
+					line === `rename from ${candidate}`
+				) {
+					return section.trimEnd();
+				}
+			}
+		}
+	}
+	return "";
 }
 
 export function filesInFolder<T>(

@@ -110,6 +110,21 @@ function refExists(repository: string, ref: string) {
 	return check.exitCode === 0;
 }
 
+function commitExists(repository: string, sha: string) {
+	if (!/^[a-f0-9]{40,64}$/.test(sha)) return false;
+	return refExists(repository, `${sha}^{commit}`);
+}
+
+function isMergeCommit(repository: string, sha: string) {
+	const result = Bun.spawnSync(
+		["git", "-C", repository, "rev-list", "--parents", "-n", "1", sha],
+		{ stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+	);
+	if (result.exitCode !== 0) return false;
+	const parts = result.stdout.toString().trim().split(/\s+/).filter(Boolean);
+	return parts.length > 2;
+}
+
 function resolveForceLease(repository: string, remote: string, branch: string) {
 	const result = Bun.spawnSync(
 		[
@@ -132,10 +147,16 @@ function writeTarget(request: GitWriteRequest) {
 		return `${request.branch} → ${request.remote}${request.setUpstream ? " (set upstream)" : ""}`;
 	if (request.action === "push-force")
 		return `${request.branch} → ${request.remote} (force-with-lease @${request.lease?.slice(0, 8) ?? "missing"})`;
-	if (request.action === "branch-create") return request.name;
+	if (request.action === "branch-create")
+		return request.from
+			? `${request.name} @${request.from.slice(0, 7)}`
+			: request.name;
 	if (request.action === "push-tag")
 		return `tag ${request.name} → ${request.remote}`;
-	if (request.action === "tag") return request.name;
+	if (request.action === "tag")
+		return request.from
+			? `${request.name} @${request.from.slice(0, 7)}`
+			: request.name;
 	if (request.action === "tag-delete") return request.name;
 	if (
 		request.action === "stash-pop" ||
@@ -160,6 +181,7 @@ function writeTarget(request: GitWriteRequest) {
 	if (request.action === "discard-paths")
 		return `${request.paths.length} selected ${request.paths.length === 1 ? "file" : "files"}`;
 	if (request.action === "rebase-abort") return "current rebase";
+	if (request.action === "revert") return `commit ${request.sha.slice(0, 7)}`;
 	return request.branch;
 }
 
@@ -577,6 +599,8 @@ async function validateWrite(
 			return "branch-invalid";
 		if (branches.branches.some((entry) => entry.name === request.name))
 			return "branch-exists";
+		if (request.from && !commitExists(repository, request.from))
+			return "commit-not-found";
 		return undefined;
 	}
 	if (request.action === "push-tag") {
@@ -593,6 +617,8 @@ async function validateWrite(
 	if (request.action === "tag") {
 		if (!validRefName(repository, request.name, "tag")) return "tag-invalid";
 		if (refExists(repository, `refs/tags/${request.name}`)) return "tag-exists";
+		if (request.from && !commitExists(repository, request.from))
+			return "commit-not-found";
 		return undefined;
 	}
 	if (request.action === "tag-delete") {
@@ -722,6 +748,16 @@ async function validateWrite(
 	if (request.action === "rebase-abort") {
 		if (rebaseInProgress(repository)) return undefined;
 		return "no-rebase";
+	}
+	if (request.action === "revert") {
+		if (await readGitOperation(repository, signal))
+			return "operation-in-progress";
+		if (!commitExists(repository, request.sha)) return "commit-not-found";
+		if (isMergeCommit(repository, request.sha)) return "merge-commit";
+		const changes = await readGitChanges(root, signal);
+		if (changes.note) return "unavailable";
+		if (changes.changes.length > 0) return "dirty-worktree";
+		return undefined;
 	}
 	if (!branches.current) return "detached-head";
 	const branch = branches.branches.find(

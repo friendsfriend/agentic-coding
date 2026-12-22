@@ -372,11 +372,13 @@ export async function readGitOperation(
 	const rebaseApply = path.join(gitDir, "rebase-apply");
 	const cherryPick = path.join(gitDir, "CHERRY_PICK_HEAD");
 	const merge = path.join(gitDir, "MERGE_HEAD");
+	const revert = path.join(gitDir, "REVERT_HEAD");
 	let operation: GitOperationState["operation"] | undefined;
 	const hasRebaseMerge = fs.existsSync(rebaseMerge);
 	const hasRebaseApply = !hasRebaseMerge && fs.existsSync(rebaseApply);
 	if (hasRebaseMerge || hasRebaseApply) operation = "rebase";
 	else if (fs.existsSync(cherryPick)) operation = "cherry-pick";
+	else if (fs.existsSync(revert)) operation = "revert";
 	else if (fs.existsSync(merge)) operation = "merge";
 	if (!operation) return undefined;
 	try {
@@ -1018,7 +1020,9 @@ export async function runGitAction(
 				? ["cherry-pick", "--abort"]
 				: state.operation === "rebase"
 					? ["rebase", "--abort"]
-					: ["merge", "--abort"];
+					: state.operation === "revert"
+						? ["revert", "--abort"]
+						: ["merge", "--abort"];
 		const result = await capture(repository, args, signal, 60_000);
 		const output = redactRemoteCredentials(
 			[result.stdout, result.stderr]
@@ -1188,6 +1192,11 @@ function writeReason(action: GitWriteRequest["action"], output: string) {
 		/CONFLICT|could not apply|Resolve all conflicts/i.test(output)
 	)
 		return "rebase-conflict";
+	if (
+		action === "revert" &&
+		/CONFLICT|could not revert|Resolve all conflicts/i.test(output)
+	)
+		return "revert-conflict";
 	if (
 		pushAction &&
 		/Enter passphrase|incorrect passphrase|passphrase.*(?:key|supplied)|Permission denied \(publickey\)|No such device or address|Load key .*passphrase/i.test(
@@ -1484,7 +1493,9 @@ export async function runGitWrite(
 		}
 		const conflictState =
 			result.code !== 0 &&
-			(request.action === "rebase" || request.action === "merge")
+			(request.action === "rebase" ||
+				request.action === "merge" ||
+				request.action === "revert")
 				? await readGitOperation(repository, signal)
 				: undefined;
 		return {

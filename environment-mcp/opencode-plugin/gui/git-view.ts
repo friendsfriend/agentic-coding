@@ -3,6 +3,7 @@ import {
 	buildGitGraphRows,
 	buildPathTree,
 	classifyGitRef,
+	extractFileDiffFromPatch,
 	filesInFolder,
 	filterGitBranches,
 	filterGitFiles,
@@ -72,6 +73,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	const Dialog = ctx.GetService("Dialog");
 	const Diff = ctx.GetService("Diff");
 	const Menu = ctx.GetService("Menu");
+	const System = ctx.GetService("System");
 	const Toast = ctx.GetService("Toast");
 
 	const fileFilterEditor = ctx.CreateEditor("");
@@ -111,6 +113,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	let selectedCommitSha = "";
 	let commitDetail: GitCommitDetail | null = null;
 	let commitDiffDoc: DiffDocument | null = null;
+	let selectedCommitFilePath = "";
+	let commitFileDiffDoc: DiffDocument | null = null;
+	let showFullCommitDiff = false;
+	const collapsedCommitDirs = new Set<string>();
 	let commitDetailLoading = false;
 	let commitDetailError = "";
 	let commitDetailAttempt = 0;
@@ -185,6 +191,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		selectedCommitSha = "";
 		commitDetail = null;
 		commitDiffDoc = null;
+		selectedCommitFilePath = "";
+		commitFileDiffDoc = null;
+		showFullCommitDiff = false;
+		collapsedCommitDirs.clear();
 		commitDetailError = "";
 		stashesAttempt += 1;
 		stashesLoading = false;
@@ -336,6 +346,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		commitDetailError = "";
 		commitDetail = null;
 		commitDiffDoc = null;
+		selectedCommitFilePath = "";
+		commitFileDiffDoc = null;
+		showFullCommitDiff = false;
+		collapsedCommitDirs.clear();
 		changed.Fire();
 		task.spawn(async () => {
 			const res = await invokeCapability(
@@ -2287,6 +2301,374 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		);
 	}
 
+	function selectCommitFile(filePath: string) {
+		selectedCommitFilePath = filePath;
+		showFullCommitDiff = false;
+		const patch = commitDetail
+			? extractFileDiffFromPatch(commitDetail.diff, filePath)
+			: "";
+		commitFileDiffDoc = patch.trim().length > 0 ? Diff.FromPatch(patch) : null;
+		changed.Fire();
+	}
+
+	function openCommitContextMenu(
+		directory: string,
+		row: GitGraphRow,
+		pos: MenuPosition,
+	) {
+		const c = row.commit;
+		const localBranch = row.branch
+			? statusSummary?.localBranches.find(
+					(b) => b.name === row.branch && !b.current,
+				)
+			: undefined;
+		const items: MenuEntry[] = [
+			{ id: "view", title: "View files & diff", icon: "file" },
+			{ id: "copy-sha", title: `Copy SHA (${c.shortSha})`, icon: "copy" },
+			{ id: "copy-msg", title: "Copy commit message", icon: "copy" },
+			{ kind: "separator" },
+			{
+				id: "branch-create",
+				title: "Create branch here…",
+				icon: "branch",
+				enabled: !busy,
+			},
+			{
+				id: "tag-create",
+				title: "Create tag here…",
+				icon: "tag",
+				enabled: !busy,
+			},
+		];
+		if (localBranch && !row.isMerge) {
+			items.push({
+				id: "cherry-pick",
+				title: "Cherry-pick commit",
+				icon: "branch",
+				enabled: !busy,
+			});
+		}
+		if (!row.isMerge) {
+			items.push({ kind: "separator" });
+			items.push({
+				id: "revert",
+				title: "Revert commit",
+				icon: "undo",
+				danger: true,
+				enabled: !busy,
+			});
+		}
+		task.spawn(async () => {
+			const picked = await Menu.OpenAsync({
+				...menuPlacement(pos),
+				label: `${c.shortSha} · ${c.subject}`,
+				items,
+			});
+			if (!picked || directory !== loadedDirectory) return;
+			if (picked === "view") {
+				loadCommitDetail(directory, c.sha);
+			} else if (picked === "copy-sha") {
+				System.CopyText(c.sha);
+				Toast.Success("Git", `Copied ${c.shortSha}`);
+			} else if (picked === "copy-msg") {
+				System.CopyText(c.subject);
+				Toast.Success("Git", "Copied commit message");
+			} else if (picked === "branch-create") {
+				const entered = await Dialog.PromptAsync({
+					title: "Create branch",
+					body: `Create a new branch at commit ${c.shortSha} (${c.subject}).`,
+					placeholder: "feature/my-branch",
+					confirmLabel: "Create",
+				});
+				const name = entered?.trim() ?? "";
+				if (!name || directory !== loadedDirectory) return;
+				executeGitWrite(`Create branch ${name}`, directory, {
+					action: "branch-create",
+					name,
+					from: c.sha,
+				});
+			} else if (picked === "tag-create") {
+				const entered = await Dialog.PromptAsync({
+					title: "Create tag",
+					body: `Create a tag at commit ${c.shortSha} (${c.subject}).`,
+					placeholder: "v1.0.0",
+					confirmLabel: "Create",
+				});
+				const name = entered?.trim() ?? "";
+				if (!name || directory !== loadedDirectory) return;
+				executeGitWrite(`Create tag ${name}`, directory, {
+					action: "tag",
+					name,
+					from: c.sha,
+				});
+			} else if (picked === "cherry-pick" && localBranch) {
+				runGitAction(`Cherry-pick ${c.shortSha}`, directory, {
+					action: "cherry-pick",
+					branch: localBranch.name,
+					commits: [c.sha],
+				});
+			} else if (picked === "revert") {
+				executeGitWrite(`Revert ${c.shortSha}`, directory, {
+					action: "revert",
+					sha: c.sha,
+				});
+			}
+		});
+	}
+
+	function renderCommitDetailView(view: View, width: number): UiNode {
+		const detail = commitDetail;
+		const files = detail?.files ?? [];
+		const viewingDiff = showFullCommitDiff || Boolean(selectedCommitFilePath);
+		const narrow = width < 720;
+
+		const renderFileTree = (): UiNode => {
+			if (files.length === 0) {
+				return ui.text("No changed files recorded for this commit.", {
+					size: 12,
+					color: "text-weak",
+				});
+			}
+			const rows = buildPathTree(files, (f) => f.path, collapsedCommitDirs).map(
+				(node) => {
+					if (node.kind === "folder") {
+						return ui.frame(
+							{
+								direction: "row",
+								w: "full",
+								pl: 6 + node.depth * 14,
+								pr: 6,
+								py: 3,
+								gap: 4,
+								align: "center",
+								radius: 4,
+								hover: "surface-hover",
+								onPress: view.Handler(() => {
+									if (node.collapsed) collapsedCommitDirs.delete(node.id);
+									else collapsedCommitDirs.add(node.id);
+									changed.Fire();
+								}),
+							},
+							[
+								ui.icon(node.collapsed ? "chevron-right" : "chevron-down", {
+									size: 12,
+									color: "icon-weak",
+								}),
+								ui.icon("folder", { size: 13, color: "icon-weak" }),
+								ui.text(node.name, {
+									size: 12,
+									color: "text-weak",
+									truncate: true,
+									grow: 1,
+									minW: 0,
+								}),
+							],
+						);
+					}
+					const f = node.item;
+					const isSel = f.path === selectedCommitFilePath;
+					return ui.frame(
+						{
+							direction: "row",
+							w: "full",
+							pl: 18 + node.depth * 14,
+							pr: 6,
+							py: 4,
+							gap: 6,
+							align: "center",
+							radius: 4,
+							fill: isSel ? "surface-selected" : undefined,
+							hover: isSel ? undefined : "surface-hover",
+							help: f.path,
+							onPress: view.Handler(() => selectCommitFile(f.path)),
+						},
+						[
+							ui.icon("file", { size: 13, color: "icon-weak" }),
+							ui.text(node.name, {
+								size: 12,
+								weight: isSel ? "semibold" : "regular",
+								color: isSel ? "text-strong" : "text-base",
+								truncate: true,
+								grow: 1,
+								minW: 0,
+							}),
+							f.binary
+								? ui.text("bin", {
+										size: 10,
+										mono: true,
+										color: "text-weaker",
+									})
+								: null,
+							!f.binary && typeof f.additions === "number" && f.additions > 0
+								? ui.text(`+${f.additions}`, {
+										size: 10,
+										mono: true,
+										color: "status-success",
+									})
+								: null,
+							!f.binary && typeof f.deletions === "number" && f.deletions > 0
+								? ui.text(`-${f.deletions}`, {
+										size: 10,
+										mono: true,
+										color: "status-danger",
+									})
+								: null,
+						],
+					);
+				},
+			);
+			return ui.frame(
+				{
+					direction: "col",
+					w: narrow ? "full" : 240,
+					grow: narrow ? 1 : 0,
+					minH: 0,
+					gap: 1,
+					px: 6,
+					py: 6,
+					fill: "bg-weak",
+					border: "border-weak",
+					borderWidth: 1,
+					radius: 6,
+					scrollY: true,
+				},
+				rows,
+			);
+		};
+
+		const renderDiffPane = (): UiNode => {
+			const activeDoc = showFullCommitDiff ? commitDiffDoc : commitFileDiffDoc;
+			if (activeDoc) {
+				return ui.diffView({
+					diff: activeDoc,
+					mode: "unified",
+					w: "full",
+					grow: 1,
+					minH: 180,
+				});
+			}
+			if (!showFullCommitDiff && !selectedCommitFilePath) {
+				return ui.text("Select a file to inspect its diff.", {
+					size: 12,
+					color: "text-weak",
+				});
+			}
+			return ui.text(
+				detail?.note ||
+					(selectedCommitFilePath
+						? `No text diff available for ${selectedCommitFilePath}.`
+						: "No diff content for this commit."),
+				{ size: 12, color: "text-weak" },
+			);
+		};
+
+		return ui.col({ w: "full", grow: 1, minH: 0, gap: 6 }, [
+			ui.row({ w: "full", gap: 6, align: "center" }, [
+				ui.iconButton({
+					icon: "arrow-left",
+					label: narrow && viewingDiff ? "Back to files" : "Back to commits",
+					size: "small",
+					variant: "ghost",
+					onPress: view.Handler(() => {
+						if (narrow && viewingDiff) {
+							selectedCommitFilePath = "";
+							commitFileDiffDoc = null;
+							showFullCommitDiff = false;
+						} else {
+							selectedCommitSha = "";
+							commitDetail = null;
+							commitDiffDoc = null;
+							selectedCommitFilePath = "";
+							commitFileDiffDoc = null;
+							showFullCommitDiff = false;
+						}
+						changed.Fire();
+					}),
+				}),
+				ui.text(
+					narrow && selectedCommitFilePath && !showFullCommitDiff
+						? selectedCommitFilePath
+						: detail
+							? `${detail.shortSha} · ${detail.subject}`
+							: selectedCommitSha.slice(0, 7),
+					{
+						size: 12,
+						weight: "semibold",
+						color: "text-strong",
+						truncate: true,
+						grow: 1,
+						minW: 0,
+					},
+				),
+				commitDiffDoc
+					? ui.button({
+							text: showFullCommitDiff ? "Files" : "Full diff",
+							size: "small",
+							variant: "ghost",
+							onPress: view.Handler(() => {
+								showFullCommitDiff = !showFullCommitDiff;
+								if (showFullCommitDiff) {
+									selectedCommitFilePath = "";
+									commitFileDiffDoc = null;
+								}
+								changed.Fire();
+							}),
+						})
+					: null,
+				ui.iconButton({
+					icon: "close",
+					label: "Close commit",
+					size: "small",
+					variant: "ghost",
+					onPress: view.Handler(() => {
+						selectedCommitSha = "";
+						commitDetail = null;
+						commitDiffDoc = null;
+						selectedCommitFilePath = "";
+						commitFileDiffDoc = null;
+						showFullCommitDiff = false;
+						changed.Fire();
+					}),
+				}),
+			]),
+			detail
+				? ui.text(
+						[
+							detail.author,
+							detail.date,
+							`${files.length} ${files.length === 1 ? "file" : "files"}`,
+						]
+							.filter(Boolean)
+							.join(" · "),
+						{ size: 10, color: "text-weaker", truncate: true },
+					)
+				: null,
+			commitDetailLoading
+				? ui.row({ gap: 6, align: "center" }, [
+						ui.loader({ size: 12 }),
+						ui.text("Loading commit…", {
+							size: 12,
+							color: "text-weak",
+						}),
+					])
+				: commitDetailError
+					? ui.text(commitDetailError, {
+							size: 12,
+							color: "status-danger",
+						})
+					: narrow
+						? viewingDiff
+							? renderDiffPane()
+							: renderFileTree()
+						: showFullCommitDiff
+							? renderDiffPane()
+							: ui.row({ w: "full", grow: 1, minH: 0, gap: 8 }, [
+									renderFileTree(),
+									ui.col({ grow: 1, minW: 0, minH: 0 }, [renderDiffPane()]),
+								]),
+		]);
+	}
+
 	function renderHistorySubTab(
 		view: View,
 		directory: string,
@@ -2337,61 +2719,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					: commitsError
 						? ui.text(commitsError, { size: 12, color: "status-danger" })
 						: selectedCommitSha
-							? ui.col({ w: "full", grow: 1, minH: 0, gap: 6 }, [
-									ui.row({ w: "full", gap: 6, align: "center" }, [
-										ui.text(
-											commitDetail
-												? `${commitDetail.shortSha} · ${commitDetail.subject}`
-												: selectedCommitSha.slice(0, 7),
-											{
-												size: 12,
-												weight: "semibold",
-												color: "text-strong",
-												truncate: true,
-												grow: 1,
-												minW: 0,
-											},
-										),
-										ui.iconButton({
-											icon: "close",
-											label: "Close commit",
-											size: "small",
-											variant: "ghost",
-											onPress: view.Handler(() => {
-												selectedCommitSha = "";
-												commitDetail = null;
-												commitDiffDoc = null;
-												changed.Fire();
-											}),
-										}),
-									]),
-									commitDetailLoading
-										? ui.row({ gap: 6, align: "center" }, [
-												ui.loader({ size: 12 }),
-												ui.text("Loading commit diff…", {
-													size: 12,
-													color: "text-weak",
-												}),
-											])
-										: commitDetailError
-											? ui.text(commitDetailError, {
-													size: 12,
-													color: "status-danger",
-												})
-											: commitDiffDoc
-												? ui.diffView({
-														diff: commitDiffDoc,
-														mode: "unified",
-														w: "full",
-														grow: 1,
-														minH: 180,
-													})
-												: ui.text(
-														commitDetail?.note ||
-															"No diff content for this commit.",
-														{ size: 12, color: "text-weak" },
-													),
-								])
+							? renderCommitDetailView(view, width)
 							: commits.length === 0
 								? ui.text("No commits found.", {
 										size: 12,
@@ -2454,6 +2782,14 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 															help: `${helpParts.join(" · ")}\n${c.subject}`,
 															onPress: view.Handler(() =>
 																loadCommitDetail(directory, c.sha),
+															),
+															key: `git-commit-${c.sha}`,
+															onContextMenu: view.Handler((ev) =>
+																openCommitContextMenu(directory, row, {
+																	anchorKey: `git-commit-${c.sha}`,
+																	x: ev.x,
+																	y: ev.y,
+																}),
 															),
 														},
 														[

@@ -99,7 +99,7 @@ export type GitCherryPlan = {
 };
 
 export type GitOperationState = {
-	operation: "cherry-pick" | "rebase" | "merge";
+	operation: "cherry-pick" | "rebase" | "merge" | "revert";
 	current?: string;
 	source?: string;
 	onto?: string;
@@ -192,9 +192,9 @@ export type GitWriteRequest =
 			lease?: string;
 			passphrase?: string;
 	  }
-	| { action: "branch-create"; name: string }
+	| { action: "branch-create"; name: string; from?: string }
 	| { action: "push-tag"; name: string; remote: string; passphrase?: string }
-	| { action: "tag"; name: string; message?: string }
+	| { action: "tag"; name: string; message?: string; from?: string }
 	| { action: "tag-delete"; name: string }
 	| { action: "stash-pop"; index: number }
 	| { action: "stash-apply"; index: number }
@@ -218,7 +218,8 @@ export type GitWriteRequest =
 	| { action: "discard-paths"; paths: readonly string[] }
 	| { action: "merge"; branch: string }
 	| { action: "rebase"; branch: string }
-	| { action: "rebase-abort" };
+	| { action: "rebase-abort" }
+	| { action: "revert"; sha: string };
 
 export type GitWriteOutcome =
 	| {

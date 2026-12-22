@@ -74,7 +74,10 @@ export function gitWriteArgs(
 				timeoutMs: 120_000,
 			};
 		case "branch-create":
-			return { args: ["branch", request.name], timeoutMs: 30_000 };
+			return {
+				args: ["branch", request.name, ...(request.from ? [request.from] : [])],
+				timeoutMs: 30_000,
+			};
 		case "push-tag":
 			return {
 				args: ["push", request.remote, `refs/tags/${request.name}`],
@@ -83,8 +86,15 @@ export function gitWriteArgs(
 		case "tag":
 			return {
 				args: request.message
-					? ["tag", "-a", request.name, "-m", request.message]
-					: ["tag", request.name],
+					? [
+							"tag",
+							"-a",
+							request.name,
+							"-m",
+							request.message,
+							...(request.from ? [request.from] : []),
+						]
+					: ["tag", request.name, ...(request.from ? [request.from] : [])],
 				timeoutMs: 30_000,
 			};
 		case "tag-delete":
@@ -160,5 +170,10 @@ export function gitWriteArgs(
 			return { args: ["rebase", request.branch], timeoutMs: 60_000 };
 		case "rebase-abort":
 			return { args: ["rebase", "--abort"], timeoutMs: 60_000 };
+		case "revert":
+			return {
+				args: ["revert", "--no-edit", request.sha],
+				timeoutMs: 120_000,
+			};
 	}
 }
