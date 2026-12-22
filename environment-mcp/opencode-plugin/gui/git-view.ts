@@ -88,6 +88,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	let subTab: GitSubTab = "changes";
 	let branchSubTab: GitBranchSubTab = "local";
 	let historySubTab: GitHistorySubTab = "commits";
+	let worktreeSubTab: "worktrees" | "remotes" = "worktrees";
 
 	let statusSummary: GitStatusSummary | null = null;
 	let operationInfo: GitOperationInfo | null = null;
@@ -522,7 +523,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					Toast.Success("Git", `${label} completed.`);
 				}
 				if (directory === loadedDirectory) {
-					loadStatus(directory);
+					refreshCurrentTab(directory);
 					if (refreshDiffPath && refreshDiffPath === selectedFilePath) {
 						loadFileDiff(directory, refreshDiffPath, diffSide);
 					}
@@ -3440,115 +3441,414 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		]);
 	}
 
-	function renderWorktreesSubTab(): UiNode {
-		if (worktreesLoading) {
-			return ui.row({ gap: 6, align: "center", py: 8 }, [
-				ui.loader({ size: 12 }),
-				ui.text("Loading worktrees & remotes…", {
-					size: 12,
-					color: "text-weak",
-				}),
-			]);
+	function promptAddWorktree(directory: string) {
+		if (busy) return;
+		task.spawn(async () => {
+			const enteredBranch = await Dialog.PromptAsync({
+				title: "Add worktree",
+				body: "Enter an existing or new branch name for the worktree.",
+				placeholder: "feature/my-worktree",
+				confirmLabel: "Next",
+			});
+			const branch = enteredBranch?.trim() ?? "";
+			if (!branch || directory !== loadedDirectory) return;
+			const slug = branch
+				.replace(/[^A-Za-z0-9._-]+/g, "-")
+				.replace(/^-|-$/g, "");
+			const cleanDir = directory.replace(/\/+$/, "");
+			const lastSlash = cleanDir.lastIndexOf("/");
+			const parentDir = lastSlash > 0 ? cleanDir.slice(0, lastSlash) : "";
+			const repoName = lastSlash >= 0 ? cleanDir.slice(lastSlash + 1) : "repo";
+			const defaultPath = parentDir
+				? `${parentDir}/${repoName}-${slug || "wt"}`
+				: "";
+			const enteredPath = await Dialog.PromptAsync({
+				title: "Worktree path",
+				body: `Destination directory outside the repository for branch ${branch}.`,
+				initial: defaultPath,
+				placeholder: "/path/to/new-worktree",
+				confirmLabel: "Create",
+			});
+			const destPath = enteredPath?.trim() ?? "";
+			if (!destPath || directory !== loadedDirectory) return;
+			const existsLocally =
+				statusSummary?.localBranches.some((b) => b.name === branch) ?? false;
+			runGitAction(`Add worktree ${branch}`, directory, {
+				action: "worktree-add",
+				path: destPath,
+				branch,
+				...(existsLocally ? {} : { create: true }),
+			});
+		});
+	}
+
+	function promptAddRemote(directory: string) {
+		if (busy) return;
+		task.spawn(async () => {
+			const enteredName = await Dialog.PromptAsync({
+				title: "Add remote",
+				body: "Enter a name for the new Git remote.",
+				placeholder: "upstream",
+				confirmLabel: "Next",
+			});
+			const name = enteredName?.trim() ?? "";
+			if (!name || directory !== loadedDirectory) return;
+			const enteredUrl = await Dialog.PromptAsync({
+				title: `Remote URL for ${name}`,
+				body: `Enter the fetch/push URL for remote ${name}.`,
+				placeholder: "git@github.com:org/repo.git",
+				confirmLabel: "Add",
+			});
+			const url = enteredUrl?.trim() ?? "";
+			if (!url || directory !== loadedDirectory) return;
+			runGitAction(`Add remote ${name}`, directory, {
+				action: "remote-add",
+				name,
+				url,
+			});
+		});
+	}
+
+	function openWorktreeContextMenu(
+		directory: string,
+		wt: GitWorktreeInfo,
+		pos: MenuPosition,
+	) {
+		const items: MenuEntry[] = [
+			{ id: "copy-path", title: "Copy path", icon: "copy" },
+		];
+		if (wt.branch) {
+			items.push({
+				id: "copy-branch",
+				title: `Copy branch (${wt.branch})`,
+				icon: "copy",
+			});
 		}
-		if (worktreesError) {
-			return ui.text(worktreesError, { size: 12, color: "status-danger" });
+		if (wt.head) {
+			items.push({
+				id: "copy-head",
+				title: `Copy HEAD SHA (${wt.head.slice(0, 7)})`,
+				icon: "copy",
+			});
 		}
-		return ui.col({ w: "full", grow: 1, minH: 0, gap: 10, scrollY: true }, [
-			ui.col({ w: "full", gap: 4 }, [
-				ui.text("Worktrees", {
-					size: 12,
-					weight: "semibold",
-					color: "text-strong",
+		items.push({ kind: "separator" });
+		items.push({
+			id: "add",
+			title: "Add worktree…",
+			icon: "plus",
+			enabled: !busy,
+		});
+		if (!wt.current && !wt.main) {
+			items.push({ kind: "separator" });
+			items.push({
+				id: "remove",
+				title: "Remove worktree",
+				icon: "trash",
+				danger: true,
+				enabled: !busy,
+			});
+		}
+		task.spawn(async () => {
+			const picked = await Menu.OpenAsync({
+				...menuPlacement(pos),
+				label: `${wt.branch || (wt.detached ? "detached" : "worktree")} · ${wt.path}`,
+				items,
+			});
+			if (!picked || directory !== loadedDirectory) return;
+			if (picked === "copy-path") {
+				System.CopyText(wt.path);
+				Toast.Success("Git", "Copied worktree path");
+			} else if (picked === "copy-branch" && wt.branch) {
+				System.CopyText(wt.branch);
+				Toast.Success("Git", `Copied ${wt.branch}`);
+			} else if (picked === "copy-head" && wt.head) {
+				System.CopyText(wt.head);
+				Toast.Success("Git", `Copied ${wt.head.slice(0, 7)}`);
+			} else if (picked === "add") {
+				promptAddWorktree(directory);
+			} else if (picked === "remove") {
+				const confirmed = await Dialog.ConfirmAsync({
+					title: "Remove worktree",
+					body: `Remove linked worktree at ${wt.path}?`,
+					confirmLabel: "Remove",
+					destructive: true,
+				});
+				if (!confirmed || directory !== loadedDirectory) return;
+				runGitAction(`Remove worktree`, directory, {
+					action: "worktree-remove",
+					path: wt.path,
+				});
+			}
+		});
+	}
+
+	function openRemoteContextMenu(
+		directory: string,
+		remote: GitRemoteInfo,
+		pos: MenuPosition,
+	) {
+		const items: MenuEntry[] = [
+			{
+				id: "fetch",
+				title: "Fetch",
+				icon: "refresh",
+				enabled: !busy,
+			},
+			{ id: "copy-url", title: "Copy URL", icon: "copy" },
+			{ kind: "separator" },
+			{
+				id: "set-url",
+				title: "Edit URL…",
+				icon: "pencil-line",
+				enabled: !busy,
+			},
+			{
+				id: "add",
+				title: "Add remote…",
+				icon: "plus",
+				enabled: !busy,
+			},
+			{ kind: "separator" },
+			{
+				id: "remove",
+				title: `Remove ${remote.name}`,
+				icon: "trash",
+				danger: true,
+				enabled: !busy,
+			},
+		];
+		task.spawn(async () => {
+			const picked = await Menu.OpenAsync({
+				...menuPlacement(pos),
+				label: `${remote.name} · ${remote.fetchUrl}`,
+				items,
+			});
+			if (!picked || directory !== loadedDirectory) return;
+			if (picked === "fetch") {
+				runGitAction("Fetch", directory, { action: "fetch" });
+			} else if (picked === "copy-url") {
+				System.CopyText(remote.fetchUrl);
+				Toast.Success("Git", "Copied remote URL");
+			} else if (picked === "set-url") {
+				const entered = await Dialog.PromptAsync({
+					title: `Edit URL for ${remote.name}`,
+					body: `Update the URL for remote ${remote.name}.`,
+					initial: remote.fetchUrl,
+					placeholder: "git@github.com:org/repo.git",
+					confirmLabel: "Save",
+				});
+				const url = entered?.trim() ?? "";
+				if (!url || directory !== loadedDirectory) return;
+				executeGitWrite(`Set URL for ${remote.name}`, directory, {
+					action: "remote-set-url",
+					name: remote.name,
+					url,
+				});
+			} else if (picked === "add") {
+				promptAddRemote(directory);
+			} else if (picked === "remove") {
+				const confirmed = await Dialog.ConfirmAsync({
+					title: "Remove remote",
+					body: `Remove remote ${remote.name} (${remote.fetchUrl})?`,
+					confirmLabel: "Remove",
+					destructive: true,
+				});
+				if (!confirmed || directory !== loadedDirectory) return;
+				runGitAction(`Remove remote ${remote.name}`, directory, {
+					action: "remote-remove",
+					name: remote.name,
+				});
+			}
+		});
+	}
+
+	function renderWorktreesSubTab(view: View, directory: string): UiNode {
+		return ui.col({ w: "full", grow: 1, minH: 0, gap: 8 }, [
+			ui.row({ w: "full", gap: 6, align: "center" }, [
+				ui.segmented({
+					value: worktreeSubTab,
+					items: [
+						{ id: "worktrees", label: "Worktrees" },
+						{ id: "remotes", label: "Remotes" },
+					],
+					onChange: view.Handler((ev) => {
+						worktreeSubTab = ev.value === "remotes" ? "remotes" : "worktrees";
+						changed.Fire();
+					}),
 				}),
-				worktrees.length === 0
-					? ui.text("No worktrees reported.", { size: 12, color: "text-weak" })
-					: ui.col(
-							{ w: "full", gap: 4 },
-							worktrees.map((wt) =>
-								ui.frame(
-									{
-										direction: "col",
-										w: "full",
-										px: 8,
-										py: 6,
-										gap: 3,
-										fill: wt.current ? "surface-selected" : "surface-1",
-										border: wt.current ? "border-strong" : "border-weak",
-										borderWidth: 1,
-										radius: 6,
-									},
-									[
-										ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
-											ui.text(
-												wt.branch || (wt.detached ? "detached" : "worktree"),
-												{
-													size: 12,
-													mono: true,
-													weight: wt.current ? "semibold" : "medium",
-													color: "text-strong",
-												},
-											),
-											wt.current
-												? ui.badge({ text: "current", variant: "accent" })
-												: null,
-											wt.main
-												? ui.badge({ text: "main", variant: "neutral" })
-												: null,
-											wt.locked
-												? ui.badge({ text: "locked", variant: "warning" })
-												: null,
-										]),
-										ui.text(wt.path, {
-											size: 11,
-											mono: true,
-											color: "text-weaker",
-											truncate: true,
-										}),
-									],
-								),
-							),
-						),
+				ui.spacer(),
+				ui.iconButton({
+					icon: "plus",
+					label: worktreeSubTab === "worktrees" ? "Add worktree" : "Add remote",
+					help:
+						worktreeSubTab === "worktrees" ? "Add worktree…" : "Add remote…",
+					size: "small",
+					variant: "ghost",
+					disabled: busy,
+					onPress: view.Handler(() => {
+						if (worktreeSubTab === "worktrees") promptAddWorktree(directory);
+						else promptAddRemote(directory);
+					}),
+				}),
+				ui.iconButton({
+					icon: "refresh",
+					label: "Refresh",
+					size: "small",
+					variant: "ghost",
+					onPress: view.Handler(() => loadWorktrees(directory)),
+				}),
 			]),
-			ui.col({ w: "full", gap: 4 }, [
-				ui.text("Remotes", {
-					size: 12,
-					weight: "semibold",
-					color: "text-strong",
-				}),
-				remotes.length === 0
-					? ui.text("No remotes configured.", { size: 12, color: "text-weak" })
-					: ui.col(
-							{ w: "full", gap: 4 },
-							remotes.map((r) =>
-								ui.frame(
+			worktreesLoading
+				? ui.row({ gap: 6, align: "center", py: 8 }, [
+						ui.loader({ size: 12 }),
+						ui.text("Loading worktrees & remotes…", {
+							size: 12,
+							color: "text-weak",
+						}),
+					])
+				: worktreesError
+					? ui.text(worktreesError, { size: 12, color: "status-danger" })
+					: worktreeSubTab === "worktrees"
+						? worktrees.length === 0
+							? ui.text("No worktrees reported.", {
+									size: 12,
+									color: "text-weak",
+								})
+							: ui.frame(
 									{
 										direction: "col",
 										w: "full",
-										px: 8,
+										grow: 1,
+										minH: 0,
+										gap: 1,
+										px: 6,
 										py: 6,
-										gap: 2,
-										fill: "surface-1",
+										fill: "bg-weak",
 										border: "border-weak",
 										borderWidth: 1,
 										radius: 6,
+										scrollY: true,
 									},
-									[
-										ui.text(r.name, {
-											size: 12,
-											weight: "medium",
-											color: "text-strong",
-										}),
-										ui.text(r.fetchUrl, {
-											size: 11,
-											mono: true,
-											color: "text-weaker",
-											truncate: true,
-										}),
-									],
+									worktrees.map((wt) => {
+										const label =
+											wt.branch || (wt.detached ? "detached" : "worktree");
+										return ui.frame(
+											{
+												direction: "row",
+												w: "full",
+												px: 8,
+												py: 5,
+												gap: 6,
+												align: "center",
+												radius: 4,
+												fill: wt.current ? "surface-selected" : undefined,
+												hover: wt.current ? undefined : "surface-hover",
+												key: `git-wt-${wt.path}`,
+												help: `${label} · ${wt.path}${wt.head ? ` (${wt.head.slice(0, 7)})` : ""}`,
+												onContextMenu: view.Handler((ev) =>
+													openWorktreeContextMenu(directory, wt, {
+														anchorKey: `git-wt-${wt.path}`,
+														x: ev.x,
+														y: ev.y,
+													}),
+												),
+											},
+											[
+												ui.icon("branch", {
+													size: 13,
+													color: wt.current ? "accent" : "icon-weak",
+												}),
+												ui.text(label, {
+													size: 12,
+													weight: wt.current ? "semibold" : "regular",
+													color: wt.current ? "text-strong" : "text-base",
+												}),
+												wt.current
+													? ui.badge({ text: "current", variant: "accent" })
+													: null,
+												wt.main
+													? ui.badge({ text: "main", variant: "neutral" })
+													: null,
+												wt.locked
+													? ui.badge({ text: "locked", variant: "warning" })
+													: null,
+												wt.prunable
+													? ui.badge({ text: "prunable", variant: "warning" })
+													: null,
+												ui.text(wt.path, {
+													size: 11,
+													mono: true,
+													color: "text-weaker",
+													truncate: true,
+													grow: 1,
+													minW: 0,
+												}),
+												wt.head
+													? ui.text(wt.head.slice(0, 7), {
+															size: 10,
+															mono: true,
+															color: "text-weaker",
+														})
+													: null,
+											],
+										);
+									}),
+								)
+						: remotes.length === 0
+							? ui.text("No remotes configured.", {
+									size: 12,
+									color: "text-weak",
+								})
+							: ui.frame(
+									{
+										direction: "col",
+										w: "full",
+										grow: 1,
+										minH: 0,
+										gap: 1,
+										px: 6,
+										py: 6,
+										fill: "bg-weak",
+										border: "border-weak",
+										borderWidth: 1,
+										radius: 6,
+										scrollY: true,
+									},
+									remotes.map((r) =>
+										ui.frame(
+											{
+												direction: "row",
+												w: "full",
+												px: 8,
+												py: 5,
+												gap: 6,
+												align: "center",
+												radius: 4,
+												hover: "surface-hover",
+												key: `git-remote-${r.name}`,
+												help: `${r.name} — ${r.fetchUrl}`,
+												onContextMenu: view.Handler((ev) =>
+													openRemoteContextMenu(directory, r, {
+														anchorKey: `git-remote-${r.name}`,
+														x: ev.x,
+														y: ev.y,
+													}),
+												),
+											},
+											[
+												ui.badge({ text: r.name, variant: "neutral" }),
+												ui.text(r.fetchUrl, {
+													size: 11,
+													mono: true,
+													color: "text-weaker",
+													truncate: true,
+													grow: 1,
+													minW: 0,
+												}),
+											],
+										),
+									),
 								),
-							),
-						),
-			]),
 		]);
 	}
 
@@ -3821,7 +4121,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 								? renderBranchesSubTab(view, directory)
 								: subTab === "history"
 									? renderHistorySubTab(view, directory, width)
-									: renderWorktreesSubTab(),
+									: renderWorktreesSubTab(view, directory),
 			]);
 		},
 	};
