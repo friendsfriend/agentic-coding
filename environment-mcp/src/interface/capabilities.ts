@@ -2837,6 +2837,39 @@ export function createCapabilities(deps: {
 					}),
 					z.strictObject({
 						...gitWriteBase,
+						action: z.literal("reword"),
+						message: z
+							.string()
+							.trim()
+							.min(1)
+							.max(5000)
+							.describe("New commit message for HEAD."),
+					}),
+					z.strictObject({
+						...gitWriteBase,
+						action: z.literal("rebase-interactive"),
+						onto: z
+							.union([
+								z.literal("--root"),
+								z.string().regex(/^[a-f0-9]{40,64}$/),
+							])
+							.describe("Exclusive base commit SHA or --root."),
+						entries: z
+							.array(
+								z.strictObject({
+									action: z.enum(["pick", "reword", "squash", "fixup", "drop"]),
+									sha: z.string().regex(/^[a-f0-9]{40,64}$/),
+									message: z.string().trim().max(5000).optional(),
+								}),
+							)
+							.min(1)
+							.max(50)
+							.describe(
+								"Ordered interactive rebase todo entries (oldest to newest).",
+							),
+					}),
+					z.strictObject({
+						...gitWriteBase,
 						action: z.literal("revert"),
 						sha: z
 							.string()

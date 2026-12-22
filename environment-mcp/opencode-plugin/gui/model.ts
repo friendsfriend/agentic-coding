@@ -1356,11 +1356,90 @@ export function gitWriteNeedsConfirmation(action: string): boolean {
 	return (
 		action === "push-force" ||
 		action === "rebase" ||
+		action === "rebase-interactive" ||
 		action === "revert" ||
 		action === "tag-delete" ||
 		action === "stash-drop" ||
 		action === "discard-paths"
 	);
+}
+
+export type GitRebaseAction = "pick" | "reword" | "squash" | "fixup" | "drop";
+
+export interface GitRebasePlanItem {
+	readonly sha: string;
+	readonly shortSha: string;
+	readonly subject: string;
+	readonly author: string;
+	readonly action: GitRebaseAction;
+	readonly message?: string;
+}
+
+export interface GitLinearRebaseRange {
+	readonly headSha: string;
+	readonly onto: string;
+	readonly commits: readonly GitCommitSummary[];
+}
+
+export function collectLinearRebaseRange(
+	commits: readonly GitCommitSummary[],
+	targetSha: string,
+): GitLinearRebaseRange | null {
+	if (!targetSha || commits.length === 0) return null;
+	const bySha = new Map<string, GitCommitSummary>();
+	let headCommit: GitCommitSummary | undefined;
+	for (const c of commits) {
+		bySha.set(c.sha, c);
+		if (!headCommit && c.refs.some((r) => classifyGitRef(r).kind === "head")) {
+			headCommit = c;
+		}
+	}
+	if (!headCommit) return null;
+	const chain: GitCommitSummary[] = [];
+	const visited = new Set<string>();
+	let cursor: GitCommitSummary | undefined = headCommit;
+	while (cursor && chain.length < 50) {
+		if (visited.has(cursor.sha)) return null;
+		visited.add(cursor.sha);
+		if (cursor.parents.length > 1) return null;
+		chain.push(cursor);
+		if (cursor.sha === targetSha) {
+			const onto = cursor.parents[0] ?? "--root";
+			return {
+				headSha: headCommit.sha,
+				onto,
+				commits: chain.reverse(),
+			};
+		}
+		const parentSha: string | undefined = cursor.parents[0];
+		cursor = parentSha ? bySha.get(parentSha) : undefined;
+	}
+	return null;
+}
+
+export function validateRebasePlan(
+	onto: string,
+	items: readonly GitRebasePlanItem[],
+): string | null {
+	if (items.length === 0) return "No commits in rebase plan.";
+	let firstKept = false;
+	for (const item of items) {
+		if (item.action === "reword" && !item.message?.trim()) {
+			return `Commit ${item.shortSha} requires a commit message.`;
+		}
+		if (item.action !== "drop") {
+			if (!firstKept) {
+				if (item.action === "squash" || item.action === "fixup") {
+					return "First kept commit cannot be squash or fixup.";
+				}
+				firstKept = true;
+			}
+		}
+	}
+	if (onto === "--root" && !firstKept) {
+		return "Root rebase must keep at least one commit.";
+	}
+	return null;
 }
 
 function expandNumstatRenamePaths(filePath: string): string[] {

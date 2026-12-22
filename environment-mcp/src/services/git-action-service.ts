@@ -181,6 +181,9 @@ function writeTarget(request: GitWriteRequest) {
 	if (request.action === "discard-paths")
 		return `${request.paths.length} selected ${request.paths.length === 1 ? "file" : "files"}`;
 	if (request.action === "rebase-abort") return "current rebase";
+	if (request.action === "reword") return "HEAD commit message";
+	if (request.action === "rebase-interactive")
+		return `${request.entries.length} ${request.entries.length === 1 ? "commit" : "commits"} onto ${request.onto === "--root" ? "root" : request.onto.slice(0, 7)}`;
 	if (request.action === "revert") return `commit ${request.sha.slice(0, 7)}`;
 	return request.branch;
 }
@@ -748,6 +751,76 @@ async function validateWrite(
 	if (request.action === "rebase-abort") {
 		if (rebaseInProgress(repository)) return undefined;
 		return "no-rebase";
+	}
+	if (request.action === "reword") {
+		if (await readGitOperation(repository, signal))
+			return "operation-in-progress";
+		if (!refExists(repository, "HEAD")) return "commit-not-found";
+		if (!request.message.trim()) return "commit-selection-invalid";
+		return undefined;
+	}
+	if (request.action === "rebase-interactive") {
+		if (await readGitOperation(repository, signal))
+			return "operation-in-progress";
+		if (!branches.current) return "detached-head";
+		const changes = await readGitChanges(root, signal);
+		if (changes.note) return "unavailable";
+		if (changes.changes.length > 0) return "dirty-worktree";
+		if (!request.entries.length || request.entries.length > 50)
+			return "rebase-plan-invalid";
+		const seen = new Set<string>();
+		let firstKept = false;
+		for (const entry of request.entries) {
+			if (!/^[a-f0-9]{40,64}$/.test(entry.sha) || seen.has(entry.sha))
+				return "rebase-plan-invalid";
+			seen.add(entry.sha);
+			if (entry.action === "reword" && !entry.message?.trim())
+				return "rebase-plan-invalid";
+			if (entry.action !== "drop") {
+				if (!firstKept) {
+					if (entry.action === "squash" || entry.action === "fixup")
+						return "rebase-plan-invalid";
+					firstKept = true;
+				}
+			}
+		}
+		if (request.onto === "--root" && !firstKept) return "rebase-plan-invalid";
+		if (request.onto !== "--root") {
+			if (!commitExists(repository, request.onto)) return "commit-not-found";
+			const ancestor = Bun.spawnSync(
+				[
+					"git",
+					"-C",
+					repository,
+					"merge-base",
+					"--is-ancestor",
+					request.onto,
+					"HEAD",
+				],
+				{ stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+			);
+			if (ancestor.exitCode !== 0) return "rebase-plan-invalid";
+		}
+		const revRange =
+			request.onto === "--root" ? "HEAD" : `${request.onto}..HEAD`;
+		const listed = Bun.spawnSync(
+			["git", "-C", repository, "rev-list", "--parents", revRange],
+			{ stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+		);
+		if (listed.exitCode !== 0) return "unavailable";
+		const actual = new Set<string>();
+		for (const line of listed.stdout.toString().split("\n")) {
+			const parts = line.trim().split(/\s+/).filter(Boolean);
+			if (!parts.length) continue;
+			if (parts.length > 2) return "merge-commit";
+			const sha = parts[0];
+			if (sha) actual.add(sha);
+		}
+		if (actual.size !== seen.size) return "rebase-plan-invalid";
+		for (const sha of seen) {
+			if (!actual.has(sha)) return "rebase-plan-invalid";
+		}
+		return undefined;
 	}
 	if (request.action === "revert") {
 		if (await readGitOperation(repository, signal))

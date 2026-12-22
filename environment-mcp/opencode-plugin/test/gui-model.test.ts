@@ -4,6 +4,7 @@ import {
 	buildGitGraphRows,
 	buildPathTree,
 	classifyGitRef,
+	collectLinearRebaseRange,
 	extractFileDiffFromPatch,
 	filesInFolder,
 	filterApps,
@@ -36,6 +37,7 @@ import {
 	parseProviderMatches,
 	parsePushHealth,
 	summarizeWorkloads,
+	validateRebasePlan,
 } from "../gui/model";
 
 describe("environment-mcp gui model", () => {
@@ -509,6 +511,68 @@ describe("environment-mcp gui model", () => {
 			),
 		).toContain("rename to src/sub/new.ts");
 		expect(gitWriteNeedsConfirmation("revert")).toBe(true);
+		expect(gitWriteNeedsConfirmation("rebase-interactive")).toBe(true);
+		const range = collectLinearRebaseRange(
+			[
+				{
+					sha: "c3",
+					shortSha: "c3",
+					subject: "head",
+					author: "dev",
+					refs: ["HEAD -> main"],
+					parents: ["c2"],
+				},
+				{
+					sha: "c2",
+					shortSha: "c2",
+					subject: "mid",
+					author: "dev",
+					refs: [],
+					parents: ["c1"],
+				},
+				{
+					sha: "c1",
+					shortSha: "c1",
+					subject: "base",
+					author: "dev",
+					refs: [],
+					parents: [],
+				},
+			],
+			"c2",
+		);
+		expect(range?.onto).toBe("c1");
+		expect(range?.commits.map((c) => c.sha)).toEqual(["c2", "c3"]);
+		expect(
+			validateRebasePlan("c1", [
+				{
+					sha: "c2",
+					shortSha: "c2",
+					subject: "mid",
+					author: "dev",
+					action: "squash",
+				},
+			]),
+		).toBe("First kept commit cannot be squash or fixup.");
+		expect(
+			validateRebasePlan("c1", [
+				{
+					sha: "c2",
+					shortSha: "c2",
+					subject: "mid",
+					author: "dev",
+					action: "reword",
+					message: "updated mid",
+				},
+				{
+					sha: "c3",
+					shortSha: "c3",
+					subject: "head",
+					author: "dev",
+					action: "fixup",
+				},
+			]),
+		).toBeNull();
 	});
 
 	test("resolves first open browser URL from endpoints, container-run ports, and compose services", () => {

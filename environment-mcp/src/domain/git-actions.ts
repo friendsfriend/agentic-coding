@@ -176,6 +176,19 @@ export type GitStashes = {
 	note?: "unavailable";
 };
 
+export type GitRebaseTodoAction =
+	| "pick"
+	| "reword"
+	| "squash"
+	| "fixup"
+	| "drop";
+
+export type GitRebaseTodoEntry = {
+	action: GitRebaseTodoAction;
+	sha: string;
+	message?: string;
+};
+
 export type GitWriteRequest =
 	| {
 			action: "push";
@@ -219,6 +232,12 @@ export type GitWriteRequest =
 	| { action: "merge"; branch: string }
 	| { action: "rebase"; branch: string }
 	| { action: "rebase-abort" }
+	| { action: "reword"; message: string }
+	| {
+			action: "rebase-interactive";
+			onto: string;
+			entries: readonly GitRebaseTodoEntry[];
+	  }
 	| { action: "revert"; sha: string };
 
 export type GitWriteOutcome =

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { interactiveRebaseEditorMessages } from "../src/adapters/process/git-actions.ts";
 import type { GitWriteRequest } from "../src/domain/git-actions.ts";
 import {
 	gitWriteArgs,
@@ -104,4 +105,19 @@ test("push commands select an exact tag or lease and never put credentials in ar
 		"--",
 		"src/a.ts",
 	]);
+});
+
+test("interactiveRebaseEditorMessages emits one slot per Git GIT_EDITOR invocation", () => {
+	expect(
+		interactiveRebaseEditorMessages([
+			{ action: "pick", sha: "a".repeat(40) },
+			{ action: "squash", sha: "b".repeat(40), message: "M1" },
+			{ action: "drop", sha: "x".repeat(40) },
+			{ action: "squash", sha: "c".repeat(40), message: "M2" },
+			{ action: "fixup", sha: "d".repeat(40) },
+			{ action: "reword", sha: "e".repeat(40), message: "M3" },
+			{ action: "pick", sha: "f".repeat(40) },
+			{ action: "squash", sha: "g".repeat(40) },
+		]),
+	).toEqual(["M1\n\nM2", "M3", undefined]);
 });

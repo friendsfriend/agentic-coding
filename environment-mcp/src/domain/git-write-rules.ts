@@ -170,6 +170,19 @@ export function gitWriteArgs(
 			return { args: ["rebase", request.branch], timeoutMs: 60_000 };
 		case "rebase-abort":
 			return { args: ["rebase", "--abort"], timeoutMs: 60_000 };
+		case "reword":
+			return {
+				args: ["commit", "--amend", "--only", "-m", request.message],
+				timeoutMs: 60_000,
+			};
+		case "rebase-interactive":
+			return {
+				args:
+					request.onto === "--root"
+						? ["rebase", "-i", "--root"]
+						: ["rebase", "-i", request.onto],
+				timeoutMs: 120_000,
+			};
 		case "revert":
 			return {
 				args: ["revert", "--no-edit", request.sha],

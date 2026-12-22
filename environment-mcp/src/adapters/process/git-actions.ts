@@ -12,6 +12,7 @@ import type {
 	GitCommitFile,
 	GitLog,
 	GitOperationState,
+	GitRebaseTodoEntry,
 	GitReflog,
 	GitReflogEntry,
 	GitRemote,
@@ -1188,7 +1189,7 @@ function writeReason(action: GitWriteRequest["action"], output: string) {
 	if (action === "merge" && /CONFLICT|Automatic merge failed/i.test(output))
 		return "merge-conflict";
 	if (
-		action === "rebase" &&
+		(action === "rebase" || action === "rebase-interactive") &&
 		/CONFLICT|could not apply|Resolve all conflicts/i.test(output)
 	)
 		return "rebase-conflict";
@@ -1267,6 +1268,103 @@ function writeReason(action: GitWriteRequest["action"], output: string) {
 	if (action === "remote-set-url" && /No such remote/i.test(output))
 		return "remote-not-found";
 	return undefined;
+}
+
+/** Compute the exact sequence of custom messages corresponding 1-to-1 with
+ * `git rebase -i`'s `GIT_EDITOR` invocations: one per `reword`, and one at the
+ * end of each contiguous `squash`/`fixup` chain (ignoring `drop`) containing at
+ * least one `squash`. `undefined` leaves Git's default message untouched. */
+export function interactiveRebaseEditorMessages(
+	entries: readonly GitRebaseTodoEntry[],
+): (string | undefined)[] {
+	const kept = entries.filter((entry) => entry.action !== "drop");
+	const messages: (string | undefined)[] = [];
+	let i = 0;
+	while (i < kept.length) {
+		const entry = kept[i];
+		if (!entry) break;
+		if (entry.action === "reword") {
+			const msg = entry.message?.trim();
+			messages.push(msg || undefined);
+			i += 1;
+			continue;
+		}
+		if (entry.action === "squash" || entry.action === "fixup") {
+			let hasSquash = false;
+			const custom: string[] = [];
+			while (
+				i < kept.length &&
+				(kept[i]?.action === "squash" || kept[i]?.action === "fixup")
+			) {
+				const curr = kept[i];
+				if (curr?.action === "squash") {
+					hasSquash = true;
+					const msg = curr.message?.trim();
+					if (msg) custom.push(msg);
+				}
+				i += 1;
+			}
+			if (hasSquash) {
+				messages.push(custom.length ? custom.join("\n\n") : undefined);
+			}
+			continue;
+		}
+		i += 1;
+	}
+	return messages;
+}
+
+function createInteractiveRebaseEnv(entries: readonly GitRebaseTodoEntry[]) {
+	const directory = fs.mkdtempSync(path.join(os.tmpdir(), "env-mcp-rebase-"));
+	fs.chmodSync(directory, 0o700);
+	const todoFile = path.join(directory, "todo");
+	const todoLines = entries.map((entry) => `${entry.action} ${entry.sha}`);
+	fs.writeFileSync(todoFile, `${todoLines.join("\n")}\n`, { mode: 0o600 });
+	fs.writeFileSync(path.join(directory, "counter"), "0\n", { mode: 0o600 });
+	const editorMessages = interactiveRebaseEditorMessages(entries);
+	for (let idx = 0; idx < editorMessages.length; idx += 1) {
+		const message = editorMessages[idx];
+		if (message) {
+			fs.writeFileSync(path.join(directory, `msg_${idx}`), `${message}\n`, {
+				mode: 0o600,
+			});
+		}
+	}
+	const seqScript = path.join(directory, "sequence-editor.sh");
+	fs.writeFileSync(seqScript, '#!/bin/sh\ncp "$ENV_MCP_REBASE_TODO" "$1"\n', {
+		mode: 0o700,
+	});
+	fs.chmodSync(seqScript, 0o700);
+	const msgScript = path.join(directory, "msg-editor.sh");
+	fs.writeFileSync(
+		msgScript,
+		[
+			"#!/bin/sh",
+			'n=$(cat "$ENV_MCP_REBASE_DIR/counter")',
+			'echo $((n + 1)) > "$ENV_MCP_REBASE_DIR/counter"',
+			'if [ -f "$ENV_MCP_REBASE_DIR/msg_$n" ]; then',
+			'  cp "$ENV_MCP_REBASE_DIR/msg_$n" "$1"',
+			"fi",
+			"",
+		].join("\n"),
+		{ mode: 0o700 },
+	);
+	fs.chmodSync(msgScript, 0o700);
+	return {
+		env: {
+			GIT_SEQUENCE_EDITOR: 'sh "$ENV_MCP_REBASE_DIR/sequence-editor.sh"',
+			GIT_EDITOR: 'sh "$ENV_MCP_REBASE_DIR/msg-editor.sh"',
+			ENV_MCP_REBASE_TODO: todoFile,
+			ENV_MCP_REBASE_DIR: directory,
+		},
+		cleanup: () => {
+			try {
+				fs.rmSync(directory, { recursive: true, force: true });
+			} catch {
+				// Temporary directory remains private to the service user.
+			}
+		},
+	};
 }
 
 export async function runGitWrite(
@@ -1448,17 +1546,24 @@ export async function runGitWrite(
 		const ssh = isRemoteWrite
 			? await sshEnvForRemote(repository, signal, passphrase)
 			: undefined;
+		const rebaseEnv =
+			request.action === "rebase-interactive"
+				? createInteractiveRebaseEnv(request.entries)
+				: undefined;
 		const literalEnv =
 			request.action === "stash" && request.paths?.length
 				? { GIT_LITERAL_PATHSPECS: "1" }
 				: undefined;
 		const execEnv =
-			ssh?.env || literalEnv ? { ...ssh?.env, ...literalEnv } : undefined;
+			ssh?.env || rebaseEnv?.env || literalEnv
+				? { ...ssh?.env, ...rebaseEnv?.env, ...literalEnv }
+				: undefined;
 		let result: Awaited<ReturnType<typeof capture>>;
 		try {
 			result = await capture(repository, args, signal, timeoutMs, execEnv);
 		} finally {
 			ssh?.cleanup();
+			rebaseEnv?.cleanup();
 		}
 		const output = redactSecret(
 			redactRemoteCredentials(
@@ -1480,7 +1585,9 @@ export async function runGitWrite(
 				request.action === "commit-all" ||
 				request.action === "commit-paths" ||
 				request.action === "commit-amend" ||
-				request.action === "commit-amend-paths") &&
+				request.action === "commit-amend-paths" ||
+				request.action === "reword" ||
+				request.action === "rebase-interactive") &&
 			result.code === 0
 		) {
 			const resolved = await capture(
@@ -1494,6 +1601,7 @@ export async function runGitWrite(
 		const conflictState =
 			result.code !== 0 &&
 			(request.action === "rebase" ||
+				request.action === "rebase-interactive" ||
 				request.action === "merge" ||
 				request.action === "revert")
 				? await readGitOperation(repository, signal)

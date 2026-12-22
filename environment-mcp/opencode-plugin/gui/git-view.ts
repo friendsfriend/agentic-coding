@@ -3,6 +3,7 @@ import {
 	buildGitGraphRows,
 	buildPathTree,
 	classifyGitRef,
+	collectLinearRebaseRange,
 	extractFileDiffFromPatch,
 	filesInFolder,
 	filterGitBranches,
@@ -18,6 +19,8 @@ import {
 	type GitGraphRow,
 	type GitHistorySubTab,
 	type GitOperationInfo,
+	type GitRebaseAction,
+	type GitRebasePlanItem,
 	type GitRemoteInfo,
 	type GitStashInfo,
 	type GitStatusSummary,
@@ -38,6 +41,7 @@ import {
 	parseGitTags,
 	parseGitWorktrees,
 	parseGitWriteOutcome,
+	validateRebasePlan,
 } from "./model";
 
 export interface GitViewDeps {
@@ -78,6 +82,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 
 	const fileFilterEditor = ctx.CreateEditor("");
 	const branchFilterEditor = ctx.CreateEditor("");
+	const rebaseMsgEditor = ctx.CreateEditor("");
 
 	let loadedDirectory = "";
 	let subTab: GitSubTab = "changes";
@@ -143,6 +148,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	let cherryDirectory = "";
 	let cherrySource = "";
 	let cherryPlan: GitCherryPlan | null = null;
+	let rebaseDirectory = "";
+	let rebaseOnto = "";
+	let rebaseItems: GitRebasePlanItem[] = [];
+	let rebaseEditingSha = "";
 	let cherryLoading = false;
 	let cherryError = "";
 	let cherryAttempt = 0;
@@ -1746,6 +1755,347 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		},
 	});
 
+	function resetInteractiveRebase() {
+		rebaseDirectory = "";
+		rebaseOnto = "";
+		rebaseItems = [];
+		rebaseEditingSha = "";
+		rebaseMsgEditor.SetText("");
+	}
+
+	function flushRebaseMessageEdit() {
+		if (!rebaseEditingSha) return;
+		const text = rebaseMsgEditor.Text().trim();
+		rebaseItems = rebaseItems.map((item) => {
+			if (item.sha !== rebaseEditingSha) return item;
+			const { message: _old, ...rest } = item;
+			return text ? { ...rest, message: text } : rest;
+		});
+		rebaseEditingSha = "";
+	}
+
+	function openInteractiveRebaseDialog(
+		directory: string,
+		onto: string,
+		rangeCommits: readonly GitCommitSummary[],
+	) {
+		rebaseDirectory = directory;
+		rebaseOnto = onto;
+		rebaseItems = rangeCommits.map((c) => ({
+			sha: c.sha,
+			shortSha: c.shortSha,
+			subject: c.subject,
+			author: c.author,
+			action: "pick",
+		}));
+		rebaseEditingSha = "";
+		rebaseMsgEditor.SetText("");
+		changed.Fire();
+		Dialog.Open("interactive-rebase");
+	}
+
+	function applyInteractiveRebase() {
+		flushRebaseMessageEdit();
+		const error = validateRebasePlan(rebaseOnto, rebaseItems);
+		if (error || !rebaseDirectory || busy) return;
+		const dir = rebaseDirectory;
+		const onto = rebaseOnto;
+		const entries = rebaseItems.map((item) => ({
+			action: item.action,
+			sha: item.sha,
+			...(item.message?.trim() ? { message: item.message.trim() } : {}),
+		}));
+		Dialog.Close();
+		resetInteractiveRebase();
+		executeGitWrite(
+			`Interactive rebase (${entries.length} ${entries.length === 1 ? "commit" : "commits"})`,
+			dir,
+			{
+				action: "rebase-interactive",
+				onto,
+				entries,
+			},
+		);
+	}
+
+	function renderInteractiveRebaseDialog(view: View): UiNode {
+		const editingItem = rebaseEditingSha
+			? rebaseItems.find((i) => i.sha === rebaseEditingSha)
+			: undefined;
+		const editorText = editingItem ? rebaseMsgEditor.Text().trim() : "";
+		const effectiveItems = editingItem
+			? rebaseItems.map((i) => {
+					if (i.sha !== editingItem.sha) return i;
+					const { message: _old, ...rest } = i;
+					return editorText ? { ...rest, message: editorText } : rest;
+				})
+			: rebaseItems;
+		const validationError = validateRebasePlan(rebaseOnto, effectiveItems);
+		const actionOptions: UiSelectOption[] = [
+			{ value: "pick", label: "pick" },
+			{ value: "reword", label: "reword" },
+			{ value: "squash", label: "squash" },
+			{ value: "fixup", label: "fixup" },
+			{ value: "drop", label: "drop" },
+		];
+		const ontoLabel = rebaseOnto === "--root" ? "root" : rebaseOnto.slice(0, 7);
+		const keptCount = rebaseItems.filter((i) => i.action !== "drop").length;
+		const droppedCount = rebaseItems.length - keptCount;
+		return ui.col({ w: "full", h: 520, minH: 0, gap: 10 }, [
+			ui.row({ w: "full", gap: 6, align: "center" }, [
+				ui.text(`Interactive rebase onto ${ontoLabel}`, {
+					size: 13,
+					weight: "semibold",
+					color: "text-strong",
+					truncate: true,
+					grow: 1,
+					minW: 0,
+				}),
+				ui.badge({
+					text:
+						droppedCount > 0
+							? `${keptCount} kept · ${droppedCount} dropped`
+							: `${rebaseItems.length} ${rebaseItems.length === 1 ? "commit" : "commits"}`,
+					variant: droppedCount > 0 ? "warning" : "accent",
+				}),
+			]),
+			ui.text(
+				"Oldest (top) → Newest (bottom). Choose an action or reorder commits before rebasing.",
+				{ size: 11, color: "text-weaker" },
+			),
+			ui.frame(
+				{
+					direction: "col",
+					w: "full",
+					grow: 1,
+					minH: 0,
+					gap: 2,
+					px: 6,
+					py: 6,
+					fill: "bg-weak",
+					border: "border-weak",
+					borderWidth: 1,
+					radius: 6,
+					scrollY: true,
+				},
+				rebaseItems.map((item, idx) => {
+					const isDrop = item.action === "drop";
+					const isReword = item.action === "reword";
+					const isSquash = item.action === "squash";
+					const isEditing = item.sha === rebaseEditingSha;
+					const displaySubject =
+						(isReword || isSquash) && item.message?.trim()
+							? item.message.trim().split("\n")[0] || item.subject
+							: item.subject;
+					return ui.frame(
+						{
+							direction: "row",
+							w: "full",
+							px: 6,
+							py: 4,
+							gap: 6,
+							align: "center",
+							radius: 4,
+							fill: isEditing ? "surface-selected" : undefined,
+							hover: isEditing ? undefined : "surface-hover",
+						},
+						[
+							ui.select({
+								value: item.action,
+								options: actionOptions,
+								w: 96,
+								disabled: busy,
+								onChange: view.Handler((ev) => {
+									const next = ev.value as GitRebaseAction;
+									if (
+										next !== "pick" &&
+										next !== "reword" &&
+										next !== "squash" &&
+										next !== "fixup" &&
+										next !== "drop"
+									) {
+										return;
+									}
+									flushRebaseMessageEdit();
+									rebaseItems = rebaseItems.map((entry, i) =>
+										i === idx
+											? {
+													...entry,
+													action: next,
+													...(next === "reword" && !entry.message
+														? { message: entry.subject }
+														: {}),
+												}
+											: entry,
+									);
+									if (next === "reword") {
+										rebaseEditingSha = item.sha;
+										rebaseMsgEditor.SetText(item.message ?? item.subject);
+									}
+									changed.Fire();
+								}),
+							}),
+							ui.text(item.shortSha, {
+								size: 11,
+								mono: true,
+								color: isDrop ? "text-weaker" : "text-weak",
+							}),
+							ui.text(displaySubject, {
+								size: 12,
+								weight: isReword ? "semibold" : "regular",
+								color: isDrop
+									? "text-weaker"
+									: isReword
+										? "accent"
+										: "text-base",
+								truncate: true,
+								grow: 1,
+								minW: 0,
+							}),
+							isReword || isSquash
+								? ui.iconButton({
+										icon: "pencil-line",
+										label: "Edit commit message",
+										size: "small",
+										variant: isEditing ? "primary" : "ghost",
+										disabled: busy,
+										onPress: view.Handler(() => {
+											if (isEditing) {
+												flushRebaseMessageEdit();
+											} else {
+												flushRebaseMessageEdit();
+												rebaseEditingSha = item.sha;
+												rebaseMsgEditor.SetText(item.message ?? item.subject);
+											}
+											changed.Fire();
+										}),
+									})
+								: null,
+							ui.iconButton({
+								icon: "arrow-up",
+								label: "Move commit up",
+								size: "small",
+								variant: "ghost",
+								disabled: busy || idx === 0,
+								onPress: view.Handler(() => {
+									if (idx <= 0) return;
+									const copy = [...rebaseItems];
+									const prev = copy[idx - 1];
+									const curr = copy[idx];
+									if (!prev || !curr) return;
+									copy[idx - 1] = curr;
+									copy[idx] = prev;
+									rebaseItems = copy;
+									changed.Fire();
+								}),
+							}),
+							ui.iconButton({
+								icon: "arrow-down",
+								label: "Move commit down",
+								size: "small",
+								variant: "ghost",
+								disabled: busy || idx >= rebaseItems.length - 1,
+								onPress: view.Handler(() => {
+									if (idx >= rebaseItems.length - 1) return;
+									const copy = [...rebaseItems];
+									const curr = copy[idx];
+									const next = copy[idx + 1];
+									if (!curr || !next) return;
+									copy[idx] = next;
+									copy[idx + 1] = curr;
+									rebaseItems = copy;
+									changed.Fire();
+								}),
+							}),
+						],
+					);
+				}),
+			),
+			editingItem
+				? ui.frame(
+						{
+							direction: "col",
+							w: "full",
+							px: 8,
+							py: 6,
+							gap: 6,
+							fill: "surface-1",
+							border: "border-weak",
+							borderWidth: 1,
+							radius: 6,
+						},
+						[
+							ui.row({ w: "full", gap: 6, align: "center" }, [
+								ui.text(`Message for ${editingItem.shortSha}`, {
+									size: 11,
+									weight: "semibold",
+									color: "text-strong",
+									grow: 1,
+								}),
+								ui.button({
+									text: "Save message",
+									size: "small",
+									variant: "ghost",
+									onPress: view.Handler(() => {
+										flushRebaseMessageEdit();
+										changed.Fire();
+									}),
+								}),
+							]),
+							ui.field({
+								editor: rebaseMsgEditor,
+								placeholder: "Commit message",
+								w: "full",
+								multiline: true,
+							}),
+						],
+					)
+				: null,
+			ui.row({ w: "full", gap: 8, align: "center" }, [
+				validationError
+					? ui.text(validationError, {
+							size: 11,
+							color: "status-danger",
+							truncate: true,
+							grow: 1,
+							minW: 0,
+						})
+					: ui.spacer(),
+				ui.button({
+					text: "Cancel",
+					size: "small",
+					variant: "ghost",
+					onPress: view.Handler(() => {
+						Dialog.Close();
+						resetInteractiveRebase();
+					}),
+				}),
+				ui.button({
+					text: "Start rebase",
+					size: "small",
+					variant: "primary",
+					disabled: busy || Boolean(validationError),
+					onPress: view.Handler(() => applyInteractiveRebase()),
+				}),
+			]),
+		]);
+	}
+
+	ctx.AddDialog({
+		id: "interactive-rebase",
+		title: "Interactive rebase",
+		size: "large",
+		render: (view) =>
+			view.Memo(
+				"env-git-interactive-rebase-dialog",
+				`${rebaseDirectory}:${rebaseOnto}:${rebaseItems.length}:${rebaseEditingSha}:${rebaseMsgEditor.Version()}:${busy}:${changed.Version()}`,
+				() => renderInteractiveRebaseDialog(view),
+			),
+		onDismiss: () => {
+			resetInteractiveRebase();
+		},
+	});
+
 	function openLocalBranchMenu(
 		directory: string,
 		branch: GitBranchInfo,
@@ -2322,6 +2672,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					(b) => b.name === row.branch && !b.current,
 				)
 			: undefined;
+		const rebaseRange = collectLinearRebaseRange(commits, c.sha);
 		const items: MenuEntry[] = [
 			{ id: "view", title: "View files & diff", icon: "file" },
 			{ id: "copy-sha", title: `Copy SHA (${c.shortSha})`, icon: "copy" },
@@ -2340,6 +2691,21 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				enabled: !busy,
 			},
 		];
+		if (rebaseRange) {
+			items.push({ kind: "separator" });
+			items.push({
+				id: "edit-message",
+				title: "Edit commit message…",
+				icon: "pencil-line",
+				enabled: !busy,
+			});
+			items.push({
+				id: "interactive-rebase",
+				title: "Interactive rebase from here…",
+				icon: "branch",
+				enabled: !busy,
+			});
+		}
 		if (localBranch && !row.isMerge) {
 			items.push({
 				id: "cherry-pick",
@@ -2401,6 +2767,38 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					name,
 					from: c.sha,
 				});
+			} else if (picked === "edit-message" && rebaseRange) {
+				const entered = await Dialog.PromptAsync({
+					title: "Edit commit message",
+					body: `Update commit message for ${c.shortSha}.`,
+					initial: c.subject,
+					placeholder: "Commit message",
+					confirmLabel: "Save",
+				});
+				const message = entered?.trim() ?? "";
+				if (!message || directory !== loadedDirectory) return;
+				if (c.sha === rebaseRange.headSha) {
+					executeGitWrite("Edit commit message", directory, {
+						action: "reword",
+						message,
+					});
+				} else {
+					executeGitWrite(`Reword ${c.shortSha}`, directory, {
+						action: "rebase-interactive",
+						onto: rebaseRange.onto,
+						entries: rebaseRange.commits.map((cm) =>
+							cm.sha === c.sha
+								? { action: "reword", sha: cm.sha, message }
+								: { action: "pick", sha: cm.sha },
+						),
+					});
+				}
+			} else if (picked === "interactive-rebase" && rebaseRange) {
+				openInteractiveRebaseDialog(
+					directory,
+					rebaseRange.onto,
+					rebaseRange.commits,
+				);
 			} else if (picked === "cherry-pick" && localBranch) {
 				runGitAction(`Cherry-pick ${c.shortSha}`, directory, {
 					action: "cherry-pick",
