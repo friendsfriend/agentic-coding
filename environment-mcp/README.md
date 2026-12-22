@@ -197,9 +197,14 @@ The 13 read-only Git views (`env_git`, `env_git_changes`, `env_git_diff`,
 presentation: status glyphs (`A/M/D/R/C/U`), green `+n` and red `-n` line
 stats, `~n/+n/-n/!n` summaries, labels such as `staged`, `current`, `gone`,
 `annotated` and `split push`, collapsible directory trees with counts, and
-branch/commit/tag/stash/worktree/remote rows. Each view has a local filter,
-filtered tree or diff output, internal scrolling and a read-only footer; none
-stages, discards, checks out, resets or pushes.
+branch/commit/tag/stash/worktree/remote rows. In `env_git_changes` and
+`env_git_commit`, selecting a changed file replaces the tree with a compact
+child diff (loading the selected path through `env_git_diff` for the change
+list, or extracting the path from the bounded commit diff); a Back control
+returns to the tree. Unified diffs show old/new line-number columns beside each
+hunk line. Each view has a local filter, filtered tree or diff output, internal
+scrolling and a read-only footer; none stages, discards, checks out, resets or
+pushes.
 
 The six read-only Kubernetes views (`env_clusters`, `env_cluster_resources`,
 `env_cluster_namespaces`, `env_cluster_events`, `env_cluster_describe`,

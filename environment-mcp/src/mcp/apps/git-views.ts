@@ -5,61 +5,50 @@ const gitCss = `
 .git-tree {
 	display: flex;
 	flex-direction: column;
+	gap: 1px;
 	min-width: 0;
-	border: 1px solid var(--ct-surface0);
-	border-radius: 8px;
-	background: var(--ct-base);
-	overflow: hidden;
 }
 .git-row,
 .git-entry,
 .git-folder > summary {
 	min-width: 0;
-	padding: 4px 8px;
-	border-bottom: 1px solid var(--ct-surface0);
+	padding: 4px 6px;
+	border-radius: 4px;
 	font-size: 12px;
-	line-height: 18px;
+	line-height: 17px;
 }
 .git-row {
 	display: flex;
 	align-items: center;
-	gap: 7px;
+	gap: 6px;
 }
 .git-entry {
 	display: flex;
 	flex-direction: column;
 	gap: 1px;
-	padding-top: 5px;
-	padding-bottom: 5px;
 }
 .git-entry-line {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	gap: 7px;
+	gap: 6px;
 	min-width: 0;
 }
 .git-entry-sub {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	gap: 4px 10px;
+	gap: 2px 8px;
 	min-width: 0;
-	padding-left: 19px;
-	color: var(--ct-subtext0);
+	padding-left: 18px;
+	color: var(--text-weak);
 	font-size: 11px;
-	line-height: 16px;
+	line-height: 15px;
 }
 .git-row:hover,
 .git-entry:hover,
 .git-folder > summary:hover {
-	background: var(--ct-mantle);
-}
-.git-list > :last-child,
-.git-tree > .git-row:last-child,
-.git-tree > .git-entry:last-child,
-.git-folder-children > :last-child {
-	border-bottom: 0;
+	background: var(--surface-hover);
 }
 .git-folder {
 	display: block;
@@ -67,7 +56,7 @@ const gitCss = `
 .git-folder > summary {
 	display: flex;
 	align-items: center;
-	gap: 7px;
+	gap: 6px;
 	list-style: none;
 	cursor: pointer;
 }
@@ -78,54 +67,56 @@ const gitCss = `
 	flex-shrink: 0;
 	width: 12px;
 	text-align: center;
-	color: var(--ct-subtext0);
-	font-size: 11px;
+	color: var(--text-weaker);
+	font-size: 10px;
 	transition: transform 120ms ease;
 }
 .git-folder:not([open]) > summary .git-folder-glyph {
 	transform: rotate(-90deg);
 }
-.git-folder:last-child:not([open]) > summary {
-	border-bottom: 0;
-}
 .git-folder-children {
-	margin-left: 14px;
-	border-left: 1px solid var(--ct-surface0);
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	margin-left: 12px;
+	padding-left: 2px;
+	border-left: 1px solid var(--border-weak);
 }
 .git-folder-count {
 	flex-shrink: 0;
-	color: var(--ct-subtext0);
-	font-size: 11px;
-	line-height: 16px;
+	color: var(--text-weaker);
+	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace);
+	font-size: 10px;
+	line-height: 15px;
 }
 .git-primary {
 	min-width: 0;
 	flex: 1 1 auto;
-	color: var(--ct-text);
+	color: var(--text-base);
 	overflow-wrap: anywhere;
 }
 .git-fixed {
 	min-width: 0;
 	max-width: 100%;
 	flex: 0 0 auto;
-	color: var(--ct-text);
+	color: var(--text-base);
 	overflow-wrap: anywhere;
 }
 .git-secondary {
 	min-width: 0;
 	flex: 1 1 auto;
-	color: var(--ct-subtext0);
+	color: var(--text-weak);
 	font-size: 11px;
-	line-height: 16px;
+	line-height: 15px;
 	overflow-wrap: anywhere;
 }
 .git-dim {
 	min-width: 0;
 	max-width: 100%;
 	flex: 0 1 auto;
-	color: var(--ct-subtext0);
+	color: var(--text-weaker);
 	font-size: 11px;
-	line-height: 16px;
+	line-height: 15px;
 	overflow-wrap: anywhere;
 }
 .git-glyph {
@@ -140,63 +131,152 @@ const gitCss = `
 	flex-shrink: 0;
 	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace);
 	font-size: 11px;
-	font-weight: 600;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
 }
 .git-label {
+	display: inline-flex;
+	align-items: center;
 	flex-shrink: 0;
+	padding: 0 5px;
+	border: 0;
+	border-radius: 4px;
+	background: var(--surface-2);
+	color: var(--text-weak);
 	font-size: 10px;
-	font-weight: 600;
-	letter-spacing: 0.02em;
+	font-weight: 500;
 	line-height: 16px;
 	white-space: nowrap;
 }
+.git-label.git-tone-success {
+	color: var(--status-success);
+	background: var(--status-success-bg);
+}
+.git-label.git-tone-error {
+	color: var(--status-danger);
+	background: var(--status-danger-bg);
+}
+.git-label.git-tone-warning {
+	color: var(--status-warning);
+	background: var(--status-warning-bg);
+}
+.git-label.git-tone-info {
+	color: var(--accent);
+	background: var(--accent-subtle);
+}
+.git-label.git-tone-muted {
+	color: var(--text-weak);
+	background: var(--surface-2);
+}
 .git-tone-success {
-	color: var(--ct-green);
+	color: var(--status-success);
 }
 .git-tone-error {
-	color: var(--ct-red);
+	color: var(--status-danger);
 }
 .git-tone-warning {
-	color: var(--ct-yellow);
+	color: var(--status-warning);
 }
 .git-tone-info {
-	color: var(--ct-lavender);
+	color: var(--accent);
 }
 .git-tone-muted {
-	color: var(--ct-subtext0);
+	color: var(--text-weaker);
 }
 .git-diff-head {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	gap: 7px;
+	gap: 6px;
 	min-width: 0;
-	padding: 4px 8px;
-	border: 1px solid var(--ct-surface0);
-	border-radius: 8px;
-	background: var(--ct-base);
+	padding: 4px 6px;
+	border-radius: 4px;
 	font-size: 12px;
-	line-height: 18px;
+	line-height: 17px;
 }
 .git-meta-row {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	gap: 4px 10px;
+	gap: 2px 8px;
 	min-width: 0;
-	color: var(--ct-subtext0);
+	padding: 3px 6px;
+	border-radius: 4px;
+	color: var(--text-weak);
 	font-size: 11px;
-	line-height: 16px;
+	line-height: 15px;
 }
 .git-status-text {
 	margin: 0;
-	color: var(--ct-subtext0);
+	padding: 3px 6px;
+	color: var(--text-weak);
 	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace);
 	font-size: 11px;
 	line-height: 16px;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+
+.git-row-action {
+	width: 100%;
+	height: auto;
+	padding: 4px 6px;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.git-row-action:hover:not(:disabled) {
+	background: var(--surface-hover);
+	color: inherit;
+}
+.git-row-action:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+.git-child {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+.git-child-head {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+}
+.git-child-back {
+	flex-shrink: 0;
+	height: 22px;
+	padding: 0 6px;
+}
+.git-child .code-block.diff {
+	max-height: 240px;
+	overflow: auto;
+}
+.git-child-status {
+	padding: 4px 6px;
+	color: var(--text-weak);
+	font-size: 11px;
+	line-height: 15px;
+	overflow-wrap: anywhere;
+}
+.git-child-error {
+	padding: 5px 8px;
+	border: 1px solid var(--status-danger);
+	border-radius: 4px;
+	background: var(--status-danger-bg);
+	color: var(--status-danger);
+	font-size: 11px;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+
 `;
 
 function createGitAppView(options: Omit<AppViewOptions, "extraCss">): string {
@@ -245,6 +325,235 @@ function gitKindTone(kind) {
 	if (kind === "deleted" || kind === "conflicted") return "error";
 	if (kind === "renamed" || kind === "copied") return "info";
 	return "warning";
+}
+
+function changeDiffSide(change) {
+	if (!change) return "all";
+	if (change.staged && !change.worktree) return "staged";
+	if (!change.staged && change.worktree) return "worktree";
+	return "all";
+}
+
+function extractFileDiff(diff, path) {
+	var raw = text(diff);
+	var requested = text(path);
+	if (!raw || !requested) return "";
+
+	function unquote(value) {
+		var token = text(value);
+		if (
+			token.length < 2 ||
+			token.charAt(0) !== '"' ||
+			token.charAt(token.length - 1) !== '"'
+		) {
+			return token;
+		}
+		var body = token.slice(1, -1);
+		var decoded = "";
+		var encoded = "";
+		function flush() {
+			if (!encoded) return;
+			try {
+				decoded += decodeURIComponent(encoded);
+			} catch (_) {
+				decoded += encoded;
+			}
+			encoded = "";
+		}
+		for (var index = 0; index < body.length; index += 1) {
+			var char = body.charAt(index);
+			if (char.charCodeAt(0) === 92) {
+				var next = body.charAt(index + 1);
+				if (next >= "0" && next <= "7") {
+					var octal = next;
+					while (
+						octal.length < 3 &&
+						index + 1 + octal.length < body.length &&
+						body.charAt(index + 1 + octal.length) >= "0" &&
+						body.charAt(index + 1 + octal.length) <= "7"
+					) {
+						octal += body.charAt(index + 1 + octal.length);
+					}
+					var byteValue = parseInt(octal, 8);
+					encoded += "%" + (byteValue < 16 ? "0" : "") + byteValue.toString(16);
+					index += octal.length;
+				} else {
+					flush();
+					index += 1;
+					if (next === "n") decoded += String.fromCharCode(10);
+					else if (next === "t") decoded += String.fromCharCode(9);
+					else if (next === "r") decoded += String.fromCharCode(13);
+					else if (next === "b") decoded += String.fromCharCode(8);
+					else if (next === "f") decoded += String.fromCharCode(12);
+					else if (next === "v") decoded += String.fromCharCode(11);
+					else decoded += next;
+				}
+			} else {
+				flush();
+				decoded += char;
+			}
+		}
+		flush();
+		return decoded;
+	}
+
+	function readQuotedToken(value, start) {
+		var index = start + 1;
+		while (index < value.length) {
+			if (value.charCodeAt(index) === 92) {
+				index += 2;
+				continue;
+			}
+			if (value.charAt(index) === '"') {
+				index += 1;
+				return { token: value.slice(start, index), end: index };
+			}
+			index += 1;
+		}
+		return { token: value.slice(start), end: value.length };
+	}
+
+	function parseHeader(header) {
+		var combinedPrefixes = ["diff --cc ", "diff --combined "];
+		for (var prefixIndex = 0; prefixIndex < combinedPrefixes.length; prefixIndex += 1) {
+			if (header.indexOf(combinedPrefixes[prefixIndex]) === 0) {
+				var combined = unquote(
+					header.slice(combinedPrefixes[prefixIndex].length)
+				);
+				return { oldPath: combined, newPath: combined };
+			}
+		}
+		if (header.indexOf("diff --git ") !== 0) return null;
+		var rest = header.slice("diff --git ".length);
+		var oldRaw = "";
+		var newRaw = "";
+		if (rest.charAt(0) === '"') {
+			var first = readQuotedToken(rest, 0);
+			oldRaw = first.token;
+			var remainder = rest.slice(first.end);
+			var offset = 0;
+			while (offset < remainder.length && remainder.charAt(offset) === " ") {
+				offset += 1;
+			}
+			remainder = remainder.slice(offset);
+			newRaw =
+				remainder.charAt(0) === '"'
+					? readQuotedToken(remainder, 0).token
+					: remainder;
+		} else {
+			var quotedIndex = rest.lastIndexOf(' "b/');
+			if (quotedIndex !== -1) {
+				oldRaw = rest.slice(0, quotedIndex);
+				newRaw = readQuotedToken(rest, quotedIndex + 1).token;
+			} else {
+				var plainIndex = rest.lastIndexOf(" b/");
+				if (plainIndex === -1) return null;
+				oldRaw = rest.slice(0, plainIndex);
+				newRaw = rest.slice(plainIndex + 1);
+			}
+		}
+		var oldDecoded = unquote(oldRaw);
+		var newDecoded = unquote(newRaw);
+		return {
+			oldPath: oldDecoded.indexOf("a/") === 0 ? oldDecoded.slice(2) : oldDecoded,
+			newPath: newDecoded.indexOf("b/") === 0 ? newDecoded.slice(2) : newDecoded
+		};
+	}
+
+	function commitTarget(value) {
+		var candidate = text(value);
+		var arrowIndex = candidate.indexOf(" => ");
+		if (arrowIndex !== -1) {
+			var openBrace = candidate.lastIndexOf("{", arrowIndex);
+			var closeBrace = candidate.indexOf("}", arrowIndex);
+			if (openBrace !== -1 && closeBrace !== -1) {
+				return (
+					unquote(candidate.slice(0, openBrace)) +
+					unquote(candidate.slice(arrowIndex + 4, closeBrace)) +
+					unquote(candidate.slice(closeBrace + 1))
+				);
+			}
+			return unquote(candidate.slice(arrowIndex + 4));
+		}
+		return unquote(candidate);
+	}
+
+	var candidates = [requested];
+	var unquoted = unquote(requested);
+	if (candidates.indexOf(unquoted) === -1) candidates.push(unquoted);
+	var target = commitTarget(requested);
+	if (target && candidates.indexOf(target) === -1) candidates.push(target);
+
+	var lines = raw.split("\\n");
+	var sections = [];
+	var current = null;
+	lines.forEach(function (line) {
+		if (
+			line.indexOf("diff --git ") === 0 ||
+			line.indexOf("diff --cc ") === 0 ||
+			line.indexOf("diff --combined ") === 0
+		) {
+			if (current) sections.push(current);
+			current = [line];
+		} else if (current) {
+			current.push(line);
+		}
+	});
+	if (current) sections.push(current);
+
+	for (var index = 0; index < sections.length; index += 1) {
+		var section = sections[index];
+		var parsed = parseHeader(section[0] || "");
+		if (!parsed) continue;
+		for (
+			var candidateIndex = 0;
+			candidateIndex < candidates.length;
+			candidateIndex += 1
+		) {
+			var candidate = candidates[candidateIndex];
+			if (parsed.newPath === candidate || parsed.oldPath === candidate) {
+				return section.join("\\n");
+			}
+		}
+	}
+	return "";
+}
+function gitDiffChild(options) {
+	var child = element("div", "git-child");
+	var head = element("div", "git-child-head");
+	var back = element("button", "git-child-back", "\u2190 Back");
+	back.type = "button";
+	back.setAttribute("aria-label", options.backLabel);
+	back.title = options.backLabel;
+	back.addEventListener("click", options.onBack);
+	head.appendChild(back);
+	head.appendChild(element("span", "git-primary mono", options.path));
+	(options.labels || []).forEach(function (label) {
+		if (!label || !text(label[0])) return;
+		gitLabel(head, label[0], label[1], label[2]);
+	});
+	appendLineStats(head, options.additions, options.deletions);
+	child.appendChild(head);
+	if (options.status === "loading") {
+		var loading = element("div", "git-child-status", "Loading diff\u2026");
+		loading.setAttribute("role", "status");
+		child.appendChild(loading);
+	} else if (options.status === "error") {
+		child.appendChild(
+			element("div", "git-child-error", options.error || "Could not load diff.")
+		);
+	} else if (text(options.diff)) {
+		child.appendChild(diffElement(options.diff, options.query));
+	} else {
+		child.appendChild(
+			element(
+				"div",
+				"git-child-status",
+				options.emptyText || "No diff recorded for this file."
+			)
+		);
+	}
+	return child;
 }
 
 function gitLabel(parent, label, tone, title) {
@@ -580,6 +889,58 @@ export const gitChangesViewHtml = createGitAppView({
 view.emptyTitle = "No repository changes";
 view.emptyDetail = "The worktree and index are clean for this repository.";
 
+var changesChild = null;
+var changesChildSeq = 0;
+
+function closeChangesChild() {
+	changesChild = null;
+	changesChildSeq += 1;
+	renderAll();
+}
+
+function openChangesChild(repository, change, source) {
+	if (!change || !text(change.path)) return;
+	var side = changeDiffSide(change);
+	var seq = changesChildSeq + 1;
+	changesChildSeq = seq;
+	var input = inputObject(state.input) || {};
+	var args = {
+		repository: repository,
+		path: text(change.path),
+		side: side
+	};
+	if (input.session === true) args.session = true;
+	changesChild = {
+		path: text(change.path),
+		side: side,
+		source: source,
+		status: "loading",
+		diff: "",
+		error: ""
+	};
+	renderAll();
+	request("tools/call", { name: "env_git_diff", arguments: args })
+		.then(function (result) {
+			if (seq !== changesChildSeq || !changesChild) return;
+			var payload = payloadFrom(result);
+			if (!payload || typeof payload !== "object") {
+				throw new Error(
+					"The environment server returned unreadable diff data."
+				);
+			}
+			changesChild.status = "ready";
+			changesChild.payload = payload;
+			renderAll();
+		})
+		.catch(function (error) {
+			if (seq !== changesChildSeq || !changesChild) return;
+			changesChild.status = "error";
+			changesChild.error =
+				error && error.message ? error.message : String(error);
+			renderAll();
+		});
+}
+
 view.header = function (payload) {
 	var changes = Array.isArray(payload.changes) ? payload.changes : [];
 	renderRepoContext(payload.repository, true);
@@ -625,7 +986,24 @@ view.render = function (payload, query) {
 			change.worktree ? "worktree" : ""
 		], query);
 	});
-	if (!matched.length) {
+	var activeChange = null;
+	if (changesChild) {
+		for (var changeIndex = 0; changeIndex < changes.length; changeIndex += 1) {
+			if (text(changes[changeIndex].path) === changesChild.path) {
+				activeChange = changes[changeIndex];
+				break;
+			}
+		}
+		if (
+			!activeChange ||
+			(changesChild && changesChild.source !== payload)
+		) {
+			changesChild = null;
+			changesChildSeq += 1;
+			activeChange = null;
+		}
+	}
+	if (!changesChild && !matched.length) {
 		showEmpty("No matching changes", "No changed path matches \u201c" + text(query).trim() + "\u201d.");
 		return;
 	}
@@ -633,48 +1011,89 @@ view.render = function (payload, query) {
 		"Changed paths",
 		query.trim() ? matched.length + " of " + changes.length : changes.length + (changes.length === 1 ? " path" : " paths")
 	);
-	var tree = element("div", "git-tree");
-	var root = buildGitTree(matched, function (change) { return text(change.path); });
-	appendGitTree(
-		tree,
-		root,
-		function (change, name, path) {
-			var kind = text(change.kind) || "changed";
-			var row = element("div", "git-row");
-			var glyph = element(
-				"span",
-				"git-glyph git-tone-" + gitKindTone(kind),
-				gitKindGlyph(kind)
-			);
-			glyph.title = kind;
-			row.appendChild(glyph);
-			row.appendChild(element("span", "git-primary", name || path));
-			if (text(change.originalPath)) {
-				row.appendChild(
-					element("span", "git-dim mono", "\u2190 " + text(change.originalPath))
-				);
+	if (changesChild && activeChange) {
+		var childChange = activeChange;
+		var labels = [];
+		if (childChange.staged) labels.push(["staged", "success", "Staged in the index"]);
+		if (childChange.worktree) labels.push(["worktree", "warning", "Unstaged worktree changes"]);
+		if (!childChange.staged && !childChange.worktree)
+			labels.push([changeDiffSide(childChange), "info", "Diff scope"]);
+		var diff = "";
+		var emptyText = "No diff recorded for this file.";
+		if (changesChild.status === "ready" && changesChild.payload) {
+			var diffPayload = changesChild.payload;
+			if (diffPayload.binary) labels.push(["binary", "warning", "Binary file"]);
+			if (diffPayload.truncated) labels.push(["truncated", "warning", "Diff bounded by the server"]);
+			diff = text(diffPayload.diff);
+			if (!diff) {
+				if (text(diffPayload.note)) emptyText = noteText(diffPayload.note);
+				else if (diffPayload.binary) emptyText = "Binary file; no text diff recorded.";
 			}
-			appendLineStats(row, change.additions, change.deletions);
-			if (change.staged) gitLabel(row, "staged", "success", "Staged in the index");
-			row.title = path;
-			return row;
-		},
-		function (summary, folder) {
-			var counts = { modified: 0, added: 0, deleted: 0, conflicted: 0 };
-			gitTreeItems(folder).forEach(function (change) {
-				var kind = text(change.kind);
-				if (kind === "added" || kind === "untracked") counts.added += 1;
-				else if (kind === "deleted") counts.deleted += 1;
-				else if (kind === "conflicted") counts.conflicted += 1;
-				else counts.modified += 1;
-			});
-			appendCountToken(summary, "~" + counts.modified, "warning", counts.modified > 0);
-			appendCountToken(summary, "+" + counts.added, "success", counts.added > 0);
-			appendCountToken(summary, "-" + counts.deleted, "error", counts.deleted > 0);
-			appendCountToken(summary, "!" + counts.conflicted, "error", counts.conflicted > 0);
 		}
-	);
-	section.items.appendChild(tree);
+		section.items.appendChild(
+			gitDiffChild({
+				backLabel: "Back to changed paths",
+				onBack: closeChangesChild,
+				path: text(childChange.path),
+				labels: labels,
+				additions: childChange.additions,
+				deletions: childChange.deletions,
+				status: changesChild.status,
+				error: changesChild.error,
+				diff: diff,
+				query: query,
+				emptyText: emptyText
+			})
+		);
+	} else {
+		var tree = element("div", "git-tree");
+		var root = buildGitTree(matched, function (change) { return text(change.path); });
+		appendGitTree(
+			tree,
+			root,
+			function (change, name, path) {
+				var kind = text(change.kind) || "changed";
+				var row = element("button", "git-row git-row-action");
+				row.type = "button";
+				row.setAttribute("aria-label", "Show diff for " + path);
+				row.addEventListener("click", function () {
+					openChangesChild(text(payload.repository), change, payload);
+				});
+				var glyph = element(
+					"span",
+					"git-glyph git-tone-" + gitKindTone(kind),
+					gitKindGlyph(kind)
+				);
+				glyph.title = kind;
+				row.appendChild(glyph);
+				row.appendChild(element("span", "git-primary", name || path));
+				if (text(change.originalPath)) {
+					row.appendChild(
+						element("span", "git-dim mono", "\u2190 " + text(change.originalPath))
+					);
+				}
+				appendLineStats(row, change.additions, change.deletions);
+				if (change.staged) gitLabel(row, "staged", "success", "Staged in the index");
+				row.title = "Show diff for " + path;
+				return row;
+			},
+			function (summary, folder) {
+				var counts = { modified: 0, added: 0, deleted: 0, conflicted: 0 };
+				gitTreeItems(folder).forEach(function (change) {
+					var kind = text(change.kind);
+					if (kind === "added" || kind === "untracked") counts.added += 1;
+					else if (kind === "deleted") counts.deleted += 1;
+					else if (kind === "conflicted") counts.conflicted += 1;
+					else counts.modified += 1;
+				});
+				appendCountToken(summary, "~" + counts.modified, "warning", counts.modified > 0);
+				appendCountToken(summary, "+" + counts.added, "success", counts.added > 0);
+				appendCountToken(summary, "-" + counts.deleted, "error", counts.deleted > 0);
+				appendCountToken(summary, "!" + counts.conflicted, "error", counts.conflicted > 0);
+			}
+		);
+		section.items.appendChild(tree);
+	}
 	els.content.appendChild(section.root);
 };
 `),
@@ -1108,6 +1527,22 @@ export const gitCommitViewHtml = createGitAppView({
 view.emptyTitle = "Commit unavailable";
 view.emptyDetail = "Open env_git_commit with a full commit SHA or stash ref.";
 
+var commitChild = null;
+var commitChildSeq = 0;
+
+function closeCommitChild() {
+	commitChild = null;
+	commitChildSeq += 1;
+	renderAll();
+}
+
+function openCommitChild(file) {
+	if (!file || !text(file.path)) return;
+	commitChildSeq += 1;
+	commitChild = { path: text(file.path) };
+	renderAll();
+}
+
 view.header = function (payload) {
 	renderRepoContext(payload.repository, true);
 	appendContext("Commit", shortSha(payload.sha), text(payload.sha), false);
@@ -1166,40 +1601,76 @@ view.render = function (payload, query) {
 	}
 	els.content.appendChild(metaSection.root);
 
+	var activeFile = null;
+	if (commitChild) {
+		for (var fileIndex = 0; fileIndex < files.length; fileIndex += 1) {
+			if (files[fileIndex] && text(files[fileIndex].path) === commitChild.path) {
+				activeFile = files[fileIndex];
+				break;
+			}
+		}
+		if (!activeFile) {
+			commitChild = null;
+			commitChildSeq += 1;
+		}
+	}
 	if (files.length) {
 		var fileSection = makeSection("Changed files", String(files.length));
-		var matchedFiles = files.filter(function (file) {
-			return matchesValues([
-				text(file.path), file.binary ? "binary" : "",
-				"+" + (finite(file.additions) ? file.additions : 0),
-				"-" + (finite(file.deletions) ? file.deletions : 0)
-			], query);
-		});
-		if (matchedFiles.length) {
-			var tree = element("div", "git-tree");
-			var root = buildGitTree(matchedFiles, function (file) { return text(file.path); });
-			appendGitTree(tree, root, function (file, name, path) {
-				var row = element("div", "git-row");
-				row.appendChild(element("span", "git-primary", name || path));
-				if (file.binary) gitLabel(row, "binary", "warning", "Binary file");
-				appendLineStats(row, file.additions, file.deletions);
-				row.title = path;
-				return row;
-			});
-			fileSection.items.appendChild(tree);
+		if (commitChild && activeFile) {
+			var labels = [];
+			if (activeFile.binary) labels.push(["binary", "warning", "Binary file"]);
+			if (payload.truncated) labels.push(["truncated", "warning", "Commit detail bounded by the server"]);
+			var diffText = extractFileDiff(payload.diff, text(activeFile.path));
+			var emptyText = activeFile.binary
+				? "Binary file; no text diff recorded."
+				: payload.truncated
+					? "No diff recorded for this file in the truncated commit diff."
+					: "No diff recorded for this file.";
+			fileSection.items.appendChild(
+				gitDiffChild({
+					backLabel: "Back to changed files",
+					onBack: closeCommitChild,
+					path: text(activeFile.path),
+					labels: labels,
+					additions: activeFile.additions,
+					deletions: activeFile.deletions,
+					status: "ready",
+					diff: diffText,
+					query: query,
+					emptyText: emptyText
+				})
+			);
 		} else {
-			fileSection.items.appendChild(element("div", "item muted-text", "No changed file matches \u201c" + text(query).trim() + "\u201d."));
+			var matchedFiles = files.filter(function (file) {
+				return matchesValues([
+					text(file.path), file.binary ? "binary" : "",
+					"+" + (finite(file.additions) ? file.additions : 0),
+					"-" + (finite(file.deletions) ? file.deletions : 0)
+				], query);
+			});
+			if (matchedFiles.length) {
+				var tree = element("div", "git-tree");
+				var root = buildGitTree(matchedFiles, function (file) { return text(file.path); });
+				appendGitTree(tree, root, function (file, name, path) {
+					var row = element("button", "git-row git-row-action");
+					row.type = "button";
+					row.setAttribute("aria-label", "Show diff for " + path);
+					row.addEventListener("click", function () {
+						openCommitChild(file);
+					});
+					row.appendChild(element("span", "git-primary", name || path));
+					if (file.binary) gitLabel(row, "binary", "warning", "Binary file");
+					appendLineStats(row, file.additions, file.deletions);
+					row.title = "Show diff for " + path;
+					return row;
+				});
+				fileSection.items.appendChild(tree);
+			} else {
+				fileSection.items.appendChild(element("div", "item muted-text", "No changed file matches \u201c" + text(query).trim() + "\u201d."));
+			}
 		}
 		els.content.appendChild(fileSection.root);
 	}
-
-	var diffSection = makeSection("Diff", payload.truncated ? "Truncated" : "");
-	if (text(payload.diff)) {
-		diffSection.items.appendChild(diffElement(payload.diff, query));
-	} else {
-		diffSection.items.appendChild(element("div", "item muted-text", query.trim() ? "No diff lines match \u201c" + text(query).trim() + "\u201d." : "No diff recorded."));
-	}
-	els.content.appendChild(diffSection.root);
 };
 `),
 });
