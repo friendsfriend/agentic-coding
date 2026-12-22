@@ -141,6 +141,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	let busy = false;
 	let pendingConfirm: PendingConfirmation | null = null;
 	const collapsedChangeDirs = new Set<string>();
+	const markedChangePaths = new Set<string>();
 	const collapsedLocalBranchDirs = new Set<string>();
 	const collapsedRemoteBranchDirs = new Set<string>();
 
@@ -171,6 +172,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		loadedDirectory = directory;
 		resetCherryPick();
 		collapsedChangeDirs.clear();
+		markedChangePaths.clear();
 		collapsedLocalBranchDirs.clear();
 		collapsedRemoteBranchDirs.clear();
 		statusAttempt += 1;
@@ -253,10 +255,13 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				branchesRes.ok ? branchesRes.result : undefined,
 			);
 			operationInfo = opRes.ok ? parseGitOperation(opRes.result) : null;
-			if (
-				selectedFilePath &&
-				!statusSummary.files.some((f) => f.path === selectedFilePath)
-			) {
+			const currentFilePaths = new Set(statusSummary.files.map((f) => f.path));
+			for (const p of markedChangePaths) {
+				if (!currentFilePaths.has(p)) {
+					markedChangePaths.delete(p);
+				}
+			}
+			if (selectedFilePath && !currentFilePaths.has(selectedFilePath)) {
 				selectedFilePath = "";
 				fileDiff = null;
 				fileDiffDoc = null;
@@ -465,6 +470,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		directory: string,
 		payload: Record<string, unknown>,
 		refreshDiffPath?: string,
+		onSuccess?: () => void,
 	) {
 		if (busy) return;
 		busy = true;
@@ -521,6 +527,9 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					Toast.Error("Git", output || reason || `${label} ${status}.`);
 				} else {
 					Toast.Success("Git", `${label} completed.`);
+					if (directory === loadedDirectory) {
+						onSuccess?.();
+					}
 				}
 				if (directory === loadedDirectory) {
 					refreshCurrentTab(directory);
@@ -679,7 +688,9 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				);
 			} else {
 				Toast.Success("Git", `${label} completed.`);
-				onSuccess?.();
+				if (directory === loadedDirectory) {
+					onSuccess?.();
+				}
 			}
 			if (directory === loadedDirectory) {
 				refreshCurrentTab(directory);
@@ -718,12 +729,13 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		label: string,
 		directory: string,
 		paths: readonly string[],
+		onSuccess?: () => void,
 	) {
 		if (busy || paths.length === 0) return;
 		if (paths.length === 1) {
 			const only = paths[0];
 			if (only) {
-				runGitAction(label, directory, { action, path: only }, only);
+				runGitAction(label, directory, { action, path: only }, only, onSuccess);
 			}
 			return;
 		}
@@ -762,6 +774,9 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				Toast.Error("Git", failedError);
 			} else {
 				Toast.Success("Git", `${label} completed.`);
+				if (directory === loadedDirectory) {
+					onSuccess?.();
+				}
 			}
 			if (directory === loadedDirectory) {
 				loadStatus(directory);
@@ -777,6 +792,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		directory: string,
 		targetLabel: string,
 		paths: readonly string[],
+		onSuccess?: () => void,
 	) {
 		if (busy || paths.length === 0) return;
 		task.spawn(async () => {
@@ -794,6 +810,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				{ action: "commit-paths", paths, message },
 				undefined,
 				() => {
+					onSuccess?.();
 					if (selectedFilePath && paths.includes(selectedFilePath)) {
 						selectedFilePath = "";
 						fileDiff = null;
@@ -966,14 +983,46 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			readonly count: number;
 		},
 		collapsedSet: Set<string>,
-		contextMenu?: {
+		options?: {
 			readonly key: string;
 			readonly onContextMenu: UiHandler;
+			readonly selection?: {
+				readonly checked: boolean;
+				readonly indeterminate: boolean;
+				readonly onToggle: (checked: boolean) => void;
+			};
 		},
 	): UiNode {
+		const toggleCollapse = view.Handler(() => {
+			if (collapsedSet.has(entry.id)) {
+				collapsedSet.delete(entry.id);
+			} else {
+				collapsedSet.add(entry.id);
+			}
+			changed.Fire();
+		});
+		const labelRow = [
+			ui.text(entry.collapsed ? "▸" : "▾", {
+				size: 11,
+				color: "text-weaker",
+			}),
+			ui.text(entry.name, {
+				size: 12,
+				weight: "medium",
+				color: "text-weak",
+				truncate: true,
+				grow: 1,
+				minW: 0,
+			}),
+			ui.text(String(entry.count), {
+				size: 10,
+				mono: true,
+				color: "text-weaker",
+			}),
+		];
 		return ui.frame(
 			{
-				...(contextMenu ? { key: contextMenu.key } : {}),
+				...(options ? { key: options.key } : {}),
 				direction: "row",
 				w: "full",
 				pl: 6 + entry.depth * 14,
@@ -983,36 +1032,34 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				align: "center",
 				radius: 4,
 				hover: "surface-hover",
-				help: contextMenu ? `${entry.id} (right-click for actions)` : entry.id,
-				onPress: view.Handler(() => {
-					if (collapsedSet.has(entry.id)) {
-						collapsedSet.delete(entry.id);
-					} else {
-						collapsedSet.add(entry.id);
-					}
-					changed.Fire();
-				}),
-				...(contextMenu ? { onContextMenu: contextMenu.onContextMenu } : {}),
+				help: options ? `${entry.id} (right-click for actions)` : entry.id,
+				...(options?.selection ? {} : { onPress: toggleCollapse }),
+				...(options ? { onContextMenu: options.onContextMenu } : {}),
 			},
-			[
-				ui.text(entry.collapsed ? "▸" : "▾", {
-					size: 11,
-					color: "text-weaker",
-				}),
-				ui.text(entry.name, {
-					size: 12,
-					weight: "medium",
-					color: "text-weak",
-					truncate: true,
-					grow: 1,
-					minW: 0,
-				}),
-				ui.text(String(entry.count), {
-					size: 10,
-					mono: true,
-					color: "text-weaker",
-				}),
-			],
+			options?.selection
+				? [
+						ui.checkbox({
+							text: "",
+							label: `Mark folder ${entry.id}`,
+							checked: options.selection.checked,
+							indeterminate: options.selection.indeterminate,
+							onChange: view.Handler((ev) => {
+								options.selection?.onToggle(Boolean(ev.checked));
+							}),
+						}),
+						ui.frame(
+							{
+								direction: "row",
+								grow: 1,
+								minW: 0,
+								gap: 5,
+								align: "center",
+								onPress: toggleCollapse,
+							},
+							labelRow,
+						),
+					]
+				: labelRow,
 		);
 	}
 
@@ -1027,6 +1074,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	): UiNode {
 		const file = entry.item;
 		const isSelected = file.path === selectedFilePath;
+		const isMarked = markedChangePaths.has(file.path);
 		const rowKey = `git-change-file:${file.path}`;
 		return ui.frame(
 			{
@@ -1044,15 +1092,6 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				help: file.originalPath
 					? `${file.originalPath} → ${file.path} (right-click for actions)`
 					: `${file.path} (right-click for actions)`,
-				onPress: view.Handler(() => {
-					const defaultSide: GitDiffSide =
-						file.staged && !file.worktree
-							? "staged"
-							: !file.staged && file.worktree
-								? "worktree"
-								: "all";
-					loadFileDiff(directory, file.path, defaultSide);
-				}),
 				onContextMenu: view.Handler((ev) =>
 					openChangesItemMenu(directory, entry.name, [file], false, {
 						anchorKey: rowKey,
@@ -1062,20 +1101,50 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				),
 			},
 			[
-				ui.text(gitKindGlyph(file.status), {
-					size: 11,
-					mono: true,
-					weight: "semibold",
-					color: gitMarkerColor(file.status),
+				ui.checkbox({
+					text: "",
+					label: `Mark ${file.path}`,
+					checked: isMarked,
+					onChange: view.Handler((ev) => {
+						if (ev.checked) markedChangePaths.add(file.path);
+						else markedChangePaths.delete(file.path);
+						changed.Fire();
+					}),
 				}),
-				ui.text(entry.name, {
-					size: 12,
-					weight: isSelected ? "semibold" : "regular",
-					color: isSelected ? "text-strong" : "text-base",
-					truncate: true,
-					grow: 1,
-					minW: 0,
-				}),
+				ui.frame(
+					{
+						direction: "row",
+						grow: 1,
+						minW: 0,
+						gap: 6,
+						align: "center",
+						onPress: view.Handler(() => {
+							const defaultSide: GitDiffSide =
+								file.staged && !file.worktree
+									? "staged"
+									: !file.staged && file.worktree
+										? "worktree"
+										: "all";
+							loadFileDiff(directory, file.path, defaultSide);
+						}),
+					},
+					[
+						ui.text(gitKindGlyph(file.status), {
+							size: 11,
+							mono: true,
+							weight: "semibold",
+							color: gitMarkerColor(file.status),
+						}),
+						ui.text(entry.name, {
+							size: 12,
+							weight: isSelected ? "semibold" : "regular",
+							color: isSelected ? "text-strong" : "text-base",
+							truncate: true,
+							grow: 1,
+							minW: 0,
+						}),
+					],
+				),
 				typeof file.additions === "number" && file.additions > 0
 					? ui.text(`+${file.additions}`, {
 							size: 10,
@@ -1245,6 +1314,19 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		const filtered = filterGitFiles(files, fileFilterEditor.Text());
 		const stagedCount = files.filter((f) => f.staged).length;
 		const unstagedCount = files.filter((f) => f.worktree || !f.staged).length;
+		const markedFiles = files.filter((f) => markedChangePaths.has(f.path));
+		const hasMarked = markedFiles.length > 0;
+		const markedPaths = markedFiles.map((f) => f.path);
+		const markedUnstagedPaths = markedFiles
+			.filter((f) => f.worktree || !f.staged)
+			.map((f) => f.path);
+		const markedStagedPaths = markedFiles
+			.filter((f) => f.staged)
+			.map((f) => f.path);
+		const markedOverLimit = markedPaths.length > 256;
+		const clearMarked = (acted: readonly string[]) => {
+			for (const p of acted) markedChangePaths.delete(p);
+		};
 		const split = width >= 720 && Boolean(selectedFilePath);
 
 		if (selectedFilePath && !split) {
@@ -1266,63 +1348,125 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						grow: 1,
 						minW: 120,
 					}),
-					unstagedCount > 0
+					(hasMarked ? markedUnstagedPaths.length > 0 : unstagedCount > 0)
 						? ui.iconButton({
 								icon: "plus",
-								label: "Stage all",
-								help: "Stage all changes",
+								label: hasMarked ? "Stage marked" : "Stage all",
+								help: hasMarked
+									? `Stage ${markedUnstagedPaths.length} marked file${markedUnstagedPaths.length === 1 ? "" : "s"}`
+									: "Stage all changes",
 								size: "small",
 								variant: "ghost",
 								disabled: busy,
-								onPress: view.Handler(() =>
-									runGitAction("Stage all", directory, { action: "stage-all" }),
-								),
+								onPress: view.Handler(() => {
+									if (hasMarked) {
+										runBatchGitStageAction(
+											"stage",
+											`Stage ${markedUnstagedPaths.length} marked file${markedUnstagedPaths.length === 1 ? "" : "s"}`,
+											directory,
+											markedUnstagedPaths,
+											() => clearMarked(markedUnstagedPaths),
+										);
+									} else {
+										runGitAction("Stage all", directory, {
+											action: "stage-all",
+										});
+									}
+								}),
 							})
 						: null,
-					stagedCount > 0
+					(hasMarked ? markedStagedPaths.length > 0 : stagedCount > 0)
 						? ui.iconButton({
 								icon: "minus",
-								label: "Unstage all",
-								help: "Unstage all changes",
+								label: hasMarked ? "Unstage marked" : "Unstage all",
+								help: hasMarked
+									? `Unstage ${markedStagedPaths.length} marked file${markedStagedPaths.length === 1 ? "" : "s"}`
+									: "Unstage all changes",
 								size: "small",
 								variant: "ghost",
 								disabled: busy,
-								onPress: view.Handler(() =>
-									runGitAction("Unstage all", directory, {
-										action: "unstage-all",
-									}),
-								),
+								onPress: view.Handler(() => {
+									if (hasMarked) {
+										runBatchGitStageAction(
+											"unstage",
+											`Unstage ${markedStagedPaths.length} marked file${markedStagedPaths.length === 1 ? "" : "s"}`,
+											directory,
+											markedStagedPaths,
+											() => clearMarked(markedStagedPaths),
+										);
+									} else {
+										runGitAction("Unstage all", directory, {
+											action: "unstage-all",
+										});
+									}
+								}),
 							})
 						: null,
 					files.length > 0
 						? ui.iconButton({
 								icon: "git-commit",
-								label: "Commit",
-								help:
-									stagedCount > 0
+								label: hasMarked ? "Commit marked" : "Commit",
+								help: hasMarked
+									? markedOverLimit
+										? "Max 256 marked files"
+										: `Commit ${markedPaths.length} marked file${markedPaths.length === 1 ? "" : "s"}`
+									: stagedCount > 0
 										? `Commit ${stagedCount} staged file${stagedCount === 1 ? "" : "s"}`
 										: "Commit all changes",
 								size: "small",
 								variant: "ghost",
-								disabled: busy,
-								onPress: view.Handler(() =>
-									promptCommit(directory, stagedCount, files.length),
-								),
+								disabled: busy || (hasMarked && markedOverLimit),
+								onPress: view.Handler(() => {
+									if (hasMarked) {
+										promptCommitPaths(
+											directory,
+											`${markedPaths.length} marked file${markedPaths.length === 1 ? "" : "s"}`,
+											markedPaths,
+											() => clearMarked(markedPaths),
+										);
+									} else {
+										promptCommit(directory, stagedCount, files.length);
+									}
+								}),
 							})
 						: null,
 					files.length > 0
 						? ui.iconButton({
 								icon: "git-stash",
-								label: "Stash",
-								help: "Stash changes",
+								label: hasMarked ? "Stash marked" : "Stash",
+								help: hasMarked
+									? markedOverLimit
+										? "Max 256 marked files"
+										: `Stash ${markedPaths.length} marked file${markedPaths.length === 1 ? "" : "s"}`
+									: "Stash changes",
 								size: "small",
 								variant: "ghost",
-								disabled: busy,
-								onPress: view.Handler(() =>
-									executeGitWrite("Stash changes", directory, {
-										action: "stash",
-									}),
-								),
+								disabled: busy || (hasMarked && markedOverLimit),
+								onPress: view.Handler(() => {
+									if (hasMarked) {
+										executeGitWrite(
+											`Stash ${markedPaths.length} marked file${markedPaths.length === 1 ? "" : "s"}`,
+											directory,
+											{ action: "stash", paths: markedPaths },
+											undefined,
+											() => {
+												clearMarked(markedPaths);
+												if (
+													selectedFilePath &&
+													markedPaths.includes(selectedFilePath)
+												) {
+													selectedFilePath = "";
+													fileDiff = null;
+													fileDiffDoc = null;
+												}
+											},
+										);
+									} else {
+										executeGitWrite("Stash changes", directory, {
+											action: "stash",
+										});
+									}
+								}),
 							})
 						: null,
 				]),
@@ -1355,14 +1499,33 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							).map((entry) => {
 								if (entry.kind === "folder") {
 									const folderKey = `git-change-folder:${entry.id}`;
+									const folderFiles = filesInFolder(
+										filtered,
+										(file) => file.path,
+										entry.id,
+									);
+									const markedInFolder = folderFiles.filter((f) =>
+										markedChangePaths.has(f.path),
+									).length;
+									const allMarked =
+										folderFiles.length > 0 &&
+										markedInFolder === folderFiles.length;
+									const someMarked =
+										markedInFolder > 0 && markedInFolder < folderFiles.length;
 									return renderTreeFolderRow(view, entry, collapsedChangeDirs, {
 										key: folderKey,
+										selection: {
+											checked: allMarked,
+											indeterminate: someMarked,
+											onToggle: (checked) => {
+												for (const f of folderFiles) {
+													if (checked) markedChangePaths.add(f.path);
+													else markedChangePaths.delete(f.path);
+												}
+												changed.Fire();
+											},
+										},
 										onContextMenu: view.Handler((ev) => {
-											const folderFiles = filesInFolder(
-												filtered,
-												(file) => file.path,
-												entry.id,
-											);
 											openChangesItemMenu(
 												directory,
 												entry.id,
