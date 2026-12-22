@@ -5,12 +5,17 @@ import * as z from "zod/v4";
 import {
 	type Capability,
 	ENVIRONMENT_APPLICATIONS_APP_URI,
+	ENVIRONMENT_CONFIG_REVISION_APP_URI,
+	ENVIRONMENT_CONTAINER_STATS_APP_URI,
 	ENVIRONMENT_HISTORY_APP_URI,
 	ENVIRONMENT_LAUNCH_APP_URI,
 	ENVIRONMENT_LOGS_APP_URI,
+	ENVIRONMENT_NOTIFICATIONS_APP_URI,
 	ENVIRONMENT_OPERATION_APP_URI,
 	ENVIRONMENT_SERVICES_APP_URI,
 	ENVIRONMENT_STATUS_APP_URI,
+	ENVIRONMENT_TELEMETRY_APP_URI,
+	ENVIRONMENT_WORKSPACE_RETIREMENT_APP_URI,
 	ENVIRONMENT_WORKSPACES_APP_URI,
 	type EnvironmentCapabilities,
 } from "../src/interface/capabilities.ts";
@@ -218,6 +223,120 @@ const servicesResult = {
 	],
 };
 
+const containerStatsResult = {
+	containers: [
+		{
+			container: "0123456789ab",
+			provider: "docker",
+			app: "api",
+			workspace: "/fixture/repo",
+			instance: "/fixture/repo",
+			cpuPercent: 1.25,
+			memoryUsageBytes: 52428800,
+			memoryLimitBytes: 536870912,
+			memoryPercent: 9.77,
+			networkRxBytes: 12345,
+			networkTxBytes: 67890,
+			pids: 12,
+			readAt: "2026-12-22T10:00:00Z",
+		},
+		{
+			container: "abcdef012345",
+			provider: "docker",
+			service: "postgres",
+		},
+	],
+	unavailable: 0,
+	note: "Only containers owned by this scope or registered shared services are observed.",
+};
+
+const telemetryResult = {
+	app: "api",
+	workspace: "/fixture/repo",
+	transport: "loopback",
+	bytes: 2048,
+	logs: [
+		{
+			time: 1760000000000,
+			severity: "ERROR",
+			body: "request failed",
+			traceId: "a".repeat(32),
+			spanId: "b".repeat(16),
+			attributes: { "service.name": "api" },
+		},
+	],
+	traces: [
+		{
+			traceId: "a".repeat(32),
+			spanCount: 2,
+			startTime: 1760000000000,
+			endTime: 1760000000500,
+			root: "GET /health",
+			errors: 1,
+		},
+	],
+};
+
+const notificationsResult = {
+	rows: [
+		{
+			id: "c".repeat(64),
+			app: "api",
+			outcome: "failed",
+			expiresAt: 1760003600000,
+			diagnosis: "application",
+			action: "test",
+			acknowledgeable: true,
+			operationId: "00000000-0000-4000-8000-000000000004",
+			details: "available",
+		},
+	],
+	overflow: false,
+};
+
+const workspaceRetirementResult = {
+	directory: "/fixture/repo",
+	dirtyFiles: 2,
+	instanceDirectories: ["/fixture/repo"],
+	leases: [{ app: "api", target: "run", workspace: "/fixture/repo" }],
+	foreignLeases: [],
+	pending: [],
+	foreignOwned: [],
+	owned: [
+		{
+			app: "api",
+			kind: "container",
+			runtimeId: "0123456789ab",
+			workspace: "/fixture/repo",
+		},
+	],
+	activeOperations: 0,
+	unresolvedOperations: 0,
+	commitRetention: "unpushed",
+	branch: "main",
+	uncertainty: [],
+	blockers: [
+		"dirty-or-untracked-files",
+		"owned-resources",
+		"shared-service-leases",
+		"commit-retention-uncertain",
+	],
+	removalAllowed: false,
+	removalAuthority: "host-native-worktree-remove",
+	branchDeletion: "separate-explicit-action",
+	sessionDeparture: "host-adapter-leave-workspace-before-native-removal",
+	guidance:
+		"Stop exact owned resources through env_stop with this worktree, then leave the workspace in the host and run native worktree removal. This capability never removes a worktree, deletes a branch, commits or pushes.",
+};
+
+const configRevisionResult = {
+	digest: "d".repeat(64),
+	apps: 1,
+	targets: 2,
+	repositories: ["/fixture/repo"],
+	provisioning: true,
+};
+
 const operationResult = {
 	id: "00000000-0000-4000-8000-000000000004",
 	scope: "00000000-0000-4000-8000-000000000002",
@@ -397,6 +516,104 @@ const envOperation: Capability = {
 	invoke: async () => operationResult,
 };
 
+const envContainerStats: Capability = {
+	name: "env_container_stats",
+	description: "Read bounded container stats.",
+	inputSchema: z.strictObject({}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Show container stats" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_CONTAINER_STATS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => containerStatsResult,
+};
+
+const envTelemetry: Capability = {
+	name: "env_telemetry",
+	description: "Read captured application telemetry.",
+	inputSchema: z.strictObject({
+		app: z.string(),
+		traceId: z.string().optional(),
+		repository: z.string().optional(),
+		worktree: z.string().optional(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Run telemetry" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_TELEMETRY_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => telemetryResult,
+};
+
+const envNotifications: Capability = {
+	name: "env_notifications",
+	description: "Read retained workspace notifications.",
+	inputSchema: z.strictObject({ workspace: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Workspace notifications" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_NOTIFICATIONS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => notificationsResult,
+};
+
+const envWorkspaceRetirement: Capability = {
+	name: "env_workspace_retirement",
+	description: "Preflight workspace retirement.",
+	inputSchema: z.strictObject({
+		directory: z.string().optional(),
+		repository: z.string().optional(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Preflight workspace retirement" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_WORKSPACE_RETIREMENT_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => workspaceRetirementResult,
+};
+
+const envConfigRevision: Capability = {
+	name: "env_config_revision",
+	description: "Read the configuration revision.",
+	inputSchema: z.strictObject({}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Show configuration revision" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_CONFIG_REVISION_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => configRevisionResult,
+};
+
 const capabilities: EnvironmentCapabilities = {
 	list: () => [
 		envList,
@@ -407,6 +624,11 @@ const capabilities: EnvironmentCapabilities = {
 		envWorkspaces,
 		envServices,
 		envOperation,
+		envContainerStats,
+		envTelemetry,
+		envNotifications,
+		envWorkspaceRetirement,
+		envConfigRevision,
 	],
 	invoke: async (name) => {
 		if (name === "env_launch")
@@ -424,6 +646,11 @@ const capabilities: EnvironmentCapabilities = {
 		if (name === "env_workspaces") return workspacesResult;
 		if (name === "env_services") return servicesResult;
 		if (name === "env_operation") return operationResult;
+		if (name === "env_container_stats") return containerStatsResult;
+		if (name === "env_telemetry") return telemetryResult;
+		if (name === "env_notifications") return notificationsResult;
+		if (name === "env_workspace_retirement") return workspaceRetirementResult;
+		if (name === "env_config_revision") return configRevisionResult;
 		return applications;
 	},
 };
@@ -593,6 +820,90 @@ test("read-only status, history, logs, workspace, services and operation views a
 					"is-collapsed",
 				],
 				result: servicesResult,
+			},
+			{
+				tool: "env_container_stats",
+				uri: ENVIRONMENT_CONTAINER_STATS_APP_URI,
+				name: "Container stats",
+				title: "Container stats",
+				arguments: {},
+				snippets: [
+					"<title>Container stats</title>",
+					"env_container_stats",
+					"Filter containers",
+					"Observed containers",
+					"Read-only container stats",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: containerStatsResult,
+			},
+			{
+				tool: "env_telemetry",
+				uri: ENVIRONMENT_TELEMETRY_APP_URI,
+				name: "Application telemetry",
+				title: "Application telemetry",
+				arguments: { app: "api" },
+				snippets: [
+					"<title>Application telemetry</title>",
+					"env_telemetry",
+					"Filter telemetry",
+					"Captured",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: telemetryResult,
+			},
+			{
+				tool: "env_notifications",
+				uri: ENVIRONMENT_NOTIFICATIONS_APP_URI,
+				name: "Workspace notifications",
+				title: "Workspace notifications",
+				arguments: { workspace: "/fixture/repo" },
+				snippets: [
+					"<title>Workspace notifications</title>",
+					"env_notifications",
+					"Filter notifications",
+					"Retained notices",
+					"Read-only notice list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: notificationsResult,
+			},
+			{
+				tool: "env_workspace_retirement",
+				uri: ENVIRONMENT_WORKSPACE_RETIREMENT_APP_URI,
+				name: "Workspace retirement preflight",
+				title: "Workspace retirement preflight",
+				arguments: { directory: "/fixture/repo" },
+				snippets: [
+					"<title>Workspace retirement preflight</title>",
+					"env_workspace_retirement",
+					"Filter preflight",
+					"Blockers",
+					"Read-only retirement preflight",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: workspaceRetirementResult,
+			},
+			{
+				tool: "env_config_revision",
+				uri: ENVIRONMENT_CONFIG_REVISION_APP_URI,
+				name: "Configuration revision",
+				title: "Configuration revision",
+				arguments: {},
+				snippets: [
+					"<title>Configuration revision</title>",
+					"env_config_revision",
+					"Filter repositories",
+					"Current revision",
+					"Read-only configuration revision",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: configRevisionResult,
 			},
 			{
 				tool: "env_operation",

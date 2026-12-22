@@ -51,6 +51,15 @@ export const ENVIRONMENT_LOGS_APP_URI = "ui://environment-mcp/logs";
 export const ENVIRONMENT_WORKSPACES_APP_URI = "ui://environment-mcp/workspaces";
 export const ENVIRONMENT_SERVICES_APP_URI = "ui://environment-mcp/services";
 export const ENVIRONMENT_OPERATION_APP_URI = "ui://environment-mcp/operation";
+export const ENVIRONMENT_CONTAINER_STATS_APP_URI =
+	"ui://environment-mcp/container-stats";
+export const ENVIRONMENT_TELEMETRY_APP_URI = "ui://environment-mcp/telemetry";
+export const ENVIRONMENT_NOTIFICATIONS_APP_URI =
+	"ui://environment-mcp/notifications";
+export const ENVIRONMENT_WORKSPACE_RETIREMENT_APP_URI =
+	"ui://environment-mcp/workspace-retirement";
+export const ENVIRONMENT_CONFIG_REVISION_APP_URI =
+	"ui://environment-mcp/config-revision";
 export type Capability = {
 	name: string;
 	description: string;
@@ -1381,6 +1390,10 @@ export function createCapabilities(deps: {
 							...(provisioning ? { provisioning: true } : {}),
 						};
 					},
+					{
+						resourceUri: ENVIRONMENT_CONFIG_REVISION_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_app_create",
@@ -2131,6 +2144,10 @@ export function createCapabilities(deps: {
 			{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 			async (input, { signal }) =>
 				retirementPreflight(authorizedWorkspaceDirectory(input), signal),
+			{
+				resourceUri: ENVIRONMENT_WORKSPACE_RETIREMENT_APP_URI,
+				visibility: ["model", "app"],
+			},
 		),
 		capability(
 			"env_workspace_retire",
@@ -2981,6 +2998,10 @@ export function createCapabilities(deps: {
 				z.strictObject({ workspace }),
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 				async (input) => notifications.list(input.workspace),
+				{
+					resourceUri: ENVIRONMENT_NOTIFICATIONS_APP_URI,
+					visibility: ["model", "app"],
+				},
 			),
 			capability(
 				"env_acknowledge_notification",
@@ -3178,6 +3199,10 @@ export function createCapabilities(deps: {
 				z.strictObject({}),
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 				async (_input, { signal }) => execution.containerStats(signal),
+				{
+					resourceUri: ENVIRONMENT_CONTAINER_STATS_APP_URI,
+					visibility: ["model", "app"],
+				},
 			),
 			capability(
 				"env_stop",
@@ -3230,6 +3255,10 @@ export function createCapabilities(deps: {
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 				async ({ app, traceId, repository, worktree }) =>
 					execution.telemetry(app, traceId, repository, worktree),
+				{
+					resourceUri: ENVIRONMENT_TELEMETRY_APP_URI,
+					visibility: ["model", "app"],
+				},
 			),
 			capability(
 				"env_logs",

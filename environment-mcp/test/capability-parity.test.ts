@@ -4,8 +4,13 @@ import type { GitDiffSide } from "../src/domain/git-status.ts";
 import {
 	createCapabilities,
 	ENVIRONMENT_APPLICATIONS_APP_URI,
+	ENVIRONMENT_CONFIG_REVISION_APP_URI,
+	ENVIRONMENT_CONTAINER_STATS_APP_URI,
 	ENVIRONMENT_LAUNCH_APP_URI,
+	ENVIRONMENT_NOTIFICATIONS_APP_URI,
 	ENVIRONMENT_SERVICES_APP_URI,
+	ENVIRONMENT_TELEMETRY_APP_URI,
+	ENVIRONMENT_WORKSPACE_RETIREMENT_APP_URI,
 	type EnvironmentCapabilities,
 } from "../src/interface/capabilities.ts";
 import { describeAction } from "../src/interface/descriptors.ts";
@@ -338,6 +343,19 @@ test("MCP and UI expose exactly the same capabilities from one registry", async 
 			visibility: ["model", "app"],
 		},
 	});
+	for (const [tool, resourceUri] of [
+		["env_container_stats", ENVIRONMENT_CONTAINER_STATS_APP_URI],
+		["env_telemetry", ENVIRONMENT_TELEMETRY_APP_URI],
+		["env_notifications", ENVIRONMENT_NOTIFICATIONS_APP_URI],
+		["env_workspace_retirement", ENVIRONMENT_WORKSPACE_RETIREMENT_APP_URI],
+		["env_config_revision", ENVIRONMENT_CONFIG_REVISION_APP_URI],
+	]) {
+		expect(
+			mcp.find((candidate) => candidate.name === tool)?.config._meta,
+		).toEqual({
+			ui: { resourceUri, visibility: ["model", "app"] },
+		});
+	}
 	expect(names).toContain("env_acknowledge_notification");
 	expect(names).toContain("env_container_stats");
 	expect(names).toContain("env_providers");

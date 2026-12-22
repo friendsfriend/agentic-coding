@@ -4,12 +4,17 @@ import type {
 } from "@modelcontextprotocol/server";
 import {
 	ENVIRONMENT_APPLICATIONS_APP_URI,
+	ENVIRONMENT_CONFIG_REVISION_APP_URI,
+	ENVIRONMENT_CONTAINER_STATS_APP_URI,
 	ENVIRONMENT_HISTORY_APP_URI,
 	ENVIRONMENT_LAUNCH_APP_URI,
 	ENVIRONMENT_LOGS_APP_URI,
+	ENVIRONMENT_NOTIFICATIONS_APP_URI,
 	ENVIRONMENT_OPERATION_APP_URI,
 	ENVIRONMENT_SERVICES_APP_URI,
 	ENVIRONMENT_STATUS_APP_URI,
+	ENVIRONMENT_TELEMETRY_APP_URI,
+	ENVIRONMENT_WORKSPACE_RETIREMENT_APP_URI,
 	ENVIRONMENT_WORKSPACES_APP_URI,
 	type EnvironmentCapabilities,
 } from "../interface/capabilities.ts";
@@ -26,6 +31,13 @@ import logsViewHtml from "./apps/logs-view.html.txt" with { type: "text" };
 import operationViewHtml from "./apps/operation-view.html.txt" with {
 	type: "text",
 };
+import {
+	configRevisionViewHtml,
+	containerStatsViewHtml,
+	notificationsViewHtml,
+	telemetryViewHtml,
+	workspaceRetirementViewHtml,
+} from "./apps/runtime-views.ts";
 import servicesViewHtml from "./apps/services-view.html.txt" with {
 	type: "text",
 };
@@ -175,6 +187,86 @@ const resources: ReadonlyMap<string, McpAppResource> = new Map([
 				_meta: { ui: { csp: {} } },
 			},
 			html: operationViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_CONTAINER_STATS_APP_URI,
+		{
+			uri: ENVIRONMENT_CONTAINER_STATS_APP_URI,
+			name: "Container stats",
+			config: {
+				title: "Container stats",
+				description:
+					"Read-only CPU, memory, network and PID stats for scoped and shared-service containers.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: containerStatsViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_TELEMETRY_APP_URI,
+		{
+			uri: ENVIRONMENT_TELEMETRY_APP_URI,
+			name: "Application telemetry",
+			config: {
+				title: "Application telemetry",
+				description:
+					"Read-only in-memory OTLP logs and trace summaries with span-tree inspection.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: telemetryViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_NOTIFICATIONS_APP_URI,
+		{
+			uri: ENVIRONMENT_NOTIFICATIONS_APP_URI,
+			name: "Workspace notifications",
+			config: {
+				title: "Workspace notifications",
+				description:
+					"Read-only retained workspace notifications with failure diagnosis and actionable state.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: notificationsViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_WORKSPACE_RETIREMENT_APP_URI,
+		{
+			uri: ENVIRONMENT_WORKSPACE_RETIREMENT_APP_URI,
+			name: "Workspace retirement preflight",
+			config: {
+				title: "Workspace retirement preflight",
+				description:
+					"Read-only retirement blockers, owned resources, leases and commit-retention checks.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: workspaceRetirementViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_CONFIG_REVISION_APP_URI,
+		{
+			uri: ENVIRONMENT_CONFIG_REVISION_APP_URI,
+			name: "Configuration revision",
+			config: {
+				title: "Configuration revision",
+				description:
+					"Read-only environments.json digest, counts and authorized repositories.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: configRevisionViewHtml,
 		},
 	],
 ]);
