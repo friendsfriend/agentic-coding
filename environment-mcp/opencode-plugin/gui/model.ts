@@ -1102,6 +1102,7 @@ export function buildGitGraphRows(
 
 		const outgoing: GitGraphEdge[] = [];
 		for (const parent of commit.parents.slice(1)) {
+			if (parent === firstParent) continue;
 			const existing = lanes.findIndex((l) => l?.sha === parent);
 			if (existing >= 0 && existing !== lane) {
 				outgoing.push({

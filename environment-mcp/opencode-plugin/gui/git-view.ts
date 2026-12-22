@@ -2563,92 +2563,106 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	function renderCommitGraph(row: GitGraphRow, isSel: boolean): UiNode {
 		const ROW_H = 26;
 		const LANE_W = 14;
-		const children: UiNode[] = [];
-		const addTile = (name: string, color: Color, left: number) => {
-			children.push(
-				ui.icon(name as IconName, {
-					size: ROW_H,
-					color,
-					pin: { top: 0, left },
-				}),
-			);
-		};
+		const MID_Y = ROW_H / 2;
+		const STROKE = 1.5;
+		const width = Math.max(1, row.laneCount) * LANE_W;
+		const laneX = (col: number) => col * LANE_W + LANE_W / 2;
+		const shapes: CanvasOp[] = [];
 
 		for (const line of row.passThrough) {
-			addTile(
-				"git-graph-v",
-				graphLaneColor(line.colorIdx),
-				line.col * LANE_W - 6,
-			);
+			const x = laneX(line.col);
+			shapes.push({
+				kind: "line",
+				from: [x, 0],
+				to: [x, ROW_H],
+				color: graphLaneColor(line.colorIdx),
+				width: STROKE,
+			});
 		}
 
 		const nodeColor = graphLaneColor(row.colorIdx);
+		const nx = laneX(row.lane);
 		if (row.hasTop && row.hasBottom) {
-			addTile("git-graph-v", nodeColor, row.lane * LANE_W - 6);
+			shapes.push({
+				kind: "line",
+				from: [nx, 0],
+				to: [nx, ROW_H],
+				color: nodeColor,
+				width: STROKE,
+			});
 		} else if (row.hasTop) {
-			addTile("git-graph-top", nodeColor, row.lane * LANE_W - 6);
+			shapes.push({
+				kind: "line",
+				from: [nx, 0],
+				to: [nx, MID_Y],
+				color: nodeColor,
+				width: STROKE,
+			});
 		} else if (row.hasBottom) {
-			addTile("git-graph-bot", nodeColor, row.lane * LANE_W - 6);
+			shapes.push({
+				kind: "line",
+				from: [nx, MID_Y],
+				to: [nx, ROW_H],
+				color: nodeColor,
+				width: STROKE,
+			});
 		}
 
 		for (const edge of row.incoming) {
 			const color = graphLaneColor(edge.colorIdx);
-			if (edge.fromCol > edge.toCol) {
-				addTile("git-graph-in-l", color, (edge.fromCol - 1) * LANE_W + 1);
-				for (let col = edge.toCol; col < edge.fromCol - 1; col += 1) {
-					addTile("git-graph-h", color, col * LANE_W + 1);
-				}
-			} else if (edge.fromCol < edge.toCol) {
-				addTile("git-graph-in-r", color, edge.fromCol * LANE_W + 1);
-				for (let col = edge.fromCol + 1; col < edge.toCol; col += 1) {
-					addTile("git-graph-h", color, col * LANE_W + 1);
-				}
-			}
+			const fromX = laneX(edge.fromCol);
+			const toX = laneX(edge.toCol);
+			if (fromX === toX) continue;
+			const dir = toX > fromX ? 1 : -1;
+			const r = Math.min(6, Math.abs(toX - fromX) / 2);
+			shapes.push({
+				kind: "path",
+				d: `M ${fromX} 0 L ${fromX} ${MID_Y - r} Q ${fromX} ${MID_Y} ${fromX + dir * r} ${MID_Y} L ${toX} ${MID_Y}`,
+				stroke: color,
+				strokeWidth: STROKE,
+			});
 		}
 
 		for (const edge of row.outgoing) {
 			const color = graphLaneColor(edge.colorIdx);
-			if (edge.toCol > edge.fromCol) {
-				for (let col = edge.fromCol; col < edge.toCol - 1; col += 1) {
-					addTile("git-graph-h", color, col * LANE_W + 1);
-				}
-				addTile("git-graph-out-r", color, (edge.toCol - 1) * LANE_W + 1);
-			} else if (edge.toCol < edge.fromCol) {
-				for (let col = edge.toCol + 1; col < edge.fromCol; col += 1) {
-					addTile("git-graph-h", color, col * LANE_W + 1);
-				}
-				addTile("git-graph-out-l", color, edge.toCol * LANE_W + 1);
-			}
+			const fromX = laneX(edge.fromCol);
+			const toX = laneX(edge.toCol);
+			if (fromX === toX) continue;
+			const dir = toX > fromX ? 1 : -1;
+			const r = Math.min(6, Math.abs(toX - fromX) / 2);
+			shapes.push({
+				kind: "path",
+				d: `M ${fromX} ${MID_Y} L ${toX - dir * r} ${MID_Y} Q ${toX} ${MID_Y} ${toX} ${MID_Y + r} L ${toX} ${ROW_H}`,
+				stroke: color,
+				strokeWidth: STROKE,
+			});
 		}
 
-		children.push(
+		shapes.push(
 			row.isMerge
-				? ui.frame({
-						w: 9,
-						h: 9,
-						radius: 5,
+				? {
+						kind: "circle",
+						center: [nx, MID_Y],
+						radius: 4,
 						fill: nodeColor,
-						pin: { top: 8.5, left: row.lane * LANE_W + 2.5 },
-					})
-				: ui.frame({
-						w: 9,
-						h: 9,
-						radius: 5,
+					}
+				: {
+						kind: "circle",
+						center: [nx, MID_Y],
+						radius: 3.75,
 						fill: isSel ? "surface-selected" : "bg-weak",
-						border: nodeColor,
-						borderWidth: 1.5,
-						pin: { top: 8.5, left: row.lane * LANE_W + 2.5 },
-					}),
+						stroke: nodeColor,
+						strokeWidth: STROKE,
+					},
 		);
 
-		return ui.frame(
-			{
-				w: Math.max(1, row.laneCount) * LANE_W,
-				h: ROW_H,
-				shrink: false,
-			},
-			children,
-		);
+		return ui.canvas({
+			w: width,
+			h: ROW_H,
+			shrink: false,
+			viewBox: [width, ROW_H],
+			shapes,
+		});
 	}
 
 	function selectCommitFile(filePath: string) {
@@ -3067,6 +3081,70 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		]);
 	}
 
+	function openStashContextMenu(
+		directory: string,
+		stash: GitStashInfo,
+		pos: MenuPosition,
+	) {
+		const items: MenuEntry[] = [
+			{
+				id: "apply",
+				title: "Apply stash",
+				icon: "check",
+				enabled: !busy,
+			},
+			{
+				id: "pop",
+				title: "Pop stash",
+				icon: "undo",
+				enabled: !busy,
+			},
+			{ kind: "separator" },
+			{
+				id: "copy-msg",
+				title: "Copy stash message",
+				icon: "copy",
+			},
+			{ kind: "separator" },
+			{
+				id: "drop",
+				title: "Drop stash",
+				icon: "trash",
+				danger: true,
+				enabled: !busy,
+			},
+		];
+		task.spawn(async () => {
+			const picked = await Menu.OpenAsync({
+				...menuPlacement(pos),
+				label: stash.branch
+					? `${stash.ref} (${stash.branch}) · ${stash.message}`
+					: `${stash.ref} · ${stash.message}`,
+				items,
+			});
+			if (!picked || directory !== loadedDirectory) return;
+			if (picked === "apply") {
+				executeGitWrite(`Apply ${stash.ref}`, directory, {
+					action: "stash-apply",
+					index: stash.index,
+				});
+			} else if (picked === "pop") {
+				executeGitWrite(`Pop ${stash.ref}`, directory, {
+					action: "stash-pop",
+					index: stash.index,
+				});
+			} else if (picked === "copy-msg") {
+				System.CopyText(stash.message);
+				Toast.Success("Git", "Copied stash message");
+			} else if (picked === "drop") {
+				executeGitWrite(`Drop ${stash.ref}`, directory, {
+					action: "stash-drop",
+					index: stash.index,
+				});
+			}
+		});
+	}
+
 	function renderHistorySubTab(
 		view: View,
 		directory: string,
@@ -3270,9 +3348,17 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 												align: "center",
 												radius: 4,
 												hover: "surface-hover",
+												key: `git-stash-${s.index}`,
 												help: s.branch
 													? `${s.ref} (${s.branch}) — ${s.message}`
 													: `${s.ref} — ${s.message}`,
+												onContextMenu: view.Handler((ev) =>
+													openStashContextMenu(directory, s, {
+														anchorKey: `git-stash-${s.index}`,
+														x: ev.x,
+														y: ev.y,
+													}),
+												),
 											},
 											[
 												ui.badge({ text: s.ref, variant: "neutral" }),
@@ -3288,42 +3374,6 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 													truncate: true,
 													grow: 1,
 													minW: 0,
-												}),
-												ui.button({
-													text: "Apply",
-													size: "small",
-													variant: "ghost",
-													disabled: busy,
-													onPress: view.Handler(() =>
-														executeGitWrite(`Apply ${s.ref}`, directory, {
-															action: "stash-apply",
-															index: s.index,
-														}),
-													),
-												}),
-												ui.button({
-													text: "Pop",
-													size: "small",
-													variant: "ghost",
-													disabled: busy,
-													onPress: view.Handler(() =>
-														executeGitWrite(`Pop ${s.ref}`, directory, {
-															action: "stash-pop",
-															index: s.index,
-														}),
-													),
-												}),
-												ui.button({
-													text: "Drop",
-													size: "small",
-													variant: "ghost",
-													disabled: busy,
-													onPress: view.Handler(() =>
-														executeGitWrite(`Drop ${s.ref}`, directory, {
-															action: "stash-drop",
-															index: s.index,
-														}),
-													),
 												}),
 											],
 										),
