@@ -1160,42 +1160,6 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						})
 					: null,
 				file.staged ? ui.badge({ text: "staged", variant: "success" }) : null,
-				file.worktree || !file.staged
-					? ui.iconButton({
-							icon: "plus",
-							label: "Stage file",
-							help: "Stage file",
-							size: "small",
-							variant: "ghost",
-							disabled: busy,
-							onPress: view.Handler(() =>
-								runGitAction(
-									`Stage ${file.path}`,
-									directory,
-									{ action: "stage", path: file.path },
-									file.path,
-								),
-							),
-						})
-					: null,
-				file.staged
-					? ui.iconButton({
-							icon: "minus",
-							label: "Unstage file",
-							help: "Unstage file",
-							size: "small",
-							variant: "ghost",
-							disabled: busy,
-							onPress: view.Handler(() =>
-								runGitAction(
-									`Unstage ${file.path}`,
-									directory,
-									{ action: "unstage", path: file.path },
-									file.path,
-								),
-							),
-						})
-					: null,
 			],
 		);
 	}
