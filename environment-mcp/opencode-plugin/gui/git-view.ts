@@ -884,14 +884,14 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			{
 				id: "commit",
 				title: isFolder ? `Commit folder (${paths.length})…` : "Commit file…",
-				icon: "check",
+				icon: "git-commit",
 				enabled: !overLimit,
 				detail: overLimit ? "Max 256 files" : undefined,
 			},
 			{
 				id: "stash",
 				title: isFolder ? `Stash folder (${paths.length})` : "Stash file",
-				icon: "archive",
+				icon: "git-stash",
 				enabled: !overLimit,
 				detail: overLimit ? "Max 256 files" : undefined,
 			},
@@ -1296,7 +1296,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						: null,
 					files.length > 0
 						? ui.iconButton({
-								icon: "check",
+								icon: "git-commit",
 								label: "Commit",
 								help:
 									stagedCount > 0
@@ -1312,7 +1312,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						: null,
 					files.length > 0
 						? ui.iconButton({
-								icon: "archive",
+								icon: "git-stash",
 								label: "Stash",
 								help: "Stash changes",
 								size: "small",
@@ -2102,7 +2102,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			{
 				id: "pull",
 				title: "Pull",
-				icon: "arrow-down-to-line",
+				icon: "git-pull",
 				enabled: branch.current,
 				detail: branch.current
 					? branch.upstream || remoteName
@@ -2111,7 +2111,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			{
 				id: "push",
 				title: "Push",
-				icon: "cloud-upload",
+				icon: "git-push",
 				detail: branch.upstream || remoteName,
 			},
 		);
@@ -2120,19 +2120,19 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				{
 					id: "cherry-pick",
 					title: "Cherry-pick…",
-					icon: "branch-out",
+					icon: "git-cherry-pick",
 					detail: `into ${currentBranch}`,
 				},
 				{ kind: "separator" },
 				{
 					id: "merge",
 					title: `Merge into ${currentBranch}`,
-					icon: "fork",
+					icon: "git-merge",
 				},
 				{
 					id: "rebase",
 					title: `Rebase ${currentBranch} onto ${branch.name}`,
-					icon: "outline-rotate-clockwise",
+					icon: "git-rebase",
 				},
 				{ kind: "separator" },
 				{
@@ -2277,7 +2277,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					minW: 120,
 				}),
 				ui.iconButton({
-					icon: "plus",
+					icon: "git-branch-new",
 					label: "Create branch",
 					help: "Create new branch",
 					size: "small",
@@ -2493,6 +2493,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 													[
 														ui.col({ grow: 1, minW: 0, gap: 2 }, [
 															ui.row({ gap: 6, align: "center" }, [
+																ui.icon("git-tag", {
+																	size: 13,
+																	color: "icon-weak",
+																}),
 																ui.text(tag.name, {
 																	size: 12,
 																	mono: true,
@@ -2515,8 +2519,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 																	})
 																: null,
 														]),
-														ui.button({
-															text: "Delete",
+														ui.iconButton({
+															icon: "trash",
+															label: `Delete tag ${tag.name}`,
+															help: `Delete tag ${tag.name}`,
 															size: "small",
 															variant: "ghost",
 															disabled: busy,
@@ -2685,13 +2691,13 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			{
 				id: "branch-create",
 				title: "Create branch here…",
-				icon: "branch",
+				icon: "git-branch-new",
 				enabled: !busy,
 			},
 			{
 				id: "tag-create",
 				title: "Create tag here…",
-				icon: "tag",
+				icon: "git-tag",
 				enabled: !busy,
 			},
 		];
@@ -2706,7 +2712,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			items.push({
 				id: "interactive-rebase",
 				title: "Interactive rebase from here…",
-				icon: "branch",
+				icon: "git-rebase",
 				enabled: !busy,
 			});
 		}
@@ -2714,7 +2720,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			items.push({
 				id: "cherry-pick",
 				title: "Cherry-pick commit",
-				icon: "branch",
+				icon: "git-cherry-pick",
 				enabled: !busy,
 			});
 		}
@@ -2723,7 +2729,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			items.push({
 				id: "revert",
 				title: "Revert commit",
-				icon: "undo",
+				icon: "git-revert",
 				danger: true,
 				enabled: !busy,
 			});
@@ -3012,7 +3018,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				...(isStashDetail && stashIndex !== null
 					? [
 							ui.iconButton({
-								icon: "check",
+								icon: "git-stash-apply",
 								label: "Apply stash",
 								help: "Apply stash",
 								size: "small",
@@ -3026,7 +3032,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 								),
 							}),
 							ui.iconButton({
-								icon: "undo",
+								icon: "git-stash-pop",
 								label: "Pop stash",
 								help: "Pop stash",
 								size: "small",
@@ -3142,13 +3148,13 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			{
 				id: "apply",
 				title: "Apply stash",
-				icon: "check",
+				icon: "git-stash-apply",
 				enabled: !busy,
 			},
 			{
 				id: "pop",
 				title: "Pop stash",
-				icon: "undo",
+				icon: "git-stash-pop",
 				enabled: !busy,
 			},
 			{ kind: "separator" },
@@ -3535,7 +3541,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		items.push({
 			id: "add",
 			title: "Add worktree…",
-			icon: "plus",
+			icon: "git-worktree",
 			enabled: !busy,
 		});
 		if (!wt.current && !wt.main) {
@@ -3678,7 +3684,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				}),
 				ui.spacer(),
 				ui.iconButton({
-					icon: "plus",
+					icon: worktreeSubTab === "worktrees" ? "git-worktree" : "plus",
 					label: worktreeSubTab === "worktrees" ? "Add worktree" : "Add remote",
 					help:
 						worktreeSubTab === "worktrees" ? "Add worktree…" : "Add remote…",
@@ -3754,7 +3760,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 												),
 											},
 											[
-												ui.icon("branch", {
+												ui.icon("git-worktree", {
 													size: 13,
 													color: wt.current ? "accent" : "icon-weak",
 												}),
@@ -3920,7 +3926,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						: null,
 					ui.spacer(),
 					ui.iconButton({
-						icon: "arrow-down-to-line",
+						icon: "refresh",
 						label: "Fetch",
 						help: "Fetch from remote",
 						size: "small",
@@ -3931,7 +3937,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						),
 					}),
 					ui.iconButton({
-						icon: "download",
+						icon: "git-pull",
 						label: "Pull",
 						help: "Pull from remote",
 						size: "small",
@@ -3942,7 +3948,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						),
 					}),
 					ui.iconButton({
-						icon: "cloud-upload",
+						icon: "git-push",
 						label: "Push",
 						help: "Push to remote",
 						size: "small",
