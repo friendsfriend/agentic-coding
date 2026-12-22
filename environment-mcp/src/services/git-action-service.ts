@@ -153,7 +153,12 @@ function writeTarget(request: GitWriteRequest) {
 	if (request.action === "commit-amend") return "all changes (amend)";
 	if (request.action === "commit-amend-paths")
 		return `${request.paths.length} marked ${request.paths.length === 1 ? "file" : "files"} (amend)`;
-	if (request.action === "stash") return "working tree";
+	if (request.action === "stash")
+		return request.paths?.length
+			? `${request.paths.length} selected ${request.paths.length === 1 ? "file" : "files"}`
+			: "working tree";
+	if (request.action === "discard-paths")
+		return `${request.paths.length} selected ${request.paths.length === 1 ? "file" : "files"}`;
 	if (request.action === "rebase-abort") return "current rebase";
 	return request.branch;
 }
@@ -638,30 +643,36 @@ async function validateWrite(
 		request.action === "commit-paths" ||
 		request.action === "commit-amend" ||
 		request.action === "commit-amend-paths" ||
-		request.action === "stash"
+		request.action === "stash" ||
+		request.action === "discard-paths"
 	) {
-		const changes = await readGitChanges(root, signal);
+		const changes = await readGitChanges(
+			request.action === "discard-paths" ||
+				(request.action === "stash" && request.paths !== undefined)
+				? repository
+				: root,
+			signal,
+		);
 		if (changes.note) return "unavailable";
 		if (request.action === "commit") {
 			if (!changes.changes.some((change) => change.staged))
 				return "nothing-staged";
 			return undefined;
 		}
-		if (
-			request.action === "commit-paths" ||
-			request.action === "commit-amend-paths"
-		) {
+		const validateSelectedPaths = (
+			paths: readonly string[],
+			allowConflicted: boolean,
+		) => {
 			if (
-				!request.paths.length ||
-				request.paths.length > 256 ||
-				new Set(request.paths).size !== request.paths.length ||
-				!request.message.trim()
+				!paths.length ||
+				paths.length > 256 ||
+				new Set(paths).size !== paths.length
 			)
-				return "commit-selection-invalid";
+				return "path-invalid";
 			const byPath = new Map(
 				changes.changes.map((change) => [change.path, change]),
 			);
-			for (const file of request.paths) {
+			for (const file of paths) {
 				if (
 					!file ||
 					file.startsWith("/") ||
@@ -673,9 +684,31 @@ async function validateWrite(
 					return "path-invalid";
 				const change = byPath.get(file);
 				if (!change) return "path-not-found";
-				if (change.kind === "conflicted") return "unresolved-conflicts";
+				if (!allowConflicted && change.kind === "conflicted")
+					return "unresolved-conflicts";
 			}
 			return undefined;
+		};
+		if (
+			request.action === "commit-paths" ||
+			request.action === "commit-amend-paths"
+		) {
+			if (!request.message.trim()) return "commit-selection-invalid";
+			const invalid = validateSelectedPaths(request.paths, false);
+			if (
+				invalid === "path-invalid" &&
+				(!request.paths.length ||
+					request.paths.length > 256 ||
+					new Set(request.paths).size !== request.paths.length)
+			)
+				return "commit-selection-invalid";
+			return invalid;
+		}
+		if (request.action === "discard-paths") {
+			return validateSelectedPaths(request.paths, true);
+		}
+		if (request.action === "stash" && request.paths !== undefined) {
+			return validateSelectedPaths(request.paths, false);
 		}
 		if (request.action === "commit-amend") {
 			return request.message.trim() ? undefined : "commit-selection-invalid";

@@ -2770,6 +2770,25 @@ export function createCapabilities(deps: {
 							.max(500)
 							.optional()
 							.describe("Optional stash message."),
+						paths: z
+							.array(z.string().min(1).max(4096))
+							.min(1)
+							.max(256)
+							.optional()
+							.describe(
+								"Optional repository-relative paths to stash instead of the full working tree.",
+							),
+					}),
+					z.strictObject({
+						...gitWriteBase,
+						action: z.literal("discard-paths"),
+						paths: z
+							.array(z.string().min(1).max(4096))
+							.min(1)
+							.max(256)
+							.describe(
+								"Repository-relative paths whose uncommitted changes will be permanently discarded.",
+							),
 					}),
 					z.strictObject({
 						...gitWriteBase,

@@ -893,8 +893,18 @@ export function gitWriteNeedsConfirmation(action: string): boolean {
 		action === "push-force" ||
 		action === "rebase" ||
 		action === "tag-delete" ||
-		action === "stash-drop"
+		action === "stash-drop" ||
+		action === "discard-paths"
 	);
+}
+
+export function filesInFolder<T>(
+	files: readonly T[],
+	getPath: (item: T) => string,
+	folderId: string,
+): T[] {
+	const prefix = `${folderId}/`;
+	return files.filter((item) => getPath(item).startsWith(prefix));
 }
 
 export function gitKindGlyph(kind: string): string {

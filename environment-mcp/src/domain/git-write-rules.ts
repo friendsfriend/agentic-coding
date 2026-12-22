@@ -133,9 +133,23 @@ export function gitWriteArgs(
 				args: [
 					"stash",
 					"push",
+					...(request.paths?.length ? ["--include-untracked"] : []),
 					...(request.message ? ["-m", request.message] : []),
+					...(request.paths?.length ? ["--", ...request.paths] : []),
 				],
 				timeoutMs: 60_000,
+			};
+		case "discard-paths":
+			return {
+				args: [
+					"restore",
+					"--source=HEAD",
+					"--staged",
+					"--worktree",
+					"--",
+					...request.paths,
+				],
+				timeoutMs: 30_000,
 			};
 		case "merge":
 			return {

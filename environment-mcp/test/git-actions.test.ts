@@ -459,6 +459,89 @@ test("history returns real commit details, refs and reflog entries", async () =>
 	}
 });
 
+test("discard-paths and path-scoped stash handle modified, renamed, staged-new, untracked and bracketed paths", async () => {
+	const root = fs.realpathSync(
+		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-git-discard-")),
+	);
+	try {
+		const repo = repository(root);
+		const service = createGitActionService();
+		fs.mkdirSync(path.join(repo, "app", "[id]"), { recursive: true });
+		fs.writeFileSync(path.join(repo, "app", "[id]", "page.ts"), "v1\n");
+		fs.writeFileSync(path.join(repo, "keep.txt"), "keep-v1\n");
+		fs.writeFileSync(path.join(repo, "old.txt"), "old-v1\n");
+		git(repo, "add", ".");
+		git(repo, "commit", "--quiet", "-m", "base");
+
+		// Modify bracketed path, modify keep.txt, rename old.txt -> new.txt, stage added.txt, add untracked.txt
+		fs.writeFileSync(path.join(repo, "app", "[id]", "page.ts"), "v2\n");
+		fs.writeFileSync(path.join(repo, "keep.txt"), "keep-v2\n");
+		git(repo, "mv", "old.txt", "new.txt");
+		fs.writeFileSync(path.join(repo, "added.txt"), "added\n");
+		git(repo, "add", "added.txt");
+		fs.writeFileSync(path.join(repo, "untracked.txt"), "temp\n");
+
+		// Stash only app/[id]/page.ts — keep.txt must remain modified
+		const stashPreview = await service.write(
+			repo,
+			{ action: "stash", paths: ["app/[id]/page.ts"] },
+			"stash-paths-1",
+			undefined,
+			signal(),
+		);
+		expect(stashPreview.status).toBe("confirmation-required");
+		const stashApplied = await service.write(
+			repo,
+			{ action: "stash", paths: ["app/[id]/page.ts"] },
+			"stash-paths-1",
+			stashPreview.digest,
+			signal(),
+		);
+		expect(stashApplied.status).toBe("completed");
+		expect(
+			fs.readFileSync(path.join(repo, "app", "[id]", "page.ts"), "utf8"),
+		).toBe("v1\n");
+		expect(fs.readFileSync(path.join(repo, "keep.txt"), "utf8")).toBe(
+			"keep-v2\n",
+		);
+
+		// Discard renamed, staged-new, and untracked paths together
+		const discardReq = {
+			action: "discard-paths" as const,
+			paths: ["new.txt", "added.txt", "untracked.txt"],
+		};
+		const discardPreview = await service.write(
+			repo,
+			discardReq,
+			"discard-paths-1",
+			undefined,
+			signal(),
+		);
+		expect(discardPreview.status).toBe("confirmation-required");
+		const discardApplied = await service.write(
+			repo,
+			discardReq,
+			"discard-paths-1",
+			discardPreview.digest,
+			signal(),
+		);
+		expect(discardApplied.status).toBe("completed");
+		expect(fs.existsSync(path.join(repo, "old.txt"))).toBe(true);
+		expect(fs.readFileSync(path.join(repo, "old.txt"), "utf8")).toBe(
+			"old-v1\n",
+		);
+		expect(fs.existsSync(path.join(repo, "new.txt"))).toBe(false);
+		expect(fs.existsSync(path.join(repo, "added.txt"))).toBe(false);
+		expect(fs.existsSync(path.join(repo, "untracked.txt"))).toBe(false);
+		// keep.txt was untouched
+		expect(fs.readFileSync(path.join(repo, "keep.txt"), "utf8")).toBe(
+			"keep-v2\n",
+		);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("remote checkout creates a tracking branch but never overwrites an existing local branch", async () => {
 	const root = fs.realpathSync(
 		fs.mkdtempSync(path.join(os.tmpdir(), "mcp-git-tracking-")),

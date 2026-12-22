@@ -31,7 +31,7 @@ import {
 } from "../../domain/git-presentation.ts";
 import { gitWriteArgs } from "../../domain/git-write-rules.ts";
 import type { RepositoryFamily } from "../../domain/workspace.ts";
-import { gitPathContext } from "./git-status.ts";
+import { gitPathContext, readGitChanges } from "./git-status.ts";
 
 const outputLimit = 64 * 1024;
 
@@ -1178,6 +1178,136 @@ export async function runGitWrite(
 	signal: AbortSignal,
 ): Promise<GitActionOutcome> {
 	try {
+		if (request.action === "discard-paths") {
+			const literalEnv = { GIT_LITERAL_PATHSPECS: "1" };
+			const changes = await readGitChanges(repository, signal);
+			if (changes.note) {
+				return {
+					repository,
+					action: request.action,
+					status: "failed",
+					output: "",
+					truncated: false,
+					reason: "unavailable",
+				};
+			}
+			const byPath = new Map(
+				changes.changes.map((change) => [change.path, change]),
+			);
+			const headCheck = await capture(
+				repository,
+				["rev-parse", "--verify", "HEAD"],
+				signal,
+				3000,
+			);
+			const hasHead = headCheck.code === 0;
+			const untracked: string[] = [];
+			const nonUntracked: string[] = [];
+			const renameSources: string[] = [];
+			for (const file of request.paths) {
+				const change = byPath.get(file);
+				if (change?.kind === "untracked") {
+					untracked.push(file);
+				} else {
+					nonUntracked.push(file);
+					if (change?.kind === "renamed" && change.originalPath) {
+						renameSources.push(change.originalPath);
+					}
+				}
+			}
+			const inHead = new Set<string>();
+			if (hasHead && (nonUntracked.length > 0 || renameSources.length > 0)) {
+				const candidates = [...new Set([...nonUntracked, ...renameSources])];
+				const lsRes = await capture(
+					repository,
+					["ls-tree", "--name-only", "-z", "HEAD", "--", ...candidates],
+					signal,
+					10_000,
+					literalEnv,
+				);
+				if (lsRes.code !== 0 || lsRes.truncated) {
+					return {
+						repository,
+						action: request.action,
+						status: "failed",
+						output: redactRemoteCredentials(lsRes.stderr.trim()),
+						truncated: lsRes.truncated,
+						reason: lsRes.timedOut ? "timeout" : "git-failed",
+					};
+				}
+				for (const entry of lsRes.stdout.split("\0")) {
+					if (entry) inHead.add(entry);
+				}
+			}
+			const toRemove: string[] = [];
+			const toRestoreSet = new Set<string>();
+			for (const file of nonUntracked) {
+				if (inHead.has(file)) {
+					toRestoreSet.add(file);
+				} else {
+					toRemove.push(file);
+				}
+			}
+			for (const src of renameSources) {
+				if (inHead.has(src)) {
+					toRestoreSet.add(src);
+				}
+			}
+			const toRestore = [...toRestoreSet];
+			const steps: string[][] = [];
+			if (toRemove.length > 0) {
+				steps.push(["rm", "-f", "--ignore-unmatch", "--", ...toRemove]);
+			}
+			if (toRestore.length > 0) {
+				steps.push([
+					"restore",
+					"--source=HEAD",
+					"--staged",
+					"--worktree",
+					"--",
+					...toRestore,
+				]);
+			}
+			if (untracked.length > 0) {
+				steps.push(["clean", "-fd", "--", ...untracked]);
+			}
+			const outputs: string[] = [];
+			let truncated = false;
+			for (const step of steps) {
+				const stepRes = await capture(
+					repository,
+					step,
+					signal,
+					30_000,
+					literalEnv,
+				);
+				truncated = truncated || stepRes.truncated;
+				const text = redactRemoteCredentials(
+					[stepRes.stdout, stepRes.stderr]
+						.filter((value) => value.trim())
+						.join("\n")
+						.trim(),
+				);
+				if (text) outputs.push(text);
+				if (stepRes.code !== 0) {
+					return {
+						repository,
+						action: request.action,
+						status: "failed",
+						output: outputs.join("\n"),
+						truncated,
+						reason: stepRes.timedOut ? "timeout" : "git-failed",
+					};
+				}
+			}
+			return {
+				repository,
+				action: request.action,
+				status: "completed",
+				output: outputs.join("\n"),
+				truncated,
+			};
+		}
 		const stagesAll =
 			request.action === "commit-all" || request.action === "commit-amend";
 		const stagesPaths =
@@ -1220,9 +1350,17 @@ export async function runGitWrite(
 				? request.passphrase
 				: undefined;
 		const askpass = passphrase ? createSshAskpass(passphrase) : undefined;
+		const literalEnv =
+			request.action === "stash" && request.paths?.length
+				? { GIT_LITERAL_PATHSPECS: "1" }
+				: undefined;
+		const execEnv =
+			askpass?.env || literalEnv
+				? { ...askpass?.env, ...literalEnv }
+				: undefined;
 		let result: Awaited<ReturnType<typeof capture>>;
 		try {
-			result = await capture(repository, args, signal, timeoutMs, askpass?.env);
+			result = await capture(repository, args, signal, timeoutMs, execEnv);
 		} finally {
 			askpass?.cleanup();
 		}

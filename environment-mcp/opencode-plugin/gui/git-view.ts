@@ -1,6 +1,7 @@
 import ui from "@opencode/ui";
 import {
 	buildPathTree,
+	filesInFolder,
 	filterGitBranches,
 	filterGitFiles,
 	type GitBranchInfo,
@@ -476,6 +477,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		payload: Record<string, unknown>,
 		confirmDigest?: string,
 		onSuccess?: () => void,
+		skipConfirmBanner?: boolean,
 	) {
 		if (busy) return;
 		busy = true;
@@ -500,7 +502,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			if (parsed && parsed.status === "confirmation-required") {
 				const actionName =
 					typeof payload.action === "string" ? payload.action : parsed.action;
-				if (!confirmDigest && !gitWriteNeedsConfirmation(actionName)) {
+				if (
+					!confirmDigest &&
+					(skipConfirmBanner || !gitWriteNeedsConfirmation(actionName))
+				) {
 					const applyRes = await invokeCapability(
 						"env_git_write",
 						{
@@ -606,6 +611,249 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		}
 	}
 
+	function runBatchGitStageAction(
+		action: "stage" | "unstage",
+		label: string,
+		directory: string,
+		paths: readonly string[],
+	) {
+		if (busy || paths.length === 0) return;
+		if (paths.length === 1) {
+			const only = paths[0];
+			if (only) {
+				runGitAction(label, directory, { action, path: only }, only);
+			}
+			return;
+		}
+		busy = true;
+		changed.Fire();
+		task.spawn(async () => {
+			let failedError = "";
+			for (const filePath of paths) {
+				if (directory !== loadedDirectory) {
+					busy = false;
+					changed.Fire();
+					return;
+				}
+				const res = await invokeCapability(
+					"env_git_action",
+					{ repository: directory, session: true, action, path: filePath },
+					directory,
+				);
+				if (!res.ok) {
+					failedError = res.error;
+					break;
+				}
+				const data = res.result as Record<string, unknown> | undefined;
+				const outcomeStatus =
+					typeof data?.status === "string" ? data.status : "";
+				if (outcomeStatus === "refused" || outcomeStatus === "failed") {
+					failedError =
+						(typeof data?.output === "string" && data.output.trim()) ||
+						(typeof data?.reason === "string" && data.reason) ||
+						`${label} ${outcomeStatus}.`;
+					break;
+				}
+			}
+			busy = false;
+			if (failedError) {
+				Toast.Error("Git", failedError);
+			} else {
+				Toast.Success("Git", `${label} completed.`);
+			}
+			if (directory === loadedDirectory) {
+				loadStatus(directory);
+				if (selectedFilePath && paths.includes(selectedFilePath)) {
+					loadFileDiff(directory, selectedFilePath, diffSide);
+				}
+			}
+			changed.Fire();
+		});
+	}
+
+	function promptCommitPaths(
+		directory: string,
+		targetLabel: string,
+		paths: readonly string[],
+	) {
+		if (busy || paths.length === 0) return;
+		task.spawn(async () => {
+			const entered = await Dialog.PromptAsync({
+				title: "Commit changes",
+				body: `Commit ${targetLabel} (${paths.length} file${paths.length === 1 ? "" : "s"}).`,
+				placeholder: "Commit message…",
+				confirmLabel: "Commit",
+			});
+			const message = entered?.trim();
+			if (!message || directory !== loadedDirectory) return;
+			executeGitWrite(
+				`Commit ${targetLabel}`,
+				directory,
+				{ action: "commit-paths", paths, message },
+				undefined,
+				() => {
+					if (selectedFilePath && paths.includes(selectedFilePath)) {
+						selectedFilePath = "";
+						fileDiff = null;
+						fileDiffDoc = null;
+					}
+				},
+			);
+		});
+	}
+
+	function promptDiscardPaths(
+		directory: string,
+		targetLabel: string,
+		paths: readonly string[],
+	) {
+		if (busy || paths.length === 0) return;
+		task.spawn(async () => {
+			const confirmed = await Dialog.ConfirmAsync({
+				title: "Discard changes",
+				body: `Permanently discard uncommitted changes in ${targetLabel} (${paths.length} file${paths.length === 1 ? "" : "s"})? This cannot be undone.`,
+				confirmLabel: "Discard",
+				destructive: true,
+			});
+			if (!confirmed || directory !== loadedDirectory) return;
+			executeGitWrite(
+				`Discard ${targetLabel}`,
+				directory,
+				{ action: "discard-paths", paths },
+				undefined,
+				() => {
+					if (selectedFilePath && paths.includes(selectedFilePath)) {
+						selectedFilePath = "";
+						fileDiff = null;
+						fileDiffDoc = null;
+					}
+				},
+				true,
+			);
+		});
+	}
+
+	interface MenuPosition {
+		readonly anchorKey: string;
+		readonly x?: number;
+		readonly y?: number;
+	}
+
+	function menuPlacement(
+		pos: MenuPosition,
+	): Pick<MenuOpenSpec, "anchorKey" | "x" | "y" | "side" | "align"> {
+		if (typeof pos.x === "number" && typeof pos.y === "number") {
+			return { x: pos.x, y: pos.y };
+		}
+		return { anchorKey: pos.anchorKey, side: "bottom", align: "end" };
+	}
+
+	function openChangesItemMenu(
+		directory: string,
+		targetLabel: string,
+		targetFiles: readonly GitFileChange[],
+		isFolder: boolean,
+		pos: MenuPosition,
+	) {
+		if (busy || targetFiles.length === 0) return;
+		const unstaged = targetFiles.filter((f) => f.worktree || !f.staged);
+		const staged = targetFiles.filter((f) => f.staged);
+		const paths = targetFiles.map((f) => f.path);
+		const overLimit = paths.length > 256;
+		const items: MenuEntry[] = [];
+		if (unstaged.length > 0) {
+			items.push({
+				id: "stage",
+				title: isFolder ? `Stage folder (${unstaged.length})` : "Stage",
+				icon: "plus",
+			});
+		}
+		if (staged.length > 0) {
+			items.push({
+				id: "unstage",
+				title: isFolder ? `Unstage folder (${staged.length})` : "Unstage",
+				icon: "minus",
+			});
+		}
+		if (items.length > 0) {
+			items.push({ kind: "separator" });
+		}
+		items.push(
+			{
+				id: "commit",
+				title: isFolder ? `Commit folder (${paths.length})…` : "Commit file…",
+				icon: "check",
+				enabled: !overLimit,
+				detail: overLimit ? "Max 256 files" : undefined,
+			},
+			{
+				id: "stash",
+				title: isFolder ? `Stash folder (${paths.length})` : "Stash file",
+				icon: "archive",
+				enabled: !overLimit,
+				detail: overLimit ? "Max 256 files" : undefined,
+			},
+			{ kind: "separator" },
+			{
+				id: "discard",
+				title: isFolder
+					? `Discard folder (${paths.length})…`
+					: "Discard changes…",
+				icon: "trash",
+				danger: true,
+				enabled: !overLimit,
+				detail: overLimit ? "Max 256 files" : undefined,
+			},
+		);
+		task.spawn(async () => {
+			const picked = await Menu.OpenAsync({
+				...menuPlacement(pos),
+				label: targetLabel,
+				items,
+			});
+			if (!picked || directory !== loadedDirectory) return;
+			switch (picked) {
+				case "stage":
+					runBatchGitStageAction(
+						"stage",
+						`Stage ${targetLabel}`,
+						directory,
+						unstaged.map((f) => f.path),
+					);
+					break;
+				case "unstage":
+					runBatchGitStageAction(
+						"unstage",
+						`Unstage ${targetLabel}`,
+						directory,
+						staged.map((f) => f.path),
+					);
+					break;
+				case "commit":
+					promptCommitPaths(directory, targetLabel, paths);
+					break;
+				case "stash":
+					executeGitWrite(
+						`Stash ${targetLabel}`,
+						directory,
+						{ action: "stash", paths },
+						undefined,
+						() => {
+							if (selectedFilePath && paths.includes(selectedFilePath)) {
+								selectedFilePath = "";
+								fileDiff = null;
+								fileDiffDoc = null;
+							}
+						},
+					);
+					break;
+				case "discard":
+					promptDiscardPaths(directory, targetLabel, paths);
+					break;
+			}
+		});
+	}
+
 	function renderTreeFolderRow(
 		view: View,
 		entry: {
@@ -616,9 +864,14 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			readonly count: number;
 		},
 		collapsedSet: Set<string>,
+		contextMenu?: {
+			readonly key: string;
+			readonly onContextMenu: UiHandler;
+		},
 	): UiNode {
 		return ui.frame(
 			{
+				...(contextMenu ? { key: contextMenu.key } : {}),
 				direction: "row",
 				w: "full",
 				pl: 6 + entry.depth * 14,
@@ -628,7 +881,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				align: "center",
 				radius: 4,
 				hover: "surface-hover",
-				help: entry.id,
+				help: contextMenu ? `${entry.id} (right-click for actions)` : entry.id,
 				onPress: view.Handler(() => {
 					if (collapsedSet.has(entry.id)) {
 						collapsedSet.delete(entry.id);
@@ -637,6 +890,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					}
 					changed.Fire();
 				}),
+				...(contextMenu ? { onContextMenu: contextMenu.onContextMenu } : {}),
 			},
 			[
 				ui.text(entry.collapsed ? "▸" : "▾", {
@@ -671,8 +925,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	): UiNode {
 		const file = entry.item;
 		const isSelected = file.path === selectedFilePath;
+		const rowKey = `git-change-file:${file.path}`;
 		return ui.frame(
 			{
+				key: rowKey,
 				direction: "row",
 				w: "full",
 				pl: 8 + entry.depth * 14,
@@ -684,8 +940,8 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				fill: isSelected ? "surface-selected" : undefined,
 				hover: isSelected ? undefined : "surface-hover",
 				help: file.originalPath
-					? `${file.originalPath} → ${file.path}`
-					: file.path,
+					? `${file.originalPath} → ${file.path} (right-click for actions)`
+					: `${file.path} (right-click for actions)`,
 				onPress: view.Handler(() => {
 					const defaultSide: GitDiffSide =
 						file.staged && !file.worktree
@@ -695,6 +951,13 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 								: "all";
 					loadFileDiff(directory, file.path, defaultSide);
 				}),
+				onContextMenu: view.Handler((ev) =>
+					openChangesItemMenu(directory, entry.name, [file], false, {
+						anchorKey: rowKey,
+						x: ev.x,
+						y: ev.y,
+					}),
+				),
 			},
 			[
 				ui.text(gitKindGlyph(file.status), {
@@ -987,11 +1250,33 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 								filtered,
 								(file) => file.path,
 								collapsedChangeDirs,
-							).map((entry) =>
-								entry.kind === "folder"
-									? renderTreeFolderRow(view, entry, collapsedChangeDirs)
-									: renderFileTreeLeaf(view, directory, entry),
-							),
+							).map((entry) => {
+								if (entry.kind === "folder") {
+									const folderKey = `git-change-folder:${entry.id}`;
+									return renderTreeFolderRow(view, entry, collapsedChangeDirs, {
+										key: folderKey,
+										onContextMenu: view.Handler((ev) => {
+											const folderFiles = filesInFolder(
+												filtered,
+												(file) => file.path,
+												entry.id,
+											);
+											openChangesItemMenu(
+												directory,
+												entry.id,
+												folderFiles,
+												true,
+												{
+													anchorKey: folderKey,
+													x: ev.x,
+													y: ev.y,
+												},
+											);
+										}),
+									});
+								}
+								return renderFileTreeLeaf(view, directory, entry);
+							}),
 						),
 			],
 		);
@@ -1361,7 +1646,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	function openLocalBranchMenu(
 		directory: string,
 		branch: GitBranchInfo,
-		anchorKey: string,
+		pos: MenuPosition,
 	) {
 		if (busy) return;
 		const currentBranch = statusSummary?.branch ?? "current";
@@ -1417,9 +1702,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		}
 		task.spawn(async () => {
 			const picked = await Menu.OpenAsync({
-				anchorKey,
-				side: "bottom",
-				align: "end",
+				...menuPlacement(pos),
 				label: branch.name,
 				items,
 			});
@@ -1470,14 +1753,12 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	function openRemoteBranchMenu(
 		directory: string,
 		branchName: string,
-		anchorKey: string,
+		pos: MenuPosition,
 	) {
 		if (busy) return;
 		task.spawn(async () => {
 			const picked = await Menu.OpenAsync({
-				anchorKey,
-				side: "bottom",
-				align: "end",
+				...menuPlacement(pos),
 				label: branchName,
 				items: [{ id: "checkout-remote", title: "Checkout", icon: "branch" }],
 			});
@@ -1594,8 +1875,12 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 									}
 									const b = entry.item;
 									const rowKey = `git-local-branch:${b.name}`;
-									const openMenu = view.Handler(() =>
-										openLocalBranchMenu(directory, b, rowKey),
+									const openMenu = view.Handler((ev) =>
+										openLocalBranchMenu(directory, b, {
+											anchorKey: rowKey,
+											x: ev.x,
+											y: ev.y,
+										}),
 									);
 									return ui.frame(
 										{
@@ -1694,8 +1979,12 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 									}
 									const rb = entry.item;
 									const rowKey = `git-remote-branch:${rb.name}`;
-									const openMenu = view.Handler(() =>
-										openRemoteBranchMenu(directory, rb.name, rowKey),
+									const openMenu = view.Handler((ev) =>
+										openRemoteBranchMenu(directory, rb.name, {
+											anchorKey: rowKey,
+											x: ev.x,
+											y: ev.y,
+										}),
 									);
 									return ui.frame(
 										{

@@ -84,4 +84,24 @@ test("push commands select an exact tag or lease and never put credentials in ar
 	expect(
 		gitWriteArgs({ action: "push-tag", name: "v1", remote: "origin" }).args,
 	).toEqual(["push", "origin", "refs/tags/v1"]);
+	expect(
+		gitWriteArgs({ action: "stash", paths: ["src/a.ts", "src/b.ts"] }).args,
+	).toEqual([
+		"stash",
+		"push",
+		"--include-untracked",
+		"--",
+		"src/a.ts",
+		"src/b.ts",
+	]);
+	expect(
+		gitWriteArgs({ action: "discard-paths", paths: ["src/a.ts"] }).args,
+	).toEqual([
+		"restore",
+		"--source=HEAD",
+		"--staged",
+		"--worktree",
+		"--",
+		"src/a.ts",
+	]);
 });

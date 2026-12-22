@@ -213,7 +213,8 @@ export type GitWriteRequest =
 			paths: readonly string[];
 			message: string;
 	  }
-	| { action: "stash"; message?: string }
+	| { action: "stash"; message?: string; paths?: readonly string[] }
+	| { action: "discard-paths"; paths: readonly string[] }
 	| { action: "merge"; branch: string }
 	| { action: "rebase"; branch: string }
 	| { action: "rebase-abort" };

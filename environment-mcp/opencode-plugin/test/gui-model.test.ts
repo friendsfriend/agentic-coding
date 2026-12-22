@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	applyOwnedStatus,
 	buildPathTree,
+	filesInFolder,
 	filterApps,
 	filterGitBranches,
 	filterGitFiles,
@@ -290,7 +291,19 @@ describe("environment-mcp gui model", () => {
 		});
 		expect(preview?.status).toBe("confirmation-required");
 		expect(gitWriteNeedsConfirmation("stash-drop")).toBe(true);
+		expect(gitWriteNeedsConfirmation("discard-paths")).toBe(true);
 		expect(gitWriteNeedsConfirmation("commit")).toBe(false);
+		expect(
+			filesInFolder(
+				[
+					{ path: "src/ui/a.ts" },
+					{ path: "src/ui2/b.ts" },
+					{ path: "src/ui/c.ts" },
+				],
+				(item) => item.path,
+				"src/ui",
+			).map((item) => item.path),
+		).toEqual(["src/ui/a.ts", "src/ui/c.ts"]);
 
 		const tree = buildPathTree(
 			[{ path: "src/ui/a.ts" }, { path: "src/ui/b.ts" }, { path: "README.md" }],
