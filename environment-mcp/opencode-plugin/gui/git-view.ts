@@ -3597,7 +3597,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			{
 				id: "fetch",
 				title: "Fetch",
-				icon: "refresh",
+				icon: "git-fetch",
 				enabled: !busy,
 			},
 			{ id: "copy-url", title: "Copy URL", icon: "copy" },
@@ -3926,7 +3926,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						: null,
 					ui.spacer(),
 					ui.iconButton({
-						icon: "refresh",
+						icon: "git-fetch",
 						label: "Fetch",
 						help: "Fetch from remote",
 						size: "small",
