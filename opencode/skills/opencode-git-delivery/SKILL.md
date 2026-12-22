@@ -51,3 +51,10 @@ If a PR is created or updated during the interaction show it using the browse to
 Also verify the pipeline succeeds by creating an automation that checks the status. 
 This should not need an agent ping on each check. 
 Only if the pipeline finished fully the agent needs to be notified.
+Once the pipeline finishes successfully and a deployment is available, ask the user if it should be deployed to dev for testing. 
+If he agrees, trigger the deployment via browse in the pipeline.
+Create an automation to watch the merge status of the merge request. Once it is merged offer a multi-choice selection for:
+* Deploying the resulting pipeline (if deployment is available, offer one option per stage) -> If chosen add an automation to wait for the success of the pipeline and trigger the deployment
+* Cherry picking and deploying the commit to quality (if deployment is available, offer one option per stage) -> If chosen cherry pick, push and add an automation to wait for the success of the pipeline and trigger the deployment
+* Cherry picking and deploying the commit to the latest release branch(if deployment is available, offer one option per stage) -> If chosen cherry pick, push and add an automation to wait for the success of the pipeline and trigger the deployment
+
