@@ -10,6 +10,8 @@ export type GitWorktreeSubTab = "worktrees" | "remotes";
 
 export type AppDetailSubTab = "targets" | "endpoints" | "logs" | "stats";
 
+export type TelemetryTab = "traces" | "metrics";
+
 export interface KeyboardTreeItem {
 	readonly key: string;
 	readonly kind: "folder" | "leaf";
@@ -63,6 +65,8 @@ export const ENV_APP_DETAIL_SUBTABS: readonly AppDetailSubTab[] = [
 	"logs",
 	"stats",
 ];
+
+export const TELEMETRY_TABS: readonly TelemetryTab[] = ["traces", "metrics"];
 
 export function cycleValue<T>(
 	values: readonly T[],

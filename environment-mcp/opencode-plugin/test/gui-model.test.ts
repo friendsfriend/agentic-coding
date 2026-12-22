@@ -10,8 +10,12 @@ import {
 	filterApps,
 	filterGitBranches,
 	filterGitFiles,
+	filterTelemetryAppOptions,
+	filterTelemetryMetrics,
+	filterTelemetryTraces,
 	firstOpenUrlForApp,
 	formatBytes,
+	formatDurationMs,
 	formatUrlPortLabel,
 	gitFileLineSummary,
 	gitKindGlyph,
@@ -38,6 +42,8 @@ import {
 	parseProviderMatches,
 	parsePushHealth,
 	parseStartedTargetsFromHistory,
+	parseTelemetrySnapshot,
+	parseTelemetryTraceDetail,
 	summarizeWorkloads,
 	tokenizeLogLine,
 	validateRebasePlan,
@@ -878,5 +884,159 @@ describe("environment-mcp gui model", () => {
 		expect(
 			accessTokens.some((t) => t.kind === "error" && t.text === "502"),
 		).toBe(true);
+	});
+
+	test("parses OTel telemetry snapshots, filters traces/metrics by app & search, and builds stacked waterfall rows", () => {
+		const apiSnap = parseTelemetrySnapshot(
+			{
+				app: "api",
+				transport: "loopback",
+				bytes: 1024,
+				traces: [
+					{
+						traceId: "a".repeat(32),
+						root: "GET /orders",
+						serviceName: "orders-api",
+						spanCount: 3,
+						startTime: 1000,
+						endTime: 1200,
+						durationMs: 200,
+						errors: 1,
+					},
+				],
+				metrics: [
+					{
+						name: "http.server.duration",
+						description: "HTTP request duration",
+						unit: "ms",
+						type: "histogram",
+						serviceName: "orders-api",
+						dataPoints: [
+							{
+								time: 1200,
+								count: 4,
+								sum: 100,
+								min: 10,
+								max: 45,
+								attributes: { route: "/orders" },
+							},
+						],
+					},
+				],
+			},
+			"api",
+		);
+		const webSnap = parseTelemetrySnapshot(
+			{
+				app: "web",
+				transport: "loopback",
+				bytes: 512,
+				traces: [
+					{
+						traceId: "b".repeat(32),
+						root: "render /home",
+						spanCount: 1,
+						startTime: 1100,
+						endTime: 1150,
+						errors: 0,
+					},
+				],
+				metrics: [
+					{
+						name: "ui.renders",
+						type: "sum",
+						unit: "1",
+						dataPoints: [{ time: 1150, value: 12, attributes: {} }],
+					},
+				],
+			},
+			"web",
+		);
+
+		const allTraces = [...apiSnap.traces, ...webSnap.traces];
+		expect(filterTelemetryTraces(allTraces, "all", "")).toHaveLength(2);
+		expect(
+			filterTelemetryTraces(allTraces, "api", "").map((t) => t.app),
+		).toEqual(["api"]);
+		expect(
+			filterTelemetryTraces(allTraces, "all", "orders").map((t) => t.root),
+		).toEqual(["GET /orders"]);
+
+		const allMetrics = [...apiSnap.metrics, ...webSnap.metrics];
+		expect(filterTelemetryMetrics(allMetrics, "web", "")).toHaveLength(1);
+		expect(
+			filterTelemetryMetrics(allMetrics, "all", "/orders").map((m) => m.name),
+		).toEqual(["http.server.duration"]);
+		expect(apiSnap.metrics[0]?.latestValueDisplay).toBe(
+			"n=4 · avg=25 ms · 10–45 ms",
+		);
+		expect(webSnap.metrics[0]?.latestValueDisplay).toBe("12");
+
+		const detail = parseTelemetryTraceDetail(
+			{
+				app: "api",
+				trace: {
+					traceId: "a".repeat(32),
+					tree: [
+						{
+							spanId: "1".repeat(16),
+							name: "GET /orders",
+							kind: "server",
+							status: "1",
+							startTime: 1000,
+							endTime: 1200,
+							durationMs: 200,
+							attributes: { "http.method": "GET" },
+							children: [
+								{
+									spanId: "2".repeat(16),
+									parentSpanId: "1".repeat(16),
+									name: "SELECT orders",
+									kind: "client",
+									status: "2",
+									statusMessage: "timeout",
+									startTime: 1050,
+									endTime: 1150,
+									durationMs: 100,
+									attributes: { "db.system": "postgres" },
+									events: [{ time: 1140, name: "exception", attributes: {} }],
+									children: [],
+								},
+							],
+						},
+					],
+				},
+			},
+			"api",
+		);
+		expect(detail?.totalDurationMs).toBe(200);
+		expect(detail?.errorCount).toBe(1);
+		expect(detail?.rows).toHaveLength(2);
+		expect(detail?.rows[0]).toMatchObject({
+			depth: 0,
+			offsetPct: 0,
+			widthPct: 100,
+			isError: false,
+		});
+		expect(detail?.rows[1]).toMatchObject({
+			depth: 1,
+			offsetMs: 50,
+			offsetPct: 25,
+			widthPct: 50,
+			isError: true,
+		});
+		expect(
+			filterTelemetryAppOptions(["web", "api", "api", "worker"], ""),
+		).toEqual([
+			{ value: "all", label: "All apps" },
+			{ value: "api", label: "api" },
+			{ value: "web", label: "web" },
+			{ value: "worker", label: "worker" },
+		]);
+		expect(filterTelemetryAppOptions(["web", "api", "worker"], "wo")).toEqual([
+			{ value: "worker", label: "worker" },
+		]);
+
+		expect(formatDurationMs(1250)).toBe("1.25s");
 	});
 });

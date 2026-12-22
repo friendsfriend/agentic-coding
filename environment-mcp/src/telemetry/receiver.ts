@@ -2,26 +2,58 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import os from "node:os";
 import { TelemetryCertificate } from "./certificate.ts";
 
+type SpanEvent = {
+	time: number;
+	name: string;
+	attributes: Record<string, string>;
+};
 type Span = {
 	traceId: string;
 	spanId: string;
 	parentSpanId?: string;
 	name: string;
+	serviceName?: string;
+	kind?: string;
 	startTime: number;
 	endTime: number;
 	status: string;
+	statusMessage?: string;
 	attributes: Record<string, string>;
+	events?: SpanEvent[];
 };
 type TreeNode = {
 	spanId: string;
 	parentSpanId?: string;
 	name: string;
+	serviceName?: string;
+	kind?: string;
 	status: string;
+	statusMessage?: string;
 	startTime: number;
 	endTime: number;
 	durationMs: number;
 	attributes: Record<string, string>;
+	events?: SpanEvent[];
 	children: TreeNode[];
+};
+type MetricPoint = {
+	time: number;
+	startTime?: number;
+	value?: number;
+	count?: number;
+	sum?: number;
+	min?: number;
+	max?: number;
+	attributes: Record<string, string>;
+};
+type MetricSeries = {
+	name: string;
+	description?: string;
+	unit?: string;
+	type: "gauge" | "sum" | "histogram" | "summary" | "unknown";
+	isMonotonic?: boolean;
+	serviceName?: string;
+	dataPoints: MetricPoint[];
 };
 const tree = (values: Span[]): TreeNode[] => {
 	const nodes = new Map<string, TreeNode>(
@@ -31,11 +63,15 @@ const tree = (values: Span[]): TreeNode[] => {
 				spanId: span.spanId,
 				...(span.parentSpanId ? { parentSpanId: span.parentSpanId } : {}),
 				name: span.name,
+				...(span.serviceName ? { serviceName: span.serviceName } : {}),
+				...(span.kind ? { kind: span.kind } : {}),
 				status: span.status,
+				...(span.statusMessage ? { statusMessage: span.statusMessage } : {}),
 				startTime: span.startTime,
 				endTime: span.endTime,
 				durationMs: Math.max(0, span.endTime - span.startTime),
 				attributes: span.attributes,
+				...(span.events?.length ? { events: span.events } : {}),
 				children: [],
 			},
 		]),
@@ -67,6 +103,54 @@ type Log = {
 };
 const text = (value: unknown) =>
 	typeof value === "string" ? value : undefined;
+const scalarText = (value: unknown) =>
+	typeof value === "string"
+		? value
+		: typeof value === "number" && Number.isFinite(value)
+			? String(value)
+			: typeof value === "boolean"
+				? String(value)
+				: undefined;
+const numberValue = (value: unknown) => {
+	const parsed =
+		typeof value === "number"
+			? value
+			: typeof value === "string" && value.trim().length > 0
+				? Number(value)
+				: Number.NaN;
+	return Number.isFinite(parsed) ? parsed : undefined;
+};
+const spanKind = (value: unknown) => {
+	if (typeof value === "number") {
+		switch (value) {
+			case 1:
+				return "internal";
+			case 2:
+				return "server";
+			case 3:
+				return "client";
+			case 4:
+				return "producer";
+			case 5:
+				return "consumer";
+			default:
+				return undefined;
+		}
+	}
+	if (typeof value === "string") {
+		const lower = value.toLowerCase().replace(/^span_kind_/, "");
+		if (
+			lower === "internal" ||
+			lower === "server" ||
+			lower === "client" ||
+			lower === "producer" ||
+			lower === "consumer"
+		) {
+			return lower;
+		}
+	}
+	return undefined;
+};
 const attributes = (raw: unknown) => {
 	if (!Array.isArray(raw)) return {};
 	const result: Record<string, string> = {};
@@ -77,14 +161,20 @@ const attributes = (raw: unknown) => {
 		const value = entry.value as Record<string, unknown> | undefined;
 		if (!key || !value) continue;
 		const selected =
-			text(value.stringValue) ??
-			text(value.boolValue) ??
-			text(value.intValue) ??
-			text(value.doubleValue);
+			scalarText(value.stringValue) ??
+			scalarText(value.boolValue) ??
+			scalarText(value.intValue) ??
+			scalarText(value.doubleValue);
 		if (selected !== undefined)
 			result[key.slice(0, 256)] = selected.slice(0, 1024);
 	}
 	return result;
+};
+const resourceServiceName = (raw: unknown) => {
+	if (!raw || typeof raw !== "object") return undefined;
+	const resource = (raw as { resource?: { attributes?: unknown } }).resource;
+	const attrs = attributes(resource?.attributes);
+	return attrs["service.name"];
 };
 const nano = (value: unknown, fallback = 0) => {
 	const parsed =
@@ -115,6 +205,7 @@ export function createTelemetryReceiver(options: {
 	const authorization = `Bearer ${token}`;
 	const spans = new Map<string, Span[]>();
 	const logs: Log[] = [];
+	const metrics = new Map<string, MetricSeries>();
 	let bytes = 0;
 	let closed = false;
 	const transport = options.transport ?? "loopback";
@@ -160,7 +251,7 @@ export function createTelemetryReceiver(options: {
 				return new Response(null, { status: 401 });
 			if (
 				request.method !== "POST" ||
-				!["/v1/traces", "/v1/logs"].includes(url.pathname)
+				!["/v1/traces", "/v1/logs", "/v1/metrics"].includes(url.pathname)
 			)
 				return new Response(null, { status: 404 });
 			const controller = new AbortController();
@@ -171,6 +262,7 @@ export function createTelemetryReceiver(options: {
 				if (bytes > 2 * 1024 * 1024) return new Response(null, { status: 413 });
 				const parsed = JSON.parse(body) as Record<string, unknown>;
 				if (url.pathname === "/v1/traces") ingestTraces(parsed);
+				else if (url.pathname === "/v1/metrics") ingestMetrics(parsed);
 				else ingestLogs(parsed);
 				return new Response(null, { status: 200 });
 			} catch {
@@ -180,12 +272,21 @@ export function createTelemetryReceiver(options: {
 			}
 		},
 	});
+	const cleanAttributes = (raw: unknown) =>
+		Object.fromEntries(
+			Object.entries(attributes(raw)).map(([key, value]) => [
+				clean(key),
+				clean(value),
+			]),
+		);
 	const ingestTraces = (payload: Record<string, unknown>) => {
 		const resourceSpans = Array.isArray(payload.resourceSpans)
 			? payload.resourceSpans
 			: [];
 		for (const resource of resourceSpans.slice(0, 64)) {
 			if (!resource || typeof resource !== "object") continue;
+			const rawService = resourceServiceName(resource);
+			const serviceName = rawService ? clean(rawService) : undefined;
 			const scopes = (resource as { scopeSpans?: unknown }).scopeSpans;
 			if (!Array.isArray(scopes)) continue;
 			for (const scope of scopes.slice(0, 64)) {
@@ -199,6 +300,25 @@ export function createTelemetryReceiver(options: {
 						trace = traceId(span.traceId),
 						name = text(span.name);
 					if (!id || !trace || !name) continue;
+					const rawStatus = span.status as
+						| { code?: unknown; message?: unknown }
+						| undefined;
+					const statusCode = scalarText(rawStatus?.code) ?? "unset";
+					const rawMessage = text(rawStatus?.message);
+					const kind = spanKind(span.kind);
+					const rawEvents = Array.isArray(span.events) ? span.events : [];
+					const events: SpanEvent[] = [];
+					for (const ev of rawEvents.slice(0, 32)) {
+						if (!ev || typeof ev !== "object") continue;
+						const record = ev as Record<string, unknown>;
+						const evName = text(record.name);
+						if (!evName) continue;
+						events.push({
+							time: nano(record.timeUnixNano),
+							name: clean(evName),
+							attributes: cleanAttributes(record.attributes),
+						});
+					}
 					const stored: Span = {
 						traceId: trace,
 						spanId: id,
@@ -206,17 +326,14 @@ export function createTelemetryReceiver(options: {
 							? { parentSpanId: spanId(span.parentSpanId) }
 							: {}),
 						name: clean(name),
+						...(serviceName ? { serviceName } : {}),
+						...(kind ? { kind } : {}),
 						startTime: nano(span.startTimeUnixNano),
 						endTime: nano(span.endTimeUnixNano),
-						status: clean(
-							text((span.status as { code?: unknown } | undefined)?.code) ??
-								"unset",
-						),
-						attributes: Object.fromEntries(
-							Object.entries(attributes(span.attributes)).map(
-								([key, value]) => [clean(key), clean(value)],
-							),
-						),
+						status: clean(statusCode),
+						...(rawMessage ? { statusMessage: clean(rawMessage) } : {}),
+						attributes: cleanAttributes(span.attributes),
+						...(events.length ? { events } : {}),
 					};
 					const selected = spans.get(trace) ?? [];
 					if (
@@ -231,6 +348,141 @@ export function createTelemetryReceiver(options: {
 			const oldest = spans.keys().next().value;
 			if (!oldest) break;
 			spans.delete(oldest);
+		}
+	};
+	const ingestMetrics = (payload: Record<string, unknown>) => {
+		const resourceMetrics = Array.isArray(payload.resourceMetrics)
+			? payload.resourceMetrics
+			: [];
+		for (const resource of resourceMetrics.slice(0, 64)) {
+			if (!resource || typeof resource !== "object") continue;
+			const rawService = resourceServiceName(resource);
+			const serviceName = rawService ? clean(rawService) : undefined;
+			const scopes = (resource as { scopeMetrics?: unknown }).scopeMetrics;
+			if (!Array.isArray(scopes)) continue;
+			for (const scope of scopes.slice(0, 64)) {
+				if (!scope || typeof scope !== "object") continue;
+				const rawMetrics = (scope as { metrics?: unknown }).metrics;
+				if (!Array.isArray(rawMetrics)) continue;
+				for (const raw of rawMetrics.slice(0, 200)) {
+					if (!raw || typeof raw !== "object") continue;
+					const metric = raw as Record<string, unknown>;
+					const rawName = text(metric.name);
+					if (!rawName) continue;
+					const name = clean(rawName);
+					const rawDesc = text(metric.description);
+					const rawUnit = text(metric.unit);
+					let type: MetricSeries["type"] = "unknown";
+					let isMonotonic: boolean | undefined;
+					let rawPoints: unknown[] = [];
+					if (metric.gauge && typeof metric.gauge === "object") {
+						type = "gauge";
+						rawPoints = Array.isArray(
+							(metric.gauge as { dataPoints?: unknown }).dataPoints,
+						)
+							? ((metric.gauge as { dataPoints: unknown[] }).dataPoints ?? [])
+							: [];
+					} else if (metric.sum && typeof metric.sum === "object") {
+						type = "sum";
+						const sumObj = metric.sum as {
+							dataPoints?: unknown;
+							isMonotonic?: unknown;
+						};
+						if (typeof sumObj.isMonotonic === "boolean") {
+							isMonotonic = sumObj.isMonotonic;
+						}
+						rawPoints = Array.isArray(sumObj.dataPoints)
+							? sumObj.dataPoints
+							: [];
+					} else if (metric.histogram && typeof metric.histogram === "object") {
+						type = "histogram";
+						rawPoints = Array.isArray(
+							(metric.histogram as { dataPoints?: unknown }).dataPoints,
+						)
+							? ((metric.histogram as { dataPoints: unknown[] }).dataPoints ??
+								[])
+							: [];
+					} else if (
+						metric.exponentialHistogram &&
+						typeof metric.exponentialHistogram === "object"
+					) {
+						type = "histogram";
+						rawPoints = Array.isArray(
+							(metric.exponentialHistogram as { dataPoints?: unknown })
+								.dataPoints,
+						)
+							? ((metric.exponentialHistogram as { dataPoints: unknown[] })
+									.dataPoints ?? [])
+							: [];
+					} else if (metric.summary && typeof metric.summary === "object") {
+						type = "summary";
+						rawPoints = Array.isArray(
+							(metric.summary as { dataPoints?: unknown }).dataPoints,
+						)
+							? ((metric.summary as { dataPoints: unknown[] }).dataPoints ?? [])
+							: [];
+					}
+					const parsedPoints: MetricPoint[] = [];
+					for (const rawPoint of rawPoints.slice(0, 64)) {
+						if (!rawPoint || typeof rawPoint !== "object") continue;
+						const pt = rawPoint as Record<string, unknown>;
+						const value = numberValue(pt.asDouble) ?? numberValue(pt.asInt);
+						const count = numberValue(pt.count);
+						const sum = numberValue(pt.sum);
+						const min = numberValue(pt.min);
+						const max = numberValue(pt.max);
+						const startTime = pt.startTimeUnixNano
+							? nano(pt.startTimeUnixNano)
+							: undefined;
+						parsedPoints.push({
+							time: nano(pt.timeUnixNano),
+							...(startTime !== undefined ? { startTime } : {}),
+							...(value !== undefined ? { value } : {}),
+							...(count !== undefined ? { count } : {}),
+							...(sum !== undefined ? { sum } : {}),
+							...(min !== undefined ? { min } : {}),
+							...(max !== undefined ? { max } : {}),
+							attributes: cleanAttributes(pt.attributes),
+						});
+					}
+					if (parsedPoints.length === 0) continue;
+					const existing = metrics.get(name);
+					const combined = [
+						...(existing?.dataPoints ?? []),
+						...parsedPoints,
+					].slice(-50);
+					metrics.set(name, {
+						name,
+						...(rawDesc
+							? { description: clean(rawDesc) }
+							: existing?.description
+								? { description: existing.description }
+								: {}),
+						...(rawUnit
+							? { unit: clean(rawUnit) }
+							: existing?.unit
+								? { unit: existing.unit }
+								: {}),
+						type: type !== "unknown" ? type : (existing?.type ?? "unknown"),
+						...(isMonotonic !== undefined
+							? { isMonotonic }
+							: existing?.isMonotonic !== undefined
+								? { isMonotonic: existing.isMonotonic }
+								: {}),
+						...(serviceName
+							? { serviceName }
+							: existing?.serviceName
+								? { serviceName: existing.serviceName }
+								: {}),
+						dataPoints: combined,
+					});
+				}
+			}
+		}
+		while (metrics.size > 200) {
+			const oldest = metrics.keys().next().value;
+			if (!oldest) break;
+			metrics.delete(oldest);
 		}
 	};
 	const ingestLogs = (payload: Record<string, unknown>) => {
@@ -309,7 +561,7 @@ export function createTelemetryReceiver(options: {
 				service: {
 					telemetry: { logs: { level: "info" } },
 					pipelines: Object.fromEntries(
-						["traces", "logs"].map((mode) => [
+						["traces", "logs", "metrics"].map((mode) => [
 							mode,
 							{
 								receivers: ["otlp"],
@@ -328,8 +580,9 @@ export function createTelemetryReceiver(options: {
 					OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${server.port}`,
 					OTEL_EXPORTER_OTLP_PROTOCOL: "http/json",
 					OTEL_EXPORTER_OTLP_HEADERS: `authorization=${encodeURIComponent(authorization)}`,
+					OTEL_EXPORTER_OTLP_METRICS_PROTOCOL: "http/json",
 					OTEL_RESOURCE_ATTRIBUTES: `environment.app=${options.app},environment.scope=${options.scope}`,
-					OTEL_METRICS_EXPORTER: "none",
+					OTEL_METRICS_EXPORTER: "otlp",
 				}
 			: {};
 	return {
@@ -346,8 +599,9 @@ export function createTelemetryReceiver(options: {
 				OTEL_EXPORTER_OTLP_CERTIFICATE: "/environment-mcp-otel-ca.pem",
 				OTEL_EXPORTER_OTLP_TRACES_PROTOCOL: "http/json",
 				OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: "http/json",
+				OTEL_EXPORTER_OTLP_METRICS_PROTOCOL: "http/json",
 				OTEL_RESOURCE_ATTRIBUTES: `environment.app=${options.app},environment.scope=${options.scope}`,
-				OTEL_METRICS_EXPORTER: "none",
+				OTEL_METRICS_EXPORTER: "otlp",
 				OTEL_TRACES_EXPORTER: "otlp",
 				OTEL_LOGS_EXPORTER: "otlp",
 			};
@@ -363,15 +617,32 @@ export function createTelemetryReceiver(options: {
 				transport,
 				bytes,
 				logs: logs.slice(-200),
-				traces: [...spans.entries()].slice(-100).map(([id, values]) => ({
-					traceId: id,
-					spanCount: values.length,
-					startTime: Math.min(...values.map((span) => span.startTime)),
-					endTime: Math.max(...values.map((span) => span.endTime)),
-					root:
-						values.find((span) => !span.parentSpanId)?.name ?? values[0]?.name,
-					errors: values.filter((span) => span.status === "2").length,
-				})),
+				traces: [...spans.entries()].slice(-100).map(([id, values]) => {
+					const startTime = Math.min(...values.map((span) => span.startTime));
+					const endTime = Math.max(...values.map((span) => span.endTime));
+					const rootSpan =
+						values.find((span) => !span.parentSpanId) ?? values[0];
+					return {
+						traceId: id,
+						spanCount: values.length,
+						startTime,
+						endTime,
+						durationMs: Math.max(0, endTime - startTime),
+						root: rootSpan?.name,
+						...(rootSpan?.serviceName
+							? { serviceName: rootSpan.serviceName }
+							: {}),
+						errors: values.filter((span) => {
+							const status = span.status.toLowerCase();
+							return (
+								status === "2" ||
+								status === "error" ||
+								status === "status_code_error"
+							);
+						}).length,
+					};
+				}),
+				metrics: [...metrics.values()].slice(-200),
 			};
 		},
 		trace(id: string) {

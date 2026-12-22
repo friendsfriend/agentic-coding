@@ -12,6 +12,7 @@ import {
 	resolveActiveKey,
 	stepListSelection,
 	stepMenuIndex,
+	TELEMETRY_TABS,
 } from "../gui/git-keyboard";
 
 describe("git-keyboard helpers", () => {
@@ -26,6 +27,8 @@ describe("git-keyboard helpers", () => {
 		expect(cycleValue(ENV_PROVIDER_SUBTABS, "issues", -1)).toBe("pipelines");
 		expect(cycleValue(ENV_APP_DETAIL_SUBTABS, "targets", 1)).toBe("endpoints");
 		expect(cycleValue(ENV_APP_DETAIL_SUBTABS, "targets", -1)).toBe("stats");
+		expect(cycleValue(TELEMETRY_TABS, "traces", 1)).toBe("metrics");
+		expect(cycleValue(TELEMETRY_TABS, "metrics", 1)).toBe("traces");
 	});
 
 	test("resolves and steps list selection without going out of bounds", () => {

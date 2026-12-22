@@ -87,6 +87,7 @@ export function formatTelemetryResult(value: JsonObject) {
 	}
 	const logs = entries(value.logs);
 	const traces = entries(value.traces);
+	const metrics = entries(value.metrics);
 	lines.push(
 		`Telemetry · ${app} · ${clean(value.transport, 64) || "unknown"} · ${count(value.bytes) ?? 0} bytes`,
 	);
@@ -111,7 +112,18 @@ export function formatTelemetryResult(value: JsonObject) {
 		}
 		lines.push("", "Run env_telemetry with a traceId to view its tree.");
 	}
-	if (!logs.length && !traces.length)
-		lines.push("", "No captured spans or logs.");
+	if (metrics.length) {
+		lines.push("", `Metrics (${metrics.length})`);
+		for (const raw of metrics.slice(-100)) {
+			const metric = object(raw);
+			const unit = clean(metric.unit, 32);
+			const points = entries(metric.dataPoints);
+			lines.push(
+				`${clean(metric.name, 120) || "(unnamed)"} · ${clean(metric.type, 24) || "unknown"}${unit ? ` (${unit})` : ""} · ${points.length} point${points.length === 1 ? "" : "s"}`,
+			);
+		}
+	}
+	if (!logs.length && !traces.length && !metrics.length)
+		lines.push("", "No captured spans, metrics or logs.");
 	return lines.join("\n");
 }

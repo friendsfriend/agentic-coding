@@ -1990,3 +1990,458 @@ export function tokenizeLogLine(line: string): LogToken[] {
 	}
 	return tokens;
 }
+
+export interface TelemetrySpanEvent {
+	readonly time: number;
+	readonly name: string;
+	readonly attributes: Record<string, string>;
+}
+
+export interface TelemetrySpanNode {
+	readonly spanId: string;
+	readonly parentSpanId?: string;
+	readonly name: string;
+	readonly serviceName?: string;
+	readonly kind?: string;
+	readonly status: string;
+	readonly statusMessage?: string;
+	readonly startTime: number;
+	readonly endTime: number;
+	readonly durationMs: number;
+	readonly attributes: Record<string, string>;
+	readonly events: readonly TelemetrySpanEvent[];
+	readonly children: readonly TelemetrySpanNode[];
+}
+
+export interface TelemetryWaterfallRow {
+	readonly span: TelemetrySpanNode;
+	readonly depth: number;
+	readonly offsetMs: number;
+	readonly offsetPct: number;
+	readonly widthPct: number;
+	readonly isError: boolean;
+}
+
+export interface TelemetryTraceSummary {
+	readonly app: string;
+	readonly traceId: string;
+	readonly root: string;
+	readonly serviceName?: string;
+	readonly spanCount: number;
+	readonly startTime: number;
+	readonly endTime: number;
+	readonly durationMs: number;
+	readonly errors: number;
+}
+
+export interface TelemetryTraceDetail {
+	readonly app: string;
+	readonly traceId: string;
+	readonly startTime: number;
+	readonly endTime: number;
+	readonly totalDurationMs: number;
+	readonly spanCount: number;
+	readonly errorCount: number;
+	readonly tree: readonly TelemetrySpanNode[];
+	readonly rows: readonly TelemetryWaterfallRow[];
+}
+
+export interface TelemetryMetricPoint {
+	readonly time: number;
+	readonly startTime?: number;
+	readonly value?: number;
+	readonly count?: number;
+	readonly sum?: number;
+	readonly min?: number;
+	readonly max?: number;
+	readonly attributes: Record<string, string>;
+}
+
+export interface TelemetryMetricRow {
+	readonly app: string;
+	readonly name: string;
+	readonly description?: string;
+	readonly unit?: string;
+	readonly type: "gauge" | "sum" | "histogram" | "summary" | "unknown";
+	readonly isMonotonic?: boolean;
+	readonly serviceName?: string;
+	readonly dataPoints: readonly TelemetryMetricPoint[];
+	readonly latestValueDisplay: string;
+	readonly latestTime: number;
+}
+
+export interface TelemetrySnapshotParsed {
+	readonly app: string;
+	readonly transport: string;
+	readonly bytes: number;
+	readonly traces: readonly TelemetryTraceSummary[];
+	readonly metrics: readonly TelemetryMetricRow[];
+}
+
+export function isSpanError(status: string): boolean {
+	const lower = status.trim().toLowerCase();
+	return lower === "2" || lower === "error" || lower === "status_code_error";
+}
+
+export function formatSpanStatus(status: string): "error" | "ok" | "unset" {
+	const lower = status.trim().toLowerCase();
+	if (isSpanError(lower)) return "error";
+	if (lower === "1" || lower === "ok" || lower === "status_code_ok") {
+		return "ok";
+	}
+	return "unset";
+}
+
+export function formatDurationMs(ms: number): string {
+	if (!Number.isFinite(ms) || ms <= 0) return "0ms";
+	if (ms < 1) return "<1ms";
+	if (ms < 1000) return `${Math.round(ms)}ms`;
+	if (ms < 60_000) return `${(ms / 1000).toFixed(2)}s`;
+	return `${(ms / 60_000).toFixed(1)}m`;
+}
+
+export function formatTelemetryTime(ms: number): string {
+	if (!Number.isFinite(ms) || ms <= 0) return "—";
+	const date = new Date(ms);
+	if (Number.isNaN(date.getTime())) return "—";
+	return date.toISOString().slice(11, 23);
+}
+
+function formatNumberCompact(value: number): string {
+	if (!Number.isFinite(value)) return "—";
+	if (Number.isInteger(value)) return String(value);
+	if (Math.abs(value) >= 100) return value.toFixed(1);
+	if (Math.abs(value) >= 1) return value.toFixed(2);
+	return value.toPrecision(3);
+}
+
+export function formatMetricPointValue(
+	point: TelemetryMetricPoint | undefined,
+	unit?: string,
+): string {
+	if (!point) return "—";
+	const suffix = unit && unit !== "1" ? ` ${unit}` : "";
+	if (typeof point.value === "number") {
+		return `${formatNumberCompact(point.value)}${suffix}`;
+	}
+	const parts: string[] = [];
+	if (typeof point.count === "number") {
+		parts.push(`n=${formatNumberCompact(point.count)}`);
+	}
+	if (typeof point.sum === "number") {
+		if (typeof point.count === "number" && point.count > 0) {
+			parts.push(
+				`avg=${formatNumberCompact(point.sum / point.count)}${suffix}`,
+			);
+		} else {
+			parts.push(`sum=${formatNumberCompact(point.sum)}${suffix}`);
+		}
+	}
+	if (typeof point.min === "number" && typeof point.max === "number") {
+		parts.push(
+			`${formatNumberCompact(point.min)}–${formatNumberCompact(point.max)}${suffix}`,
+		);
+	}
+	return parts.length > 0 ? parts.join(" · ") : "—";
+}
+
+function parseAttributesRecord(raw: unknown): Record<string, string> {
+	const rec = asRecord(raw);
+	if (!rec) return {};
+	const out: Record<string, string> = {};
+	for (const [k, v] of Object.entries(rec)) {
+		if (typeof v === "string") out[k] = v;
+		else if (typeof v === "number" || typeof v === "boolean") {
+			out[k] = String(v);
+		}
+	}
+	return out;
+}
+
+function parseSpanNode(raw: unknown, depth = 0): TelemetrySpanNode | null {
+	if (depth > 32) return null;
+	const rec = asRecord(raw);
+	if (!rec) return null;
+	const spanId = asString(rec.spanId);
+	if (!spanId) return null;
+	const startTime = asNumber(rec.startTime, 0);
+	const endTime = asNumber(rec.endTime, startTime);
+	const durationMs =
+		typeof rec.durationMs === "number" && Number.isFinite(rec.durationMs)
+			? Math.max(0, rec.durationMs)
+			: Math.max(0, endTime - startTime);
+	const parentSpanId = asString(rec.parentSpanId);
+	const serviceName = asString(rec.serviceName);
+	const kind = asString(rec.kind);
+	const statusMessage = asString(rec.statusMessage);
+	const rawEvents = Array.isArray(rec.events) ? rec.events : [];
+	const events: TelemetrySpanEvent[] = [];
+	for (const ev of rawEvents) {
+		const evRec = asRecord(ev);
+		if (!evRec) continue;
+		const name = asString(evRec.name);
+		if (!name) continue;
+		events.push({
+			time: asNumber(evRec.time, 0),
+			name,
+			attributes: parseAttributesRecord(evRec.attributes),
+		});
+	}
+	const rawChildren = Array.isArray(rec.children) ? rec.children : [];
+	const children: TelemetrySpanNode[] = [];
+	for (const child of rawChildren) {
+		const parsed = parseSpanNode(child, depth + 1);
+		if (parsed) children.push(parsed);
+	}
+	return {
+		spanId,
+		...(parentSpanId ? { parentSpanId } : {}),
+		name: asString(rec.name, "(unnamed)"),
+		...(serviceName ? { serviceName } : {}),
+		...(kind ? { kind } : {}),
+		status: asString(rec.status, "unset"),
+		...(statusMessage ? { statusMessage } : {}),
+		startTime,
+		endTime,
+		durationMs,
+		attributes: parseAttributesRecord(rec.attributes),
+		events,
+		children,
+	};
+}
+
+export function flattenSpanTreeForWaterfall(
+	tree: readonly TelemetrySpanNode[],
+	traceStart: number,
+	totalDurationMs: number,
+): TelemetryWaterfallRow[] {
+	const rows: TelemetryWaterfallRow[] = [];
+	const denom = Math.max(1, totalDurationMs);
+	const walk = (nodes: readonly TelemetrySpanNode[], depth: number) => {
+		for (const span of nodes) {
+			if (rows.length >= 500 || depth > 24) return;
+			const offsetMs = Math.max(0, span.startTime - traceStart);
+			const rawOffsetPct = (offsetMs / denom) * 100;
+			const offsetPct = Math.max(0, Math.min(98, rawOffsetPct));
+			const rawWidthPct = (Math.max(0, span.durationMs) / denom) * 100;
+			const widthPct = Math.max(1.5, Math.min(100 - offsetPct, rawWidthPct));
+			rows.push({
+				span,
+				depth,
+				offsetMs,
+				offsetPct: Math.round(offsetPct * 10) / 10,
+				widthPct: Math.round(widthPct * 10) / 10,
+				isError: isSpanError(span.status),
+			});
+			walk(span.children, depth + 1);
+		}
+	};
+	walk(tree, 0);
+	return rows;
+}
+
+export function parseTelemetrySnapshot(
+	payload: unknown,
+	fallbackApp: string,
+): TelemetrySnapshotParsed {
+	const rec = asRecord(payload);
+	const app = asString(rec?.app, fallbackApp);
+	const transport = asString(rec?.transport, "unknown");
+	const bytes = asNumber(rec?.bytes, 0);
+	const rawTraces = Array.isArray(rec?.traces) ? rec.traces : [];
+	const traces: TelemetryTraceSummary[] = [];
+	for (const item of rawTraces) {
+		const t = asRecord(item);
+		if (!t) continue;
+		const traceId = asString(t.traceId);
+		if (!traceId) continue;
+		const startTime = asNumber(t.startTime, 0);
+		const endTime = asNumber(t.endTime, startTime);
+		const durationMs =
+			typeof t.durationMs === "number" && Number.isFinite(t.durationMs)
+				? Math.max(0, t.durationMs)
+				: Math.max(0, endTime - startTime);
+		const serviceName = asString(t.serviceName);
+		traces.push({
+			app,
+			traceId,
+			root: asString(t.root, "(unnamed)"),
+			...(serviceName ? { serviceName } : {}),
+			spanCount: asNumber(t.spanCount, 0),
+			startTime,
+			endTime,
+			durationMs,
+			errors: asNumber(t.errors, 0),
+		});
+	}
+
+	const rawMetrics = Array.isArray(rec?.metrics) ? rec.metrics : [];
+	const metrics: TelemetryMetricRow[] = [];
+	for (const item of rawMetrics) {
+		const m = asRecord(item);
+		if (!m) continue;
+		const name = asString(m.name);
+		if (!name) continue;
+		const rawType = asString(m.type, "unknown");
+		const type: TelemetryMetricRow["type"] =
+			rawType === "gauge" ||
+			rawType === "sum" ||
+			rawType === "histogram" ||
+			rawType === "summary"
+				? rawType
+				: "unknown";
+		const description = asString(m.description);
+		const unit = asString(m.unit);
+		const serviceName = asString(m.serviceName);
+		const rawPoints = Array.isArray(m.dataPoints) ? m.dataPoints : [];
+		const dataPoints: TelemetryMetricPoint[] = [];
+		for (const pt of rawPoints) {
+			const p = asRecord(pt);
+			if (!p) continue;
+			dataPoints.push({
+				time: asNumber(p.time, 0),
+				...(typeof p.startTime === "number" ? { startTime: p.startTime } : {}),
+				...(typeof p.value === "number" ? { value: p.value } : {}),
+				...(typeof p.count === "number" ? { count: p.count } : {}),
+				...(typeof p.sum === "number" ? { sum: p.sum } : {}),
+				...(typeof p.min === "number" ? { min: p.min } : {}),
+				...(typeof p.max === "number" ? { max: p.max } : {}),
+				attributes: parseAttributesRecord(p.attributes),
+			});
+		}
+		const latest = dataPoints[dataPoints.length - 1];
+		metrics.push({
+			app,
+			name,
+			...(description ? { description } : {}),
+			...(unit ? { unit } : {}),
+			type,
+			...(typeof m.isMonotonic === "boolean"
+				? { isMonotonic: m.isMonotonic }
+				: {}),
+			...(serviceName ? { serviceName } : {}),
+			dataPoints,
+			latestValueDisplay: formatMetricPointValue(latest, unit),
+			latestTime: latest?.time ?? 0,
+		});
+	}
+
+	return { app, transport, bytes, traces, metrics };
+}
+
+export function parseTelemetryTraceDetail(
+	payload: unknown,
+	fallbackApp: string,
+): TelemetryTraceDetail | null {
+	const rec = asRecord(payload);
+	if (!rec) return null;
+	const app = asString(rec.app, fallbackApp);
+	const traceRec = asRecord(rec.trace);
+	if (!traceRec) return null;
+	const traceId = asString(traceRec.traceId);
+	if (!traceId) return null;
+	const rawTree = Array.isArray(traceRec.tree) ? traceRec.tree : [];
+	const tree: TelemetrySpanNode[] = [];
+	for (const node of rawTree) {
+		const parsed = parseSpanNode(node);
+		if (parsed) tree.push(parsed);
+	}
+	const allSpans: TelemetrySpanNode[] = [];
+	const collect = (nodes: readonly TelemetrySpanNode[]) => {
+		for (const n of nodes) {
+			allSpans.push(n);
+			collect(n.children);
+		}
+	};
+	collect(tree);
+	const startTime =
+		allSpans.length > 0 ? Math.min(...allSpans.map((s) => s.startTime)) : 0;
+	const endTime =
+		allSpans.length > 0
+			? Math.max(...allSpans.map((s) => s.endTime))
+			: startTime;
+	const totalDurationMs = Math.max(0, endTime - startTime);
+	const rows = flattenSpanTreeForWaterfall(tree, startTime, totalDurationMs);
+	const errorCount = rows.filter((r) => r.isError).length;
+	return {
+		app,
+		traceId,
+		startTime,
+		endTime,
+		totalDurationMs,
+		spanCount: rows.length,
+		errorCount,
+		tree,
+		rows,
+	};
+}
+
+export function filterTelemetryTraces(
+	traces: readonly TelemetryTraceSummary[],
+	appFilter: string,
+	query: string,
+): TelemetryTraceSummary[] {
+	const needle = query.trim().toLowerCase();
+	return traces.filter((trace) => {
+		if (appFilter && appFilter !== "all" && trace.app !== appFilter) {
+			return false;
+		}
+		if (!needle) return true;
+		return (
+			trace.root.toLowerCase().includes(needle) ||
+			trace.traceId.toLowerCase().includes(needle) ||
+			trace.app.toLowerCase().includes(needle) ||
+			(trace.serviceName?.toLowerCase().includes(needle) ?? false)
+		);
+	});
+}
+
+export function filterTelemetryAppOptions(
+	appIds: readonly string[],
+	query: string,
+): Array<{ readonly value: string; readonly label: string }> {
+	const needle = query.trim().toLowerCase();
+	const unique = [...new Set(appIds.filter(Boolean))].sort((a, b) =>
+		a.localeCompare(b),
+	);
+	const out: Array<{ readonly value: string; readonly label: string }> = [];
+	if (!needle || "all apps".includes(needle)) {
+		out.push({ value: "all", label: "All apps" });
+	}
+	for (const id of unique) {
+		if (!needle || id.toLowerCase().includes(needle)) {
+			out.push({ value: id, label: id });
+		}
+	}
+	return out;
+}
+
+export function filterTelemetryMetrics(
+	metrics: readonly TelemetryMetricRow[],
+	appFilter: string,
+	query: string,
+): TelemetryMetricRow[] {
+	const needle = query.trim().toLowerCase();
+	return metrics.filter((metric) => {
+		if (appFilter && appFilter !== "all" && metric.app !== appFilter) {
+			return false;
+		}
+		if (!needle) return true;
+		if (
+			metric.name.toLowerCase().includes(needle) ||
+			metric.app.toLowerCase().includes(needle) ||
+			metric.type.toLowerCase().includes(needle) ||
+			(metric.description?.toLowerCase().includes(needle) ?? false) ||
+			(metric.unit?.toLowerCase().includes(needle) ?? false) ||
+			(metric.serviceName?.toLowerCase().includes(needle) ?? false)
+		) {
+			return true;
+		}
+		return metric.dataPoints.some((pt) =>
+			Object.entries(pt.attributes).some(
+				([k, v]) =>
+					k.toLowerCase().includes(needle) || v.toLowerCase().includes(needle),
+			),
+		);
+	});
+}

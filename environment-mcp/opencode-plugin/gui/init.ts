@@ -12,6 +12,8 @@ import {
 	resolveActiveKey,
 	stepListSelection,
 	stepMenuIndex,
+	TELEMETRY_TABS,
+	type TelemetryTab,
 } from "./git-keyboard";
 import { createGitView } from "./git-view";
 import {
@@ -21,9 +23,16 @@ import {
 	type ContainerStatRow,
 	type EnvTab,
 	filterApps,
+	filterTelemetryAppOptions,
+	filterTelemetryMetrics,
+	filterTelemetryTraces,
 	firstOpenUrlForApp,
 	formatBytes,
+	formatDurationMs,
+	formatMetricPointValue,
 	formatOutputText,
+	formatSpanStatus,
+	formatTelemetryTime,
 	formatUrlPortLabel,
 	type HistoryRow,
 	isJsonDocument,
@@ -41,8 +50,14 @@ import {
 	parseProviderMatches,
 	parsePushHealth,
 	parseStartedTargetsFromHistory,
+	parseTelemetrySnapshot,
+	parseTelemetryTraceDetail,
 	statusBadgeVariant,
 	summarizeWorkloads,
+	type TelemetryMetricRow,
+	type TelemetryTraceDetail,
+	type TelemetryTraceSummary,
+	type TelemetryWaterfallRow,
 	tokenizeLogLine,
 } from "./model";
 
@@ -76,6 +91,10 @@ const TELEMETRY_PANEL_KEYS: string[] = [
 	"ArrowUp",
 	"Enter",
 	"Escape",
+	"Backspace",
+	"[",
+	"]",
+	"/",
 	"a",
 ];
 
@@ -179,10 +198,16 @@ export default plugin.defineWindow((ctx) => {
 	const changed = ctx.CreateSignal();
 
 	const filterEditor = ctx.CreateEditor("");
+	const telemetrySearchEditor = ctx.CreateEditor("");
+	const telemetryAppFilterEditor = ctx.CreateEditor("");
 
 	let collapsed = false;
 	let activeTab: EnvTab = "apps";
 	let providerSubTab: ProviderSubTab = "issues";
+	let telemetryTab: TelemetryTab = "traces";
+	let telemetryAppFilter = "all";
+	let telemetryAppPickerOpen = false;
+	let telemetryAppPickerIndex = 0;
 	let selectedAppId = "";
 	let openedAppId = "";
 	let selectedTargetId = "";
@@ -221,6 +246,20 @@ export default plugin.defineWindow((ctx) => {
 	let telemetryLoaded = false;
 	let telemetryError = "";
 
+	let otelTraces: TelemetryTraceSummary[] = [];
+	let otelMetrics: TelemetryMetricRow[] = [];
+	let otelLoading = false;
+	let otelLoaded = false;
+	let otelError = "";
+	let otelAppsActive = 0;
+	let openedTraceApp = "";
+	let openedTraceId = "";
+	let openedTraceDetail: TelemetryTraceDetail | null = null;
+	let openedTraceLoading = false;
+	let openedTraceError = "";
+	let selectedSpanId = "";
+	const expandedMetricKeys = new Set<string>();
+
 	let appLogsAppId = "";
 	let appLogsLoading = false;
 	let appLogsError = "";
@@ -258,6 +297,58 @@ export default plugin.defineWindow((ctx) => {
 				changed.Fire();
 			}
 			focusEnvActiveList();
+		}
+	});
+
+	telemetrySearchEditor.KeyPressed.Connect((key) => {
+		if (key === "Escape") {
+			if (telemetrySearchEditor.Text().length > 0) {
+				telemetrySearchEditor.SetText("");
+				changed.Fire();
+			}
+			focusTelemetryList();
+		}
+	});
+
+	telemetryAppFilterEditor.KeyPressed.Connect((key) => {
+		const options = telemetryAppOptions(telemetryAppFilterEditor.Text());
+		if (key === "Escape") {
+			telemetryAppPickerOpen = false;
+			telemetryAppFilterEditor.SetText("");
+			changed.Fire();
+			focusTelemetryList();
+			return;
+		}
+		if (key === "ArrowDown") {
+			if (options.length > 0) {
+				telemetryAppPickerIndex = Math.min(
+					options.length - 1,
+					telemetryAppPickerIndex + 1,
+				);
+				changed.Fire();
+			}
+			return;
+		}
+		if (key === "ArrowUp") {
+			if (options.length > 0) {
+				telemetryAppPickerIndex = Math.max(0, telemetryAppPickerIndex - 1);
+				changed.Fire();
+			}
+			return;
+		}
+		if (key === "Enter") {
+			const clamped = Math.max(
+				0,
+				Math.min(options.length - 1, telemetryAppPickerIndex),
+			);
+			const chosen = options[clamped];
+			if (chosen) {
+				telemetryAppFilter = chosen.value;
+			}
+			telemetryAppPickerOpen = false;
+			telemetryAppFilterEditor.SetText("");
+			changed.Fire();
+			focusTelemetryList();
 		}
 	});
 
@@ -704,6 +795,125 @@ export default plugin.defineWindow((ctx) => {
 		});
 	}
 
+	let otelAttempt = 0;
+	let traceDetailAttempt = 0;
+
+	function loadOtelTelemetry() {
+		const attempt = ++otelAttempt;
+		otelLoading = true;
+		otelError = "";
+		changed.Fire();
+		task.spawn(async () => {
+			let appIds = apps.map((a) => a.id);
+			if (appIds.length === 0) {
+				const listRes = await invokeCapability("env_list", {
+					offset: 0,
+					limit: 50,
+				});
+				if (attempt !== otelAttempt) return;
+				if (!listRes.ok) {
+					otelLoading = false;
+					otelLoaded = true;
+					otelError = listRes.error;
+					changed.Fire();
+					return;
+				}
+				const parsed = parseListPage(listRes.result);
+				appIds = parsed.apps.map((a) => a.id);
+				if (apps.length === 0 && parsed.apps.length > 0) {
+					apps = parsed.apps;
+				}
+			}
+			const results = await Promise.all(
+				appIds.map(async (appId) => ({
+					appId,
+					res: await invokeCapability("env_telemetry", { app: appId }),
+				})),
+			);
+			if (attempt !== otelAttempt) return;
+			otelLoading = false;
+			otelLoaded = true;
+			const mergedTraces: TelemetryTraceSummary[] = [];
+			const mergedMetrics: TelemetryMetricRow[] = [];
+			let activeCount = 0;
+			for (const entry of results) {
+				if (!entry.res.ok) continue;
+				activeCount += 1;
+				const snap = parseTelemetrySnapshot(entry.res.result, entry.appId);
+				mergedTraces.push(...snap.traces);
+				mergedMetrics.push(...snap.metrics);
+			}
+			mergedTraces.sort(
+				(a, b) =>
+					b.startTime - a.startTime || a.traceId.localeCompare(b.traceId),
+			);
+			mergedMetrics.sort(
+				(a, b) => a.app.localeCompare(b.app) || a.name.localeCompare(b.name),
+			);
+			otelTraces = mergedTraces;
+			otelMetrics = mergedMetrics;
+			otelAppsActive = activeCount;
+			changed.Fire();
+		});
+	}
+
+	function loadTraceDetail(app: string, traceId: string) {
+		const attempt = ++traceDetailAttempt;
+		openedTraceLoading = true;
+		openedTraceError = "";
+		changed.Fire();
+		task.spawn(async () => {
+			const res = await invokeCapability("env_telemetry", { app, traceId });
+			if (attempt !== traceDetailAttempt) return;
+			openedTraceLoading = false;
+			if (!res.ok) {
+				openedTraceError = res.error;
+				changed.Fire();
+				return;
+			}
+			const detail = parseTelemetryTraceDetail(res.result, app);
+			if (!detail) {
+				openedTraceError = "Trace spans are no longer available.";
+				openedTraceDetail = null;
+				changed.Fire();
+				return;
+			}
+			openedTraceDetail = detail;
+			if (
+				!selectedSpanId ||
+				!detail.rows.some((r) => r.span.spanId === selectedSpanId)
+			) {
+				selectedSpanId = detail.rows[0]?.span.spanId ?? "";
+			}
+			activeEnvKeys.telemetrySpan = selectedSpanId
+				? `span:${selectedSpanId}`
+				: "";
+			changed.Fire();
+		});
+	}
+
+	function openTraceDetail(app: string, traceId: string) {
+		openedTraceApp = app;
+		openedTraceId = traceId;
+		openedTraceDetail = null;
+		openedTraceError = "";
+		selectedSpanId = "";
+		loadTraceDetail(app, traceId);
+		focusTelemetryList();
+	}
+
+	function closeTraceDetail() {
+		traceDetailAttempt += 1;
+		openedTraceApp = "";
+		openedTraceId = "";
+		openedTraceDetail = null;
+		openedTraceLoading = false;
+		openedTraceError = "";
+		selectedSpanId = "";
+		changed.Fire();
+		focusTelemetryList();
+	}
+
 	function runAppAction(
 		label: string,
 		capability: string,
@@ -752,7 +962,7 @@ export default plugin.defineWindow((ctx) => {
 		if (!targetSessionId) return;
 		envKeyboardMenu = null;
 		Layout.OpenPanel("telemetry", { sessionId: targetSessionId });
-		loadTelemetry();
+		loadOtelTelemetry();
 		loadPushHealth();
 		changed.Fire();
 		focusTelemetryList();
@@ -904,7 +1114,7 @@ export default plugin.defineWindow((ctx) => {
 	ctx.AddCommand({
 		id: "telemetry",
 		title: "Telemetry",
-		description: "Open running container stats and push stream health",
+		description: "Inspect OTel traces and recorded metrics across all apps",
 		group: "Environment",
 		slash: { name: "telemetry" },
 		requiresSession: true,
@@ -2776,65 +2986,197 @@ export default plugin.defineWindow((ctx) => {
 		]);
 	}
 
-	function renderTelemetryPanel(view: View): UiNode {
-		const activeKey = resolveActiveKey(
-			containerStats.map((stat) => `stat:${stat.name}`),
-			activeEnvKeys.telemetry ?? "",
-		);
-		if (activeKey && !activeEnvKeys.telemetry) {
-			activeEnvKeys.telemetry = activeKey;
+	function telemetryAppOptions(
+		query = "",
+	): Array<{ readonly value: string; readonly label: string }> {
+		const ids: string[] = [];
+		for (const app of apps) ids.push(app.id);
+		for (const t of otelTraces) ids.push(t.app);
+		for (const m of otelMetrics) ids.push(m.app);
+		return filterTelemetryAppOptions(ids, query);
+	}
+
+	function spanBarColor(
+		row: TelemetryWaterfallRow,
+	): "status-danger" | "status-success" | "status-info" | "accent" {
+		if (row.isError) return "status-danger";
+		switch (row.span.kind) {
+			case "server":
+				return "accent";
+			case "client":
+				return "status-info";
+			case "producer":
+			case "consumer":
+				return "status-success";
+			default:
+				return row.depth === 0 ? "accent" : "status-info";
 		}
-		return ui.col({ w: "full", grow: 1, minH: 0, pad: 10, gap: 8 }, [
-			ui.row({ w: "full", align: "center" }, [
-				ui.text("Telemetry & Push Health", {
-					size: 12,
-					weight: "semibold",
-					color: "text-strong",
-				}),
-				ui.spacer(),
+	}
+
+	function openTraceRowMenu(
+		trace: TelemetryTraceSummary,
+		pos: EnvMenuPosition | "keyboard",
+	) {
+		const items: MenuEntry[] = [
+			{ id: "open", title: "Inspect trace waterfall", icon: "waveform" },
+			{ id: "filter-app", title: `Filter by ${trace.app}`, icon: "server" },
+			{ id: "copy-id", title: "Copy trace ID", icon: "copy" },
+			{ id: "refresh", title: "Refresh telemetry", icon: "refresh" },
+		];
+		openEnvMenuWithMode(
+			pos,
+			`${trace.root} (${trace.traceId.slice(0, 8)})`,
+			items,
+			(id) => {
+				if (id === "open") {
+					openTraceDetail(trace.app, trace.traceId);
+				} else if (id === "filter-app") {
+					telemetryAppFilter = trace.app;
+					changed.Fire();
+				} else if (id === "copy-id") {
+					System.CopyText(trace.traceId);
+					Toast.Success("Copied", `Trace ${trace.traceId.slice(0, 12)}`);
+				} else if (id === "refresh") {
+					loadOtelTelemetry();
+				}
+			},
+			"telemetry",
+		);
+	}
+
+	function openMetricRowMenu(
+		metric: TelemetryMetricRow,
+		pos: EnvMenuPosition | "keyboard",
+	) {
+		const metricKey = `${metric.app}:${metric.name}`;
+		const isExpanded = expandedMetricKeys.has(metricKey);
+		const items: MenuEntry[] = [
+			{
+				id: "toggle",
+				title: isExpanded ? "Collapse data points" : "Expand data points",
+				icon: "waveform",
+			},
+			{ id: "filter-app", title: `Filter by ${metric.app}`, icon: "server" },
+			{ id: "copy-name", title: "Copy metric name", icon: "copy" },
+			{ id: "refresh", title: "Refresh telemetry", icon: "refresh" },
+		];
+		openEnvMenuWithMode(
+			pos,
+			metric.name,
+			items,
+			(id) => {
+				if (id === "toggle") {
+					if (expandedMetricKeys.has(metricKey)) {
+						expandedMetricKeys.delete(metricKey);
+					} else {
+						expandedMetricKeys.add(metricKey);
+					}
+					changed.Fire();
+				} else if (id === "filter-app") {
+					telemetryAppFilter = metric.app;
+					changed.Fire();
+				} else if (id === "copy-name") {
+					System.CopyText(metric.name);
+					Toast.Success("Copied", metric.name);
+				} else if (id === "refresh") {
+					loadOtelTelemetry();
+				}
+			},
+			"telemetry",
+		);
+	}
+
+	function renderTraceDetailView(view: View): UiNode {
+		const detail = openedTraceDetail;
+		const rows = detail?.rows ?? [];
+		const activeSpanKey = resolveActiveKey(
+			rows.map((r) => `span:${r.span.spanId}`),
+			activeEnvKeys.telemetrySpan ??
+				(selectedSpanId ? `span:${selectedSpanId}` : ""),
+		);
+		const resolvedSpanId = activeSpanKey.startsWith("span:")
+			? activeSpanKey.slice("span:".length)
+			: (rows[0]?.span.spanId ?? "");
+		const selectedRow =
+			rows.find((r) => r.span.spanId === resolvedSpanId) ?? rows[0] ?? null;
+		const rootRow = rows[0] ?? null;
+		const totalMs = detail?.totalDurationMs ?? 0;
+
+		return ui.col({ w: "full", grow: 1, minH: 0, px: 10, py: 8, gap: 8 }, [
+			ui.row({ w: "full", gap: 6, align: "center" }, [
 				ui.iconButton({
-					icon: "refresh",
-					label: "Refresh telemetry",
+					icon: "arrow-left",
+					label: "Back to traces",
+					help: "Back to traces (Esc)",
+					size: "small",
+					variant: "ghost",
+					onPress: view.Handler(() => closeTraceDetail()),
+				}),
+				ui.col({ grow: 1, minW: 0, gap: 1 }, [
+					ui.row({ w: "full", gap: 6, align: "center" }, [
+						ui.text(
+							rootRow?.span.name ?? `Trace ${openedTraceId.slice(0, 12)}`,
+							{
+								size: 12,
+								weight: "semibold",
+								color: "text-strong",
+								truncate: true,
+								grow: 1,
+								minW: 0,
+							},
+						),
+						ui.badge({ text: openedTraceApp, variant: "neutral" }),
+						detail
+							? ui.badge({
+									text: formatDurationMs(detail.totalDurationMs),
+									variant: "accent",
+								})
+							: null,
+						detail && detail.errorCount > 0
+							? ui.badge({
+									text: `${detail.errorCount} err`,
+									variant: "danger",
+								})
+							: null,
+					]),
+					ui.row({ w: "full", gap: 6, align: "center" }, [
+						ui.text(openedTraceId, {
+							size: 10,
+							mono: true,
+							color: "text-weaker",
+							truncate: true,
+							grow: 1,
+							minW: 0,
+						}),
+						detail
+							? ui.text(
+									`${detail.spanCount} span${detail.spanCount === 1 ? "" : "s"} · ${formatTelemetryTime(detail.startTime)}`,
+									{ size: 10, mono: true, color: "text-weaker" },
+								)
+							: null,
+					]),
+				]),
+				ui.iconButton({
+					icon: "copy",
+					label: "Copy trace ID",
 					size: "small",
 					variant: "ghost",
 					onPress: view.Handler(() => {
-						loadTelemetry();
-						loadPushHealth();
+						System.CopyText(openedTraceId);
+						Toast.Success("Copied", openedTraceId);
 					}),
 				}),
+				ui.iconButton({
+					icon: "refresh",
+					label: "Refresh trace",
+					size: "small",
+					variant: "ghost",
+					onPress: view.Handler(() =>
+						loadTraceDetail(openedTraceApp, openedTraceId),
+					),
+				}),
 			]),
-			pushHealth
-				? ui.frame(
-						{
-							direction: "row",
-							w: "full",
-							px: 8,
-							py: 6,
-							gap: 8,
-							align: "center",
-							fill: "bg-weak",
-							border: "border-weak",
-							borderWidth: 1,
-							radius: 6,
-						},
-						[
-							ui.text("Push Streams:", {
-								size: 11,
-								weight: "medium",
-								color: "text-weak",
-							}),
-							ui.badge({
-								text: `completion: ${pushHealth.completion.lifecycle}`,
-								variant: statusBadgeVariant(pushHealth.completion.lifecycle),
-							}),
-							ui.badge({
-								text: `runtime: ${pushHealth.runtimeExit.lifecycle}`,
-								variant: statusBadgeVariant(pushHealth.runtimeExit.lifecycle),
-							}),
-						],
-					)
-				: null,
-			telemetryLoading && containerStats.length === 0
+			openedTraceLoading && !detail
 				? ui.frame(
 						{
 							key: TELEMETRY_LIST_KEY,
@@ -2843,8 +3185,8 @@ export default plugin.defineWindow((ctx) => {
 							w: "full",
 							grow: 1,
 							minH: 0,
-							px: 8,
-							py: 8,
+							px: 10,
+							py: 10,
 							fill: "bg-weak",
 							border: "border-weak",
 							borderWidth: 1,
@@ -2853,14 +3195,14 @@ export default plugin.defineWindow((ctx) => {
 						[
 							ui.row({ gap: 6, align: "center" }, [
 								ui.loader({ size: 12 }),
-								ui.text("Loading container stats…", {
+								ui.text("Loading trace spans…", {
 									size: 12,
 									color: "text-weak",
 								}),
 							]),
 						],
 					)
-				: telemetryError
+				: openedTraceError
 					? ui.frame(
 							{
 								key: TELEMETRY_LIST_KEY,
@@ -2869,21 +3211,22 @@ export default plugin.defineWindow((ctx) => {
 								w: "full",
 								grow: 1,
 								minH: 0,
-								px: 8,
-								py: 8,
+								px: 10,
+								py: 10,
 								fill: "bg-weak",
 								border: "border-weak",
 								borderWidth: 1,
 								radius: 6,
 							},
 							[
-								ui.text(telemetryError, {
+								ui.text(openedTraceError, {
 									size: 12,
 									color: "status-warning",
+									wrap: true,
 								}),
 							],
 						)
-					: containerStats.length === 0
+					: !detail || rows.length === 0
 						? ui.frame(
 								{
 									key: TELEMETRY_LIST_KEY,
@@ -2892,18 +3235,697 @@ export default plugin.defineWindow((ctx) => {
 									w: "full",
 									grow: 1,
 									minH: 0,
-									px: 8,
-									py: 8,
+									px: 10,
+									py: 10,
 									fill: "bg-weak",
 									border: "border-weak",
 									borderWidth: 1,
 									radius: 6,
 								},
 								[
-									ui.text("No running containers reported.", {
+									ui.text("No spans found for this trace.", {
 										size: 12,
 										color: "text-weak",
 									}),
+								],
+							)
+						: ui.col({ w: "full", grow: 1, minH: 0, gap: 8 }, [
+								ui.frame(
+									{
+										direction: "row",
+										w: "full",
+										px: 8,
+										py: 4,
+										align: "center",
+										fill: "surface-1",
+										border: "border-weak",
+										borderWidth: 1,
+										radius: 6,
+									},
+									[
+										ui.text("0ms", {
+											size: 10,
+											mono: true,
+											color: "text-weaker",
+										}),
+										ui.spacer(),
+										ui.text(formatDurationMs(totalMs * 0.25), {
+											size: 10,
+											mono: true,
+											color: "text-weaker",
+										}),
+										ui.spacer(),
+										ui.text(formatDurationMs(totalMs * 0.5), {
+											size: 10,
+											mono: true,
+											color: "text-weaker",
+										}),
+										ui.spacer(),
+										ui.text(formatDurationMs(totalMs * 0.75), {
+											size: 10,
+											mono: true,
+											color: "text-weaker",
+										}),
+										ui.spacer(),
+										ui.text(formatDurationMs(totalMs), {
+											size: 10,
+											mono: true,
+											color: "text-weak",
+										}),
+									],
+								),
+								ui.frame(
+									{
+										key: TELEMETRY_LIST_KEY,
+										focusable: true,
+										direction: "col",
+										w: "full",
+										grow: 1,
+										minH: 120,
+										maxH: 260,
+										gap: 3,
+										px: 4,
+										py: 4,
+										fill: "bg-weak",
+										border: "border-weak",
+										borderWidth: 1,
+										radius: 6,
+										scrollY: true,
+									},
+									rows.map((row) => {
+										const isSelected =
+											selectedRow?.span.spanId === row.span.spanId;
+										const navKey = `span:${row.span.spanId}`;
+										const barFill = spanBarColor(row);
+										const indentPx = Math.min(row.depth, 8) * 12;
+										return ui.frame(
+											{
+												key: `wf-${row.span.spanId}`,
+												direction: "col",
+												w: "full",
+												px: 6,
+												py: 5,
+												gap: 4,
+												radius: 4,
+												fill: isSelected ? "surface-selected" : "surface-1",
+												hover: isSelected ? undefined : "surface-hover",
+												border: isSelected ? "border-strong" : "border-weak",
+												borderWidth: 1,
+												onPress: view.Handler(() => {
+													selectedSpanId = row.span.spanId;
+													activeEnvKeys.telemetrySpan = navKey;
+													changed.Fire();
+													focusTelemetryList();
+												}),
+											},
+											[
+												ui.row(
+													{
+														w: "full",
+														pl: indentPx,
+														gap: 5,
+														align: "center",
+													},
+													[
+														ui.text(row.depth === 0 ? "▸" : "└", {
+															size: 10,
+															mono: true,
+															color: "text-weaker",
+														}),
+														ui.box({
+															w: 6,
+															h: 6,
+															radius: 3,
+															fill: barFill,
+														}),
+														ui.text(row.span.name, {
+															size: 11,
+															weight: isSelected ? "semibold" : "medium",
+															color: row.isError
+																? "status-danger"
+																: isSelected
+																	? "text-strong"
+																	: "text-base",
+															truncate: true,
+															grow: 1,
+															minW: 0,
+														}),
+														row.span.serviceName
+															? ui.text(row.span.serviceName, {
+																	size: 10,
+																	color: "text-weaker",
+																})
+															: null,
+														row.span.kind
+															? ui.badge({
+																	text: row.span.kind,
+																	variant: "neutral",
+																})
+															: null,
+														ui.text(formatDurationMs(row.span.durationMs), {
+															size: 10,
+															mono: true,
+															tabular: true,
+															color: row.isError
+																? "status-danger"
+																: "text-weak",
+														}),
+													],
+												),
+												ui.frame(
+													{
+														direction: "row",
+														w: "full",
+														h: 6,
+														radius: 3,
+														fill: "bg-base",
+														align: "center",
+													},
+													[
+														row.offsetPct > 0
+															? ui.box({
+																	w: `${row.offsetPct}%`,
+																	h: 6,
+																})
+															: null,
+														ui.box({
+															w: `${row.widthPct}%`,
+															h: 6,
+															radius: 3,
+															fill: barFill,
+														}),
+													],
+												),
+											],
+										);
+									}),
+								),
+								selectedRow
+									? renderSpanInspector(view, detail, selectedRow)
+									: null,
+							]),
+		]);
+	}
+
+	function renderSpanInspector(
+		view: View,
+		detail: TelemetryTraceDetail,
+		row: TelemetryWaterfallRow,
+	): UiNode {
+		const span = row.span;
+		const statusLabel = formatSpanStatus(span.status);
+		const attrEntries = Object.entries(span.attributes);
+		return ui.frame(
+			{
+				direction: "col",
+				w: "full",
+				grow: 1,
+				minH: 100,
+				gap: 6,
+				px: 8,
+				py: 8,
+				fill: "surface-1",
+				border: "border-weak",
+				borderWidth: 1,
+				radius: 6,
+				scrollY: true,
+			},
+			[
+				ui.row({ w: "full", gap: 6, align: "center" }, [
+					ui.text(span.name, {
+						size: 12,
+						weight: "semibold",
+						color: "text-strong",
+						truncate: true,
+						grow: 1,
+						minW: 0,
+					}),
+					ui.badge({
+						text: statusLabel,
+						variant:
+							statusLabel === "error"
+								? "danger"
+								: statusLabel === "ok"
+									? "success"
+									: "neutral",
+					}),
+					span.kind ? ui.badge({ text: span.kind, variant: "neutral" }) : null,
+					ui.iconButton({
+						icon: "copy",
+						label: "Copy span ID",
+						size: "small",
+						variant: "ghost",
+						onPress: view.Handler(() => {
+							System.CopyText(span.spanId);
+							Toast.Success("Copied", `Span ${span.spanId}`);
+						}),
+					}),
+				]),
+				span.statusMessage
+					? ui.frame(
+							{
+								direction: "row",
+								w: "full",
+								px: 8,
+								py: 5,
+								fill: "status-danger-bg",
+								radius: 4,
+							},
+							[
+								ui.text(span.statusMessage, {
+									size: 11,
+									color: "status-danger",
+									wrap: true,
+								}),
+							],
+						)
+					: null,
+				ui.col({ w: "full", gap: 3 }, [
+					ui.row({ w: "full", gap: 8 }, [
+						ui.text("Service", { size: 10, color: "text-weaker", w: 64 }),
+						ui.text(span.serviceName || detail.app, {
+							size: 11,
+							mono: true,
+							color: "text-base",
+							truncate: true,
+						}),
+					]),
+					ui.row({ w: "full", gap: 8 }, [
+						ui.text("Timing", { size: 10, color: "text-weaker", w: 64 }),
+						ui.text(
+							`+${formatDurationMs(row.offsetMs)} · ${formatDurationMs(span.durationMs)} (${formatTelemetryTime(span.startTime)} → ${formatTelemetryTime(span.endTime)})`,
+							{ size: 11, mono: true, color: "text-base", wrap: true },
+						),
+					]),
+					ui.row({ w: "full", gap: 8 }, [
+						ui.text("Span ID", { size: 10, color: "text-weaker", w: 64 }),
+						ui.text(
+							span.parentSpanId
+								? `${span.spanId} (parent ${span.parentSpanId})`
+								: `${span.spanId} (root)`,
+							{ size: 11, mono: true, color: "text-weak", wrap: true },
+						),
+					]),
+				]),
+				ui.divider(),
+				ui.text(`Attributes (${attrEntries.length})`, {
+					size: 11,
+					weight: "semibold",
+					color: "text-weak",
+				}),
+				attrEntries.length === 0
+					? ui.text("No span attributes recorded.", {
+							size: 11,
+							color: "text-weaker",
+						})
+					: ui.col(
+							{ w: "full", gap: 3 },
+							attrEntries.map(([k, v]) =>
+								ui.row({ w: "full", gap: 8, align: "start" }, [
+									ui.text(k, {
+										size: 10,
+										mono: true,
+										color: "text-weak",
+										w: 130,
+										truncate: true,
+									}),
+									ui.text(v, {
+										size: 10,
+										mono: true,
+										color: "text-strong",
+										grow: 1,
+										minW: 0,
+										wrap: true,
+									}),
+								]),
+							),
+						),
+				span.events.length > 0 ? ui.divider() : null,
+				span.events.length > 0
+					? ui.text(`Events (${span.events.length})`, {
+							size: 11,
+							weight: "semibold",
+							color: "text-weak",
+						})
+					: null,
+				span.events.length > 0
+					? ui.col(
+							{ w: "full", gap: 4 },
+							span.events.map((ev, idx) => {
+								const evOffset = Math.max(0, ev.time - detail.startTime);
+								const evAttrs = Object.entries(ev.attributes);
+								return ui.frame(
+									{
+										key: `ev-${span.spanId}-${idx}`,
+										direction: "col",
+										w: "full",
+										px: 6,
+										py: 4,
+										gap: 2,
+										fill: "bg-weak",
+										radius: 4,
+									},
+									[
+										ui.row({ w: "full", gap: 6, align: "center" }, [
+											ui.text(`+${formatDurationMs(evOffset)}`, {
+												size: 10,
+												mono: true,
+												color: "text-weaker",
+											}),
+											ui.text(ev.name, {
+												size: 11,
+												weight: "medium",
+												color: "text-strong",
+												truncate: true,
+											}),
+										]),
+										evAttrs.length > 0
+											? ui.text(
+													evAttrs.map(([k, v]) => `${k}=${v}`).join("  "),
+													{
+														size: 10,
+														mono: true,
+														color: "text-weak",
+														wrap: true,
+													},
+												)
+											: null,
+									],
+								);
+							}),
+						)
+					: null,
+			],
+		);
+	}
+
+	function renderTelemetryFilterBar(view: View, placeholder: string): UiNode {
+		const allOptions = telemetryAppOptions();
+		const selectedApp = allOptions.some((o) => o.value === telemetryAppFilter)
+			? telemetryAppFilter
+			: "all";
+		const selectedLabel = selectedApp === "all" ? "All apps" : selectedApp;
+		const appQuery = telemetryAppFilterEditor.Text();
+		const filteredOptions = telemetryAppPickerOpen
+			? telemetryAppOptions(appQuery)
+			: [];
+		const clampedIdx =
+			filteredOptions.length > 0
+				? Math.max(
+						0,
+						Math.min(filteredOptions.length - 1, telemetryAppPickerIndex),
+					)
+				: 0;
+		const hasQuery = telemetrySearchEditor.Text().length > 0;
+		return ui.col({ w: "full", gap: 6 }, [
+			ui.row({ w: "full", gap: 6, align: "center" }, [
+				ui.frame(
+					{
+						direction: "row",
+						w: 148,
+						h: 28,
+						px: 8,
+						gap: 5,
+						align: "center",
+						fill: telemetryAppPickerOpen ? "surface-selected" : "surface-1",
+						hover: telemetryAppPickerOpen ? undefined : "surface-hover",
+						border: telemetryAppPickerOpen ? "border-strong" : "border-weak",
+						borderWidth: 1,
+						radius: 6,
+						help: "Filter by app (searchable)",
+						onPress: view.Handler(() => {
+							telemetryAppPickerOpen = !telemetryAppPickerOpen;
+							telemetryAppPickerIndex = 0;
+							if (telemetryAppPickerOpen) {
+								telemetryAppFilterEditor.SetText("");
+								cancelEnvPendingFocus();
+								changed.Fire();
+								task.delay(0.02, () => {
+									if (telemetryAppPickerOpen) {
+										telemetryAppFilterEditor.Focus();
+									}
+								});
+							} else {
+								telemetryAppFilterEditor.SetText("");
+								changed.Fire();
+								focusTelemetryList();
+							}
+						}),
+					},
+					[
+						ui.icon("server", {
+							size: 12,
+							color: selectedApp !== "all" ? "accent" : "icon-weak",
+						}),
+						ui.text(selectedLabel, {
+							size: 11,
+							weight: selectedApp !== "all" ? "semibold" : "regular",
+							color: selectedApp !== "all" ? "text-strong" : "text-base",
+							truncate: true,
+							grow: 1,
+							minW: 0,
+						}),
+						ui.text(telemetryAppPickerOpen ? "▴" : "▾", {
+							size: 10,
+							color: "text-weaker",
+						}),
+					],
+				),
+				ui.field({
+					editor: telemetrySearchEditor,
+					placeholder,
+					h: 28,
+					grow: 1,
+					minW: 0,
+				}),
+				hasQuery
+					? ui.iconButton({
+							icon: "close",
+							label: "Clear search",
+							size: "small",
+							variant: "ghost",
+							onPress: view.Handler(() => {
+								telemetrySearchEditor.SetText("");
+								changed.Fire();
+							}),
+						})
+					: null,
+			]),
+			telemetryAppPickerOpen
+				? ui.frame(
+						{
+							direction: "col",
+							w: "full",
+							px: 8,
+							py: 6,
+							gap: 6,
+							fill: "surface-1",
+							border: "border-strong",
+							borderWidth: 1,
+							radius: 6,
+						},
+						[
+							ui.row({ w: "full", gap: 6, align: "center" }, [
+								ui.field({
+									editor: telemetryAppFilterEditor,
+									placeholder: "Search apps…",
+									h: 28,
+									grow: 1,
+									minW: 0,
+								}),
+								appQuery.length > 0
+									? ui.iconButton({
+											icon: "close",
+											label: "Clear app filter search",
+											size: "small",
+											variant: "ghost",
+											onPress: view.Handler(() => {
+												telemetryAppFilterEditor.SetText("");
+												telemetryAppPickerIndex = 0;
+												changed.Fire();
+											}),
+										})
+									: null,
+								ui.iconButton({
+									icon: "close",
+									label: "Close app picker",
+									size: "small",
+									variant: "ghost",
+									onPress: view.Handler(() => {
+										telemetryAppPickerOpen = false;
+										telemetryAppFilterEditor.SetText("");
+										changed.Fire();
+										focusTelemetryList();
+									}),
+								}),
+							]),
+							filteredOptions.length === 0
+								? ui.text("No matching apps.", {
+										size: 11,
+										color: "text-weak",
+									})
+								: ui.frame(
+										{
+											direction: "col",
+											w: "full",
+											maxH: 180,
+											gap: 2,
+											scrollY: true,
+										},
+										filteredOptions.map((opt, idx) => {
+											const isCurrent = opt.value === selectedApp;
+											const isFocused = idx === clampedIdx;
+											return ui.frame(
+												{
+													key: `telemetry-app-opt-${opt.value}`,
+													direction: "row",
+													w: "full",
+													px: 8,
+													py: 5,
+													gap: 6,
+													align: "center",
+													radius: 4,
+													fill: isFocused ? "surface-selected" : undefined,
+													hover: isFocused ? undefined : "surface-hover",
+													onPress: view.Handler(() => {
+														telemetryAppFilter = opt.value;
+														telemetryAppPickerOpen = false;
+														telemetryAppFilterEditor.SetText("");
+														changed.Fire();
+														focusTelemetryList();
+													}),
+												},
+												[
+													ui.text(opt.label, {
+														size: 11,
+														weight: isCurrent ? "semibold" : "regular",
+														color: isCurrent
+															? "accent"
+															: isFocused
+																? "text-strong"
+																: "text-base",
+														truncate: true,
+														grow: 1,
+														minW: 0,
+													}),
+													isCurrent
+														? ui.text("✓", {
+																size: 11,
+																color: "accent",
+															})
+														: null,
+												],
+											);
+										}),
+									),
+						],
+					)
+				: null,
+		]);
+	}
+
+	function renderTelemetryTracesTab(view: View): UiNode {
+		if (openedTraceId) {
+			return renderTraceDetailView(view);
+		}
+		const query = telemetrySearchEditor.Text();
+		const filtered = filterTelemetryTraces(
+			otelTraces,
+			telemetryAppFilter,
+			query,
+		);
+		const keys = filtered.map((t) => `trace:${t.app}:${t.traceId}`);
+		const activeKey = resolveActiveKey(
+			keys,
+			activeEnvKeys.telemetryTraces ?? "",
+		);
+		if (activeKey && !activeEnvKeys.telemetryTraces) {
+			activeEnvKeys.telemetryTraces = activeKey;
+		}
+		return ui.col({ w: "full", grow: 1, minH: 0, px: 10, py: 8, gap: 8 }, [
+			renderTelemetryFilterBar(view, "Search traces, spans, trace ID…"),
+			otelLoading && otelTraces.length === 0
+				? ui.frame(
+						{
+							key: TELEMETRY_LIST_KEY,
+							focusable: true,
+							direction: "col",
+							w: "full",
+							grow: 1,
+							minH: 0,
+							px: 10,
+							py: 10,
+							fill: "bg-weak",
+							border: "border-weak",
+							borderWidth: 1,
+							radius: 6,
+						},
+						[
+							ui.row({ gap: 6, align: "center" }, [
+								ui.loader({ size: 12 }),
+								ui.text("Loading OTel traces…", {
+									size: 12,
+									color: "text-weak",
+								}),
+							]),
+						],
+					)
+				: otelError
+					? ui.frame(
+							{
+								key: TELEMETRY_LIST_KEY,
+								focusable: true,
+								direction: "col",
+								w: "full",
+								grow: 1,
+								minH: 0,
+								px: 10,
+								py: 10,
+								fill: "bg-weak",
+								border: "border-weak",
+								borderWidth: 1,
+								radius: 6,
+							},
+							[
+								ui.text(otelError, {
+									size: 12,
+									color: "status-warning",
+									wrap: true,
+								}),
+							],
+						)
+					: filtered.length === 0
+						? ui.frame(
+								{
+									key: TELEMETRY_LIST_KEY,
+									focusable: true,
+									direction: "col",
+									w: "full",
+									grow: 1,
+									minH: 0,
+									px: 10,
+									py: 10,
+									gap: 4,
+									fill: "bg-weak",
+									border: "border-weak",
+									borderWidth: 1,
+									radius: 6,
+								},
+								[
+									ui.text(
+										otelTraces.length === 0
+											? otelAppsActive === 0
+												? "No active OTel receivers yet."
+												: "No OTel traces recorded yet."
+											: "No traces match the current filter.",
+										{ size: 12, weight: "medium", color: "text-base" },
+									),
+									ui.text(
+										otelTraces.length === 0
+											? "Start an app with telemetry enabled to capture OTLP traces across all apps."
+											: "Try clearing the search query or switching the app filter to All apps.",
+										{ size: 11, color: "text-weak", wrap: true },
+									),
 								],
 							)
 						: ui.frame(
@@ -2914,7 +3936,7 @@ export default plugin.defineWindow((ctx) => {
 									w: "full",
 									grow: 1,
 									minH: 0,
-									gap: 2,
+									gap: 4,
 									px: 6,
 									py: 6,
 									fill: "bg-weak",
@@ -2923,17 +3945,233 @@ export default plugin.defineWindow((ctx) => {
 									radius: 6,
 									scrollY: true,
 								},
-								containerStats.map((stat) => {
-									const navKey = `stat:${stat.name}`;
-									const isActive = navKey === activeKey;
-									const rowKey = `env-stat:${stat.name}`;
-									const memRatio =
-										stat.memoryLimitBytes > 0
-											? Math.min(
-													100,
-													(stat.memoryBytes / stat.memoryLimitBytes) * 100,
-												)
-											: 0;
+								filtered.map((trace) => {
+									const navKey = `trace:${trace.app}:${trace.traceId}`;
+									const rowKey = `trace-row-${trace.app}-${trace.traceId}`;
+									const isActive = activeKey === navKey;
+									return ui.frame(
+										{
+											key: rowKey,
+											direction: "col",
+											w: "full",
+											px: 8,
+											py: 6,
+											gap: 3,
+											radius: 5,
+											fill: isActive ? "surface-selected" : "surface-1",
+											hover: isActive ? undefined : "surface-hover",
+											border: isActive ? "border-strong" : "border-weak",
+											borderWidth: 1,
+											onPress: view.Handler(() => {
+												activeEnvKeys.telemetryTraces = navKey;
+												openTraceDetail(trace.app, trace.traceId);
+											}),
+											onContextMenu: view.Handler((ev) => {
+												activeEnvKeys.telemetryTraces = navKey;
+												openTraceRowMenu(trace, {
+													anchorKey: rowKey,
+													x: ev.x,
+													y: ev.y,
+												});
+											}),
+										},
+										[
+											ui.row({ w: "full", gap: 6, align: "center" }, [
+												ui.box({
+													w: 6,
+													h: 6,
+													radius: 3,
+													fill:
+														trace.errors > 0
+															? "status-danger"
+															: "status-success",
+												}),
+												ui.text(trace.root, {
+													size: 12,
+													weight: isActive ? "semibold" : "medium",
+													color: isActive ? "text-strong" : "text-base",
+													truncate: true,
+													grow: 1,
+													minW: 0,
+												}),
+												trace.errors > 0
+													? ui.badge({
+															text: `${trace.errors} err`,
+															variant: "danger",
+														})
+													: null,
+												ui.text(formatDurationMs(trace.durationMs), {
+													size: 11,
+													mono: true,
+													tabular: true,
+													weight: "medium",
+													color: "text-strong",
+												}),
+											]),
+											ui.row({ w: "full", gap: 6, align: "center" }, [
+												ui.badge({ text: trace.app, variant: "neutral" }),
+												trace.serviceName && trace.serviceName !== trace.app
+													? ui.text(trace.serviceName, {
+															size: 10,
+															color: "text-weak",
+															truncate: true,
+														})
+													: null,
+												ui.text(
+													`${trace.spanCount} span${trace.spanCount === 1 ? "" : "s"}`,
+													{ size: 10, mono: true, color: "text-weaker" },
+												),
+												ui.spacer(),
+												ui.text(trace.traceId.slice(0, 10), {
+													size: 10,
+													mono: true,
+													color: "text-weaker",
+												}),
+												ui.text(formatTelemetryTime(trace.startTime), {
+													size: 10,
+													mono: true,
+													color: "text-weaker",
+												}),
+											]),
+										],
+									);
+								}),
+							),
+		]);
+	}
+
+	function renderTelemetryMetricsTab(view: View): UiNode {
+		const query = telemetrySearchEditor.Text();
+		const filtered = filterTelemetryMetrics(
+			otelMetrics,
+			telemetryAppFilter,
+			query,
+		);
+		const keys = filtered.map((m) => `metric:${m.app}:${m.name}`);
+		const activeKey = resolveActiveKey(
+			keys,
+			activeEnvKeys.telemetryMetrics ?? "",
+		);
+		if (activeKey && !activeEnvKeys.telemetryMetrics) {
+			activeEnvKeys.telemetryMetrics = activeKey;
+		}
+		return ui.col({ w: "full", grow: 1, minH: 0, px: 10, py: 8, gap: 8 }, [
+			renderTelemetryFilterBar(view, "Search OTel metrics, units, attributes…"),
+			otelLoading && otelMetrics.length === 0
+				? ui.frame(
+						{
+							key: TELEMETRY_LIST_KEY,
+							focusable: true,
+							direction: "col",
+							w: "full",
+							grow: 1,
+							minH: 0,
+							px: 10,
+							py: 10,
+							fill: "bg-weak",
+							border: "border-weak",
+							borderWidth: 1,
+							radius: 6,
+						},
+						[
+							ui.row({ gap: 6, align: "center" }, [
+								ui.loader({ size: 12 }),
+								ui.text("Loading OTel metrics…", {
+									size: 12,
+									color: "text-weak",
+								}),
+							]),
+						],
+					)
+				: otelError
+					? ui.frame(
+							{
+								key: TELEMETRY_LIST_KEY,
+								focusable: true,
+								direction: "col",
+								w: "full",
+								grow: 1,
+								minH: 0,
+								px: 10,
+								py: 10,
+								fill: "bg-weak",
+								border: "border-weak",
+								borderWidth: 1,
+								radius: 6,
+							},
+							[
+								ui.text(otelError, {
+									size: 12,
+									color: "status-warning",
+									wrap: true,
+								}),
+							],
+						)
+					: filtered.length === 0
+						? ui.frame(
+								{
+									key: TELEMETRY_LIST_KEY,
+									focusable: true,
+									direction: "col",
+									w: "full",
+									grow: 1,
+									minH: 0,
+									px: 10,
+									py: 10,
+									gap: 4,
+									fill: "bg-weak",
+									border: "border-weak",
+									borderWidth: 1,
+									radius: 6,
+								},
+								[
+									ui.text(
+										otelMetrics.length === 0
+											? otelAppsActive === 0
+												? "No active OTel receivers yet."
+												: "No OTel metrics recorded yet."
+											: "No metrics match the current filter.",
+										{ size: 12, weight: "medium", color: "text-base" },
+									),
+									ui.text(
+										otelMetrics.length === 0
+											? "OTLP/HTTP JSON metrics posted to /v1/metrics by running apps appear here."
+											: "Try clearing the search query or switching the app filter to All apps.",
+										{ size: 11, color: "text-weak", wrap: true },
+									),
+								],
+							)
+						: ui.frame(
+								{
+									key: TELEMETRY_LIST_KEY,
+									focusable: true,
+									direction: "col",
+									w: "full",
+									grow: 1,
+									minH: 0,
+									gap: 4,
+									px: 6,
+									py: 6,
+									fill: "bg-weak",
+									border: "border-weak",
+									borderWidth: 1,
+									radius: 6,
+									scrollY: true,
+								},
+								filtered.map((metric) => {
+									const metricKey = `${metric.app}:${metric.name}`;
+									const navKey = `metric:${metricKey}`;
+									const rowKey = `metric-row-${metric.app}-${metric.name}`;
+									const isActive = activeKey === navKey;
+									const isExpanded = expandedMetricKeys.has(metricKey);
+									const latest =
+										metric.dataPoints[metric.dataPoints.length - 1];
+									const latestAttrs = latest
+										? Object.entries(latest.attributes).slice(0, 4)
+										: [];
+									const recentPoints = [...metric.dataPoints]
+										.reverse()
+										.slice(0, 15);
 									return ui.frame(
 										{
 											key: rowKey,
@@ -2942,77 +4180,204 @@ export default plugin.defineWindow((ctx) => {
 											px: 8,
 											py: 6,
 											gap: 4,
-											radius: 4,
-											fill: isActive ? "surface-selected" : undefined,
+											radius: 5,
+											fill: isActive ? "surface-selected" : "surface-1",
 											hover: isActive ? undefined : "surface-hover",
+											border: isActive ? "border-strong" : "border-weak",
+											borderWidth: 1,
 											onPress: view.Handler(() => {
-												if (activeKey === navKey) {
-													openTelemetryStatMenu(stat, "keyboard", "telemetry");
+												activeEnvKeys.telemetryMetrics = navKey;
+												if (expandedMetricKeys.has(metricKey)) {
+													expandedMetricKeys.delete(metricKey);
 												} else {
-													activeEnvKeys.telemetry = navKey;
-													changed.Fire();
-													focusTelemetryList();
+													expandedMetricKeys.add(metricKey);
 												}
+												changed.Fire();
+												focusTelemetryList();
 											}),
 											onContextMenu: view.Handler((ev) => {
-												activeEnvKeys.telemetry = navKey;
-												openTelemetryStatMenu(
-													stat,
-													{
-														anchorKey: rowKey,
-														x: ev.x,
-														y: ev.y,
-													},
-													"telemetry",
-												);
+												activeEnvKeys.telemetryMetrics = navKey;
+												openMetricRowMenu(metric, {
+													anchorKey: rowKey,
+													x: ev.x,
+													y: ev.y,
+												});
 											}),
 										},
 										[
 											ui.row({ w: "full", gap: 6, align: "center" }, [
-												ui.text(formatContainerDisplayName(stat), {
+												ui.text(isExpanded ? "▾" : "▸", {
+													size: 10,
+													color: "text-weaker",
+												}),
+												ui.text(metric.name, {
 													size: 12,
-													weight: isActive ? "semibold" : "regular",
+													mono: true,
+													weight: isActive ? "semibold" : "medium",
 													color: isActive ? "text-strong" : "text-base",
-													mono: !stat.service,
 													truncate: true,
 													grow: 1,
 													minW: 0,
 												}),
-												stat.app
-													? ui.badge({
-															text: stat.app,
-															variant: "neutral",
-														})
+												ui.text(metric.latestValueDisplay, {
+													size: 11,
+													mono: true,
+													tabular: true,
+													weight: "semibold",
+													color: "accent",
+												}),
+											]),
+											metric.description
+												? ui.text(metric.description, {
+														size: 11,
+														color: "text-weak",
+														truncate: true,
+													})
+												: null,
+											ui.row({ w: "full", gap: 5, align: "center" }, [
+												ui.badge({ text: metric.app, variant: "neutral" }),
+												ui.badge({
+													text: metric.type,
+													variant:
+														metric.type === "histogram"
+															? "accent"
+															: metric.type === "sum"
+																? "success"
+																: "neutral",
+												}),
+												metric.unit
+													? ui.badge({ text: metric.unit, variant: "neutral" })
 													: null,
-												ui.text(`CPU ${stat.cpuPercent.toFixed(1)}%`, {
+												ui.text(
+													`${metric.dataPoints.length} pt${metric.dataPoints.length === 1 ? "" : "s"}`,
+													{ size: 10, mono: true, color: "text-weaker" },
+												),
+												ui.spacer(),
+												ui.text(formatTelemetryTime(metric.latestTime), {
 													size: 10,
 													mono: true,
 													color: "text-weaker",
 												}),
-												ui.text(
-													stat.memoryLimitBytes > 0
-														? `${formatBytes(stat.memoryBytes)} / ${formatBytes(stat.memoryLimitBytes)}`
-														: formatBytes(stat.memoryBytes),
-													{ size: 10, mono: true, color: "text-weaker" },
-												),
 											]),
-											stat.memoryLimitBytes > 0
-												? ui.progressBar({
-														value: memRatio,
-														max: 100,
-														tone:
-															memRatio > 85
-																? "danger"
-																: memRatio > 65
-																	? "warning"
-																	: "success",
-														height: 4,
-													})
+											!isExpanded && latestAttrs.length > 0
+												? ui.text(
+														latestAttrs.map(([k, v]) => `${k}=${v}`).join("  "),
+														{
+															size: 10,
+															mono: true,
+															color: "text-weaker",
+															truncate: true,
+														},
+													)
+												: null,
+											isExpanded
+												? ui.frame(
+														{
+															direction: "col",
+															w: "full",
+															gap: 3,
+															pt: 4,
+															border: "border-weak",
+															borderSides: [1, 0, 0, 0],
+														},
+														recentPoints.map((pt, idx) => {
+															const attrText = Object.entries(pt.attributes)
+																.map(([k, v]) => `${k}=${v}`)
+																.join(" ");
+															return ui.row(
+																{
+																	key: `pt-${metricKey}-${idx}`,
+																	w: "full",
+																	gap: 8,
+																	align: "center",
+																},
+																[
+																	ui.text(formatTelemetryTime(pt.time), {
+																		size: 10,
+																		mono: true,
+																		color: "text-weaker",
+																	}),
+																	ui.text(
+																		formatMetricPointValue(pt, metric.unit),
+																		{
+																			size: 10,
+																			mono: true,
+																			weight: "medium",
+																			color: "text-strong",
+																		},
+																	),
+																	attrText
+																		? ui.text(attrText, {
+																				size: 10,
+																				mono: true,
+																				color: "text-weak",
+																				truncate: true,
+																				grow: 1,
+																				minW: 0,
+																			})
+																		: null,
+																],
+															);
+														}),
+													)
 												: null,
 										],
 									);
 								}),
 							),
+		]);
+	}
+
+	function renderTelemetryPanel(view: View): UiNode {
+		const pushOk = isPushHealthy(pushHealth);
+		return ui.col({ w: "full", grow: 1, minH: 0 }, [
+			ui.row(
+				{
+					w: "full",
+					px: 10,
+					pt: 10,
+					pb: 0,
+					gap: 8,
+					align: "center",
+				},
+				[
+					ui.segmented({
+						value: telemetryTab,
+						items: [
+							{ id: "traces", label: "Traces" },
+							{ id: "metrics", label: "Metrics" },
+						],
+						onChange: view.Handler((ev) => {
+							const next = ev.value as TelemetryTab | undefined;
+							if (next === "traces" || next === "metrics") {
+								telemetryTab = next;
+								changed.Fire();
+								focusTelemetryList();
+							}
+						}),
+					}),
+					ui.spacer(),
+					!pushOk
+						? ui.badge({ text: "Push degraded", variant: "warning" })
+						: null,
+					ui.iconButton({
+						icon: "refresh",
+						label: "Refresh telemetry",
+						size: "small",
+						variant: "ghost",
+						onPress: view.Handler(() => {
+							loadOtelTelemetry();
+							loadPushHealth();
+							if (openedTraceId && openedTraceApp) {
+								loadTraceDetail(openedTraceApp, openedTraceId);
+							}
+						}),
+					}),
+				],
+			),
+			telemetryTab === "traces"
+				? renderTelemetryTracesTab(view)
+				: renderTelemetryMetricsTab(view),
 		]);
 	}
 
@@ -3212,35 +4577,158 @@ export default plugin.defineWindow((ctx) => {
 		}
 		const key = normalizeGitKeyName(rawKey);
 		if (!key) return;
-		if (key === "Escape") {
+		if (key === "[" || key === "]") {
+			telemetryTab = cycleValue(
+				TELEMETRY_TABS,
+				telemetryTab,
+				key === "]" ? 1 : -1,
+			);
+			changed.Fire();
+			focusTelemetryList();
+			return;
+		}
+		if (key === "/" && !(telemetryTab === "traces" && openedTraceId)) {
 			cancelEnvPendingFocus();
-			Composer.Focus();
+			telemetrySearchEditor.Focus();
 			return;
 		}
-		const keys = containerStats.map((stat) => `stat:${stat.name}`);
+		if (key === "Escape" || key === "Backspace") {
+			if (telemetryAppPickerOpen && key === "Escape") {
+				telemetryAppPickerOpen = false;
+				telemetryAppFilterEditor.SetText("");
+				changed.Fire();
+				focusTelemetryList();
+				return;
+			}
+			if (telemetryTab === "traces" && openedTraceId) {
+				closeTraceDetail();
+				return;
+			}
+			if (key === "Escape") {
+				if (telemetrySearchEditor.Text().length > 0) {
+					telemetrySearchEditor.SetText("");
+					changed.Fire();
+					return;
+				}
+				cancelEnvPendingFocus();
+				Composer.Focus();
+			}
+			return;
+		}
+		if (telemetryTab === "traces" && openedTraceId) {
+			const rows = openedTraceDetail?.rows ?? [];
+			const keys = rows.map((r) => `span:${r.span.spanId}`);
+			if (keys.length === 0) return;
+			const activeKey = resolveActiveKey(
+				keys,
+				activeEnvKeys.telemetrySpan ??
+					(selectedSpanId ? `span:${selectedSpanId}` : ""),
+			);
+			if (
+				key === "j" ||
+				key === "ArrowDown" ||
+				key === "k" ||
+				key === "ArrowUp"
+			) {
+				const next = stepListSelection(
+					keys,
+					activeKey,
+					key === "j" || key === "ArrowDown" ? 1 : -1,
+				);
+				if (next?.startsWith("span:")) {
+					activeEnvKeys.telemetrySpan = next;
+					selectedSpanId = next.slice("span:".length);
+					changed.Fire();
+				}
+			}
+			return;
+		}
+		if (telemetryTab === "traces") {
+			const filtered = filterTelemetryTraces(
+				otelTraces,
+				telemetryAppFilter,
+				telemetrySearchEditor.Text(),
+			);
+			const keys = filtered.map((t) => `trace:${t.app}:${t.traceId}`);
+			if (keys.length === 0) return;
+			const activeKey = resolveActiveKey(
+				keys,
+				activeEnvKeys.telemetryTraces ?? "",
+			);
+			if (
+				key === "j" ||
+				key === "ArrowDown" ||
+				key === "k" ||
+				key === "ArrowUp"
+			) {
+				const next = stepListSelection(
+					keys,
+					activeKey,
+					key === "j" || key === "ArrowDown" ? 1 : -1,
+				);
+				if (next) {
+					activeEnvKeys.telemetryTraces = next;
+					changed.Fire();
+				}
+				return;
+			}
+			const selected = filtered.find(
+				(t) => `trace:${t.app}:${t.traceId}` === activeKey,
+			);
+			if (!selected) return;
+			if (key === "Enter") {
+				openTraceDetail(selected.app, selected.traceId);
+				return;
+			}
+			if (key === "a") {
+				openTraceRowMenu(selected, "keyboard");
+			}
+			return;
+		}
+		const filtered = filterTelemetryMetrics(
+			otelMetrics,
+			telemetryAppFilter,
+			telemetrySearchEditor.Text(),
+		);
+		const keys = filtered.map((m) => `metric:${m.app}:${m.name}`);
 		if (keys.length === 0) return;
-		const activeKey = resolveActiveKey(keys, activeEnvKeys.telemetry ?? "");
-		if (key === "j" || key === "ArrowDown") {
-			const next = stepListSelection(keys, activeKey, 1);
+		const activeKey = resolveActiveKey(
+			keys,
+			activeEnvKeys.telemetryMetrics ?? "",
+		);
+		if (
+			key === "j" ||
+			key === "ArrowDown" ||
+			key === "k" ||
+			key === "ArrowUp"
+		) {
+			const next = stepListSelection(
+				keys,
+				activeKey,
+				key === "j" || key === "ArrowDown" ? 1 : -1,
+			);
 			if (next) {
-				activeEnvKeys.telemetry = next;
+				activeEnvKeys.telemetryMetrics = next;
 				changed.Fire();
 			}
 			return;
 		}
-		if (key === "k" || key === "ArrowUp") {
-			const next = stepListSelection(keys, activeKey, -1);
-			if (next) {
-				activeEnvKeys.telemetry = next;
-				changed.Fire();
+		const selected = filtered.find(
+			(m) => `metric:${m.app}:${m.name}` === activeKey,
+		);
+		if (!selected) return;
+		if (key === "Enter") {
+			const metricKey = `${selected.app}:${selected.name}`;
+			if (expandedMetricKeys.has(metricKey)) {
+				expandedMetricKeys.delete(metricKey);
+			} else {
+				expandedMetricKeys.add(metricKey);
 			}
+			changed.Fire();
 			return;
 		}
-		if (key === "Enter" || key === "a") {
-			if (!activeKey.startsWith("stat:")) return;
-			const name = activeKey.slice("stat:".length);
-			const stat = containerStats.find((s) => s.name === name);
-			if (stat) openTelemetryStatMenu(stat, "keyboard", "telemetry");
+		if (key === "a") {
+			openMetricRowMenu(selected, "keyboard");
 		}
 	}
 
@@ -3636,26 +5124,33 @@ export default plugin.defineWindow((ctx) => {
 	ctx.AddPanel({
 		id: "telemetry",
 		title: "Telemetry",
-		description: "Monitor running container stats and push stream health",
+		description: "Inspect OTel traces and recorded metrics across all apps",
 		icon: "waveform",
 		width: 480,
 		launcher: true,
 		onFocus: () => {
-			if (!telemetryLoading) loadTelemetry();
+			if (!otelLoading) loadOtelTelemetry();
 			loadPushHealth();
 			focusTelemetryList();
 		},
 		render: (view, props) => {
-			if (!telemetryLoading && !telemetryLoaded) loadTelemetry();
+			if (!otelLoading && !otelLoaded) loadOtelTelemetry();
 			const pushOk = isPushHealthy(pushHealth);
-			const activeKey = activeEnvKeys.telemetry ?? "";
+			const activeKey =
+				telemetryTab === "traces"
+					? openedTraceId
+						? (activeEnvKeys.telemetrySpan ?? "")
+						: (activeEnvKeys.telemetryTraces ?? "")
+					: (activeEnvKeys.telemetryMetrics ?? "");
 			const menuVersion =
 				envKeyboardMenu?.panel === "telemetry"
 					? `m:${envKeyboardMenu.selectedIndex}`
 					: "";
+			const searchVersion = telemetrySearchEditor.Version();
+			const appFilterSearchVersion = telemetryAppFilterEditor.Version();
 			return view.Memo(
 				"env-telemetry-panel",
-				`${props.sessionId}:${props.width}:${activeKey}:${menuVersion}:${telemetryLoading}:${telemetryLoaded}:${telemetryError}:${containerStats.length}:${pushOk}:${changed.Version()}`,
+				`${props.sessionId}:${props.width}:${telemetryTab}:${telemetryAppFilter}:${telemetryAppPickerOpen}:${telemetryAppPickerIndex}:${appFilterSearchVersion}:${searchVersion}:${activeKey}:${menuVersion}:${otelLoading}:${otelLoaded}:${otelError}:${otelTraces.length}:${otelMetrics.length}:${openedTraceApp}:${openedTraceId}:${openedTraceLoading}:${openedTraceError}:${selectedSpanId}:${expandedMetricKeys.size}:${pushOk}:${changed.Version()}`,
 				() =>
 					ui.frame(
 						{

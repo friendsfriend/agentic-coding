@@ -58,6 +58,14 @@ test("telemetry receiver bounds and redacts OTLP logs and traces", async () => {
 				await post("/v1/traces", {
 					resourceSpans: [
 						{
+							resource: {
+								attributes: [
+									{
+										key: "service.name",
+										value: { stringValue: "web-api" },
+									},
+								],
+							},
 							scopeSpans: [
 								{
 									spans: [
@@ -65,13 +73,30 @@ test("telemetry receiver bounds and redacts OTLP logs and traces", async () => {
 											traceId: "a".repeat(32),
 											spanId: "b".repeat(16),
 											name: "secret-value span",
+											kind: 2,
 											startTimeUnixNano: "1000000",
 											endTimeUnixNano: "2000000",
-											status: { code: "2" },
+											status: { code: "2", message: "secret-value err" },
 											attributes: [
 												{
 													key: "token",
 													value: { stringValue: "secret-value" },
+												},
+												{
+													key: "http.status_code",
+													value: { intValue: 500 },
+												},
+											],
+											events: [
+												{
+													timeUnixNano: "1500000",
+													name: "exception",
+													attributes: [
+														{
+															key: "detail",
+															value: { stringValue: "secret-value" },
+														},
+													],
 												},
 											],
 										},
@@ -80,6 +105,7 @@ test("telemetry receiver bounds and redacts OTLP logs and traces", async () => {
 											spanId: "e".repeat(16),
 											parentSpanId: "b".repeat(16),
 											name: "child span",
+											kind: 3,
 											startTimeUnixNano: "1500000",
 											endTimeUnixNano: "1800000",
 										},
@@ -91,24 +117,131 @@ test("telemetry receiver bounds and redacts OTLP logs and traces", async () => {
 				})
 			).status,
 		).toBe(200);
+		expect(
+			(
+				await post("/v1/metrics", {
+					resourceMetrics: [
+						{
+							resource: {
+								attributes: [
+									{
+										key: "service.name",
+										value: { stringValue: "web-api" },
+									},
+								],
+							},
+							scopeMetrics: [
+								{
+									metrics: [
+										{
+											name: "http.server.requests",
+											description: "Total requests",
+											unit: "1",
+											sum: {
+												isMonotonic: true,
+												dataPoints: [
+													{
+														timeUnixNano: "2000000",
+														asInt: "42",
+														attributes: [
+															{
+																key: "secret_tag",
+																value: { stringValue: "secret-value" },
+															},
+														],
+													},
+												],
+											},
+										},
+										{
+											name: "http.server.duration",
+											unit: "ms",
+											histogram: {
+												dataPoints: [
+													{
+														timeUnixNano: "2000000",
+														count: "10",
+														sum: 125.5,
+														min: 3.2,
+														max: 48.1,
+													},
+												],
+											},
+										},
+									],
+								},
+							],
+						},
+					],
+				})
+			).status,
+		).toBe(200);
 		const snapshot = receiver.snapshot();
 		expect(JSON.stringify(snapshot)).not.toContain("secret-value");
+		expect(receiver.env.OTEL_METRICS_EXPORTER).toBe("otlp");
 		expect(snapshot.logs).toMatchObject([
 			{ severity: "INFO", body: "[REDACTED] log" },
 		]);
 		expect(snapshot.traces).toMatchObject([
-			{ traceId: "a".repeat(32), spanCount: 2, errors: 1 },
+			{
+				traceId: "a".repeat(32),
+				spanCount: 2,
+				errors: 1,
+				serviceName: "web-api",
+			},
+		]);
+		expect(snapshot.metrics).toMatchObject([
+			{
+				name: "http.server.requests",
+				type: "sum",
+				unit: "1",
+				isMonotonic: true,
+				serviceName: "web-api",
+				dataPoints: [
+					{
+						value: 42,
+						attributes: { secret_tag: "[REDACTED]" },
+					},
+				],
+			},
+			{
+				name: "http.server.duration",
+				type: "histogram",
+				unit: "ms",
+				dataPoints: [
+					{
+						count: 10,
+						sum: 125.5,
+						min: 3.2,
+						max: 48.1,
+					},
+				],
+			},
 		]);
 		const trace = receiver.trace("a".repeat(32));
 		expect(trace?.spans[0]).toMatchObject({
 			name: "[REDACTED] span",
+			serviceName: "web-api",
+			kind: "server",
 			status: "2",
+			statusMessage: "[REDACTED] err",
+			attributes: {
+				token: "[REDACTED]",
+				"http.status_code": "500",
+			},
+			events: [
+				{
+					name: "exception",
+					attributes: { detail: "[REDACTED]" },
+				},
+			],
 		});
 		expect(trace?.tree).toMatchObject([
 			{
 				name: "[REDACTED] span",
 				status: "2",
-				children: [{ name: "child span", children: [] }],
+				kind: "server",
+				children: [{ name: "child span", kind: "client", children: [] }],
 			},
 		]);
 	} finally {
