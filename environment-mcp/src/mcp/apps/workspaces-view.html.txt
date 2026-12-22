@@ -141,6 +141,42 @@ button:focus-visible {
 	padding: 10px 12px;
 	background: var(--ct-crust);
 	border-bottom: 1px solid var(--ct-surface0);
+	cursor: pointer;
+}
+.panel.is-collapsed > :not(.panel-header) {
+	display: none !important;
+}
+.panel.is-collapsed > .panel-header {
+	border-bottom-color: transparent;
+}
+.collapse-toggle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 24px;
+	padding: 0;
+	flex-shrink: 0;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ct-subtext0);
+	cursor: pointer;
+}
+.collapse-toggle:hover:not(:disabled) {
+	background: var(--ct-surface0);
+	color: var(--ct-lavender);
+}
+.collapse-toggle:focus-visible {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: 1px;
+}
+.collapse-toggle svg {
+	transform-origin: center;
+	transition: transform 120ms ease;
+}
+.collapse-toggle[aria-expanded="true"] svg {
+	transform: rotate(90deg);
 }
 .header-main {
 	display: flex;
@@ -234,12 +270,22 @@ h1 {
 .header-actions {
 	display: flex;
 	align-items: center;
+	justify-content: flex-end;
 	gap: 6px;
-	flex: 0 1 220px;
+	flex: 0 1 auto;
 	min-width: 0;
+}
+.filter-bar {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	padding: 8px 12px;
+	background: var(--ct-mantle);
+	border-bottom: 1px solid var(--ct-surface0);
 }
 .search {
 	flex: 1;
+	width: 100%;
 	min-width: 0;
 	height: 28px;
 	padding: 0 9px;
@@ -560,14 +606,10 @@ h1 {
 }
 @media (max-width: 700px) {
 	.panel-header {
-		flex-wrap: wrap;
 		padding: 8px 10px;
 	}
-	.header-actions {
-		flex: 1 1 100%;
-	}
-	.search {
-		width: auto;
+	.filter-bar {
+		padding: 8px 10px;
 	}
 	.error {
 		margin: 8px 10px 0;
@@ -591,8 +633,13 @@ h1 {
 </head>
 <body>
 <div id="view">
-	<section id="panel" class="panel" aria-label="Repository workspaces">
+	<section id="panel" class="panel is-collapsed" aria-label="Repository workspaces">
 		<header class="panel-header">
+			<button class="collapse-toggle" type="button" aria-expanded="false" aria-label="Expand repository workspaces" title="Expand repository workspaces" aria-controls="body">
+				<svg viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true">
+					<path d="M4.5 2.75 8 6l-3.5 3.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+				</svg>
+			</button>
 			<div class="header-main">
 				<div class="title-line">
 					<span class="eyebrow">Workspaces</span>
@@ -602,7 +649,6 @@ h1 {
 				<div id="context-line" class="context-line"></div>
 			</div>
 			<div class="header-actions">
-				<input id="filter" class="search" type="search" placeholder="Filter worktrees" aria-label="Filter worktrees" autocomplete="off" spellcheck="false">
 				<button id="refresh" class="icon-button" type="button" aria-label="Refresh workspaces" title="Refresh workspaces">
 					<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
 						<path d="M13.25 8A5.25 5.25 0 1 1 11.7 4.24M13.25 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
@@ -610,6 +656,9 @@ h1 {
 				</button>
 			</div>
 		</header>
+		<div class="filter-bar" role="search">
+			<input id="filter" class="search" type="search" placeholder="Filter worktrees" aria-label="Filter worktrees" autocomplete="off" spellcheck="false">
+		</div>
 		<div id="error" class="error" role="alert" hidden></div>
 		<div id="body" class="panel-body">
 			<div id="metrics" class="metrics" aria-label="Workspace summary" hidden></div>
@@ -646,6 +695,7 @@ h1 {
 		loading: false,
 		requestSeq: 0,
 		filter: "",
+		collapsed: true,
 		containerHeight: 0,
 		containerMaxHeight: 0
 	};
@@ -653,6 +703,8 @@ h1 {
 	var els = {
 		view: document.getElementById("view"),
 		panel: document.getElementById("panel"),
+		panelHeader: document.querySelector("#panel .panel-header"),
+		collapseToggle: document.querySelector("#panel .collapse-toggle"),
 		title: document.getElementById("title"),
 		stateChip: document.getElementById("state-chip"),
 		contextLine: document.getElementById("context-line"),
@@ -1428,7 +1480,32 @@ h1 {
 		renderAll();
 	}
 
+	function setCollapsed(collapsed) {
+		state.collapsed = collapsed;
+		els.panel.classList.toggle("is-collapsed", collapsed);
+		els.collapseToggle.setAttribute(
+			"aria-expanded",
+			collapsed ? "false" : "true"
+		);
+		var label =
+			(collapsed ? "Expand " : "Collapse ") + "repository workspaces";
+		els.collapseToggle.setAttribute("aria-label", label);
+		els.collapseToggle.title = label;
+		scheduleHeight();
+	}
+
 	els.refresh.addEventListener("click", refresh);
+	els.panelHeader.addEventListener("click", function (event) {
+		var target = event.target;
+		if (target && typeof target.closest === "function") {
+			var control = target.closest(
+				"button, input, select, textarea, a, label"
+			);
+			if (control && !control.classList.contains("collapse-toggle"))
+				return;
+		}
+		setCollapsed(!state.collapsed);
+	});
 	els.filter.addEventListener("input", function () {
 		state.filter = els.filter.value;
 		renderBody();

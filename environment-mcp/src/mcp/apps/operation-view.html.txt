@@ -1,0 +1,2180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operation detail</title>
+<style>
+:root {
+	--ct-base: #eff1f5;
+	--ct-mantle: #e6e9ef;
+	--ct-crust: #dce0e8;
+	--ct-surface0: #ccd0da;
+	--ct-surface1: #bcc0cc;
+	--ct-surface2: #acb0be;
+	--ct-text: #4c4f69;
+	--ct-text-strong: #3e4159;
+	--ct-subtext1: #50536b;
+	--ct-subtext0: #595c74;
+	--ct-overlay1: #5c5f77;
+	--ct-overlay0: #6c6f85;
+	--ct-lavender: #3545a8;
+	--ct-green: #0f6210;
+	--ct-yellow: #7f4c00;
+	--ct-red: #a80c2e;
+	--ct-mauve: #6a2fae;
+	--ct-teal: #0e5f68;
+	--ct-radius: 10px;
+	color-scheme: light;
+	font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+	font-size: 13px;
+	line-height: 1.45;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme]) {
+		--ct-base: #1e1e2e;
+		--ct-mantle: #181825;
+		--ct-crust: #11111b;
+		--ct-surface0: #313244;
+		--ct-surface1: #45475a;
+		--ct-surface2: #585b70;
+		--ct-text: #cdd6f4;
+		--ct-text-strong: #cdd6f4;
+		--ct-subtext1: #bac2de;
+		--ct-subtext0: #a6adc8;
+		--ct-overlay1: #7f849c;
+		--ct-overlay0: #6c7086;
+		--ct-lavender: #b4befe;
+		--ct-green: #a6e3a1;
+		--ct-yellow: #f9e2af;
+		--ct-red: #f38ba8;
+		--ct-mauve: #cba6f7;
+		--ct-teal: #94e2d5;
+		color-scheme: dark;
+	}
+}
+:root[data-theme="dark"] {
+	--ct-base: #1e1e2e;
+	--ct-mantle: #181825;
+	--ct-crust: #11111b;
+	--ct-surface0: #313244;
+	--ct-surface1: #45475a;
+	--ct-surface2: #585b70;
+	--ct-text: #cdd6f4;
+	--ct-text-strong: #cdd6f4;
+	--ct-subtext1: #bac2de;
+	--ct-subtext0: #a6adc8;
+	--ct-overlay1: #7f849c;
+	--ct-overlay0: #6c7086;
+	--ct-lavender: #b4befe;
+	--ct-green: #a6e3a1;
+	--ct-yellow: #f9e2af;
+	--ct-red: #f38ba8;
+	--ct-mauve: #cba6f7;
+	--ct-teal: #94e2d5;
+	color-scheme: dark;
+}
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+[hidden] {
+	display: none !important;
+}
+html,
+body {
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	background: var(--ct-base);
+}
+body {
+	color: var(--ct-text);
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+}
+.mono {
+	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace);
+}
+button {
+	height: 26px;
+	padding: 0 9px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 6px;
+	background: var(--ct-surface0);
+	color: var(--ct-subtext1);
+	font: inherit;
+	cursor: pointer;
+}
+button:hover:not(:disabled) {
+	background: var(--ct-surface1);
+	color: var(--ct-text-strong);
+}
+button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+button:focus-visible {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: 1px;
+}
+#view {
+	padding: 8px;
+	background: var(--ct-base);
+}
+.panel {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	background: var(--ct-mantle);
+	border: 1px solid var(--ct-surface0);
+	border-radius: var(--ct-radius);
+	overflow: hidden;
+}
+.panel-header {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 10px;
+	flex-shrink: 0;
+	padding: 10px 12px;
+	background: var(--ct-crust);
+	border-bottom: 1px solid var(--ct-surface0);
+	cursor: pointer;
+}
+.panel.is-collapsed > :not(.panel-header) {
+	display: none !important;
+}
+.panel.is-collapsed > .panel-header {
+	border-bottom-color: transparent;
+}
+.collapse-toggle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 24px;
+	padding: 0;
+	flex-shrink: 0;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ct-subtext0);
+	cursor: pointer;
+}
+.collapse-toggle:hover:not(:disabled) {
+	background: var(--ct-surface0);
+	color: var(--ct-lavender);
+}
+.collapse-toggle:focus-visible {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: 1px;
+}
+.collapse-toggle svg {
+	transform-origin: center;
+	transition: transform 120ms ease;
+}
+.collapse-toggle[aria-expanded="true"] svg {
+	transform: rotate(90deg);
+}
+.header-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.title-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 7px;
+	min-width: 0;
+}
+.eyebrow {
+	color: var(--ct-subtext0);
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	line-height: 16px;
+	text-transform: uppercase;
+}
+h1 {
+	margin: 0;
+	color: var(--ct-text);
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 19px;
+	overflow-wrap: anywhere;
+}
+.state-chip {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+	padding: 0 7px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 999px;
+	background: var(--ct-surface0);
+	color: var(--ct-subtext1);
+	font-size: 11px;
+	line-height: 18px;
+	white-space: nowrap;
+}
+.state-chip[data-tone="success"] {
+	color: var(--ct-green);
+}
+.state-chip[data-tone="warning"] {
+	color: var(--ct-yellow);
+}
+.state-chip[data-tone="error"] {
+	color: var(--ct-red);
+}
+.context-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+}
+.context-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	padding: 2px 7px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 7px;
+	background: var(--ct-surface0);
+	color: var(--ct-text);
+	line-height: 16px;
+}
+.context-key {
+	color: var(--ct-subtext1);
+	font-size: 9px;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	line-height: 14px;
+	text-transform: uppercase;
+}
+.context-value {
+	color: var(--ct-text);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.context-primary .context-value {
+	color: var(--ct-lavender);
+}
+.header-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+	flex: 0 1 auto;
+	min-width: 0;
+}
+.follow {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--ct-subtext1);
+	font-size: 11px;
+	line-height: 16px;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.follow input {
+	width: 12px;
+	height: 12px;
+	margin: 0;
+	accent-color: var(--ct-lavender);
+}
+.icon-button {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--ct-subtext0);
+}
+.icon-button:hover:not(:disabled) {
+	background: var(--ct-surface0);
+	color: var(--ct-lavender);
+}
+.error,
+.notice {
+	margin: 8px 12px 0;
+	padding: 7px 9px;
+	border: 1px solid var(--ct-red);
+	border-radius: 7px;
+	background: var(--ct-crust);
+	color: var(--ct-red);
+	font-size: 12px;
+	line-height: 17px;
+	overflow-wrap: anywhere;
+	flex-shrink: 0;
+}
+.notice {
+	margin: 0;
+	border-color: var(--ct-yellow);
+	color: var(--ct-yellow);
+	font-size: 11px;
+	line-height: 16px;
+}
+.panel-body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-height: 0;
+	flex: 1 1 auto;
+	padding: 10px 12px 12px;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	scrollbar-color: var(--ct-surface1) transparent;
+}
+.panel-body::-webkit-scrollbar {
+	width: 8px;
+}
+.panel-body::-webkit-scrollbar-thumb {
+	background: var(--ct-surface1);
+	border-radius: 999px;
+}
+.panel-body::-webkit-scrollbar-track {
+	background: transparent;
+}
+.content {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-width: 0;
+}
+.overview {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+}
+.steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.steps:empty {
+	display: none;
+}
+.step {
+	--step-tone: var(--ct-subtext0);
+	display: flex;
+	flex-direction: column;
+	min-width: 106px;
+	padding: 5px 9px 6px;
+	border: 1px solid var(--step-tone);
+	border-radius: 7px;
+	background: var(--ct-crust);
+}
+.step[data-tone="success"] {
+	--step-tone: var(--ct-green);
+}
+.step[data-tone="warning"] {
+	--step-tone: var(--ct-yellow);
+}
+.step[data-tone="error"] {
+	--step-tone: var(--ct-red);
+}
+.step-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.step-dot {
+	width: 7px;
+	height: 7px;
+	flex-shrink: 0;
+	border-radius: 50%;
+	background: var(--step-tone);
+}
+.step-name {
+	color: var(--step-tone);
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 15px;
+}
+.step-status {
+	color: var(--step-tone);
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 14px;
+}
+.step-meta {
+	margin-top: 1px;
+	color: var(--ct-subtext1);
+	font-size: 10px;
+	line-height: 14px;
+	overflow-wrap: anywhere;
+}
+.details {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 5px;
+}
+.details:empty {
+	display: none;
+}
+.detail {
+	display: inline-flex;
+	align-items: center;
+	padding: 0 6px;
+	border: 1px solid var(--ct-surface0);
+	border-radius: 5px;
+	background: var(--ct-mantle);
+	color: var(--ct-subtext1);
+	font-size: 11px;
+	line-height: 18px;
+	overflow-wrap: anywhere;
+}
+.detail[data-tone="success"] {
+	border-color: var(--ct-green);
+	color: var(--ct-green);
+}
+.detail[data-tone="warning"] {
+	border-color: var(--ct-yellow);
+	color: var(--ct-yellow);
+}
+.detail[data-tone="error"] {
+	border-color: var(--ct-red);
+	color: var(--ct-red);
+}
+.issue {
+	padding: 6px 8px;
+	border: 1px solid var(--ct-red);
+	border-radius: 7px;
+	background: var(--ct-crust);
+	color: var(--ct-red);
+	font-size: 11px;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.output-pane {
+	border: 1px solid var(--ct-surface0);
+	border-radius: 8px;
+	background: var(--ct-mantle);
+	overflow: hidden;
+}
+.output-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 4px 10px;
+	min-height: 32px;
+	background: var(--ct-crust);
+	border-bottom: 1px solid var(--ct-surface0);
+}
+.output-title {
+	color: var(--ct-text);
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 16px;
+	white-space: nowrap;
+}
+.output-meta {
+	min-width: 0;
+	color: var(--ct-subtext0);
+	font-size: 11px;
+	line-height: 16px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.output {
+	margin: 0;
+	height: 200px;
+	padding: 9px 10px;
+	overflow: auto;
+	background: var(--ct-mantle);
+	color: var(--ct-subtext1);
+	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace);
+	font-size: 11px;
+	line-height: 16px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	scrollbar-width: thin;
+	scrollbar-color: var(--ct-surface1) transparent;
+}
+.output:focus-visible {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: -2px;
+}
+.output:empty::before {
+	content: attr(data-placeholder);
+	color: var(--ct-overlay1);
+}
+.output::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+.output::-webkit-scrollbar-thumb {
+	background: var(--ct-surface1);
+	border-radius: 999px;
+}
+.output::-webkit-scrollbar-track {
+	background: transparent;
+}
+.tok-time {
+	color: var(--ct-subtext0);
+}
+.tok-info {
+	color: var(--ct-lavender);
+}
+.tok-warn {
+	color: var(--ct-yellow);
+}
+.tok-error {
+	color: var(--ct-red);
+}
+.tok-ok {
+	color: var(--ct-green);
+}
+.tok-step {
+	color: var(--ct-mauve);
+	font-weight: 600;
+}
+.tok-key {
+	color: var(--ct-teal);
+}
+.tok-string {
+	color: var(--ct-green);
+}
+.tok-url {
+	color: var(--ct-lavender);
+}
+.tok-number {
+	color: var(--ct-yellow);
+}
+.tok-debug {
+	color: var(--ct-teal);
+}
+.footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-shrink: 0;
+	padding: 6px 12px;
+	background: var(--ct-crust);
+	border-top: 1px solid var(--ct-surface0);
+}
+.footer-status {
+	min-width: 0;
+	color: var(--ct-subtext0);
+	font-size: 12px;
+	line-height: 16px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.footer-status:empty {
+	display: none;
+}
+.footer-meta {
+	flex-shrink: 0;
+	color: var(--ct-overlay1);
+	font-size: 11px;
+	line-height: 16px;
+	white-space: nowrap;
+}
+.empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 3px;
+	margin: auto 0;
+	padding: 24px 12px;
+	text-align: center;
+}
+.empty strong {
+	color: var(--ct-text);
+	font-size: 13px;
+	font-weight: 600;
+}
+.empty-detail {
+	max-width: 440px;
+	color: var(--ct-subtext0);
+	font-size: 12px;
+	line-height: 17px;
+}
+@media (max-width: 700px) {
+	.panel-header {
+		padding: 8px 10px;
+	}
+	.error {
+		margin: 8px 10px 0;
+	}
+	.panel-body {
+		padding: 8px 10px 10px;
+	}
+	.output {
+		height: 180px;
+	}
+	.footer {
+		padding: 6px 10px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	* {
+		transition: none !important;
+	}
+}
+</style>
+</head>
+<body>
+<div id="view">
+	<section id="panel" class="panel is-collapsed" aria-label="Operation detail">
+		<header class="panel-header">
+			<button class="collapse-toggle" type="button" aria-expanded="false" aria-label="Expand operation detail" title="Expand operation detail" aria-controls="body">
+				<svg viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true">
+					<path d="M4.5 2.75 8 6l-3.5 3.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+				</svg>
+			</button>
+			<div class="header-main">
+				<div class="title-line">
+					<span class="eyebrow">Operation</span>
+					<h1 id="title">Operation</h1>
+					<span id="state-chip" class="state-chip" hidden></span>
+				</div>
+				<div id="context-line" class="context-line"></div>
+			</div>
+			<div class="header-actions">
+				<label class="follow" title="Follow the latest operation output">
+					<input id="follow" type="checkbox" checked> Follow
+				</label>
+				<button id="refresh" class="icon-button" type="button" aria-label="Refresh operation" title="Refresh operation">
+					<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+						<path d="M13.25 8A5.25 5.25 0 1 1 11.7 4.24M13.25 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+					</svg>
+				</button>
+			</div>
+		</header>
+		<div id="error" class="error" role="alert" hidden></div>
+		<div id="body" class="panel-body">
+			<div id="content" class="content" hidden>
+				<section class="overview" aria-label="Operation overview">
+					<div id="steps" class="steps" aria-label="Operation stages"></div>
+					<div id="details" class="details" aria-label="Operation details"></div>
+					<div id="failure" class="issue" role="alert" hidden></div>
+				</section>
+				<div id="notice" class="notice" role="status" hidden></div>
+				<section id="output-pane" class="output-pane" aria-label="Operation output" hidden>
+					<header class="output-head">
+						<span id="output-title" class="output-title">Live output</span>
+						<span id="output-meta" class="output-meta"></span>
+					</header>
+					<pre id="output" class="output" tabindex="0" aria-label="Live operation output" data-placeholder="Waiting for live output…"></pre>
+				</section>
+			</div>
+			<div id="empty" class="empty" hidden>
+				<strong id="empty-title"></strong>
+				<div id="empty-detail" class="empty-detail"></div>
+			</div>
+		</div>
+		<footer class="footer">
+			<span id="footer-status" class="footer-status" role="status"></span>
+			<span id="footer-meta" class="footer-meta mono"></span>
+		</footer>
+	</section>
+</div>
+<script>
+(function () {
+	"use strict";
+
+	var parentWindow = window.parent;
+	var nextId = 1;
+	var pending = new Map();
+	var lastHeight = -1;
+	var outputLimit = 512 * 1024;
+	var state = {
+		input: null,
+		operationId: "",
+		operation: null,
+		receipt: null,
+		receiptError: false,
+		loading: false,
+		polling: false,
+		pollErrors: 0,
+		pollTimer: 0,
+		requestSeq: 0,
+		liveText: "",
+		liveSteps: [],
+		progressOffset: 0,
+		terminal: false,
+		collapsed: true,
+		containerHeight: 0,
+		containerMaxHeight: 0
+	};
+
+	var els = {
+		view: document.getElementById("view"),
+		panel: document.getElementById("panel"),
+		panelHeader: document.querySelector("#panel .panel-header"),
+		collapseToggle: document.querySelector("#panel .collapse-toggle"),
+		title: document.getElementById("title"),
+		stateChip: document.getElementById("state-chip"),
+		contextLine: document.getElementById("context-line"),
+		follow: document.getElementById("follow"),
+		refresh: document.getElementById("refresh"),
+		error: document.getElementById("error"),
+		content: document.getElementById("content"),
+		steps: document.getElementById("steps"),
+		details: document.getElementById("details"),
+		failure: document.getElementById("failure"),
+		notice: document.getElementById("notice"),
+		outputPane: document.getElementById("output-pane"),
+		outputTitle: document.getElementById("output-title"),
+		outputMeta: document.getElementById("output-meta"),
+		output: document.getElementById("output"),
+		empty: document.getElementById("empty"),
+		emptyTitle: document.getElementById("empty-title"),
+		emptyDetail: document.getElementById("empty-detail"),
+		footerStatus: document.getElementById("footer-status"),
+		footerMeta: document.getElementById("footer-meta")
+	};
+
+	function send(message) {
+		parentWindow.postMessage(message, "*");
+	}
+
+	function request(method, params) {
+		return new Promise(function (resolve, reject) {
+			var id = nextId++;
+			pending.set(id, { resolve: resolve, reject: reject });
+			send({
+				jsonrpc: "2.0",
+				id: id,
+				method: method,
+				params: params || {}
+			});
+		});
+	}
+
+	function notify(method, params) {
+		send({ jsonrpc: "2.0", method: method, params: params || {} });
+	}
+
+	function reportHeight() {
+		var height = Math.ceil(els.view.getBoundingClientRect().height);
+		if (height > 0 && height !== lastHeight) {
+			lastHeight = height;
+			notify("ui/notifications/size-changed", { height: height });
+		}
+	}
+
+	function fitToContainer() {
+		var limit =
+			state.containerHeight > 0
+				? state.containerHeight
+				: state.containerMaxHeight;
+		if (!(limit > 0)) {
+			els.panel.style.maxHeight = "";
+			return;
+		}
+		els.panel.style.maxHeight = Math.max(0, Math.floor(limit - 16)) + "px";
+	}
+
+	var heightFrame = 0;
+	var scheduleHeight = function () {
+		fitToContainer();
+		reportHeight();
+		if (heightFrame) cancelAnimationFrame(heightFrame);
+		heightFrame = requestAnimationFrame(function () {
+			heightFrame = 0;
+			fitToContainer();
+			reportHeight();
+		});
+	};
+
+	if (typeof ResizeObserver === "function") {
+		new ResizeObserver(scheduleHeight).observe(els.view);
+	}
+	window.addEventListener("resize", scheduleHeight);
+
+	function applyHostContext(context) {
+		if (!context || typeof context !== "object") return;
+		if (context.theme === "dark" || context.theme === "light") {
+			document.documentElement.setAttribute("data-theme", context.theme);
+		}
+		if ("containerDimensions" in context) {
+			var dimensions =
+				context.containerDimensions &&
+				typeof context.containerDimensions === "object"
+					? context.containerDimensions
+					: {};
+			state.containerHeight =
+				typeof dimensions.height === "number" &&
+				Number.isFinite(dimensions.height) &&
+				dimensions.height > 0
+					? dimensions.height
+					: 0;
+			state.containerMaxHeight =
+				!state.containerHeight &&
+				typeof dimensions.maxHeight === "number" &&
+				Number.isFinite(dimensions.maxHeight) &&
+				dimensions.maxHeight > 0
+					? dimensions.maxHeight
+					: 0;
+		}
+		var styles = context.styles;
+		if (styles && typeof styles === "object") {
+			if (styles.variables && typeof styles.variables === "object") {
+				Object.keys(styles.variables).forEach(function (name) {
+					if (name.slice(0, 2) !== "--") return;
+					var value = styles.variables[name];
+					if (typeof value === "string") {
+						document.documentElement.style.setProperty(name, value);
+					}
+				});
+			}
+			if (
+				styles.css &&
+				typeof styles.css.fonts === "string" &&
+				!document.getElementById("host-fonts")
+			) {
+				var fontStyle = document.createElement("style");
+				fontStyle.id = "host-fonts";
+				fontStyle.textContent = styles.css.fonts;
+				document.head.appendChild(fontStyle);
+			}
+		}
+		scheduleHeight();
+	}
+
+	function text(value) {
+		return typeof value === "string" ? value : "";
+	}
+
+	function element(tag, className, content) {
+		var node = document.createElement(tag);
+		if (className) node.className = className;
+		if (content !== undefined) node.textContent = content;
+		return node;
+	}
+
+	function clear(node) {
+		node.textContent = "";
+	}
+
+	function capitalize(value) {
+		return value ? value.charAt(0).toUpperCase() + value.slice(1) : "";
+	}
+
+	function inputObject(params) {
+		if (!params || typeof params !== "object") return null;
+		return params.arguments && typeof params.arguments === "object"
+			? params.arguments
+			: params;
+	}
+
+	function resultText(result) {
+		if (!result || !Array.isArray(result.content)) return "";
+		return result.content
+			.filter(function (part) {
+				return part && part.type === "text" && typeof part.text === "string";
+			})
+			.map(function (part) {
+				return part.text;
+			})
+			.join(" ");
+	}
+
+	function payloadFrom(result) {
+		if (!result || typeof result !== "object") return null;
+		if (result.isError === true) {
+			throw new Error(
+				resultText(result) || "The environment server refused the request."
+			);
+		}
+		if (
+			result.structuredContent &&
+			typeof result.structuredContent === "object"
+		) {
+			return result.structuredContent;
+		}
+		var raw = resultText(result);
+		if (!raw) return null;
+		try {
+			var parsed = JSON.parse(raw);
+			return parsed && typeof parsed === "object" ? parsed : null;
+		} catch (error) {
+			return null;
+		}
+	}
+
+	function shortRepository(path) {
+		if (typeof path !== "string" || !path) return "";
+		var trimmed = path.replace(/\/+$/, "");
+		var index = trimmed.lastIndexOf("/");
+		return index >= 0 && index < trimmed.length - 1
+			? trimmed.slice(index + 1)
+			: trimmed;
+	}
+
+	function formatWhen(value) {
+		if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+			return "";
+		try {
+			return new Date(value).toLocaleString([], {
+				month: "short",
+				day: "numeric",
+				hour: "2-digit",
+				minute: "2-digit",
+				second: "2-digit"
+			});
+		} catch (error) {
+			return "";
+		}
+	}
+
+	function formatDuration(ms) {
+		if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
+		if (ms < 1000) return Math.max(0, Math.round(ms)) + " ms";
+		var sec = ms / 1000;
+		if (sec < 60) {
+			var digits = sec < 10 ? 1 : 0;
+			return sec.toFixed(digits).replace(/\.0$/, "") + " s";
+		}
+		var mins = Math.floor(sec / 60);
+		var rem = Math.round(sec % 60);
+		return mins + "m " + rem + "s";
+	}
+
+	function sanitizeOutput(value) {
+		if (typeof value !== "string" || !value) return "";
+		return value
+			.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+			.replace(/\r\n?/g, "\n");
+	}
+
+	function trimOutput(value) {
+		if (value.length <= outputLimit) return value;
+		return (
+			"[Earlier output truncated in view]\n" +
+			value.slice(value.length - outputLimit)
+		);
+	}
+
+	function showError(message) {
+		if (!message) {
+			els.error.hidden = true;
+			els.error.textContent = "";
+			return;
+		}
+		els.error.hidden = false;
+		els.error.textContent = message;
+	}
+
+	function parseReceipt(operation) {
+		if (
+			!operation ||
+			typeof operation.result !== "string" ||
+			!operation.result
+		) {
+			return { receipt: null, error: false };
+		}
+		try {
+			var parsed = JSON.parse(operation.result);
+			if (parsed && typeof parsed === "object")
+				return { receipt: parsed, error: false };
+			return { receipt: null, error: true };
+		} catch (error) {
+			return { receipt: null, error: true };
+		}
+	}
+
+	function combinedReceiptOutput(receipt) {
+		if (!receipt || typeof receipt !== "object") return "";
+		var chunks = [];
+		var runStepOutput = "";
+		if (Array.isArray(receipt.steps)) {
+			receipt.steps.forEach(function (step) {
+				if (!step || typeof step.output !== "string" || !step.output) return;
+				if (step.step === "run") {
+					if (step.output.length > runStepOutput.length) {
+						runStepOutput = step.output;
+					}
+					return;
+				}
+				chunks.push(step.output);
+			});
+		}
+		var runOutput =
+			receipt.run &&
+			typeof receipt.run === "object" &&
+			typeof receipt.run.output === "string"
+				? receipt.run.output
+				: "";
+		var chosenRun =
+			runOutput.length >= runStepOutput.length ? runOutput : runStepOutput;
+		if (chosenRun) chunks.push(chosenRun);
+		if (!chunks.length && typeof receipt.output === "string")
+			chunks.push(receipt.output);
+		return chunks.join("\n");
+	}
+
+	function receiptTruncated(receipt) {
+		if (!receipt || typeof receipt !== "object") return false;
+		if (receipt.truncated === true) return true;
+		if (receipt.run && receipt.run.truncated === true) return true;
+		if (Array.isArray(receipt.steps)) {
+			return receipt.steps.some(function (step) {
+				return step && step.truncated === true;
+			});
+		}
+		return false;
+	}
+
+	function stepTone(status) {
+		var value = text(status).toLowerCase();
+		if (
+			value === "completed" ||
+			value === "complete" ||
+			value === "ready" ||
+			value === "healthy" ||
+			value === "success"
+		) {
+			return "success";
+		}
+		if (
+			value === "starting" ||
+			value === "pending" ||
+			value === "running" ||
+			value === "waiting" ||
+			value === "issued" ||
+			value === "approved" ||
+			value === "awaiting-approval" ||
+			value === "in-progress"
+		) {
+			return "warning";
+		}
+		if (
+			value === "failed" ||
+			value === "failure" ||
+			value === "unreachable" ||
+			value === "interrupted" ||
+			value === "rejected"
+		) {
+			return "error";
+		}
+		return "neutral";
+	}
+
+	function outcomeFor(operation, receipt) {
+		var op = operation && typeof operation === "object" ? operation : {};
+		var opState = text(op.state);
+		var derived = text(op.outcome).toLowerCase();
+		if (opState === "interrupted")
+			return { label: "Interrupted", tone: "error" };
+		if (opState === "rejected") return { label: "Rejected", tone: "error" };
+		if (receipt) {
+			var receiptStatus = text(receipt.status).toLowerCase();
+			if (
+				receiptStatus === "failed" ||
+				(typeof receipt.error === "string" && receipt.error)
+			)
+				return { label: "Failed", tone: "error" };
+			if (receiptStatus === "starting")
+				return { label: "Starting", tone: "warning" };
+			if (receiptStatus === "completed")
+				return {
+					label: "Completed",
+					tone: op.inspectionRequired === true ? "error" : "success"
+				};
+			if (receiptStatus)
+				return {
+					label: capitalize(receiptStatus),
+					tone: stepTone(receiptStatus)
+				};
+		}
+		if (derived === "failed") return { label: "Failed", tone: "error" };
+		if (derived === "completed")
+			return {
+				label: "Completed",
+				tone: op.inspectionRequired === true ? "error" : "success"
+			};
+		if (opState === "completed") {
+			var completedOutcome = {
+				label: "Completed",
+				tone: op.inspectionRequired === true ? "error" : "neutral"
+			};
+			if (!receipt && !state.receiptError) {
+				completedOutcome.hint =
+					"Lifecycle completed; no receipt outcome was stored.";
+			}
+			return completedOutcome;
+		}
+		if (opState === "issued") return { label: "Running", tone: "warning" };
+		if (opState === "approved") return { label: "Starting", tone: "warning" };
+		if (opState === "awaiting-approval")
+			return { label: "Awaiting approval", tone: "warning" };
+		return {
+			label: capitalize(opState || "Unknown"),
+			tone: "neutral"
+		};
+	}
+
+	function appendContext(parent, key, value, full, primary) {
+		if (!value) return;
+		var chip = element(
+			"span",
+			"context-chip" + (primary ? " context-primary" : "")
+		);
+		chip.appendChild(element("span", "context-key", key));
+		chip.appendChild(element("span", "context-value", value));
+		if (full && full !== value) chip.title = full;
+		parent.appendChild(chip);
+	}
+
+	function appendStep(container, name, status, metaParts) {
+		var rawStatus = text(status) || "pending";
+		var box = element("div", "step");
+		box.setAttribute("data-status", rawStatus);
+		box.setAttribute("data-tone", stepTone(rawStatus));
+		var head = element("div", "step-head");
+		head.appendChild(element("span", "step-dot"));
+		head.appendChild(element("span", "step-name", capitalize(name)));
+		head.appendChild(element("span", "step-status", capitalize(rawStatus)));
+		box.appendChild(head);
+		if (metaParts && metaParts.length) {
+			box.appendChild(
+				element("div", "step-meta", metaParts.filter(Boolean).join(" · "))
+			);
+		}
+		container.appendChild(box);
+	}
+
+	function appendDetail(container, label, tone, title) {
+		var chip = element("span", "detail", label);
+		if (tone) chip.setAttribute("data-tone", tone);
+		if (title) chip.title = title;
+		container.appendChild(chip);
+	}
+
+	function receiptScalarLabel(key) {
+		var labels = {
+			exitCode: "Exit code",
+			timedOut: "Timed out",
+			image: "Image",
+			imageId: "Image ID",
+			containerId: "Container",
+			pid: "PID",
+			readiness: "Readiness",
+			readinessSource: "Readiness source",
+			services: "Services",
+			containers: "Containers",
+			deployments: "Deployments",
+			release: "Release",
+			namespace: "Namespace",
+			networkId: "Network",
+			name: "Name",
+			truncated: "Truncated"
+		};
+		return labels[key] || key;
+	}
+
+	function shortenLongValue(key, value) {
+		if (
+			(key === "imageId" || key === "containerId" || key === "networkId") &&
+			typeof value === "string" &&
+			value.length > 18
+		) {
+			return value.slice(0, 14) + "…";
+		}
+		return value;
+	}
+
+	function receiptScalarTone(key, value) {
+		if (key === "exitCode" && typeof value === "number" && value !== 0)
+			return "error";
+		if (key === "timedOut" && value === true) return "error";
+		if (key === "truncated" && value === true) return "warning";
+		if (key === "readiness") {
+			if (value === "ready") return "success";
+			if (value === "waiting") return "warning";
+			if (value === "unknown" || value === "failed") return "error";
+		}
+		return "";
+	}
+
+	function appendReceiptDetails(details, receipt) {
+		if (!receipt || typeof receipt !== "object") return;
+		if (Array.isArray(receipt.artifacts)) {
+			receipt.artifacts.forEach(function (artifact) {
+				if (!artifact || typeof artifact !== "object") return;
+				var label =
+					"Image: " +
+					(text(artifact.image) || text(artifact.output) || "artifact");
+				if (artifact.reused === true) label += " · reused";
+				var titleParts = [];
+				if (text(artifact.output)) titleParts.push(text(artifact.output));
+				if (text(artifact.image)) titleParts.push(text(artifact.image));
+				if (text(artifact.imageId)) titleParts.push(text(artifact.imageId));
+				appendDetail(
+					details,
+					label,
+					artifact.reused === true ? "success" : "",
+					titleParts.join(" · ")
+				);
+			});
+		}
+		if (Array.isArray(receipt.endpoints)) {
+			receipt.endpoints.forEach(function (endpoint) {
+				if (!endpoint || typeof endpoint !== "object") return;
+				var label = "Endpoint: " + (text(endpoint.name) || "endpoint");
+				if (text(endpoint.url)) label += " · " + text(endpoint.url);
+				if (text(endpoint.status)) label += " · " + text(endpoint.status);
+				appendDetail(
+					details,
+					label,
+					endpoint.status === "ready"
+						? "success"
+						: endpoint.status === "unreachable"
+							? "error"
+							: ""
+				);
+			});
+		}
+		if (receipt.kind === "launch") {
+			if (receipt.replaced === true) {
+				appendDetail(details, "Replaced existing instance");
+			}
+			if (receipt.run && typeof receipt.run === "object") {
+				if (text(receipt.run.kind)) {
+					appendDetail(details, "Run: " + text(receipt.run.kind));
+				}
+				if (typeof receipt.run.exitCode === "number") {
+					appendDetail(
+						details,
+						"Exit code: " + receipt.run.exitCode,
+						receipt.run.exitCode === 0 ? "" : "error"
+					);
+				}
+			}
+			return;
+		}
+		var keys = [
+			"exitCode",
+			"timedOut",
+			"image",
+			"imageId",
+			"containerId",
+			"pid",
+			"readiness",
+			"readinessSource",
+			"services",
+			"containers",
+			"deployments",
+			"release",
+			"namespace",
+			"networkId",
+			"name",
+			"truncated"
+		];
+		keys.forEach(function (key) {
+			if (!Object.prototype.hasOwnProperty.call(receipt, key)) return;
+			var value = receipt[key];
+			if (value === undefined) return;
+			if (value === false) return;
+			if (Array.isArray(value)) {
+				if (!value.length) return;
+				appendDetail(
+					details,
+					receiptScalarLabel(key) + ": " + value.join(", ")
+				);
+				return;
+			}
+			if (value === null) {
+				if (key === "exitCode")
+					appendDetail(details, "Exit code: none");
+				return;
+			}
+			var display = shortenLongValue(key, value);
+			var label = receiptScalarLabel(key);
+			if (value === true) {
+				appendDetail(details, label, receiptScalarTone(key, value));
+				return;
+			}
+			var title = display !== value ? String(value) : "";
+			appendDetail(
+				details,
+				label + ": " + String(display),
+				receiptScalarTone(key, value),
+				title
+			);
+		});
+	}
+
+	function appendRuntimeExits(details, exits) {
+		if (!Array.isArray(exits)) return;
+		exits.forEach(function (exit) {
+			if (!exit || typeof exit !== "object") return;
+			var parts = [];
+			var identity = "";
+			if (text(exit.app) || text(exit.target)) {
+				identity =
+					(text(exit.app) || "app") + "/" + (text(exit.target) || "target");
+				parts.push(identity);
+			}
+			if (typeof exit.exitCode === "number") parts.push("exit " + exit.exitCode);
+			else if (exit.exitCode === null) parts.push("exit none");
+			if (text(exit.kind)) parts.push(text(exit.kind));
+			if (exit.requested === true) parts.push("requested");
+			if (!parts.length && !text(exit.exitedAt)) return;
+			var label = "Runtime exit";
+			if (parts.length) label += ": " + parts.join(" · ");
+			var titleParts = [];
+			if (text(exit.exitedAt)) titleParts.push(text(exit.exitedAt));
+			if (text(exit.workspace)) titleParts.push(text(exit.workspace));
+			if (text(exit.source)) titleParts.push(text(exit.source));
+			var tone =
+				typeof exit.exitCode === "number" && exit.exitCode !== 0
+					? "warning"
+					: "";
+			appendDetail(details, label, tone, titleParts.join(" · "));
+		});
+	}
+
+	var logTokenPattern =
+		/(==>|=>|\[\+\]|Step \d+(?:\/\d+)?|#\d+|\[\d+\/\d+\]|\[[A-Za-z0-9_.-]+\])|(https?:\/\/[^\s"'<>]+)|(\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?\b|\[\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\]|\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\b)|(\b(?:FATAL|CRITICAL|ERROR|ERR|FAILED|FAILURE|FAIL)\b)|(\bWARN(?:ING)?\b)|(\bDEBUG\b|\bTRACE\b)|(\bINFO\b|\bNOTICE\b)|(\bOK\b|\bSUCCESS\b|\bDONE\b|\bREADY\b)|("[^"\n]*"|'[^'\n]*')|(\b[A-Za-z_][A-Za-z0-9_.-]*(?=\s*=))|(\b\d+(?:\.\d+)?(?:ms|µs|us|ns|s|m|h|KB|KiB|MB|MiB|GB|GiB|B|%)\b|\b\d+(?:\.\d+)?\b)/gi;
+	var logTokenClasses = [
+		null,
+		"tok-step",
+		"tok-url",
+		"tok-time",
+		"tok-error",
+		"tok-warn",
+		"tok-debug",
+		"tok-info",
+		"tok-ok",
+		"tok-string",
+		"tok-key",
+		"tok-number"
+	];
+
+	function appendHighlightedLine(fragment, line) {
+		if (!line) return;
+		logTokenPattern.lastIndex = 0;
+		var lastIndex = 0;
+		var match;
+		while ((match = logTokenPattern.exec(line)) !== null) {
+			if (match.index > lastIndex) {
+				fragment.appendChild(
+					document.createTextNode(line.slice(lastIndex, match.index))
+				);
+			}
+			var className = "";
+			for (var group = 1; group < match.length; group++) {
+				if (match[group] !== undefined) {
+					className = logTokenClasses[group] || "";
+					break;
+				}
+			}
+			if (className) {
+				fragment.appendChild(element("span", className, match[0]));
+			} else {
+				fragment.appendChild(document.createTextNode(match[0]));
+			}
+			lastIndex = match.index + match[0].length;
+			if (match[0].length === 0) logTokenPattern.lastIndex++;
+		}
+		if (lastIndex < line.length) {
+			fragment.appendChild(document.createTextNode(line.slice(lastIndex)));
+		}
+	}
+
+	function renderHighlighted(output, value) {
+		output.textContent = "";
+		if (!value) return;
+		var fragment = document.createDocumentFragment();
+		var lines = value.split("\n");
+		for (var index = 0; index < lines.length; index++) {
+			if (index > 0) fragment.appendChild(document.createTextNode("\n"));
+			appendHighlightedLine(fragment, lines[index]);
+		}
+		output.appendChild(fragment);
+	}
+
+	function renderHeader() {
+		var operation = state.operation;
+		var subject =
+			operation &&
+			operation.subject &&
+			typeof operation.subject === "object"
+				? operation.subject
+				: {};
+		var id =
+			operation && text(operation.id) ? text(operation.id) : state.operationId;
+		els.title.textContent = text(subject.app) || "Operation";
+		if (operation) {
+			var outcome = outcomeFor(operation, state.receipt);
+			els.stateChip.hidden = false;
+			els.stateChip.textContent = outcome.label;
+			els.stateChip.setAttribute("data-tone", outcome.tone);
+			if (outcome.hint) els.stateChip.title = outcome.hint;
+			else els.stateChip.removeAttribute("title");
+		} else {
+			els.stateChip.hidden = true;
+			els.stateChip.textContent = "";
+			els.stateChip.removeAttribute("data-tone");
+			els.stateChip.removeAttribute("title");
+		}
+		clear(els.contextLine);
+		var target = text(subject.target);
+		var action = text(subject.action);
+		var worktree = text(subject.worktree);
+		var repository = text(subject.repository);
+		if (target) appendContext(els.contextLine, "Target", target, "", true);
+		if (action) appendContext(els.contextLine, "Action", action, "", false);
+		if (worktree && worktree !== repository) {
+			appendContext(
+				els.contextLine,
+				"Worktree",
+				shortRepository(worktree),
+				worktree,
+				false
+			);
+		} else if (repository) {
+			appendContext(
+				els.contextLine,
+				"Repository",
+				shortRepository(repository),
+				repository,
+				false
+			);
+		}
+		if (id) {
+			appendContext(els.contextLine, "Op", id.slice(0, 8), id, false);
+		}
+	}
+
+	function renderSteps(operation, receipt, durationMs) {
+		clear(els.steps);
+		if (
+			receipt &&
+			receipt.kind === "launch" &&
+			Array.isArray(receipt.steps) &&
+			receipt.steps.length
+		) {
+			receipt.steps.forEach(function (step) {
+				if (!step || typeof step !== "object") return;
+				var meta = [];
+				var duration = formatDuration(step.durationMs);
+				if (duration) meta.push(duration);
+				if (text(step.kind)) meta.push(text(step.kind));
+				if (typeof step.exitCode === "number")
+					meta.push("exit " + step.exitCode);
+				if (text(step.outputName)) meta.push(text(step.outputName));
+				appendStep(
+					els.steps,
+					text(step.step) || "step",
+					text(step.status) || "completed",
+					meta
+				);
+			});
+			if (text(receipt.readiness)) {
+				appendStep(
+					els.steps,
+					"Readiness",
+					receipt.readiness,
+					text(receipt.readinessSource)
+						? [text(receipt.readinessSource)]
+						: []
+				);
+			}
+			return;
+		}
+		if (receipt) {
+			var meta = [];
+			if (text(receipt.kind)) meta.push(text(receipt.kind));
+			if (durationMs !== null) {
+				var durationText = formatDuration(durationMs);
+				if (durationText) meta.push(durationText);
+			}
+			appendStep(
+				els.steps,
+				"Receipt",
+				outcomeFor(operation, receipt).label.toLowerCase(),
+				meta
+			);
+			if (text(receipt.readiness)) {
+				appendStep(
+					els.steps,
+					"Readiness",
+					receipt.readiness,
+					text(receipt.readinessSource)
+						? [text(receipt.readinessSource)]
+						: []
+				);
+			}
+			return;
+		}
+		if (state.liveSteps.length) {
+			state.liveSteps.forEach(function (step) {
+				var meta = [];
+				var duration = formatDuration(step.durationMs);
+				if (duration) meta.push(duration);
+				appendStep(
+					els.steps,
+					step.step || "step",
+					step.status || "running",
+					meta
+				);
+			});
+			return;
+		}
+		if (text(operation.state)) {
+			var stateMeta = [];
+			var stateDuration = formatDuration(durationMs);
+			if (stateDuration) stateMeta.push(stateDuration);
+			appendStep(els.steps, "State", operation.state, stateMeta);
+		}
+	}
+
+	function renderDetails(operation, receipt, durationMs) {
+		clear(els.details);
+		if (text(operation.kind)) {
+			appendDetail(els.details, "Kind: " + text(operation.kind));
+		}
+		if (typeof operation.revision === "number") {
+			appendDetail(els.details, "Revision: " + operation.revision);
+		}
+		if (typeof operation.createdAt === "number") {
+			var created = formatWhen(operation.createdAt);
+			if (created) {
+				var createdTitle = "";
+				try {
+					createdTitle = new Date(operation.createdAt).toISOString();
+				} catch (error) {
+					/* Keep label without title. */
+				}
+				appendDetail(els.details, "Created: " + created, "", createdTitle);
+			}
+		}
+		if (
+			typeof operation.updatedAt === "number" &&
+			operation.updatedAt !== operation.createdAt
+		) {
+			var updated = formatWhen(operation.updatedAt);
+			if (updated) {
+				var updatedTitle = "";
+				try {
+					updatedTitle = new Date(operation.updatedAt).toISOString();
+				} catch (error) {
+					/* Keep label without title. */
+				}
+				appendDetail(els.details, "Updated: " + updated, "", updatedTitle);
+			}
+		}
+		if (durationMs !== null) {
+			var elapsed = formatDuration(durationMs);
+			if (elapsed) appendDetail(els.details, "Duration: " + elapsed);
+		}
+		if (text(operation.digest)) {
+			appendDetail(
+				els.details,
+				"Digest: " + operation.digest.slice(0, 12) + "…",
+				"",
+				operation.digest
+			);
+		}
+		if (text(operation.scope)) {
+			appendDetail(
+				els.details,
+				"Scope: " + operation.scope.slice(0, 8),
+				"",
+				operation.scope
+			);
+		}
+		if (operation.cancelRequested === true) {
+			appendDetail(els.details, "Cancellation requested", "warning");
+		}
+		if (operation.inspectionRequired === true) {
+			appendDetail(els.details, "Inspection required", "error");
+		}
+		if (
+			typeof operation.inspectionResolvedAt === "number" &&
+			operation.inspectionResolvedAt > 0
+		) {
+			var resolved = formatWhen(operation.inspectionResolvedAt);
+			appendDetail(
+				els.details,
+				resolved ? "Inspection resolved: " + resolved : "Inspection resolved",
+				"success"
+			);
+		}
+		if (operation.historical === true) {
+			appendDetail(els.details, "Historical");
+		}
+		appendReceiptDetails(els.details, receipt);
+		appendRuntimeExits(els.details, operation.runtimeExits);
+	}
+
+	function renderFailure(operation, receipt) {
+		var failureText = "";
+		if (state.receiptError) {
+			failureText = "The stored receipt could not be read.";
+		} else if (receipt && receipt.status === "failed") {
+			if (receipt.failure && typeof receipt.failure === "object") {
+				failureText =
+					"Failed during " +
+					(text(receipt.failure.step) || "operation") +
+					(text(receipt.failure.code)
+						? " · " + text(receipt.failure.code)
+						: "");
+			} else if (typeof receipt.error === "string" && receipt.error) {
+				failureText = receipt.error;
+			} else {
+				failureText = "Operation failed.";
+			}
+		} else if (receipt && typeof receipt.error === "string" && receipt.error) {
+			failureText = receipt.error;
+		} else if (operation.state === "interrupted") {
+			failureText = "Operation was interrupted before completion.";
+		} else if (operation.state === "rejected") {
+			failureText = "Operation was rejected.";
+		}
+		if (operation.inspectionRequired === true) {
+			failureText = failureText
+				? failureText + " Inspection required before retrying."
+				: "Inspection required before retrying.";
+		}
+		if (failureText) {
+			els.failure.hidden = false;
+			els.failure.textContent = failureText;
+		} else {
+			els.failure.hidden = true;
+			els.failure.textContent = "";
+		}
+	}
+
+	function renderOutput(operation, receipt) {
+		var receiptOutput = receipt
+			? sanitizeOutput(combinedReceiptOutput(receipt))
+			: "";
+		var output = receiptOutput || state.liveText;
+		if (output) {
+			els.notice.hidden = true;
+			els.notice.textContent = "";
+			els.outputPane.hidden = false;
+			els.outputTitle.textContent = receipt ? "Output" : "Live output";
+			els.output.setAttribute(
+				"aria-label",
+				receipt ? "Operation output" : "Live operation output"
+			);
+			var lineCount = output.split("\n").length;
+			if (output.charAt(output.length - 1) === "\n") lineCount -= 1;
+			if (lineCount < 1) lineCount = 1;
+			var meta = [
+				receipt ? "Captured" : "Live",
+				lineCount + (lineCount === 1 ? " line" : " lines")
+			];
+			if (receiptTruncated(receipt)) meta.push("truncated");
+			els.outputMeta.textContent = meta.join(" · ");
+			var previousScroll = els.output.scrollTop;
+			var changed = els.output._renderedOutput !== output;
+			if (changed) {
+				els.output._renderedOutput = output;
+				renderHighlighted(els.output, output);
+			}
+			if (els.follow.checked) {
+				els.output.scrollTop = els.output.scrollHeight;
+			} else if (changed) {
+				els.output.scrollTop = Math.min(
+					previousScroll,
+					els.output.scrollHeight
+				);
+			}
+			return;
+		}
+		els.outputPane.hidden = true;
+		els.outputTitle.textContent = "Live output";
+		els.outputMeta.textContent = "";
+		els.output._renderedOutput = undefined;
+		clear(els.output);
+		els.output.scrollTop = 0;
+		if (!state.terminal) {
+			els.notice.hidden = false;
+			els.notice.textContent =
+				"Operation is in progress · live output updates automatically.";
+			return;
+		}
+		if (
+			!receipt &&
+			!state.receiptError &&
+			operation.state !== "interrupted" &&
+			operation.state !== "rejected"
+		) {
+			els.notice.hidden = false;
+			els.notice.textContent = "No receipt was stored for this operation.";
+			return;
+		}
+		els.notice.hidden = true;
+		els.notice.textContent = "";
+	}
+
+	function renderBody() {
+		clear(els.steps);
+		clear(els.details);
+		els.failure.hidden = true;
+		els.failure.textContent = "";
+		els.notice.hidden = true;
+		els.notice.textContent = "";
+		els.outputPane.hidden = true;
+		var operation = state.operation;
+		if (!operation || typeof operation !== "object") {
+			els.content.hidden = true;
+			els.empty.hidden = false;
+			els.emptyTitle.textContent = state.loading
+				? "Loading operation…"
+				: "Operation unavailable";
+			els.emptyDetail.textContent = state.loading
+				? "Reading the durable operation record."
+				: "Open the operation again from history or launch, or use Refresh.";
+			return;
+		}
+		els.empty.hidden = true;
+		els.content.hidden = false;
+		var receipt = state.receipt;
+		var durationMs =
+			typeof operation.createdAt === "number" &&
+			typeof operation.updatedAt === "number" &&
+			operation.updatedAt >= operation.createdAt
+				? operation.updatedAt - operation.createdAt
+				: null;
+		renderSteps(operation, receipt, durationMs);
+		renderDetails(operation, receipt, durationMs);
+		renderFailure(operation, receipt);
+		renderOutput(operation, receipt);
+	}
+
+	function renderFooter() {
+		els.refresh.disabled = state.loading || !state.operationId;
+		var operation = state.operation;
+		var status = "";
+		var statusTitle = "";
+		if (state.loading) {
+			status = operation ? "Refreshing operation…" : "Loading operation…";
+			statusTitle = status;
+		} else if (operation) {
+			if (!state.terminal) {
+				if (state.pollErrors >= 3) {
+					status = "Live updates paused. Use Refresh to retry.";
+					statusTitle =
+						"Paused after repeated live update failures; Refresh retries env_operation.";
+				} else {
+					status = "Live operation · updates automatically.";
+					statusTitle =
+						"Read-only operation view; polls env_operation for live progress and never stops, retries or approves it.";
+				}
+			} else {
+				status = "Read-only operation receipt";
+				statusTitle = "Read-only view of one durable operation record.";
+			}
+		}
+		if (status !== els.footerStatus.textContent) {
+			els.footerStatus.textContent = status;
+		}
+		if (statusTitle) els.footerStatus.title = statusTitle;
+		else els.footerStatus.removeAttribute("title");
+
+		var metaParts = [];
+		var metaTitle = "";
+		var id =
+			operation && text(operation.id) ? text(operation.id) : state.operationId;
+		if (id) {
+			metaParts.push("op " + id.slice(0, 8));
+			metaTitle = "Operation " + id;
+		}
+		if (operation && typeof operation.revision === "number") {
+			metaParts.push("rev " + operation.revision);
+		}
+		if (operation && operation.historical === true) {
+			metaParts.push("historical");
+		}
+		var meta = metaParts.join(" · ");
+		if (meta !== els.footerMeta.textContent) {
+			els.footerMeta.textContent = meta;
+		}
+		if (metaTitle) els.footerMeta.title = metaTitle;
+		else els.footerMeta.removeAttribute("title");
+	}
+
+	function renderAll() {
+		renderHeader();
+		renderBody();
+		renderFooter();
+		scheduleHeight();
+	}
+
+	function parseInput(input) {
+		var source = input && typeof input === "object" ? input : {};
+		var operationId = text(source.operationId);
+		var progressOffset =
+			Number.isInteger(source.progressOffset) && source.progressOffset >= 0
+				? Math.min(Math.floor(source.progressOffset), 2147483647)
+				: 0;
+		return { operationId: operationId, progressOffset: progressOffset };
+	}
+
+	function stopPolling() {
+		if (state.pollTimer) {
+			clearTimeout(state.pollTimer);
+			state.pollTimer = 0;
+		}
+	}
+
+	function resetOperationState(operationId, progressOffset) {
+		state.requestSeq += 1;
+		stopPolling();
+		state.operationId = operationId || "";
+		state.operation = null;
+		state.receipt = null;
+		state.receiptError = false;
+		state.loading = false;
+		state.polling = false;
+		state.pollErrors = 0;
+		state.liveText = "";
+		state.liveSteps = [];
+		state.progressOffset = progressOffset || 0;
+		state.terminal = false;
+	}
+
+	function computeTerminal(operation, receipt) {
+		if (!operation) return false;
+		if (receipt) return true;
+		var opState = text(operation.state);
+		return (
+			opState === "completed" ||
+			opState === "interrupted" ||
+			opState === "rejected"
+		);
+	}
+
+	function operationArguments() {
+		return {
+			operationId: state.operationId,
+			progressOffset: state.progressOffset
+		};
+	}
+
+	function schedulePoll(delay) {
+		if (state.terminal || !state.operationId || state.pollTimer) return;
+		state.pollTimer = setTimeout(function () {
+			state.pollTimer = 0;
+			requestOperation(false);
+		}, delay);
+	}
+
+	function adoptPayload(payload) {
+		var id = text(payload.id);
+		if (!id) {
+			throw new Error(
+				"The environment server returned unreadable operation data."
+			);
+		}
+		if (
+			(state.operation && text(state.operation.id) !== id) ||
+			(state.operationId && state.operationId !== id)
+		) {
+			resetOperationState(id, 0);
+		}
+		state.operationId = id;
+		var progress =
+			payload.progress && typeof payload.progress === "object"
+				? payload.progress
+				: null;
+		if (progress) {
+			var chunk = sanitizeOutput(text(progress.text));
+			if (progress.reset === true) {
+				state.liveText = trimOutput(chunk);
+			} else if (chunk) {
+				state.liveText = trimOutput(state.liveText + chunk);
+			}
+			if (Array.isArray(progress.steps)) {
+				state.liveSteps = progress.steps
+					.filter(function (step) {
+						return step && typeof step === "object";
+					})
+					.map(function (step) {
+						return {
+							step: text(step.step),
+							status: text(step.status),
+							durationMs:
+								typeof step.durationMs === "number" &&
+								Number.isFinite(step.durationMs)
+									? step.durationMs
+									: undefined
+						};
+					});
+			}
+			if (
+				typeof progress.offset === "number" &&
+				Number.isFinite(progress.offset) &&
+				progress.offset >= 0
+			) {
+				state.progressOffset = Math.floor(progress.offset);
+			}
+		}
+		var parsed = parseReceipt(payload);
+		state.operation = payload;
+		state.receipt = parsed.receipt;
+		state.receiptError = parsed.error;
+		state.terminal = computeTerminal(payload, parsed.receipt);
+		if (state.terminal) {
+			state.liveSteps = [];
+			stopPolling();
+		}
+		renderAll();
+		if (!state.terminal) schedulePoll(750);
+	}
+
+	function handleRequestFailure(error, manual) {
+		state.pollErrors += 1;
+		showError(
+			"Could not read operation: " +
+				(error && error.message ? error.message : String(error))
+		);
+		renderFooter();
+		scheduleHeight();
+		if (
+			state.operation &&
+			!state.terminal &&
+			state.pollErrors < 3
+		) {
+			schedulePoll(1500);
+		} else {
+			renderFooter();
+		}
+		if (manual && !state.operation) renderAll();
+	}
+
+	function requestOperation(manual) {
+		if (!state.operationId || state.polling) return;
+		if (manual) {
+			state.loading = true;
+			state.pollErrors = 0;
+			showError("");
+			renderFooter();
+			scheduleHeight();
+		}
+		state.polling = true;
+		clearTimeout(state.pollTimer);
+		state.pollTimer = 0;
+		var seq = state.requestSeq;
+		request("tools/call", {
+			name: "env_operation",
+			arguments: operationArguments()
+		})
+			.then(function (result) {
+				if (seq !== state.requestSeq) return;
+				state.polling = false;
+				if (manual) state.loading = false;
+				try {
+					var payload = payloadFrom(result);
+					if (
+						!payload ||
+						typeof payload !== "object" ||
+						typeof payload.id !== "string" ||
+						!payload.id
+					) {
+						throw new Error(
+							"The environment server returned unreadable operation data."
+						);
+					}
+					state.pollErrors = 0;
+					showError("");
+					adoptPayload(payload);
+				} catch (error) {
+					handleRequestFailure(error, manual);
+				}
+			})
+			.catch(function (error) {
+				if (seq !== state.requestSeq) return;
+				state.polling = false;
+				if (manual) state.loading = false;
+				handleRequestFailure(error, manual);
+			});
+	}
+
+	function refresh() {
+		if (!state.operationId || state.loading) return;
+		requestOperation(true);
+	}
+
+	function applyToolInput(params) {
+		var input = inputObject(params);
+		if (!input) return;
+		state.input = input;
+		var parsed = parseInput(input);
+		if (!parsed.operationId) {
+			renderAll();
+			return;
+		}
+		if (state.operationId !== parsed.operationId) {
+			resetOperationState(parsed.operationId, parsed.progressOffset);
+			state.loading = true;
+		} else if (!state.operation) {
+			state.progressOffset = parsed.progressOffset;
+			state.loading = true;
+		}
+		renderAll();
+	}
+
+	function adoptResult(result) {
+		var payload = payloadFrom(result);
+		if (
+			!payload ||
+			typeof payload !== "object" ||
+			typeof payload.id !== "string" ||
+			!payload.id
+		) {
+			throw new Error(
+				"The environment server returned unreadable operation data."
+			);
+		}
+		state.loading = false;
+		state.polling = false;
+		state.pollErrors = 0;
+		showError("");
+		adoptPayload(payload);
+	}
+
+	function handleLogScroll(output) {
+		var atBottom =
+			output.scrollHeight - output.scrollTop - output.clientHeight <= 8;
+		if (atBottom) {
+			if (!els.follow.checked) els.follow.checked = true;
+			return;
+		}
+		if (els.follow.checked) els.follow.checked = false;
+	}
+
+	function setCollapsed(collapsed) {
+		state.collapsed = collapsed;
+		els.panel.classList.toggle("is-collapsed", collapsed);
+		els.collapseToggle.setAttribute(
+			"aria-expanded",
+			collapsed ? "false" : "true"
+		);
+		var label = (collapsed ? "Expand " : "Collapse ") + "operation detail";
+		els.collapseToggle.setAttribute("aria-label", label);
+		els.collapseToggle.title = label;
+		scheduleHeight();
+	}
+
+	els.refresh.addEventListener("click", refresh);
+	els.panelHeader.addEventListener("click", function (event) {
+		var target = event.target;
+		if (target && typeof target.closest === "function") {
+			var control = target.closest(
+				"button, input, select, textarea, a, label"
+			);
+			if (control && !control.classList.contains("collapse-toggle"))
+				return;
+		}
+		setCollapsed(!state.collapsed);
+	});
+	els.follow.addEventListener("change", function () {
+		if (!els.follow.checked) return;
+		els.output.scrollTop = els.output.scrollHeight;
+	});
+	els.output.addEventListener("scroll", function () {
+		handleLogScroll(els.output);
+	});
+
+	window.addEventListener("message", function (event) {
+		if (event.source !== parentWindow) return;
+		var data = event.data;
+		if (!data || typeof data !== "object") return;
+		if (
+			data.id !== undefined &&
+			data.method === undefined &&
+			pending.has(data.id)
+		) {
+			var entry = pending.get(data.id);
+			pending.delete(data.id);
+			if (data.error) {
+				entry.reject(
+					new Error(
+						data.error && data.error.message
+							? data.error.message
+							: "Request failed"
+					)
+				);
+			} else {
+				entry.resolve(data.result);
+			}
+			return;
+		}
+		if (data.method === "ui/notifications/tool-input") {
+			applyToolInput(data.params);
+			return;
+		}
+		if (data.method === "ui/notifications/tool-result") {
+			try {
+				adoptResult(data.params);
+			} catch (error) {
+				state.loading = false;
+				state.polling = false;
+				stopPolling();
+				showError(error && error.message ? error.message : String(error));
+				renderAll();
+			}
+			return;
+		}
+		if (data.method === "ui/notifications/host-context-changed") {
+			applyHostContext(data.params);
+			return;
+		}
+		if (data.method === "ui/resource-teardown" && data.id !== undefined) {
+			stopPolling();
+			state.requestSeq += 1;
+			state.polling = false;
+			state.loading = false;
+			send({ jsonrpc: "2.0", id: data.id, result: {} });
+		}
+	});
+
+	async function initialize() {
+		try {
+			var result = await request("ui/initialize", {
+				protocolVersion: "2026-01-26",
+				capabilities: {},
+				clientInfo: {
+					name: "environment-mcp-operation",
+					version: "0.1.0"
+				}
+			});
+			applyHostContext(
+				result && result.hostContext ? result.hostContext : {}
+			);
+		} catch (error) {
+			showError(
+				"Could not initialize the operation view: " +
+					(error && error.message ? error.message : String(error))
+			);
+		}
+		notify("ui/notifications/initialized", {});
+		renderAll();
+	}
+
+	renderAll();
+	initialize();
+})();
+</script>
+</body>
+</html>

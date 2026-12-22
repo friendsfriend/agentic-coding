@@ -119,51 +119,135 @@ button:focus-visible {
 	flex: 1;
 	min-height: 0;
 }
-.table-header {
+.panel-header {
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	justify-content: space-between;
 	gap: 10px;
-	padding: 8px 12px;
+	flex-shrink: 0;
+	padding: 10px 12px;
 	background: var(--ct-crust);
 	border-bottom: 1px solid var(--ct-surface0);
+	cursor: pointer;
 }
-.heading {
+.screen.is-collapsed > :not(.panel-header) {
+	display: none !important;
+}
+.screen.is-collapsed > .panel-header {
+	border-bottom-color: transparent;
+}
+.collapse-toggle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 24px;
+	padding: 0;
+	flex-shrink: 0;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ct-subtext0);
+	cursor: pointer;
+}
+.collapse-toggle:hover:not(:disabled) {
+	background: var(--ct-surface0);
+	color: var(--ct-lavender);
+}
+.collapse-toggle:focus-visible {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: 1px;
+}
+.collapse-toggle svg {
+	transform-origin: center;
+	transition: transform 120ms ease;
+}
+.collapse-toggle[aria-expanded="true"] svg {
+	transform: rotate(90deg);
+}
+.header-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
 	min-width: 0;
+	flex: 1;
+}
+.title-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 7px;
+	min-width: 0;
+}
+.eyebrow {
+	color: var(--ct-subtext0);
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	line-height: 16px;
+	text-transform: uppercase;
 }
 h1 {
 	margin: 0;
 	color: var(--ct-text);
-	font-size: 13px;
+	font-size: 14px;
 	font-weight: 600;
-	line-height: 18px;
+	line-height: 19px;
+	overflow-wrap: anywhere;
 }
-.meta-line {
+.context-line {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	margin-top: 2px;
+	gap: 6px;
+	min-width: 0;
 }
-.summary,
-.availability {
-	color: var(--ct-subtext0);
-	font-size: 12px;
+.context-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	padding: 2px 7px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 7px;
+	background: var(--ct-surface0);
+	color: var(--ct-text);
 	line-height: 16px;
 }
-.availability::before {
-	content: "·";
-	margin: 0 5px 0 3px;
-	color: var(--ct-overlay1);
+.context-key {
+	color: var(--ct-subtext1);
+	font-size: 9px;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	line-height: 14px;
+	text-transform: uppercase;
 }
-.header-tools {
+.context-value {
+	color: var(--ct-text);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.header-actions {
 	display: flex;
 	align-items: center;
+	justify-content: flex-end;
 	gap: 6px;
-	flex: 0 1 260px;
+	flex: 0 1 auto;
 	min-width: 0;
+}
+.filter-bar {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	padding: 8px 12px;
+	background: var(--ct-mantle);
+	border-bottom: 1px solid var(--ct-surface0);
 }
 .search {
 	flex: 1;
+	width: 100%;
 	min-width: 0;
 	height: 28px;
 	padding: 0 9px;
@@ -289,12 +373,6 @@ h1 {
 	border-right: 1.25px solid currentColor;
 	border-bottom: 1.25px solid currentColor;
 	transform: rotate(-45deg);
-}
-.detail-head {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	min-width: 0;
 }
 .detail-body {
 	flex: 1;
@@ -477,22 +555,43 @@ h1 {
 	align-items: center;
 	gap: 6px;
 }
+@media (max-width: 700px) {
+	.panel-header {
+		padding: 8px 10px;
+	}
+	.filter-bar {
+		padding: 8px 10px;
+	}
+}
 </style>
 </head>
 <body>
 <div id="view">
 	<section id="table" class="table" aria-label="Available applications">
-		<div id="list-screen" class="screen">
-			<header class="table-header">
-				<div class="heading">
-					<h1>Available applications</h1>
-					<div class="meta-line">
-						<span id="summary" class="summary">Loading environment applications…</span>
-						<span id="availability" class="availability" hidden></span>
+		<div id="list-screen" class="screen is-collapsed">
+			<header class="panel-header">
+				<button class="collapse-toggle" type="button" aria-expanded="false" aria-label="Expand available applications" title="Expand available applications" aria-controls="applications">
+					<svg viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true">
+						<path d="M4.5 2.75 8 6l-3.5 3.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+					</svg>
+				</button>
+				<div class="header-main">
+					<div class="title-line">
+						<span class="eyebrow">Applications</span>
+						<h1>Available applications</h1>
+					</div>
+					<div class="context-line">
+						<span class="context-chip">
+							<span class="context-key">Catalog</span>
+							<span id="summary" class="context-value">Loading environment applications…</span>
+						</span>
+						<span id="availability-chip" class="context-chip" hidden>
+							<span class="context-key">Mode</span>
+							<span id="availability" class="context-value"></span>
+						</span>
 					</div>
 				</div>
-				<div class="header-tools">
-					<input id="search" class="search" type="search" placeholder="Search applications" aria-label="Search applications" aria-controls="applications" autocomplete="off" spellcheck="false">
+				<div class="header-actions">
 					<button id="refresh" class="icon-button" type="button" aria-label="Refresh applications" title="Refresh">
 						<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
 							<path d="M13.25 8A5.25 5.25 0 1 1 11.7 4.24M13.25 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
@@ -500,6 +599,9 @@ h1 {
 					</button>
 				</div>
 			</header>
+			<div class="filter-bar" role="search">
+				<input id="search" class="search" type="search" placeholder="Search applications" aria-label="Search applications" aria-controls="applications" autocomplete="off" spellcheck="false">
+			</div>
 			<div id="error" class="error" role="alert" hidden></div>
 			<div id="applications" class="list" aria-label="Available applications"></div>
 			<footer class="table-footer">
@@ -513,27 +615,41 @@ h1 {
 				</div>
 			</footer>
 		</div>
-		<div id="detail-screen" class="screen" hidden>
-			<header class="table-header">
-				<div class="detail-head">
-					<button id="back" class="icon-button" type="button" aria-label="Back to applications" title="Back">
-						<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
-							<path d="M9.5 3.5 5 8l4.5 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-						</svg>
-					</button>
-					<div class="heading">
-						<h1 id="detail-title">Application</h1>
-						<div class="meta-line">
-							<span id="detail-summary" class="summary"></span>
-							<span id="detail-loading" class="availability" role="status" hidden>Refreshing…</span>
-						</div>
-					</div>
-				</div>
-				<button id="detail-refresh" class="icon-button" type="button" aria-label="Refresh applications" title="Refresh">
-					<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
-						<path d="M13.25 8A5.25 5.25 0 1 1 11.7 4.24M13.25 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+		<div id="detail-screen" class="screen is-collapsed" hidden>
+			<header class="panel-header">
+				<button class="collapse-toggle" type="button" aria-expanded="false" aria-label="Expand application details" title="Expand application details" aria-controls="detail-body">
+					<svg viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true">
+						<path d="M4.5 2.75 8 6l-3.5 3.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
 					</svg>
 				</button>
+				<div class="header-main">
+					<div class="title-line">
+						<button id="back" class="icon-button" type="button" aria-label="Back to applications" title="Back">
+							<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+								<path d="M9.5 3.5 5 8l4.5 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+							</svg>
+						</button>
+						<span class="eyebrow">Application</span>
+						<h1 id="detail-title">Application</h1>
+					</div>
+					<div class="context-line">
+						<span class="context-chip">
+							<span class="context-key">Config</span>
+							<span id="detail-summary" class="context-value"></span>
+						</span>
+						<span id="detail-loading" class="context-chip" role="status" hidden>
+							<span class="context-key">State</span>
+							<span class="context-value">Refreshing…</span>
+						</span>
+					</div>
+				</div>
+				<div class="header-actions">
+					<button id="detail-refresh" class="icon-button" type="button" aria-label="Refresh applications" title="Refresh">
+						<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+							<path d="M13.25 8A5.25 5.25 0 1 1 11.7 4.24M13.25 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+						</svg>
+					</button>
+				</div>
 			</header>
 			<div id="detail-error" class="error" role="alert" hidden></div>
 			<div id="detail-body" class="detail-body"></div>
@@ -559,6 +675,8 @@ h1 {
 		listHeight: 0,
 		listBaselineHeight: 0,
 		search: "",
+		listCollapsed: true,
+		detailCollapsed: true,
 		requestSeq: 0
 	};
 
@@ -567,7 +685,12 @@ h1 {
 		table: document.getElementById("table"),
 		listScreen: document.getElementById("list-screen"),
 		detailScreen: document.getElementById("detail-screen"),
+		listHeader: document.querySelector("#list-screen .panel-header"),
+		listToggle: document.querySelector("#list-screen .collapse-toggle"),
+		detailHeader: document.querySelector("#detail-screen .panel-header"),
+		detailToggle: document.querySelector("#detail-screen .collapse-toggle"),
 		summary: document.getElementById("summary"),
+		availabilityChip: document.getElementById("availability-chip"),
 		availability: document.getElementById("availability"),
 		search: document.getElementById("search"),
 		refresh: document.getElementById("refresh"),
@@ -1025,7 +1148,11 @@ h1 {
 				: null;
 		clear(els.applications);
 		var searchActive = state.search.trim() !== "";
-		if (searchActive && state.listBaselineHeight > 0) {
+		if (
+			searchActive &&
+			state.listBaselineHeight > 0 &&
+			!els.listScreen.classList.contains("is-collapsed")
+		) {
 			els.table.style.minHeight = state.listBaselineHeight + "px";
 		} else {
 			els.table.style.minHeight = "";
@@ -1105,7 +1232,7 @@ h1 {
 			fragment.appendChild(card);
 		});
 		els.applications.appendChild(fragment);
-		if (!searchActive) {
+		if (!searchActive && !els.listScreen.classList.contains("is-collapsed")) {
 			state.listBaselineHeight = Math.ceil(
 				els.table.getBoundingClientRect().height
 			);
@@ -1233,7 +1360,10 @@ h1 {
 				els.detailScreen.hidden = false;
 				els.table.setAttribute("aria-label", "Application details");
 				els.table.style.height =
-					state.listHeight > 0 ? state.listHeight + "px" : "";
+					state.listHeight > 0 &&
+					!els.detailScreen.classList.contains("is-collapsed")
+						? state.listHeight + "px"
+						: "";
 				els.table.style.minHeight = "";
 				renderDetail(current, preserveScroll);
 				updateControls();
@@ -1260,7 +1390,7 @@ h1 {
 		}
 		els.summary.textContent = summary;
 		var available = result.executionAvailable === true;
-		els.availability.hidden = false;
+		els.availabilityChip.hidden = false;
 		els.availability.textContent = available
 			? "Execution available"
 			: "Metadata only";
@@ -1376,6 +1506,81 @@ h1 {
 			true
 		);
 	}
+
+	function syncCollapsedLayout() {
+		if (state.detailId) {
+			els.table.style.minHeight = "";
+			els.table.style.height =
+				state.listHeight > 0 &&
+				!els.detailScreen.classList.contains("is-collapsed")
+					? state.listHeight + "px"
+					: "";
+		} else if (
+			state.search.trim() !== "" &&
+			state.listBaselineHeight > 0 &&
+			!els.listScreen.classList.contains("is-collapsed")
+		) {
+			els.table.style.minHeight = state.listBaselineHeight + "px";
+		} else {
+			els.table.style.minHeight = "";
+		}
+		scheduleHeight();
+	}
+
+	function setScreenCollapsed(screen, toggle, collapsed, label) {
+		screen.classList.toggle("is-collapsed", collapsed);
+		toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+		var action = (collapsed ? "Expand " : "Collapse ") + label;
+		toggle.setAttribute("aria-label", action);
+		toggle.title = action;
+		syncCollapsedLayout();
+	}
+
+	function bindHeaderCollapse(header, screen, toggle, getCollapsed, setState) {
+		header.addEventListener("click", function (event) {
+			var target = event.target;
+			if (target && typeof target.closest === "function") {
+				var control = target.closest(
+					"button, input, select, textarea, a, label"
+				);
+				if (control && !control.classList.contains("collapse-toggle"))
+					return;
+			}
+			var collapsed = !getCollapsed();
+			setState(collapsed);
+			setScreenCollapsed(
+				screen,
+				toggle,
+				collapsed,
+				screen === els.detailScreen
+					? "application details"
+					: "available applications"
+			);
+		});
+	}
+
+	bindHeaderCollapse(
+		els.listHeader,
+		els.listScreen,
+		els.listToggle,
+		function () {
+			return state.listCollapsed;
+		},
+		function (collapsed) {
+			state.listCollapsed = collapsed;
+		}
+	);
+	bindHeaderCollapse(
+		els.detailHeader,
+		els.detailScreen,
+		els.detailToggle,
+		function () {
+			return state.detailCollapsed;
+		},
+		function (collapsed) {
+			state.detailCollapsed = collapsed;
+		}
+	);
 
 	els.search.addEventListener("input", function () {
 		state.search = els.search.value;

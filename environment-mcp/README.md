@@ -83,13 +83,14 @@ Agents are not required to poll as a permanent workflow.
 
 ## MCP Apps view (experimental)
 
-`env_list`, `env_launch`, `env_status`, `env_workspaces`, `env_history` and
-`env_logs` declare MCP Apps tool views through `_meta.ui.resourceUri`. The same
-capability registry entry supplies the MCP tool metadata, so there is no
-separate app action table. The server serves the self-contained HTML documents
-at `ui://environment-mcp/applications`, `ui://environment-mcp/launch`,
-`ui://environment-mcp/status`, `ui://environment-mcp/workspaces`,
-`ui://environment-mcp/history` and `ui://environment-mcp/logs` from
+`env_list`, `env_launch`, `env_status`, `env_workspaces`, `env_history`,
+`env_operation` and `env_logs` declare MCP Apps tool views through
+`_meta.ui.resourceUri`. The same capability registry entry supplies the MCP
+tool metadata, so there is no separate app action table. The server serves the
+self-contained HTML documents at `ui://environment-mcp/applications`,
+`ui://environment-mcp/launch`, `ui://environment-mcp/status`,
+`ui://environment-mcp/workspaces`, `ui://environment-mcp/history`,
+`ui://environment-mcp/operation` and `ui://environment-mcp/logs` from
 `resources/list` and `resources/read` with MIME type `text/html;profile=mcp-app`
 and an empty CSP origin allow-list. The built server embeds the documents, so
 standalone and stdio-bridge deployments serve the same bytes.
@@ -149,14 +150,29 @@ preserving the repository filter, and Refresh reloads the current page.
 Selecting an entry opens a read-only detail screen loaded through
 `env_operation` that shows stages and Readiness with the same color semantics,
 artifacts, endpoints, failure details and syntax-highlighted receipt output;
-Back returns to the list. `env_logs` shows bounded current or retained logs in
+Back returns to the list.
+
+`env_operation` renders one operation as a read-only frame with state/outcome
+chip, subject/worktree context, stage timeline, receipt details, runtime-exit
+chips and failure guidance. While an operation is active it polls
+`env_operation` with `progressOffset` to append bounded, syntax-highlighted
+live output and update prepare/build/run stages. Completed or historical
+receipts show recorded steps, readiness, artifacts, endpoints, inspection
+state, cancellation and output. Follow tracks the latest output, Refresh
+retries immediately, and inspection-required or interrupted operations remain
+visible without approving, retrying or stopping anything.
+
+`env_logs` shows bounded current or retained logs in
 a syntax-highlighted pane with app/worktree context, a Current/Historical chip
 and a local line filter; Refresh calls `env_logs` again with the original tail
 and grep, and retained windows report when they were captured.
 
 All views size the frame to their content without page scrollbars, cap
 themselves to the host `containerDimensions` maximum height, and scroll only
-the detail/list body or log/output panes internally. Controls in every view
+the detail/list body or log/output panes internally. Each view starts collapsed
+to its header; selecting the header (or its chevron control) expands or
+collapses the view, while buttons, inputs and links inside the header keep their
+own actions. Controls in every view
 call existing tools back through the host's `tools/call` proxy, so the
 existing session/scope authorization and tool permission flow still apply; the
 views never receive credentials or runtime handles. Views appear inline under

@@ -8,6 +8,7 @@ import {
 	ENVIRONMENT_HISTORY_APP_URI,
 	ENVIRONMENT_LAUNCH_APP_URI,
 	ENVIRONMENT_LOGS_APP_URI,
+	ENVIRONMENT_OPERATION_APP_URI,
 	ENVIRONMENT_STATUS_APP_URI,
 	ENVIRONMENT_WORKSPACES_APP_URI,
 	type EnvironmentCapabilities,
@@ -179,6 +180,54 @@ const workspacesResult = {
 	association: { change: "workspace-ui", session: "session-1" },
 };
 
+const operationResult = {
+	id: "00000000-0000-4000-8000-000000000004",
+	scope: "00000000-0000-4000-8000-000000000002",
+	kind: "launch",
+	digest: "a".repeat(64),
+	state: "completed",
+	revision: 4,
+	createdAt: 1760000000000,
+	updatedAt: 1760000005000,
+	inspectionRequired: false,
+	subject: {
+		app: "api",
+		target: "start",
+		action: "run",
+		repository: "/fixture/repo",
+	},
+	historical: false,
+	result: JSON.stringify({
+		status: "completed",
+		kind: "launch",
+		steps: [
+			{
+				step: "prepare",
+				status: "completed",
+				durationMs: 1200,
+				kind: "command",
+				output: "prepared",
+			},
+			{
+				step: "build",
+				status: "completed",
+				durationMs: 800,
+				kind: "command",
+				output: "built",
+			},
+			{
+				step: "run",
+				status: "completed",
+				durationMs: 500,
+				kind: "container-run",
+			},
+		],
+		readiness: "ready",
+		readinessSource: "endpoint",
+		endpoints: [{ name: "web", status: "ready" }],
+	}),
+};
+
 const envStatus: Capability = {
 	name: "env_status",
 	description: "Read scope state and owned resources.",
@@ -271,6 +320,27 @@ const envWorkspaces: Capability = {
 	invoke: async () => workspacesResult,
 };
 
+const envOperation: Capability = {
+	name: "env_operation",
+	description: "Read one operation receipt or live output.",
+	inputSchema: z.strictObject({
+		operationId: z.string(),
+		progressOffset: z.number().int().min(0).optional(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Read operation receipt" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_OPERATION_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => operationResult,
+};
+
 const capabilities: EnvironmentCapabilities = {
 	list: () => [
 		envList,
@@ -279,6 +349,7 @@ const capabilities: EnvironmentCapabilities = {
 		envHistory,
 		envLogs,
 		envWorkspaces,
+		envOperation,
 	],
 	invoke: async (name) => {
 		if (name === "env_launch")
@@ -294,6 +365,7 @@ const capabilities: EnvironmentCapabilities = {
 		if (name === "env_history") return historyResult;
 		if (name === "env_logs") return logsResult;
 		if (name === "env_workspaces") return workspacesResult;
+		if (name === "env_operation") return operationResult;
 		return applications;
 	},
 };
@@ -352,6 +424,8 @@ test("env_list advertises its app view, serves the self-contained view resource,
 		expect(view.text).toContain("Search applications");
 		expect(view.text).toContain("detail-screen");
 		expect(view.text).toContain("Back to applications");
+		expect(view.text).toContain("is-collapsed");
+		expect(view.text).toContain('aria-expanded="false"');
 		expect(view.text).not.toMatch(/https?:\/\//);
 
 		const result = await client.callTool({ name: "env_list", arguments: {} });
@@ -366,7 +440,7 @@ test("env_list advertises its app view, serves the self-contained view resource,
 	}
 });
 
-test("read-only status, history, logs and workspace views advertise, serve and keep text fallbacks", async () => {
+test("read-only status, history, logs, workspace and operation views advertise, serve and keep text fallbacks", async () => {
 	const { server, client } = await connect();
 	try {
 		const { tools } = await client.listTools();
@@ -384,6 +458,7 @@ test("read-only status, history, logs and workspace views advertise, serve and k
 					"Authorized scopes",
 					"Owned resources",
 					"containerDimensions",
+					"is-collapsed",
 				],
 				result: statusResult,
 			},
@@ -400,6 +475,7 @@ test("read-only status, history, logs and workspace views advertise, serve and k
 					"Previous",
 					"Next",
 					"containerDimensions",
+					"is-collapsed",
 				],
 				result: historyResult,
 			},
@@ -415,6 +491,7 @@ test("read-only status, history, logs and workspace views advertise, serve and k
 					"Filter log lines",
 					"tok-error",
 					"containerDimensions",
+					"is-collapsed",
 				],
 				result: logsResult,
 			},
@@ -438,8 +515,29 @@ test("read-only status, history, logs and workspace views advertise, serve and k
 					"Bound applications",
 					"Browsing only; grants no execution authority.",
 					"containerDimensions",
+					"is-collapsed",
 				],
 				result: workspacesResult,
+			},
+			{
+				tool: "env_operation",
+				uri: ENVIRONMENT_OPERATION_APP_URI,
+				name: "Operation detail",
+				title: "Operation detail",
+				arguments: {
+					operationId: operationResult.id,
+					progressOffset: 0,
+				},
+				snippets: [
+					"<title>Operation detail</title>",
+					"env_operation",
+					"progressOffset",
+					"Live output",
+					"Read-only operation receipt",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: operationResult,
 			},
 		];
 		for (const view of views) {
@@ -527,6 +625,8 @@ test("env_launch advertises its launch console view and keeps its text fallback"
 		expect(view.text).toContain("env_operation");
 		expect(view.text).toContain("progressOffset");
 		expect(view.text).toContain("containerDimensions");
+		expect(view.text).toContain("is-collapsed");
+		expect(view.text).toContain('aria-expanded="false"');
 		expect(view.text).toContain("--log-height");
 		expect(view.text).toContain("env_logs");
 		expect(view.text).toContain("Launch output");

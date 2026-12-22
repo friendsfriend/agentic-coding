@@ -49,6 +49,7 @@ export const ENVIRONMENT_STATUS_APP_URI = "ui://environment-mcp/status";
 export const ENVIRONMENT_HISTORY_APP_URI = "ui://environment-mcp/history";
 export const ENVIRONMENT_LOGS_APP_URI = "ui://environment-mcp/logs";
 export const ENVIRONMENT_WORKSPACES_APP_URI = "ui://environment-mcp/workspaces";
+export const ENVIRONMENT_OPERATION_APP_URI = "ui://environment-mcp/operation";
 export type Capability = {
 	name: string;
 	description: string;
@@ -3038,6 +3039,10 @@ export function createCapabilities(deps: {
 				{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 				async ({ operationId, progressOffset }) =>
 					execution.read(operationId, progressOffset),
+				{
+					resourceUri: ENVIRONMENT_OPERATION_APP_URI,
+					visibility: ["model", "app"],
+				},
 			),
 			capability(
 				"env_inspection_resolve",
