@@ -428,6 +428,22 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		}
 	}
 
+	async function promptPassphrase(
+		label: string,
+		retry: boolean,
+	): Promise<string | null> {
+		const entered = await Dialog.PromptAsync({
+			title: "SSH key passphrase",
+			body: retry
+				? `Passphrase was rejected for ${label}. Enter your SSH key passphrase to retry.`
+				: `${label} requires your SSH key passphrase. It is used once and never stored.`,
+			placeholder: "Passphrase",
+			confirmLabel: "Continue",
+			secret: true,
+		});
+		return entered ? entered : null;
+	}
+
 	function runGitAction(
 		label: string,
 		directory: string,
@@ -437,37 +453,68 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		if (busy) return;
 		busy = true;
 		changed.Fire();
+		const actionName = typeof payload.action === "string" ? payload.action : "";
+		const supportsPassphrase = actionName === "fetch" || actionName === "pull";
 		task.spawn(async () => {
-			const res = await invokeCapability(
-				"env_git_action",
-				{ repository: directory, session: true, ...payload },
-				directory,
-			);
-			busy = false;
-			if (!res.ok) {
-				Toast.Error("Git", res.error);
+			let passphrase: string | undefined;
+			let attempt = 0;
+			while (true) {
+				const res = await invokeCapability(
+					"env_git_action",
+					{
+						repository: directory,
+						session: true,
+						...payload,
+						...(passphrase ? { passphrase } : {}),
+					},
+					directory,
+				);
+				if (!res.ok) {
+					busy = false;
+					Toast.Error("Git", res.error);
+					changed.Fire();
+					return;
+				}
+				const rec =
+					res.result && typeof res.result === "object"
+						? (res.result as Record<string, unknown>)
+						: undefined;
+				const status =
+					typeof rec?.status === "string" ? rec.status : "completed";
+				const output = typeof rec?.output === "string" ? rec.output.trim() : "";
+				const reason = typeof rec?.reason === "string" ? rec.reason : "";
+				if (
+					supportsPassphrase &&
+					(status === "refused" || status === "failed") &&
+					reason === "passphrase-required" &&
+					attempt < 3 &&
+					directory === loadedDirectory
+				) {
+					const nextPassphrase = await promptPassphrase(label, attempt > 0);
+					if (!nextPassphrase || directory !== loadedDirectory) {
+						busy = false;
+						changed.Fire();
+						return;
+					}
+					passphrase = nextPassphrase;
+					attempt += 1;
+					continue;
+				}
+				busy = false;
+				if (status === "refused" || status === "failed") {
+					Toast.Error("Git", output || reason || `${label} ${status}.`);
+				} else {
+					Toast.Success("Git", `${label} completed.`);
+				}
+				if (directory === loadedDirectory) {
+					loadStatus(directory);
+					if (refreshDiffPath && refreshDiffPath === selectedFilePath) {
+						loadFileDiff(directory, refreshDiffPath, diffSide);
+					}
+				}
 				changed.Fire();
 				return;
 			}
-			const rec =
-				res.result && typeof res.result === "object"
-					? (res.result as Record<string, unknown>)
-					: undefined;
-			const status = typeof rec?.status === "string" ? rec.status : "completed";
-			const output = typeof rec?.output === "string" ? rec.output.trim() : "";
-			const reason = typeof rec?.reason === "string" ? rec.reason : "";
-			if (status === "refused" || status === "failed") {
-				Toast.Error("Git", output || reason || `${label} ${status}.`);
-			} else {
-				Toast.Success("Git", `${label} completed.`);
-			}
-			if (directory === loadedDirectory) {
-				loadStatus(directory);
-				if (refreshDiffPath && refreshDiffPath === selectedFilePath) {
-					loadFileDiff(directory, refreshDiffPath, diffSide);
-				}
-			}
-			changed.Fire();
 		});
 	}
 
@@ -482,14 +529,21 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		if (busy) return;
 		busy = true;
 		changed.Fire();
+		const payloadAction =
+			typeof payload.action === "string" ? payload.action : "";
+		const supportsPassphrase =
+			payloadAction === "push" ||
+			payloadAction === "push-force" ||
+			payloadAction === "push-tag";
 		task.spawn(async () => {
-			const requestId = nextRequestId();
+			let requestId = nextRequestId();
+			let activeDigest = confirmDigest;
 			const input: Record<string, unknown> = {
 				repository: directory,
 				session: true,
 				requestId,
 				...payload,
-				...(confirmDigest ? { confirm: confirmDigest } : {}),
+				...(activeDigest ? { confirm: activeDigest } : {}),
 			};
 			const res = await invokeCapability("env_git_write", input, directory);
 			if (!res.ok) {
@@ -498,14 +552,14 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				changed.Fire();
 				return;
 			}
-			const parsed = parseGitWriteOutcome(res.result);
+			let parsed = parseGitWriteOutcome(res.result);
 			if (parsed && parsed.status === "confirmation-required") {
-				const actionName =
-					typeof payload.action === "string" ? payload.action : parsed.action;
+				const actionName = payloadAction || parsed.action;
 				if (
-					!confirmDigest &&
+					!activeDigest &&
 					(skipConfirmBanner || !gitWriteNeedsConfirmation(actionName))
 				) {
+					activeDigest = parsed.digest;
 					const applyRes = await invokeCapability(
 						"env_git_write",
 						{
@@ -513,58 +567,90 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							session: true,
 							requestId,
 							...payload,
-							confirm: parsed.digest,
+							confirm: activeDigest,
 						},
 						directory,
 					);
-					busy = false;
 					if (!applyRes.ok) {
+						busy = false;
 						Toast.Error("Git", applyRes.error);
 						changed.Fire();
 						return;
 					}
-					const applied = parseGitWriteOutcome(applyRes.result);
-					if (
-						applied &&
-						applied.status !== "confirmation-required" &&
-						(applied.outcomeStatus === "refused" ||
-							applied.outcomeStatus === "failed")
-					) {
-						Toast.Error(
-							"Git",
-							applied.output.trim() ||
-								applied.reason ||
-								`${label} ${applied.outcomeStatus}.`,
-						);
-					} else {
-						Toast.Success("Git", `${label} completed.`);
-						onSuccess?.();
-					}
+					parsed = parseGitWriteOutcome(applyRes.result);
+				} else {
+					busy = false;
 					if (directory === loadedDirectory) {
-						refreshCurrentTab(directory);
+						pendingConfirm = {
+							label,
+							directory,
+							payload,
+							digest: parsed.digest,
+							action: parsed.action || actionName,
+							target: parsed.target,
+						};
 					}
 					changed.Fire();
 					return;
 				}
-				busy = false;
+			}
+			if (directory === loadedDirectory) {
+				pendingConfirm = null;
+			}
+			let attempt = 0;
+			while (
+				supportsPassphrase &&
+				activeDigest &&
+				parsed &&
+				parsed.status !== "confirmation-required" &&
+				(parsed.outcomeStatus === "refused" ||
+					parsed.outcomeStatus === "failed") &&
+				parsed.reason === "passphrase-required" &&
+				attempt < 3 &&
+				directory === loadedDirectory
+			) {
+				const nextPassphrase = await promptPassphrase(label, attempt > 0);
+				if (!nextPassphrase || directory !== loadedDirectory) {
+					busy = false;
+					changed.Fire();
+					return;
+				}
+				requestId = nextRequestId();
+				const retryRes = await invokeCapability(
+					"env_git_write",
+					{
+						repository: directory,
+						session: true,
+						requestId,
+						...payload,
+						passphrase: nextPassphrase,
+						confirm: activeDigest,
+					},
+					directory,
+				);
+				if (!retryRes.ok) {
+					busy = false;
+					Toast.Error("Git", retryRes.error);
+					changed.Fire();
+					return;
+				}
+				parsed = parseGitWriteOutcome(retryRes.result);
+				attempt += 1;
+			}
+			busy = false;
+			if (parsed && parsed.status === "confirmation-required") {
 				if (directory === loadedDirectory) {
 					pendingConfirm = {
 						label,
 						directory,
 						payload,
 						digest: parsed.digest,
-						action: parsed.action || actionName,
+						action: parsed.action || payloadAction,
 						target: parsed.target,
 					};
 				}
-				changed.Fire();
-				return;
-			}
-			busy = false;
-			if (directory === loadedDirectory) {
-				pendingConfirm = null;
-			}
-			if (
+				Toast.Error("Git", `${label} requires fresh confirmation.`);
+			} else if (
 				parsed &&
 				(parsed.outcomeStatus === "refused" ||
 					parsed.outcomeStatus === "failed")

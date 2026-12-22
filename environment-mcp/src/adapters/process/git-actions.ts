@@ -906,15 +906,31 @@ export function createSshAskpass(passphrase: string) {
 const passphraseRequiredPattern =
 	/Enter passphrase|incorrect passphrase|passphrase.*(?:key|supplied)|Permission denied \(publickey\)|No such device or address|Load key .*passphrase/i;
 
-function sshEnvForRemote(passphrase?: string) {
+async function hasCustomSshCommand(repository: string, signal: AbortSignal) {
+	if (process.env.GIT_SSH_COMMAND || process.env.GIT_SSH) return true;
+	const configured = await capture(
+		repository,
+		["config", "--get", "core.sshCommand"],
+		signal,
+		1000,
+	);
+	return configured.code === 0 && configured.stdout.trim().length > 0;
+}
+
+async function sshEnvForRemote(
+	repository: string,
+	signal: AbortSignal,
+	passphrase?: string,
+) {
+	const customSsh = await hasCustomSshCommand(repository, signal);
 	if (passphrase) {
 		const askpass = createSshAskpass(passphrase);
 		return {
 			env: {
 				...askpass.env,
-				GIT_SSH_COMMAND:
-					process.env.GIT_SSH_COMMAND ||
-					"ssh -o BatchMode=no -o ConnectTimeout=10",
+				...(!customSsh
+					? { GIT_SSH_COMMAND: "ssh -o BatchMode=no -o ConnectTimeout=10" }
+					: {}),
 			},
 			cleanup: askpass.cleanup,
 		};
@@ -922,9 +938,9 @@ function sshEnvForRemote(passphrase?: string) {
 	return {
 		env: {
 			SSH_ASKPASS_REQUIRE: "never",
-			GIT_SSH_COMMAND:
-				process.env.GIT_SSH_COMMAND ||
-				"ssh -o BatchMode=yes -o ConnectTimeout=10",
+			...(!customSsh
+				? { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ConnectTimeout=10" }
+				: {}),
 		},
 		cleanup: () => {},
 	};
@@ -1080,7 +1096,9 @@ export async function runGitAction(
 		const isRemoteAction =
 			request.action === "fetch" || request.action === "pull";
 		const passphrase = isRemoteAction ? request.passphrase : undefined;
-		const ssh = isRemoteAction ? sshEnvForRemote(passphrase) : undefined;
+		const ssh = isRemoteAction
+			? await sshEnvForRemote(repository, signal, passphrase)
+			: undefined;
 		let result: Awaited<ReturnType<typeof capture>>;
 		try {
 			result = await capture(repository, args, signal, timeoutMs, ssh?.env);
@@ -1403,7 +1421,9 @@ export async function runGitWrite(
 			request.action === "push-force" ||
 			request.action === "push-tag";
 		const passphrase = isRemoteWrite ? request.passphrase : undefined;
-		const ssh = isRemoteWrite ? sshEnvForRemote(passphrase) : undefined;
+		const ssh = isRemoteWrite
+			? await sshEnvForRemote(repository, signal, passphrase)
+			: undefined;
 		const literalEnv =
 			request.action === "stash" && request.paths?.length
 				? { GIT_LITERAL_PATHSPECS: "1" }
