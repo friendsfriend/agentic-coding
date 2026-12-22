@@ -2902,6 +2902,11 @@ export function createCapabilities(deps: {
 							.max(5000)
 							.optional()
 							.describe("Optional annotation message (creates annotated tag)."),
+						from: z
+							.string()
+							.regex(/^[a-f0-9]{40,64}$/)
+							.optional()
+							.describe("Optional target commit SHA."),
 					}),
 					z.strictObject({
 						...gitWriteBase,
