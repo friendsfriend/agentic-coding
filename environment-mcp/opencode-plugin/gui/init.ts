@@ -187,6 +187,7 @@ function formatContainerDisplayName(stat: ContainerStatRow): string {
 }
 
 export default plugin.defineWindow((ctx) => {
+	const Commands = ctx.GetService("Commands");
 	const Composer = ctx.GetService("Composer");
 	const Contracts = ctx.GetService("Contracts");
 	const Layout = ctx.GetService("Layout");
@@ -1202,29 +1203,115 @@ export default plugin.defineWindow((ctx) => {
 			const sessionId = props.sessionId ?? routed?.id;
 			const directory = props.directory ?? routed?.directory;
 			if (!sessionId || !directory) return null;
-			const isVisible = Layout.PanelState("git", sessionId) === "visible";
+			const gitVisible = Layout.PanelState("git", sessionId) === "visible";
+			const appsVisible = Layout.PanelState("main", sessionId) === "visible";
+			const telemetryVisible =
+				Layout.PanelState("telemetry", sessionId) === "visible";
+			const browserVisible =
+				Layout.PanelState("browser:tab", sessionId) === "visible";
+			const terminalVisible =
+				Layout.PanelState("terminal:main", sessionId) === "visible";
 			return view.Memo(
 				"env-git-toolbar-btn",
-				`${sessionId}:${directory}:${isVisible}:${changed.Version()}`,
+				`${sessionId}:${directory}:${gitVisible}:${appsVisible}:${telemetryVisible}:${browserVisible}:${terminalVisible}:${changed.Version()}`,
 				() =>
-					ui.iconButton({
-						icon: "branch",
-						label: "Git changes",
-						help: "Open Git changes in sidebar",
-						keybind: "git",
-						size: "small",
-						variant: "ghost",
-						pressed: isVisible,
-						onPress: view.Handler(() => {
-							const wasVisible =
-								Layout.PanelState("git", sessionId) === "visible";
-							Layout.TogglePanel("git", { sessionId });
-							if (!wasVisible) {
-								gitView.loadForDirectory(directory, "changes");
-							}
-							changed.Fire();
+					ui.row({ gap: 2, align: "center" }, [
+						ui.iconButton({
+							icon: "branch",
+							label: "Git changes",
+							help: "Open Git changes in sidebar",
+							keybind: "git",
+							size: "small",
+							variant: "ghost",
+							pressed: gitVisible,
+							onPress: view.Handler(() => {
+								const wasVisible =
+									Layout.PanelState("git", sessionId) === "visible";
+								Layout.TogglePanel("git", { sessionId });
+								if (!wasVisible) {
+									gitView.loadForDirectory(directory, "changes");
+								}
+								changed.Fire();
+							}),
 						}),
-					}),
+						ui.iconButton({
+							icon: "server",
+							label: "Apps",
+							help: "Open Apps in sidebar",
+							keybind: "open",
+							size: "small",
+							variant: "ghost",
+							pressed: appsVisible,
+							onPress: view.Handler(() => {
+								const wasVisible =
+									Layout.PanelState("main", sessionId) === "visible";
+								Layout.TogglePanel("main", { sessionId });
+								if (!wasVisible) {
+									if (!appsLoading && appsAttempt === 0) {
+										loadApps();
+									}
+									if (activeTab === "provider") {
+										loadProvider(directory, providerSubTab);
+									} else if (activeTab === "history") {
+										loadHistory();
+									}
+								}
+								changed.Fire();
+							}),
+						}),
+						ui.iconButton({
+							icon: "waveform",
+							label: "Telemetry",
+							help: "Open Telemetry in sidebar",
+							keybind: "telemetry",
+							size: "small",
+							variant: "ghost",
+							pressed: telemetryVisible,
+							onPress: view.Handler(() => {
+								const wasVisible =
+									Layout.PanelState("telemetry", sessionId) === "visible";
+								Layout.TogglePanel("telemetry", { sessionId });
+								if (!wasVisible) {
+									if (!otelLoading) loadOtelTelemetry();
+									loadPushHealth();
+								}
+								changed.Fire();
+							}),
+						}),
+						ui.iconButton({
+							icon: "globe",
+							label: "Browser",
+							help: "Open built-in browser",
+							keybind: "browser.open",
+							size: "small",
+							variant: "ghost",
+							pressed: browserVisible,
+							onPress: view.Handler(() => {
+								if (!Commands.Run("browser.open")) {
+									Toast.Error("Browser", "Built-in browser is unavailable.");
+								}
+								changed.Fire();
+							}),
+						}),
+						ui.iconButton({
+							icon: "terminal",
+							label: "Terminal",
+							help: "Toggle integrated terminal",
+							keybind: "terminal.toggle",
+							size: "small",
+							variant: "ghost",
+							pressed: terminalVisible,
+							onPress: view.Handler(() => {
+								if (!Commands.Run("terminal.toggle")) {
+									Toast.Error(
+										"Terminal",
+										"Integrated terminal is unavailable.",
+									);
+								}
+								changed.Fire();
+							}),
+						}),
+					]),
 			);
 		},
 	});
