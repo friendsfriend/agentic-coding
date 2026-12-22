@@ -1,4 +1,10 @@
-import type { GitBranchSubTab, GitHistorySubTab, GitSubTab } from "./model";
+import type {
+	EnvTab,
+	GitBranchSubTab,
+	GitHistorySubTab,
+	GitSubTab,
+	ProviderSubTab,
+} from "./model";
 
 export type GitWorktreeSubTab = "worktrees" | "remotes";
 
@@ -39,6 +45,20 @@ export const GIT_HISTORY_SUBTABS: readonly GitHistorySubTab[] = [
 export const GIT_WORKTREE_SUBTABS: readonly GitWorktreeSubTab[] = [
 	"worktrees",
 	"remotes",
+];
+
+export const ENV_TABS: readonly EnvTab[] = [
+	"apps",
+	"git",
+	"provider",
+	"history",
+	"telemetry",
+];
+
+export const ENV_PROVIDER_SUBTABS: readonly ProviderSubTab[] = [
+	"issues",
+	"changes",
+	"pipelines",
 ];
 
 export function cycleValue<T>(

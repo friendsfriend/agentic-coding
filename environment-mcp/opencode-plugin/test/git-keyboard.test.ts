@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
 	cycleValue,
+	ENV_PROVIDER_SUBTABS,
+	ENV_TABS,
 	findTreeParentKey,
 	firstSelectableMenuIndex,
 	GIT_BRANCH_SUBTABS,
@@ -18,6 +20,9 @@ describe("git-keyboard helpers", () => {
 		expect(cycleValue(GIT_TABS, "changes", -1)).toBe("worktrees");
 		expect(cycleValue(GIT_BRANCH_SUBTABS, "local", -1)).toBe("tags");
 		expect(cycleValue(GIT_BRANCH_SUBTABS, "tags", 1)).toBe("local");
+		expect(cycleValue(ENV_TABS, "apps", 1)).toBe("git");
+		expect(cycleValue(ENV_TABS, "telemetry", 1)).toBe("apps");
+		expect(cycleValue(ENV_PROVIDER_SUBTABS, "issues", -1)).toBe("pipelines");
 	});
 
 	test("resolves and steps list selection without going out of bounds", () => {
