@@ -47,7 +47,7 @@ the outstanding exact-payload consent at that point. Changed payloads or remote
 state require fresh consent. Never rewrite history, force-push or perform an
 unselected action. If unsafe or ambiguous, stop and report what remains.
 
-If a PR is created or updated during the interaction show it using the browse tools for the user.
+If a PR is created or updated during the interaction show it using the browse tools for the user if not already shown.
 Also verify the pipeline succeeds by creating an automation that checks the status. 
 This should not need an agent ping on each check. 
 Only if the pipeline finished fully the agent needs to be notified.
