@@ -3919,8 +3919,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						? ui.badge({ text: `↓${statusSummary.behind}`, variant: "warning" })
 						: null,
 					ui.spacer(),
-					ui.button({
-						text: "Fetch",
+					ui.iconButton({
+						icon: "arrow-down-to-line",
+						label: "Fetch",
+						help: "Fetch from remote",
 						size: "small",
 						variant: "ghost",
 						disabled: busy || statusLoading,
@@ -3928,8 +3930,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							runGitAction("Fetch", directory, { action: "fetch" }),
 						),
 					}),
-					ui.button({
-						text: "Pull",
+					ui.iconButton({
+						icon: "download",
+						label: "Pull",
+						help: "Pull from remote",
 						size: "small",
 						variant: "ghost",
 						disabled: busy || statusLoading,
@@ -3937,8 +3941,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							runGitAction("Pull", directory, { action: "pull" }),
 						),
 					}),
-					ui.button({
-						text: "Push",
+					ui.iconButton({
+						icon: "cloud-upload",
+						label: "Push",
+						help: "Push to remote",
 						size: "small",
 						variant: "ghost",
 						disabled: busy || statusLoading || !statusSummary,
@@ -3954,6 +3960,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					ui.iconButton({
 						icon: "refresh",
 						label: "Refresh Git",
+						help: "Refresh Git",
 						size: "small",
 						variant: "ghost",
 						disabled: statusLoading,
