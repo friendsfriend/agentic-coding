@@ -83,16 +83,16 @@ Agents are not required to poll as a permanent workflow.
 
 ## MCP Apps view (experimental)
 
-`env_list`, `env_launch`, `env_status`, `env_history` and `env_logs` declare
-MCP Apps tool views through `_meta.ui.resourceUri`. The same capability
-registry entry supplies the MCP tool metadata, so there is no separate app
-action table. The server serves the self-contained HTML documents at
-`ui://environment-mcp/applications`, `ui://environment-mcp/launch`,
-`ui://environment-mcp/status`, `ui://environment-mcp/history` and
-`ui://environment-mcp/logs` from `resources/list` and `resources/read` with
-MIME type `text/html;profile=mcp-app` and an empty CSP origin allow-list. The
-built server embeds the documents, so standalone and stdio-bridge deployments
-serve the same bytes.
+`env_list`, `env_launch`, `env_status`, `env_workspaces`, `env_history` and
+`env_logs` declare MCP Apps tool views through `_meta.ui.resourceUri`. The same
+capability registry entry supplies the MCP tool metadata, so there is no
+separate app action table. The server serves the self-contained HTML documents
+at `ui://environment-mcp/applications`, `ui://environment-mcp/launch`,
+`ui://environment-mcp/status`, `ui://environment-mcp/workspaces`,
+`ui://environment-mcp/history` and `ui://environment-mcp/logs` from
+`resources/list` and `resources/read` with MIME type `text/html;profile=mcp-app`
+and an empty CSP origin allow-list. The built server embeds the documents, so
+standalone and stdio-bridge deployments serve the same bytes.
 
 On desktop OpenCode/Rune with the experimental `mcp_apps` flag enabled
 (`experimental.mcp_apps: true` in config, `OPENCODE_FLAGS=mcp_apps`, or Desktop
@@ -132,6 +132,15 @@ with running/exited/unknown chips, source, engine health, worktree and
 operation attribution. Aggregated multi-repository status adds one card per
 authorized scope with its state, revision and owned count. Truncation and
 unmanaged-workspace notes are surfaced, and Refresh re-reads `env_status`.
+
+`env_workspaces` renders the canonical repository family with primary/current
+context, worktree and authorization metrics, and one card per checkout showing
+branch/head, main/current/browsed/detached/bare markers, locked/prunable
+warnings and bound application directories. A local filter narrows worktrees by
+branch, path, app ID or status badge; Refresh re-reads `env_workspaces` with
+the original directory, repository, browsed, change and session context.
+Truncation and unresolved-association notes are surfaced while browsing remains
+read-only and grants no execution authority.
 
 `env_history` lists durable receipt summaries newest first with state, kind,
 subject, worktree, time and operation ID, marking inspection holds and

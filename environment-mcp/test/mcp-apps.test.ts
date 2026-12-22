@@ -9,6 +9,7 @@ import {
 	ENVIRONMENT_LAUNCH_APP_URI,
 	ENVIRONMENT_LOGS_APP_URI,
 	ENVIRONMENT_STATUS_APP_URI,
+	ENVIRONMENT_WORKSPACES_APP_URI,
 	type EnvironmentCapabilities,
 } from "../src/interface/capabilities.ts";
 import { mcpAppMimeType } from "../src/mcp/apps.ts";
@@ -141,6 +142,43 @@ const logsResult = {
 	output: "line one\nERROR boom",
 };
 
+const workspacesResult = {
+	requested: "/fixture/linked/apps/api",
+	current: "/fixture/linked",
+	primary: "/fixture/repo",
+	repositoryFamily: "/fixture/repo/.git",
+	prefix: "apps/api",
+	workspaces: [
+		{
+			path: "/fixture/repo",
+			directory: "/fixture/repo/apps/api",
+			branch: "main",
+			head: "a".repeat(40),
+			detached: false,
+			bare: false,
+			main: true,
+			current: false,
+			browsed: false,
+			authorized: true,
+			apps: [{ id: "api", directory: "/fixture/repo" }],
+		},
+		{
+			path: "/fixture/linked",
+			directory: "/fixture/linked/apps/api",
+			branch: "feature/workspace-view",
+			head: "b".repeat(40),
+			detached: false,
+			bare: false,
+			main: false,
+			current: true,
+			browsed: false,
+			authorized: true,
+			apps: [{ id: "api", directory: "/fixture/linked" }],
+		},
+	],
+	association: { change: "workspace-ui", session: "session-1" },
+};
+
 const envStatus: Capability = {
 	name: "env_status",
 	description: "Read scope state and owned resources.",
@@ -209,8 +247,39 @@ const envLogs: Capability = {
 	invoke: async () => logsResult,
 };
 
+const envWorkspaces: Capability = {
+	name: "env_workspaces",
+	description: "Browse repository workspaces and worktree app bindings.",
+	inputSchema: z.strictObject({
+		directory: z.string().optional(),
+		repository: z.string().optional(),
+		browsed: z.string().optional(),
+		change: z.string().optional(),
+		session: z.string().optional(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Browse repository workspaces" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_WORKSPACES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => workspacesResult,
+};
+
 const capabilities: EnvironmentCapabilities = {
-	list: () => [envList, envLaunch, envStatus, envHistory, envLogs],
+	list: () => [
+		envList,
+		envLaunch,
+		envStatus,
+		envHistory,
+		envLogs,
+		envWorkspaces,
+	],
 	invoke: async (name) => {
 		if (name === "env_launch")
 			return {
@@ -224,6 +293,7 @@ const capabilities: EnvironmentCapabilities = {
 		if (name === "env_status") return statusResult;
 		if (name === "env_history") return historyResult;
 		if (name === "env_logs") return logsResult;
+		if (name === "env_workspaces") return workspacesResult;
 		return applications;
 	},
 };
@@ -296,7 +366,7 @@ test("env_list advertises its app view, serves the self-contained view resource,
 	}
 });
 
-test("read-only status, history and logs views advertise, serve and keep text fallbacks", async () => {
+test("read-only status, history, logs and workspace views advertise, serve and keep text fallbacks", async () => {
 	const { server, client } = await connect();
 	try {
 		const { tools } = await client.listTools();
@@ -347,6 +417,29 @@ test("read-only status, history and logs views advertise, serve and keep text fa
 					"containerDimensions",
 				],
 				result: logsResult,
+			},
+			{
+				tool: "env_workspaces",
+				uri: ENVIRONMENT_WORKSPACES_APP_URI,
+				name: "Repository workspaces",
+				title: "Repository workspaces",
+				arguments: {
+					directory: "/fixture/linked/apps/api",
+					repository: "/fixture/repo",
+					browsed: "/fixture/linked",
+					change: "workspace-ui",
+					session: "session-1",
+				},
+				snippets: [
+					"<title>Repository workspaces</title>",
+					"env_workspaces",
+					"Filter worktrees",
+					"Current",
+					"Bound applications",
+					"Browsing only; grants no execution authority.",
+					"containerDimensions",
+				],
+				result: workspacesResult,
 			},
 		];
 		for (const view of views) {

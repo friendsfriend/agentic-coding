@@ -48,6 +48,7 @@ export const ENVIRONMENT_LAUNCH_APP_URI = "ui://environment-mcp/launch";
 export const ENVIRONMENT_STATUS_APP_URI = "ui://environment-mcp/status";
 export const ENVIRONMENT_HISTORY_APP_URI = "ui://environment-mcp/history";
 export const ENVIRONMENT_LOGS_APP_URI = "ui://environment-mcp/logs";
+export const ENVIRONMENT_WORKSPACES_APP_URI = "ui://environment-mcp/workspaces";
 export type Capability = {
 	name: string;
 	description: string;
@@ -2104,6 +2105,10 @@ export function createCapabilities(deps: {
 				return (unresolved
 					? { ...snapshot, note: "unavailable" }
 					: snapshot) as unknown as Record<string, unknown>;
+			},
+			{
+				resourceUri: ENVIRONMENT_WORKSPACES_APP_URI,
+				visibility: ["model", "app"],
 			},
 		),
 		capability(

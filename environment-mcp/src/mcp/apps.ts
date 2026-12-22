@@ -8,6 +8,7 @@ import {
 	ENVIRONMENT_LAUNCH_APP_URI,
 	ENVIRONMENT_LOGS_APP_URI,
 	ENVIRONMENT_STATUS_APP_URI,
+	ENVIRONMENT_WORKSPACES_APP_URI,
 	type EnvironmentCapabilities,
 } from "../interface/capabilities.ts";
 import applicationsHtml from "./apps/available-applications.html.txt" with {
@@ -21,6 +22,9 @@ import launchConsoleHtml from "./apps/launch-console.html.txt" with {
 };
 import logsViewHtml from "./apps/logs-view.html.txt" with { type: "text" };
 import statusViewHtml from "./apps/status-view.html.txt" with { type: "text" };
+import workspacesViewHtml from "./apps/workspaces-view.html.txt" with {
+	type: "text",
+};
 
 export const mcpAppMimeType = "text/html;profile=mcp-app";
 
@@ -115,6 +119,22 @@ const resources: ReadonlyMap<string, McpAppResource> = new Map([
 				_meta: { ui: { csp: {} } },
 			},
 			html: logsViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_WORKSPACES_APP_URI,
+		{
+			uri: ENVIRONMENT_WORKSPACES_APP_URI,
+			name: "Repository workspaces",
+			config: {
+				title: "Repository workspaces",
+				description:
+					"Read-only repository family overview with worktrees and configured app bindings.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: workspacesViewHtml,
 		},
 	],
 ]);
