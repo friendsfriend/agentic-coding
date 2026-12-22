@@ -5409,53 +5409,55 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 								],
 							)
 						: null,
-					ui.segmented({
-						value: subTab,
-						items: [
-							{ id: "changes", label: "Changes" },
-							{ id: "branches", label: "Branches" },
-							{ id: "history", label: "History" },
-							{ id: "worktrees", label: "Worktrees" },
-						],
-						onChange: view.Handler((ev) => {
-							const next: GitSubTab =
-								ev.value === "branches" ||
-								ev.value === "history" ||
-								ev.value === "worktrees"
-									? ev.value
-									: "changes";
-							subTab = next;
-							if (next === "history") {
-								if (
-									historySubTab === "commits" &&
-									!commitsLoaded &&
-									!commitsLoading
-								) {
-									loadCommits(directory);
+					ui.row({ w: "full", align: "center" }, [
+						ui.segmented({
+							value: subTab,
+							items: [
+								{ id: "changes", label: "Changes" },
+								{ id: "branches", label: "Branches" },
+								{ id: "history", label: "History" },
+								{ id: "worktrees", label: "Worktrees" },
+							],
+							onChange: view.Handler((ev) => {
+								const next: GitSubTab =
+									ev.value === "branches" ||
+									ev.value === "history" ||
+									ev.value === "worktrees"
+										? ev.value
+										: "changes";
+								subTab = next;
+								if (next === "history") {
+									if (
+										historySubTab === "commits" &&
+										!commitsLoaded &&
+										!commitsLoading
+									) {
+										loadCommits(directory);
+									} else if (
+										historySubTab === "stashes" &&
+										!stashesLoaded &&
+										!stashesLoading
+									) {
+										loadStashes(directory);
+									}
 								} else if (
-									historySubTab === "stashes" &&
-									!stashesLoaded &&
-									!stashesLoading
+									next === "worktrees" &&
+									!worktreesLoaded &&
+									!worktreesLoading
 								) {
-									loadStashes(directory);
+									loadWorktrees(directory);
+								} else if (
+									next === "branches" &&
+									branchSubTab === "tags" &&
+									!tagsLoaded &&
+									!tagsLoading
+								) {
+									loadTags(directory);
 								}
-							} else if (
-								next === "worktrees" &&
-								!worktreesLoaded &&
-								!worktreesLoading
-							) {
-								loadWorktrees(directory);
-							} else if (
-								next === "branches" &&
-								branchSubTab === "tags" &&
-								!tagsLoaded &&
-								!tagsLoading
-							) {
-								loadTags(directory);
-							}
-							changed.Fire();
+								changed.Fire();
+							}),
 						}),
-					}),
+					]),
 					statusLoading && !statusSummary
 						? ui.row({ gap: 6, align: "center", py: 10 }, [
 								ui.loader({ size: 12 }),
