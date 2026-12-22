@@ -5,6 +5,7 @@ import {
 	createCapabilities,
 	ENVIRONMENT_APPLICATIONS_APP_URI,
 	ENVIRONMENT_LAUNCH_APP_URI,
+	ENVIRONMENT_SERVICES_APP_URI,
 	type EnvironmentCapabilities,
 } from "../src/interface/capabilities.ts";
 import { describeAction } from "../src/interface/descriptors.ts";
@@ -13,6 +14,7 @@ import { createUiCapabilityApi } from "../src/ui/capability-api.ts";
 
 const fakeCatalog = { list: () => ({ mode: "fixture" }) } as never;
 const fakeExecution = {
+	sharedService: () => null,
 	admit: async () => ({ id: "operation" }),
 	execute: async () => ({ receipt: null }),
 	status: async () => ({ owned: [] }),
@@ -325,6 +327,14 @@ test("MCP and UI expose exactly the same capabilities from one registry", async 
 	expect(mcp.find((tool) => tool.name === "env_launch")?.config._meta).toEqual({
 		ui: {
 			resourceUri: ENVIRONMENT_LAUNCH_APP_URI,
+			visibility: ["model", "app"],
+		},
+	});
+	expect(
+		mcp.find((tool) => tool.name === "env_services")?.config._meta,
+	).toEqual({
+		ui: {
+			resourceUri: ENVIRONMENT_SERVICES_APP_URI,
 			visibility: ["model", "app"],
 		},
 	});

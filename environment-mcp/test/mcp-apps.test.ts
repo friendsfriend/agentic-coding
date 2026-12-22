@@ -9,6 +9,7 @@ import {
 	ENVIRONMENT_LAUNCH_APP_URI,
 	ENVIRONMENT_LOGS_APP_URI,
 	ENVIRONMENT_OPERATION_APP_URI,
+	ENVIRONMENT_SERVICES_APP_URI,
 	ENVIRONMENT_STATUS_APP_URI,
 	ENVIRONMENT_WORKSPACES_APP_URI,
 	type EnvironmentCapabilities,
@@ -180,6 +181,43 @@ const workspacesResult = {
 	association: { change: "workspace-ui", session: "session-1" },
 };
 
+const servicesResult = {
+	services: [
+		{
+			id: "postgres",
+			runtime: "docker",
+			readiness: "healthy",
+			start: { app: "infra", target: "start" },
+			shared: {
+				service: "postgres",
+				state: "ready",
+				operation: "00000000-0000-4000-8000-000000000010",
+				scope: "00000000-0000-4000-8000-000000000011",
+				containers: ["0123456789ab"],
+				socket: "/var/run/docker.sock",
+				provider: "docker",
+				startedAt: 1760000000000,
+				leases: [
+					{
+						scope: "00000000-0000-4000-8000-000000000012",
+						app: "api",
+						target: "run",
+						workspace: "/fixture/repo",
+						operation: "00000000-0000-4000-8000-000000000013",
+						acquiredAt: 1760000001000,
+					},
+				],
+			},
+		},
+		{
+			id: "redis",
+			runtime: "docker",
+			readiness: "running",
+			shared: null,
+		},
+	],
+};
+
 const operationResult = {
 	id: "00000000-0000-4000-8000-000000000004",
 	scope: "00000000-0000-4000-8000-000000000002",
@@ -320,6 +358,24 @@ const envWorkspaces: Capability = {
 	invoke: async () => workspacesResult,
 };
 
+const envServices: Capability = {
+	name: "env_services",
+	description: "Inspect shared service bindings and state.",
+	inputSchema: z.strictObject({}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Shared services" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_SERVICES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => servicesResult,
+};
+
 const envOperation: Capability = {
 	name: "env_operation",
 	description: "Read one operation receipt or live output.",
@@ -349,6 +405,7 @@ const capabilities: EnvironmentCapabilities = {
 		envHistory,
 		envLogs,
 		envWorkspaces,
+		envServices,
 		envOperation,
 	],
 	invoke: async (name) => {
@@ -365,6 +422,7 @@ const capabilities: EnvironmentCapabilities = {
 		if (name === "env_history") return historyResult;
 		if (name === "env_logs") return logsResult;
 		if (name === "env_workspaces") return workspacesResult;
+		if (name === "env_services") return servicesResult;
 		if (name === "env_operation") return operationResult;
 		return applications;
 	},
@@ -440,7 +498,7 @@ test("env_list advertises its app view, serves the self-contained view resource,
 	}
 });
 
-test("read-only status, history, logs, workspace and operation views advertise, serve and keep text fallbacks", async () => {
+test("read-only status, history, logs, workspace, services and operation views advertise, serve and keep text fallbacks", async () => {
 	const { server, client } = await connect();
 	try {
 		const { tools } = await client.listTools();
@@ -518,6 +576,23 @@ test("read-only status, history, logs, workspace and operation views advertise, 
 					"is-collapsed",
 				],
 				result: workspacesResult,
+			},
+			{
+				tool: "env_services",
+				uri: ENVIRONMENT_SERVICES_APP_URI,
+				name: "Shared services",
+				title: "Shared services",
+				arguments: {},
+				snippets: [
+					"<title>Shared services</title>",
+					"env_services",
+					"Filter services",
+					"Configured service bindings",
+					"Dependent shared-service leases",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: servicesResult,
 			},
 			{
 				tool: "env_operation",

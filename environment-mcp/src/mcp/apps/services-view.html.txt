@@ -1,0 +1,1783 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shared services</title>
+<style>
+:root {
+	--ct-base: #eff1f5;
+	--ct-mantle: #e6e9ef;
+	--ct-crust: #dce0e8;
+	--ct-surface0: #ccd0da;
+	--ct-surface1: #bcc0cc;
+	--ct-surface2: #acb0be;
+	--ct-text: #4c4f69;
+	--ct-text-strong: #3e4159;
+	--ct-subtext1: #50536b;
+	--ct-subtext0: #595c74;
+	--ct-overlay1: #5c5f77;
+	--ct-overlay0: #6c6f85;
+	--ct-lavender: #3545a8;
+	--ct-green: #0f6210;
+	--ct-yellow: #7f4c00;
+	--ct-red: #a80c2e;
+	--ct-mauve: #6a2fae;
+	--ct-teal: #0e5f68;
+	--ct-radius: 10px;
+	color-scheme: light;
+	font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+	font-size: 13px;
+	line-height: 1.45;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme]) {
+		--ct-base: #1e1e2e;
+		--ct-mantle: #181825;
+		--ct-crust: #11111b;
+		--ct-surface0: #313244;
+		--ct-surface1: #45475a;
+		--ct-surface2: #585b70;
+		--ct-text: #cdd6f4;
+		--ct-text-strong: #cdd6f4;
+		--ct-subtext1: #bac2de;
+		--ct-subtext0: #a6adc8;
+		--ct-overlay1: #7f849c;
+		--ct-overlay0: #6c7086;
+		--ct-lavender: #b4befe;
+		--ct-green: #a6e3a1;
+		--ct-yellow: #f9e2af;
+		--ct-red: #f38ba8;
+		--ct-mauve: #cba6f7;
+		--ct-teal: #94e2d5;
+		color-scheme: dark;
+	}
+}
+:root[data-theme="dark"] {
+	--ct-base: #1e1e2e;
+	--ct-mantle: #181825;
+	--ct-crust: #11111b;
+	--ct-surface0: #313244;
+	--ct-surface1: #45475a;
+	--ct-surface2: #585b70;
+	--ct-text: #cdd6f4;
+	--ct-text-strong: #cdd6f4;
+	--ct-subtext1: #bac2de;
+	--ct-subtext0: #a6adc8;
+	--ct-overlay1: #7f849c;
+	--ct-overlay0: #6c7086;
+	--ct-lavender: #b4befe;
+	--ct-green: #a6e3a1;
+	--ct-yellow: #f9e2af;
+	--ct-red: #f38ba8;
+	--ct-mauve: #cba6f7;
+	--ct-teal: #94e2d5;
+	color-scheme: dark;
+}
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+[hidden] {
+	display: none !important;
+}
+html,
+body {
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	background: var(--ct-base);
+}
+body {
+	color: var(--ct-text);
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+}
+.mono {
+	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace);
+}
+button {
+	height: 26px;
+	padding: 0 9px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 6px;
+	background: var(--ct-surface0);
+	color: var(--ct-subtext1);
+	font: inherit;
+	cursor: pointer;
+}
+button:hover:not(:disabled) {
+	background: var(--ct-surface1);
+	color: var(--ct-text-strong);
+}
+button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+button:focus-visible {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: 1px;
+}
+#view {
+	padding: 8px;
+	background: var(--ct-base);
+}
+.panel {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	background: var(--ct-mantle);
+	border: 1px solid var(--ct-surface0);
+	border-radius: var(--ct-radius);
+	overflow: hidden;
+}
+.panel-header {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 10px;
+	flex-shrink: 0;
+	padding: 10px 12px;
+	background: var(--ct-crust);
+	border-bottom: 1px solid var(--ct-surface0);
+	cursor: pointer;
+}
+.panel.is-collapsed > :not(.panel-header) {
+	display: none !important;
+}
+.panel.is-collapsed > .panel-header {
+	border-bottom-color: transparent;
+}
+.collapse-toggle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 24px;
+	padding: 0;
+	flex-shrink: 0;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--ct-subtext0);
+	cursor: pointer;
+}
+.collapse-toggle:hover:not(:disabled) {
+	background: var(--ct-surface0);
+	color: var(--ct-lavender);
+}
+.collapse-toggle:focus-visible {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: 1px;
+}
+.collapse-toggle svg {
+	transform-origin: center;
+	transition: transform 120ms ease;
+}
+.collapse-toggle[aria-expanded="true"] svg {
+	transform: rotate(90deg);
+}
+.header-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.title-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 7px;
+	min-width: 0;
+}
+.eyebrow {
+	color: var(--ct-subtext0);
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	line-height: 16px;
+	text-transform: uppercase;
+}
+h1 {
+	margin: 0;
+	color: var(--ct-text);
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 19px;
+	overflow-wrap: anywhere;
+}
+.state-chip {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+	padding: 0 7px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 999px;
+	background: var(--ct-surface0);
+	color: var(--ct-subtext1);
+	font-size: 11px;
+	line-height: 18px;
+	white-space: nowrap;
+}
+.state-chip[data-tone="success"] {
+	color: var(--ct-green);
+}
+.state-chip[data-tone="warning"] {
+	color: var(--ct-yellow);
+}
+.state-chip[data-tone="error"] {
+	color: var(--ct-red);
+}
+.context-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+}
+.context-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	padding: 2px 7px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 7px;
+	background: var(--ct-surface0);
+	color: var(--ct-text);
+	line-height: 16px;
+}
+.context-key {
+	color: var(--ct-subtext1);
+	font-size: 9px;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	line-height: 14px;
+	text-transform: uppercase;
+}
+.context-value {
+	color: var(--ct-text);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.context-primary .context-value {
+	color: var(--ct-lavender);
+}
+.header-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+	flex: 0 1 auto;
+	min-width: 0;
+}
+.filter-bar {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	padding: 8px 12px;
+	background: var(--ct-mantle);
+	border-bottom: 1px solid var(--ct-surface0);
+}
+.search {
+	flex: 1;
+	width: 100%;
+	min-width: 0;
+	height: 28px;
+	padding: 0 9px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 7px;
+	background: var(--ct-mantle);
+	color: var(--ct-text);
+	font: inherit;
+	font-size: 12px;
+	line-height: 16px;
+	-webkit-appearance: none;
+	appearance: none;
+}
+.search::placeholder {
+	color: var(--ct-subtext0);
+}
+.search:focus {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: 1px;
+	border-color: var(--ct-lavender);
+}
+.search::-webkit-search-cancel-button {
+	cursor: pointer;
+}
+.icon-button {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--ct-subtext0);
+}
+.icon-button:hover:not(:disabled) {
+	background: var(--ct-surface0);
+	color: var(--ct-lavender);
+}
+.error,
+.notice {
+	margin: 8px 12px 0;
+	padding: 7px 9px;
+	border: 1px solid var(--ct-red);
+	border-radius: 7px;
+	background: var(--ct-crust);
+	color: var(--ct-red);
+	font-size: 12px;
+	line-height: 17px;
+	overflow-wrap: anywhere;
+	flex-shrink: 0;
+}
+.notice {
+	margin: 0;
+	border-color: var(--ct-yellow);
+	color: var(--ct-yellow);
+	font-size: 11px;
+	line-height: 16px;
+}
+.panel-body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-height: 0;
+	flex: 1 1 auto;
+	padding: 10px 12px 12px;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	scrollbar-color: var(--ct-surface1) transparent;
+}
+.panel-body::-webkit-scrollbar {
+	width: 8px;
+}
+.panel-body::-webkit-scrollbar-thumb {
+	background: var(--ct-surface1);
+	border-radius: 999px;
+}
+.panel-body::-webkit-scrollbar-track {
+	background: transparent;
+}
+.metrics {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.metric {
+	--tone: var(--ct-subtext0);
+	display: flex;
+	flex-direction: column;
+	min-width: 88px;
+	padding: 5px 9px 6px;
+	border: 1px solid var(--tone);
+	border-radius: 7px;
+	background: var(--ct-crust);
+}
+.metric[data-tone="accent"] {
+	--tone: var(--ct-lavender);
+}
+.metric[data-tone="success"] {
+	--tone: var(--ct-green);
+}
+.metric[data-tone="warning"] {
+	--tone: var(--ct-yellow);
+}
+.metric[data-tone="error"] {
+	--tone: var(--ct-red);
+}
+.metric-value {
+	color: var(--tone);
+	font-size: 14px;
+	font-weight: 700;
+	line-height: 18px;
+}
+.metric-label {
+	color: var(--ct-subtext1);
+	font-size: 10px;
+	line-height: 14px;
+}
+.section {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+}
+.section-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+	min-width: 0;
+}
+.section-title {
+	margin: 0;
+	color: var(--ct-text);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 17px;
+}
+.section-meta {
+	color: var(--ct-subtext0);
+	font-size: 11px;
+	line-height: 16px;
+	white-space: nowrap;
+}
+.items {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.item {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	padding: 8px 10px;
+	border: 1px solid var(--ct-surface0);
+	border-radius: 8px;
+	background: var(--ct-base);
+}
+.item-main {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	min-width: 0;
+	flex: 1;
+}
+.item-title {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+}
+.app-name {
+	color: var(--ct-text);
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 18px;
+	overflow-wrap: anywhere;
+}
+.kind-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 0 6px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 999px;
+	background: var(--ct-surface0);
+	color: var(--ct-subtext1);
+	font-size: 10px;
+	line-height: 16px;
+	white-space: nowrap;
+}
+.kind-badge[data-tone="accent"] {
+	color: var(--ct-lavender);
+	border-color: var(--ct-lavender);
+}
+.kind-badge[data-tone="success"] {
+	color: var(--ct-green);
+	border-color: var(--ct-green);
+}
+.kind-badge[data-tone="mauve"] {
+	color: var(--ct-mauve);
+	border-color: var(--ct-mauve);
+}
+.kind-badge[data-tone="warning"] {
+	color: var(--ct-yellow);
+	border-color: var(--ct-yellow);
+}
+.kind-badge[data-tone="error"] {
+	color: var(--ct-red);
+	border-color: var(--ct-red);
+}
+.item-sub {
+	color: var(--ct-subtext0);
+	font-size: 11px;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.field-label {
+	color: var(--ct-subtext0);
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	line-height: 16px;
+	text-transform: uppercase;
+}
+.muted-text {
+	color: var(--ct-overlay1);
+}
+.id-chips {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	vertical-align: middle;
+}
+.id-chip,
+.lease-tag {
+	display: inline-flex;
+	align-items: center;
+	min-width: 0;
+	max-width: 100%;
+	padding: 0 6px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 6px;
+	background: var(--ct-crust);
+	color: var(--ct-subtext1);
+	font-size: 10px;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.leases {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-top: 2px;
+}
+.lease-heading {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.lease-list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.lease {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 5px 7px;
+	border: 1px solid var(--ct-surface0);
+	border-radius: 6px;
+	background: var(--ct-mantle);
+}
+.lease-main {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 5px;
+	min-width: 0;
+}
+.lease-target {
+	color: var(--ct-text);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.lease-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 10px;
+	color: var(--ct-subtext0);
+	font-size: 10px;
+	line-height: 15px;
+	overflow-wrap: anywhere;
+}
+.lease-meta-item {
+	min-width: 0;
+}
+.footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-shrink: 0;
+	padding: 6px 12px;
+	background: var(--ct-crust);
+	border-top: 1px solid var(--ct-surface0);
+}
+.footer-status {
+	min-width: 0;
+	color: var(--ct-subtext0);
+	font-size: 12px;
+	line-height: 16px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.footer-status:empty {
+	display: none;
+}
+.footer-meta {
+	flex-shrink: 0;
+	color: var(--ct-overlay1);
+	font-size: 11px;
+	line-height: 16px;
+	white-space: nowrap;
+}
+.empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 3px;
+	margin: auto 0;
+	padding: 24px 12px;
+	text-align: center;
+}
+.empty strong {
+	color: var(--ct-text);
+	font-size: 13px;
+	font-weight: 600;
+}
+.empty-detail {
+	max-width: 440px;
+	color: var(--ct-subtext0);
+	font-size: 12px;
+	line-height: 17px;
+}
+@media (max-width: 700px) {
+	.panel-header {
+		padding: 8px 10px;
+	}
+	.filter-bar {
+		padding: 8px 10px;
+	}
+	.error {
+		margin: 8px 10px 0;
+	}
+	.panel-body {
+		padding: 8px 10px 10px;
+	}
+	.footer {
+		padding: 6px 10px;
+	}
+	.item {
+		padding: 7px 8px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	* {
+		transition: none !important;
+	}
+}
+</style>
+</head>
+<body>
+<div id="view">
+	<section id="panel" class="panel is-collapsed" aria-label="Shared services">
+		<header class="panel-header">
+			<button class="collapse-toggle" type="button" aria-expanded="false" aria-label="Expand shared services" title="Expand shared services" aria-controls="body">
+				<svg viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true">
+					<path d="M4.5 2.75 8 6l-3.5 3.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+				</svg>
+			</button>
+			<div class="header-main">
+				<div class="title-line">
+					<span class="eyebrow">Services</span>
+					<h1 id="title">Shared services</h1>
+					<span id="state-chip" class="state-chip" hidden></span>
+				</div>
+				<div id="context-line" class="context-line"></div>
+			</div>
+			<div class="header-actions">
+				<button id="refresh" class="icon-button" type="button" aria-label="Refresh services" title="Refresh services">
+					<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+						<path d="M13.25 8A5.25 5.25 0 1 1 11.7 4.24M13.25 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+					</svg>
+				</button>
+			</div>
+		</header>
+		<div class="filter-bar" role="search">
+			<input id="filter" class="search" type="search" placeholder="Filter services" aria-label="Filter services" autocomplete="off" spellcheck="false">
+		</div>
+		<div id="error" class="error" role="alert" hidden></div>
+		<div id="body" class="panel-body">
+			<div id="metrics" class="metrics" aria-label="Shared service summary" hidden></div>
+			<div id="notice" class="notice" role="status" hidden></div>
+			<section id="list-section" class="section" aria-label="Configured service bindings" hidden>
+				<div class="section-head">
+					<h2 id="section-title" class="section-title">Configured service bindings</h2>
+					<span id="section-meta" class="section-meta"></span>
+				</div>
+				<div id="items" class="items"></div>
+			</section>
+			<div id="empty" class="empty" hidden>
+				<strong id="empty-title"></strong>
+				<div id="empty-detail" class="empty-detail"></div>
+			</div>
+		</div>
+		<footer class="footer">
+			<span id="footer-status" class="footer-status" role="status"></span>
+			<span id="footer-meta" class="footer-meta mono"></span>
+		</footer>
+	</section>
+</div>
+<script>
+(function () {
+	"use strict";
+
+	var parentWindow = window.parent;
+	var nextId = 1;
+	var pending = new Map();
+	var lastHeight = -1;
+	var state = {
+		result: null,
+		loading: false,
+		requestSeq: 0,
+		filter: "",
+		collapsed: true,
+		containerHeight: 0,
+		containerMaxHeight: 0
+	};
+
+	var els = {
+		view: document.getElementById("view"),
+		panel: document.getElementById("panel"),
+		panelHeader: document.querySelector("#panel .panel-header"),
+		collapseToggle: document.querySelector("#panel .collapse-toggle"),
+		stateChip: document.getElementById("state-chip"),
+		contextLine: document.getElementById("context-line"),
+		filter: document.getElementById("filter"),
+		refresh: document.getElementById("refresh"),
+		error: document.getElementById("error"),
+		metrics: document.getElementById("metrics"),
+		notice: document.getElementById("notice"),
+		listSection: document.getElementById("list-section"),
+		sectionTitle: document.getElementById("section-title"),
+		sectionMeta: document.getElementById("section-meta"),
+		items: document.getElementById("items"),
+		empty: document.getElementById("empty"),
+		emptyTitle: document.getElementById("empty-title"),
+		emptyDetail: document.getElementById("empty-detail"),
+		footerStatus: document.getElementById("footer-status"),
+		footerMeta: document.getElementById("footer-meta")
+	};
+
+	function send(message) {
+		parentWindow.postMessage(message, "*");
+	}
+
+	function request(method, params) {
+		return new Promise(function (resolve, reject) {
+			var id = nextId++;
+			pending.set(id, { resolve: resolve, reject: reject });
+			send({
+				jsonrpc: "2.0",
+				id: id,
+				method: method,
+				params: params || {}
+			});
+		});
+	}
+
+	function notify(method, params) {
+		send({ jsonrpc: "2.0", method: method, params: params || {} });
+	}
+
+	function reportHeight() {
+		var height = Math.ceil(els.view.getBoundingClientRect().height);
+		if (height > 0 && height !== lastHeight) {
+			lastHeight = height;
+			notify("ui/notifications/size-changed", { height: height });
+		}
+	}
+
+	function fitToContainer() {
+		var limit =
+			state.containerHeight > 0
+				? state.containerHeight
+				: state.containerMaxHeight;
+		if (!(limit > 0)) {
+			els.panel.style.maxHeight = "";
+			return;
+		}
+		els.panel.style.maxHeight = Math.max(0, Math.floor(limit - 16)) + "px";
+	}
+
+	var heightFrame = 0;
+	var scheduleHeight = function () {
+		fitToContainer();
+		reportHeight();
+		if (heightFrame) cancelAnimationFrame(heightFrame);
+		heightFrame = requestAnimationFrame(function () {
+			heightFrame = 0;
+			fitToContainer();
+			reportHeight();
+		});
+	};
+
+	if (typeof ResizeObserver === "function") {
+		new ResizeObserver(scheduleHeight).observe(els.view);
+	}
+	window.addEventListener("resize", scheduleHeight);
+
+	function applyHostContext(context) {
+		if (!context || typeof context !== "object") return;
+		if (context.theme === "dark" || context.theme === "light") {
+			document.documentElement.setAttribute("data-theme", context.theme);
+		}
+		if ("containerDimensions" in context) {
+			var dimensions =
+				context.containerDimensions &&
+				typeof context.containerDimensions === "object"
+					? context.containerDimensions
+					: {};
+			state.containerHeight =
+				typeof dimensions.height === "number" &&
+				Number.isFinite(dimensions.height) &&
+				dimensions.height > 0
+					? dimensions.height
+					: 0;
+			state.containerMaxHeight =
+				!state.containerHeight &&
+				typeof dimensions.maxHeight === "number" &&
+				Number.isFinite(dimensions.maxHeight) &&
+				dimensions.maxHeight > 0
+					? dimensions.maxHeight
+					: 0;
+		}
+		var styles = context.styles;
+		if (styles && typeof styles === "object") {
+			if (styles.variables && typeof styles.variables === "object") {
+				Object.keys(styles.variables).forEach(function (name) {
+					if (name.slice(0, 2) !== "--") return;
+					var value = styles.variables[name];
+					if (typeof value === "string") {
+						document.documentElement.style.setProperty(name, value);
+					}
+				});
+			}
+			if (
+				styles.css &&
+				typeof styles.css.fonts === "string" &&
+				!document.getElementById("host-fonts")
+			) {
+				var fontStyle = document.createElement("style");
+				fontStyle.id = "host-fonts";
+				fontStyle.textContent = styles.css.fonts;
+				document.head.appendChild(fontStyle);
+			}
+		}
+		scheduleHeight();
+	}
+
+	function text(value) {
+		return typeof value === "string" ? value : "";
+	}
+
+	function element(tag, className, content) {
+		var node = document.createElement(tag);
+		if (className) node.className = className;
+		if (content !== undefined) node.textContent = content;
+		return node;
+	}
+
+	function clear(node) {
+		node.textContent = "";
+	}
+
+	function inputObject(params) {
+		if (!params || typeof params !== "object") return null;
+		return params.arguments && typeof params.arguments === "object"
+			? params.arguments
+			: params;
+	}
+
+	function resultText(result) {
+		if (!result || !Array.isArray(result.content)) return "";
+		return result.content
+			.filter(function (part) {
+				return part && part.type === "text" && typeof part.text === "string";
+			})
+			.map(function (part) {
+				return part.text;
+			})
+			.join(" ");
+	}
+
+	function payloadFrom(result) {
+		if (!result || typeof result !== "object") return null;
+		if (result.isError === true) {
+			throw new Error(
+				resultText(result) || "The environment server refused the request."
+			);
+		}
+		if (
+			result.structuredContent &&
+			typeof result.structuredContent === "object"
+		) {
+			return result.structuredContent;
+		}
+		var raw = resultText(result);
+		if (!raw) return null;
+		try {
+			var parsed = JSON.parse(raw);
+			return parsed && typeof parsed === "object" ? parsed : null;
+		} catch (error) {
+			return null;
+		}
+	}
+
+	function appendContext(key, value, full, primary) {
+		if (!value) return;
+		var chip = element(
+			"span",
+			"context-chip" + (primary ? " context-primary" : "")
+		);
+		chip.appendChild(element("span", "context-key", key));
+		chip.appendChild(element("span", "context-value", value));
+		if (full && full !== value) chip.title = full;
+		els.contextLine.appendChild(chip);
+	}
+
+	function appendMetric(value, label, tone) {
+		var box = element("div", "metric");
+		if (tone) box.setAttribute("data-tone", tone);
+		box.appendChild(element("span", "metric-value", String(value)));
+		box.appendChild(element("span", "metric-label", label));
+		els.metrics.appendChild(box);
+	}
+
+	function appendBadge(parent, label, tone, title) {
+		var badge = element("span", "kind-badge", label);
+		if (tone) badge.setAttribute("data-tone", tone);
+		if (title) badge.title = title;
+		parent.appendChild(badge);
+		return badge;
+	}
+
+	function appendMetaRow(parent, label, parts) {
+		var row = element("div", "item-sub");
+		row.appendChild(element("span", "field-label", label));
+		var clean = parts.filter(Boolean);
+		if (!clean.length) {
+			row.appendChild(document.createTextNode(" "));
+			row.appendChild(element("span", "muted-text", "None recorded"));
+			parent.appendChild(row);
+			return row;
+		}
+		clean.forEach(function (part, index) {
+			row.appendChild(
+				document.createTextNode(index === 0 ? " " : " \u00b7 ")
+			);
+			if (typeof part === "string") {
+				row.appendChild(document.createTextNode(part));
+			} else {
+				row.appendChild(part);
+			}
+		});
+		parent.appendChild(row);
+		return row;
+	}
+
+	function shortId(value) {
+		var id = text(value);
+		if (!id) return "";
+		if (id.length > 12) return id.slice(0, 8);
+		return id;
+	}
+
+	function idSpan(value, prefix) {
+		var id = text(value);
+		if (!id) return null;
+		var node = element(
+			"span",
+			"mono",
+			(prefix ? prefix + " " : "") + shortId(id)
+		);
+		if (shortId(id) !== id) node.title = id;
+		return node;
+	}
+
+	function formatWhen(value) {
+		if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+			return "";
+		try {
+			return new Date(value).toLocaleString([], {
+				month: "short",
+				day: "numeric",
+				hour: "2-digit",
+				minute: "2-digit",
+				second: "2-digit"
+			});
+		} catch (error) {
+			return "";
+		}
+	}
+
+	function showError(message) {
+		if (!message) {
+			els.error.hidden = true;
+			els.error.textContent = "";
+			return;
+		}
+		els.error.hidden = false;
+		els.error.textContent = message;
+	}
+
+	function showEmpty(title, detail) {
+		els.empty.hidden = false;
+		els.emptyTitle.textContent = title;
+		els.emptyDetail.textContent = detail;
+	}
+
+	function startInfo(service) {
+		var start =
+			service && service.start && typeof service.start === "object"
+				? service.start
+				: null;
+		if (!start) return null;
+		var app = text(start.app);
+		var target = text(start.target);
+		if (!app && !target) return null;
+		return { app: app, target: target };
+	}
+
+	function sharedRecord(service) {
+		var shared =
+			service && service.shared && typeof service.shared === "object"
+				? service.shared
+				: null;
+		return shared || null;
+	}
+
+	function serviceLeases(shared) {
+		if (!shared || !Array.isArray(shared.leases)) return [];
+		return shared.leases.filter(function (lease) {
+			return lease && typeof lease === "object";
+		});
+	}
+
+	function serviceContainers(shared) {
+		if (!shared || !Array.isArray(shared.containers)) return [];
+		return shared.containers.filter(function (container) {
+			return typeof container === "string" && container.length > 0;
+		});
+	}
+
+	function sharedStateTone(value) {
+		var stateName = text(value);
+		if (stateName === "ready") return "success";
+		if (
+			stateName === "starting" ||
+			stateName === "stopping"
+		) return "warning";
+		if (stateName === "uncertain") return "error";
+		return "";
+	}
+
+	function sharedStateTitle(value) {
+		var stateName = text(value);
+		if (stateName === "ready")
+			return "Controller-started shared service is recorded ready.";
+		if (stateName === "starting")
+			return "Controller-started shared service is starting.";
+		if (stateName === "stopping")
+			return "Controller-started shared service is stopping.";
+		if (stateName === "uncertain")
+			return "Shared-service ownership is uncertain; retained identity requires review.";
+		if (stateName === "released")
+			return "Controller released the recorded shared service.";
+		return "Controller-wide shared-service state.";
+	}
+
+	function summarize(services) {
+		var summary = {
+			bindings: services.length,
+			startTargets: 0,
+			sharedCount: 0,
+			leaseCount: 0,
+			containerCount: 0,
+			starting: false,
+			stopping: false,
+			uncertain: false,
+			ready: false
+		};
+		services.forEach(function (service) {
+			if (!service || typeof service !== "object") return;
+			if (startInfo(service)) summary.startTargets += 1;
+			var shared = sharedRecord(service);
+			if (!shared) return;
+			summary.sharedCount += 1;
+			summary.leaseCount += serviceLeases(shared).length;
+			summary.containerCount += serviceContainers(shared).length;
+			var stateName = text(shared.state);
+			if (stateName === "starting") summary.starting = true;
+			if (stateName === "stopping") summary.stopping = true;
+			if (stateName === "uncertain") summary.uncertain = true;
+			if (stateName === "ready") summary.ready = true;
+		});
+		return summary;
+	}
+
+	function payloadServices(payload) {
+		if (!payload || !Array.isArray(payload.services)) return null;
+		return payload.services.filter(function (service) {
+			return service && typeof service === "object";
+		});
+	}
+
+	function renderHeader() {
+		clear(els.contextLine);
+		var payload =
+			state.result && typeof state.result === "object" ? state.result : null;
+		var services = payloadServices(payload);
+		var summary = services ? summarize(services) : null;
+		if (summary) {
+			appendContext(
+				"Bindings",
+				String(summary.bindings),
+				"Configured service bindings",
+				true
+			);
+			appendContext(
+				"Shared",
+				String(summary.sharedCount),
+				"Controller-managed shared-service records",
+				false
+			);
+			if (summary.leaseCount > 0) {
+				appendContext(
+					"Leases",
+					String(summary.leaseCount),
+					"Dependent shared-service leases",
+					false
+				);
+			}
+		}
+		els.stateChip.removeAttribute("data-tone");
+		if (!summary || summary.bindings === 0) {
+			els.stateChip.hidden = true;
+			els.stateChip.textContent = "";
+			return;
+		}
+		var label = "Configured";
+		var tone = "";
+		if (summary.uncertain) {
+			label = "Uncertain";
+			tone = "error";
+		} else if (summary.stopping) {
+			label = "Stopping";
+			tone = "warning";
+		} else if (summary.starting) {
+			label = "Starting";
+			tone = "warning";
+		} else if (summary.leaseCount > 0) {
+			label = "Leased";
+		} else if (summary.ready) {
+			label = "Ready";
+			tone = "success";
+		} else if (summary.sharedCount > 0) {
+			label = "Released";
+		}
+		els.stateChip.hidden = false;
+		els.stateChip.textContent = label;
+		if (tone) els.stateChip.setAttribute("data-tone", tone);
+	}
+
+	function renderMetrics(summary) {
+		clear(els.metrics);
+		if (!summary.bindings) {
+			els.metrics.hidden = true;
+			return;
+		}
+		appendMetric(summary.bindings, "Services", "accent");
+		appendMetric(summary.startTargets, "Start targets", "neutral");
+		var sharedTone = "neutral";
+		if (summary.uncertain) sharedTone = "error";
+		else if (summary.stopping || summary.starting) sharedTone = "warning";
+		else if (summary.sharedCount > 0) sharedTone = "success";
+		appendMetric(summary.sharedCount, "Shared", sharedTone);
+		appendMetric(
+			summary.leaseCount,
+			"Leases",
+			summary.leaseCount > 0 ? "warning" : "neutral"
+		);
+		appendMetric(summary.containerCount, "Containers", "neutral");
+		els.metrics.hidden = false;
+	}
+
+	function renderNotice(summary) {
+		var messages = [];
+		if (summary.uncertain) {
+			messages.push(
+				"A controller-managed shared service is uncertain; its recorded containers and leases are retained for review."
+			);
+		}
+		if (summary.stopping) {
+			messages.push(
+				"A shared service is stopping; retained leases or container identity can still block cleanup until verified."
+			);
+		}
+		if (!messages.length) {
+			els.notice.hidden = true;
+			els.notice.textContent = "";
+			return;
+		}
+		els.notice.hidden = false;
+		els.notice.textContent = messages.join(" ");
+	}
+
+	function serviceMatches(service, query) {
+		var tokens = query ? query.split(/\s+/).filter(Boolean) : [];
+		if (!tokens.length) return true;
+		var values = [
+			text(service.id),
+			text(service.runtime),
+			text(service.readiness)
+		];
+		var start = startInfo(service);
+		if (start) {
+			values.push(
+				start.app,
+				start.target,
+				"start " + start.app + " " + start.target
+			);
+		}
+		var shared = sharedRecord(service);
+		if (shared) {
+			values.push(
+				text(shared.state),
+				"shared " + text(shared.state),
+				text(shared.provider),
+				text(shared.socket),
+				text(shared.operation),
+				text(shared.scope)
+			);
+			serviceContainers(shared).forEach(function (container) {
+				values.push(container);
+			});
+			serviceLeases(shared).forEach(function (lease) {
+				values.push(
+					"lease",
+					text(lease.app),
+					text(lease.target),
+					text(lease.workspace),
+					text(lease.operation),
+					text(lease.scope)
+				);
+			});
+		} else {
+			values.push("unrecorded no shared record");
+		}
+		var haystack = values.filter(Boolean).join(" ").toLowerCase();
+		return tokens.every(function (token) {
+			return haystack.indexOf(token) !== -1;
+		});
+	}
+
+	function appendIdChips(parent, ids, limit) {
+		var chips = element("span", "id-chips");
+		var shown = Math.min(ids.length, limit);
+		for (var index = 0; index < shown; index += 1) {
+			var id = ids[index];
+			var short = id.length > 12 ? id.slice(0, 12) : id;
+			var chip = element("span", "id-chip mono", short);
+			if (short !== id) chip.title = id;
+			chips.appendChild(chip);
+		}
+		if (ids.length > shown) {
+			var more = element(
+				"span",
+				"muted-text",
+				"+" + (ids.length - shown) + " more"
+			);
+			more.title = ids.join(" ");
+			chips.appendChild(more);
+		}
+		parent.appendChild(chips);
+		return chips;
+	}
+
+	function renderLease(lease) {
+		var box = element("div", "lease");
+		var main = element("div", "lease-main");
+		var app = text(lease.app);
+		var target = text(lease.target);
+		if (app || target) {
+			main.appendChild(
+				element(
+					"span",
+					"lease-target mono",
+					(app || "unknown-app") + " / " + (target || "unknown-target")
+				)
+			);
+		}
+		var scope = idSpan(lease.scope, "scope");
+		if (scope) {
+			scope.className = "lease-tag mono";
+			main.appendChild(scope);
+		}
+		var operation = idSpan(lease.operation, "op");
+		if (operation) {
+			operation.className = "lease-tag mono";
+			main.appendChild(operation);
+		}
+		if (main.childNodes.length) box.appendChild(main);
+		var meta = element("div", "lease-meta");
+		var workspace = text(lease.workspace);
+		if (workspace) {
+			var workspaceItem = element("span", "lease-meta-item");
+			workspaceItem.appendChild(element("span", "field-label", "Workspace"));
+			workspaceItem.appendChild(document.createTextNode(" "));
+			workspaceItem.appendChild(element("span", "mono", workspace));
+			meta.appendChild(workspaceItem);
+		}
+		var acquired = formatWhen(lease.acquiredAt);
+		if (acquired) {
+			var acquiredItem = element("span", "lease-meta-item");
+			acquiredItem.appendChild(
+				element("span", "field-label", "Acquired")
+			);
+			acquiredItem.appendChild(document.createTextNode(" " + acquired));
+			var acquiredTime = text(lease.acquiredAt);
+			if (acquiredTime) acquiredItem.title = acquiredTime;
+			meta.appendChild(acquiredItem);
+		}
+		if (!meta.childNodes.length) {
+			meta.appendChild(
+				element(
+					"span",
+					"muted-text lease-meta-item",
+					"No workspace or acquisition time recorded."
+				)
+			);
+		}
+		box.appendChild(meta);
+		return box;
+	}
+
+	function renderServiceItem(service) {
+		var item = element("article", "item");
+		var main = element("div", "item-main");
+		var title = element("div", "item-title");
+		var id = text(service.id);
+		title.appendChild(
+			element("span", "app-name", id || "Unnamed service")
+		);
+		var runtime = text(service.runtime);
+		if (runtime) appendBadge(title, runtime, "");
+		var readiness = text(service.readiness);
+		if (readiness === "healthy") {
+			appendBadge(
+				title,
+				"requires healthy",
+				"",
+				"Binding requires a Docker healthcheck; running alone is insufficient."
+			);
+		} else if (readiness === "running") {
+			appendBadge(
+				title,
+				"requires running",
+				"",
+				"Binding requires the container to run; running is not application health."
+			);
+		} else if (readiness) {
+			appendBadge(title, "readiness " + readiness, "");
+		}
+		var shared = sharedRecord(service);
+		var leases = serviceLeases(shared);
+		if (shared) {
+			var stateName = text(shared.state) || "unknown";
+			appendBadge(
+				title,
+				"shared " + stateName,
+				sharedStateTone(stateName),
+				sharedStateTitle(stateName)
+			);
+			if (leases.length > 0) {
+				appendBadge(
+					title,
+					leases.length + (leases.length === 1 ? " lease" : " leases"),
+					"warning",
+					"Dependent operations retain leases until their own cleanup releases them."
+				);
+			}
+		}
+		main.appendChild(title);
+
+		var start = startInfo(service);
+		var startNode = start
+			? element(
+					"span",
+					"mono",
+					start.app && start.target
+						? start.app + " / " + start.target
+						: start.app || start.target
+				)
+			: element("span", "muted-text", "Not configured");
+		if (start && start.app && start.target) {
+			startNode.title =
+				"Start " +
+				start.app +
+				" target " +
+				start.target +
+				" through env_execute when the service is absent.";
+		}
+		appendMetaRow(main, "Start", [startNode]);
+
+		if (!shared) {
+			appendMetaRow(main, "Shared", [
+				element(
+					"span",
+					"muted-text",
+					"No controller-managed shared record; observation does not start, adopt or stop this service."
+				)
+			]);
+		} else {
+			var sharedParts = [];
+			var provider = text(shared.provider);
+			if (provider) {
+				var providerNode = element("span", "mono", provider);
+				sharedParts.push(providerNode);
+			}
+			var started = formatWhen(shared.startedAt);
+			if (started) {
+				var startedNode = element("span", "", "started " + started);
+				if (typeof shared.startedAt === "number")
+					startedNode.title = String(shared.startedAt);
+				sharedParts.push(startedNode);
+			}
+			var scopeNode = idSpan(shared.scope, "scope");
+			if (scopeNode) sharedParts.push(scopeNode);
+			var operationNode = idSpan(shared.operation, "op");
+			if (operationNode) sharedParts.push(operationNode);
+			appendMetaRow(main, "Shared", sharedParts);
+
+			var socket = text(shared.socket);
+			if (socket) {
+				appendMetaRow(main, "Socket", [
+					element("span", "mono", socket)
+				]);
+			}
+
+			var containers = serviceContainers(shared);
+			if (containers.length) {
+				var containerRow = element("div", "item-sub");
+				containerRow.appendChild(
+					element("span", "field-label", "Containers")
+				);
+				containerRow.appendChild(document.createTextNode(" "));
+				appendIdChips(containerRow, containers, 8);
+				main.appendChild(containerRow);
+			} else {
+				appendMetaRow(main, "Containers", [
+					element("span", "muted-text", "None recorded")
+				]);
+			}
+
+			if (leases.length) {
+				var leasesBox = element("div", "leases");
+				var leaseHeading = element("div", "lease-heading");
+				leaseHeading.appendChild(
+					element("span", "field-label", "Leases")
+				);
+				leaseHeading.appendChild(
+					element(
+						"span",
+						"muted-text",
+						leases.length +
+							(leases.length === 1
+								? " dependent operation"
+								: " dependent operations")
+					)
+				);
+				leasesBox.appendChild(leaseHeading);
+				var leaseList = element("div", "lease-list");
+				leases.forEach(function (lease) {
+					leaseList.appendChild(renderLease(lease));
+				});
+				leasesBox.appendChild(leaseList);
+				main.appendChild(leasesBox);
+			} else {
+				appendMetaRow(main, "Leases", [
+					element("span", "muted-text", "No dependent leases")
+				]);
+			}
+		}
+		item.appendChild(main);
+		return item;
+	}
+
+	function renderBody() {
+		clear(els.metrics);
+		clear(els.items);
+		els.metrics.hidden = true;
+		els.notice.hidden = true;
+		els.notice.textContent = "";
+		els.sectionTitle.textContent = "Configured service bindings";
+		els.sectionMeta.textContent = "";
+		els.listSection.hidden = true;
+		els.empty.hidden = true;
+		els.emptyTitle.textContent = "";
+		els.emptyDetail.textContent = "";
+		var payload =
+			state.result && typeof state.result === "object" ? state.result : null;
+		var services = payloadServices(payload);
+		if (!services) {
+			showEmpty(
+				state.loading ? "Loading shared services…" : "Shared services unavailable",
+				state.loading
+					? "Reading configured service bindings and controller-wide shared state."
+					: "Open the tool call again to load shared service bindings."
+			);
+			return;
+		}
+		var summary = summarize(services);
+		renderMetrics(summary);
+		renderNotice(summary);
+		if (!services.length) {
+			showEmpty(
+				"No services configured",
+				"Add serviceBindings to the environment configuration to inspect shared-service records and leases here."
+			);
+			return;
+		}
+		var rawQuery = text(state.filter).trim();
+		var query = rawQuery.toLowerCase();
+		var matched = services.filter(function (service) {
+			return serviceMatches(service, query);
+		});
+		if (!matched.length) {
+			showEmpty(
+				"No matching services",
+				"No service matches \u201c" +
+					rawQuery +
+					"\u201d. Try a service id, runtime, start target, shared state or lease app."
+			);
+			return;
+		}
+		els.sectionTitle.textContent = "Configured service bindings";
+		els.sectionMeta.textContent = query
+			? matched.length + " of " + services.length + " services"
+			: services.length +
+				(services.length === 1 ? " service" : " services");
+		matched.forEach(function (service) {
+			els.items.appendChild(renderServiceItem(service));
+		});
+		els.listSection.hidden = false;
+	}
+
+	function renderFooter() {
+		els.refresh.disabled = state.loading;
+		var payload =
+			state.result && typeof state.result === "object" ? state.result : null;
+		var services = payloadServices(payload);
+		var status = "";
+		var meta = "";
+		var statusTitle = "";
+		var metaTitle = "";
+		if (state.loading) {
+			status = payload
+				? "Refreshing shared services…"
+				: "Loading shared services…";
+		} else if (services) {
+			status = "Observation only; starts use env_execute on declared targets.";
+			statusTitle =
+				"This view never starts, stops or reconfigures a service; shared leases are released by dependent operations.";
+			var summary = summarize(services);
+			meta =
+				summary.bindings +
+				(summary.bindings === 1 ? " binding" : " bindings");
+			if (summary.sharedCount > 0) {
+				meta += " \u00b7 " + summary.sharedCount + " shared";
+			}
+			if (summary.leaseCount > 0) {
+				meta +=
+					" \u00b7 " +
+					summary.leaseCount +
+					(summary.leaseCount === 1 ? " lease" : " leases");
+			}
+		}
+		if (status !== els.footerStatus.textContent) {
+			els.footerStatus.textContent = status;
+		}
+		if (!statusTitle) statusTitle = status;
+		if (statusTitle) els.footerStatus.title = statusTitle;
+		else els.footerStatus.removeAttribute("title");
+		if (meta !== els.footerMeta.textContent) {
+			els.footerMeta.textContent = meta;
+		}
+		if (metaTitle) els.footerMeta.title = metaTitle;
+		else if (meta) els.footerMeta.title = meta;
+		else els.footerMeta.removeAttribute("title");
+	}
+
+	function renderAll() {
+		renderHeader();
+		renderBody();
+		renderFooter();
+		scheduleHeight();
+	}
+
+	function refresh() {
+		if (state.loading) return;
+		state.loading = true;
+		showError("");
+		renderFooter();
+		scheduleHeight();
+		var seq = state.requestSeq + 1;
+		state.requestSeq = seq;
+		request("tools/call", {
+			name: "env_services",
+			arguments: {}
+		})
+			.then(function (result) {
+				if (seq !== state.requestSeq) return;
+				state.loading = false;
+				try {
+					var payload = payloadFrom(result);
+					if (!payload || typeof payload !== "object")
+						throw new Error(
+							"The environment server returned unreadable service data."
+						);
+					state.result = payload;
+					showError("");
+					renderAll();
+				} catch (error) {
+					showError(
+						error && error.message ? error.message : String(error)
+					);
+					renderAll();
+				}
+			})
+			.catch(function (error) {
+				if (seq !== state.requestSeq) return;
+				state.loading = false;
+				showError(
+					"Could not refresh shared services: " +
+						(error && error.message ? error.message : String(error))
+				);
+				renderAll();
+			});
+	}
+
+	function applyToolInput(params) {
+		var input = inputObject(params);
+		if (!input) return;
+		if (!state.result) state.loading = true;
+		renderAll();
+	}
+
+	function adoptResult(result) {
+		var payload = payloadFrom(result);
+		if (!payload || typeof payload !== "object") {
+			throw new Error("The environment server returned unreadable service data.");
+		}
+		state.result = payload;
+		state.loading = false;
+		showError("");
+		renderAll();
+	}
+
+	function setCollapsed(collapsed) {
+		state.collapsed = collapsed;
+		els.panel.classList.toggle("is-collapsed", collapsed);
+		els.collapseToggle.setAttribute(
+			"aria-expanded",
+			collapsed ? "false" : "true"
+		);
+		var label = (collapsed ? "Expand " : "Collapse ") + "shared services";
+		els.collapseToggle.setAttribute("aria-label", label);
+		els.collapseToggle.title = label;
+		scheduleHeight();
+	}
+
+	els.refresh.addEventListener("click", refresh);
+	els.panelHeader.addEventListener("click", function (event) {
+		var target = event.target;
+		if (target && typeof target.closest === "function") {
+			var control = target.closest(
+				"button, input, select, textarea, a, label"
+			);
+			if (control && !control.classList.contains("collapse-toggle"))
+				return;
+		}
+		setCollapsed(!state.collapsed);
+	});
+	els.filter.addEventListener("input", function () {
+		state.filter = els.filter.value;
+		renderBody();
+		scheduleHeight();
+	});
+
+	window.addEventListener("message", function (event) {
+		if (event.source !== parentWindow) return;
+		var data = event.data;
+		if (!data || typeof data !== "object") return;
+		if (
+			data.id !== undefined &&
+			data.method === undefined &&
+			pending.has(data.id)
+		) {
+			var entry = pending.get(data.id);
+			pending.delete(data.id);
+			if (data.error) {
+				entry.reject(
+					new Error(
+						data.error && data.error.message
+							? data.error.message
+							: "Request failed"
+					)
+				);
+			} else {
+				entry.resolve(data.result);
+			}
+			return;
+		}
+		if (data.method === "ui/notifications/tool-input") {
+			applyToolInput(data.params);
+			return;
+		}
+		if (data.method === "ui/notifications/tool-result") {
+			try {
+				adoptResult(data.params);
+			} catch (error) {
+				state.loading = false;
+				showError(error && error.message ? error.message : String(error));
+				renderAll();
+			}
+			return;
+		}
+		if (data.method === "ui/notifications/host-context-changed") {
+			applyHostContext(data.params);
+			return;
+		}
+		if (data.method === "ui/resource-teardown" && data.id !== undefined) {
+			send({ jsonrpc: "2.0", id: data.id, result: {} });
+		}
+	});
+
+	async function initialize() {
+		try {
+			var result = await request("ui/initialize", {
+				protocolVersion: "2026-01-26",
+				capabilities: {},
+				clientInfo: {
+					name: "environment-mcp-services",
+					version: "0.1.0"
+				}
+			});
+			applyHostContext(
+				result && result.hostContext ? result.hostContext : {}
+			);
+		} catch (error) {
+			showError(
+				"Could not initialize the shared services view: " +
+					(error && error.message ? error.message : String(error))
+			);
+		}
+		notify("ui/notifications/initialized", {});
+		renderAll();
+	}
+
+	renderAll();
+	initialize();
+})();
+</script>
+</body>
+</html>

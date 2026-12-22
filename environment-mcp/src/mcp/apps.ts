@@ -8,6 +8,7 @@ import {
 	ENVIRONMENT_LAUNCH_APP_URI,
 	ENVIRONMENT_LOGS_APP_URI,
 	ENVIRONMENT_OPERATION_APP_URI,
+	ENVIRONMENT_SERVICES_APP_URI,
 	ENVIRONMENT_STATUS_APP_URI,
 	ENVIRONMENT_WORKSPACES_APP_URI,
 	type EnvironmentCapabilities,
@@ -23,6 +24,9 @@ import launchConsoleHtml from "./apps/launch-console.html.txt" with {
 };
 import logsViewHtml from "./apps/logs-view.html.txt" with { type: "text" };
 import operationViewHtml from "./apps/operation-view.html.txt" with {
+	type: "text",
+};
+import servicesViewHtml from "./apps/services-view.html.txt" with {
 	type: "text",
 };
 import statusViewHtml from "./apps/status-view.html.txt" with { type: "text" };
@@ -139,6 +143,22 @@ const resources: ReadonlyMap<string, McpAppResource> = new Map([
 				_meta: { ui: { csp: {} } },
 			},
 			html: workspacesViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_SERVICES_APP_URI,
+		{
+			uri: ENVIRONMENT_SERVICES_APP_URI,
+			name: "Shared services",
+			config: {
+				title: "Shared services",
+				description:
+					"Configured service bindings and controller-wide shared-service state.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: servicesViewHtml,
 		},
 	],
 	[

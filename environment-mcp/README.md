@@ -83,14 +83,15 @@ Agents are not required to poll as a permanent workflow.
 
 ## MCP Apps view (experimental)
 
-`env_list`, `env_launch`, `env_status`, `env_workspaces`, `env_history`,
-`env_operation` and `env_logs` declare MCP Apps tool views through
+`env_list`, `env_launch`, `env_status`, `env_workspaces`, `env_services`,
+`env_history`, `env_operation` and `env_logs` declare MCP Apps tool views through
 `_meta.ui.resourceUri`. The same capability registry entry supplies the MCP
 tool metadata, so there is no separate app action table. The server serves the
 self-contained HTML documents at `ui://environment-mcp/applications`,
 `ui://environment-mcp/launch`, `ui://environment-mcp/status`,
-`ui://environment-mcp/workspaces`, `ui://environment-mcp/history`,
-`ui://environment-mcp/operation` and `ui://environment-mcp/logs` from
+`ui://environment-mcp/workspaces`, `ui://environment-mcp/services`,
+`ui://environment-mcp/history`, `ui://environment-mcp/operation` and
+`ui://environment-mcp/logs` from
 `resources/list` and `resources/read` with MIME type `text/html;profile=mcp-app`
 and an empty CSP origin allow-list. The built server embeds the documents, so
 standalone and stdio-bridge deployments serve the same bytes.
@@ -102,11 +103,11 @@ applications in a Catppuccin-themed list (Latte in light mode, Mocha in dark
 mode) with a unified view background. Selecting an entry replaces the list with
 a full-height detail screen matching the table height, with a Back control, the
 full repository path, defaults, and each target's action, runtime, profile,
-launch/dependency relationships and safe executable summary. A search field in
-the table header filters the current page live by application, repository and
-target metadata while keeping the view height stable. The detail body scrolls
-independently when it is taller than the table. Color is reserved for errors
-and execution issues, and Refresh is an icon button in the table header.
+launch/dependency relationships and safe executable summary. A search bar below
+the collapsible header filters the current page live by application, repository
+and target metadata while keeping the view height stable. The detail body
+scrolls independently when it is taller than the table. Color is reserved for
+errors and execution issues, and Refresh is an icon button in the header.
 Previous/Next paging keeps visited pages in memory.
 
 An `env_launch` call renders a launch console in the same theme. Its header
@@ -142,6 +143,16 @@ branch, path, app ID or status badge; Refresh re-reads `env_workspaces` with
 the original directory, repository, browsed, change and session context.
 Truncation and unresolved-association notes are surfaced while browsing remains
 read-only and grants no execution authority.
+
+`env_services` lists configured service bindings with runtime, readiness
+requirement, optional `start` app/target and controller-wide shared-service
+state, provider, socket, containers, operation/scope IDs and dependent leases.
+Shared state is surfaced as ready, starting, stopping, uncertain or released,
+with retained containers and leases kept visible for review. A local filter
+narrows services by ID, runtime, start target, shared state, lease app/target
+or container ID; Refresh re-reads `env_services`. The view is observation-only:
+it never starts, stops, adopts or reconfigures a service, and starting an absent
+service remains an `env_execute` call on a declared target.
 
 `env_history` lists durable receipt summaries newest first with state, kind,
 subject, worktree, time and operation ID, marking inspection holds and

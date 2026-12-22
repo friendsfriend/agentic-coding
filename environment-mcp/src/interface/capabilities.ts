@@ -49,6 +49,7 @@ export const ENVIRONMENT_STATUS_APP_URI = "ui://environment-mcp/status";
 export const ENVIRONMENT_HISTORY_APP_URI = "ui://environment-mcp/history";
 export const ENVIRONMENT_LOGS_APP_URI = "ui://environment-mcp/logs";
 export const ENVIRONMENT_WORKSPACES_APP_URI = "ui://environment-mcp/workspaces";
+export const ENVIRONMENT_SERVICES_APP_URI = "ui://environment-mcp/services";
 export const ENVIRONMENT_OPERATION_APP_URI = "ui://environment-mcp/operation";
 export type Capability = {
 	name: string;
@@ -3013,6 +3014,10 @@ export function createCapabilities(deps: {
 							shared: sharedSession.sharedService(service.id) ?? null,
 						})),
 					};
+				},
+				{
+					resourceUri: ENVIRONMENT_SERVICES_APP_URI,
+					visibility: ["model", "app"],
 				},
 			),
 		);
