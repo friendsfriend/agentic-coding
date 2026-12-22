@@ -2749,20 +2749,13 @@ export default plugin.defineWindow((ctx) => {
 						focusEnvActiveList();
 					}),
 				}),
+				ui.spacer(),
 				providerMatch
 					? ui.badge({
 							text: `${providerMatch.provider}:${providerMatch.reference}`,
 							variant: "neutral",
 						})
 					: null,
-				ui.spacer(),
-				ui.iconButton({
-					icon: "refresh",
-					label: "Refresh provider",
-					size: "small",
-					variant: "ghost",
-					onPress: view.Handler(() => loadProvider(directory, providerSubTab)),
-				}),
 			]),
 			providerLoading
 				? ui.row({ gap: 6, align: "center", py: 8 }, [
@@ -2887,14 +2880,6 @@ export default plugin.defineWindow((ctx) => {
 					size: 12,
 					weight: "semibold",
 					color: "text-strong",
-				}),
-				ui.spacer(),
-				ui.iconButton({
-					icon: "refresh",
-					label: "Refresh history",
-					size: "small",
-					variant: "ghost",
-					onPress: view.Handler(() => loadHistory()),
 				}),
 			]),
 			historyLoading
@@ -5085,7 +5070,7 @@ export default plugin.defineWindow((ctx) => {
 										value: activeTab,
 										items: [
 											{ id: "apps", label: "Apps" },
-											{ id: "provider", label: "Providers" },
+											{ id: "provider", label: "Provider" },
 											{ id: "history", label: "History" },
 										],
 										onChange: view.Handler((ev) => {
