@@ -1,5 +1,21 @@
 import ui from "@opencode/ui";
 import {
+	cycleValue,
+	findTreeParentKey,
+	firstSelectableMenuIndex,
+	GIT_BRANCH_SUBTABS,
+	GIT_HISTORY_SUBTABS,
+	GIT_TABS,
+	GIT_WORKTREE_SUBTABS,
+	type GitWorktreeSubTab,
+	type KeyboardMenuItem,
+	type KeyboardTreeItem,
+	normalizeGitKeyName,
+	resolveActiveKey,
+	stepListSelection,
+	stepMenuIndex,
+} from "./git-keyboard";
+import {
 	buildGitGraphRows,
 	buildPathTree,
 	classifyGitRef,
@@ -67,15 +83,49 @@ interface PendingConfirmation {
 export interface GitViewController {
 	loadForDirectory(directory: string, tab?: GitSubTab): void;
 	setSubTab(tab: GitSubTab, directory: string): void;
+	focusActiveList(): void;
 	summary(): GitStatusSummary | null;
 	version(): string;
 	render(view: View, directory: string, width: number): UiNode;
 }
 
+const GIT_ROOT_KEY = "git-panel-root";
+const GIT_LIST_KEY = "git-active-list";
+const GIT_MENU_KEY = "git-keyboard-menu";
+const GIT_PANEL_KEYS = [
+	"j",
+	"k",
+	"h",
+	"a",
+	"/",
+	"[",
+	"]",
+	" ",
+	"Space",
+	"Tab",
+	"shift+Tab",
+	"Shift+Tab",
+	"Enter",
+	"Escape",
+	"ArrowUp",
+	"ArrowDown",
+	"ArrowLeft",
+	"ArrowRight",
+];
+
+interface KeyboardActionMenu {
+	readonly label: string;
+	readonly items: readonly KeyboardMenuItem[];
+	readonly onPick: (id: string) => void;
+	selectedIndex: number;
+}
+
 export function createGitView(deps: GitViewDeps): GitViewController {
 	const { ctx, changed, invokeCapability, nextRequestId } = deps;
+	const Composer = ctx.GetService("Composer");
 	const Dialog = ctx.GetService("Dialog");
 	const Diff = ctx.GetService("Diff");
+	const Layout = ctx.GetService("Layout");
 	const Menu = ctx.GetService("Menu");
 	const System = ctx.GetService("System");
 	const Toast = ctx.GetService("Toast");
@@ -88,7 +138,11 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	let subTab: GitSubTab = "changes";
 	let branchSubTab: GitBranchSubTab = "local";
 	let historySubTab: GitHistorySubTab = "commits";
-	let worktreeSubTab: "worktrees" | "remotes" = "worktrees";
+	let worktreeSubTab: GitWorktreeSubTab = "worktrees";
+
+	const activeItemKeys: Record<string, string> = {};
+	let keyboardMenu: KeyboardActionMenu | null = null;
+	let activeListMounted = false;
 
 	let statusSummary: GitStatusSummary | null = null;
 	let operationInfo: GitOperationInfo | null = null;
@@ -157,6 +211,103 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	let cherryAttempt = 0;
 	const cherryMarked = new Set<string>();
 
+	let focusGen = 0;
+
+	function cancelPendingFocus() {
+		focusGen += 1;
+	}
+
+	function resolveActiveListKey(): string {
+		if (keyboardMenu) return GIT_MENU_KEY;
+		return activeListMounted ? GIT_LIST_KEY : GIT_ROOT_KEY;
+	}
+
+	function focusKey(resolveKey: () => string) {
+		const gen = ++focusGen;
+		Layout.Focus(resolveKey());
+		task.delay(0.03, () => {
+			if (gen !== focusGen) return;
+			Layout.Focus(resolveKey());
+		});
+	}
+
+	function focusActiveList() {
+		focusKey(resolveActiveListKey);
+	}
+
+	function handleRowClick(
+		scope: string,
+		rowKey: string,
+		resolvedActiveKey: string,
+		onOpen?: () => void,
+	) {
+		if (resolvedActiveKey !== rowKey) {
+			activeItemKeys[scope] = rowKey;
+			changed.Fire();
+			focusActiveList();
+			return;
+		}
+		activeItemKeys[scope] = rowKey;
+		onOpen?.();
+	}
+
+	function openKeyboardActionMenu(
+		label: string,
+		items: readonly KeyboardMenuItem[],
+		onPick: (id: string) => void,
+	) {
+		const selectedIndex = firstSelectableMenuIndex(items);
+		if (selectedIndex < 0) return;
+		keyboardMenu = { label, items, onPick, selectedIndex };
+		changed.Fire();
+		focusKey(() => GIT_MENU_KEY);
+	}
+
+	function openMenuWithMode(
+		pos: MenuPosition | "keyboard",
+		label: string,
+		items: MenuEntry[],
+		onPick: (picked: string) => void | Promise<void>,
+	) {
+		if (pos === "keyboard") {
+			openKeyboardActionMenu(
+				label,
+				items as readonly KeyboardMenuItem[],
+				(picked) => {
+					task.spawn(async () => {
+						await onPick(picked);
+					});
+				},
+			);
+			return;
+		}
+		task.spawn(async () => {
+			const picked = await Menu.OpenAsync({
+				...menuPlacement(pos),
+				label,
+				items,
+			});
+			if (!picked) return;
+			await onPick(picked);
+		});
+	}
+
+	fileFilterEditor.KeyPressed.Connect((key) => {
+		if (key === "Escape") {
+			fileFilterEditor.SetText("");
+			changed.Fire();
+			focusActiveList();
+		}
+	});
+
+	branchFilterEditor.KeyPressed.Connect((key) => {
+		if (key === "Escape") {
+			branchFilterEditor.SetText("");
+			changed.Fire();
+			focusActiveList();
+		}
+	});
+
 	function resetCherryPick() {
 		cherryAttempt += 1;
 		cherryDirectory = "";
@@ -175,6 +326,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		markedChangePaths.clear();
 		collapsedLocalBranchDirs.clear();
 		collapsedRemoteBranchDirs.clear();
+		for (const key of Object.keys(activeItemKeys)) {
+			delete activeItemKeys[key];
+		}
+		keyboardMenu = null;
 		statusAttempt += 1;
 		statusLoading = false;
 		statusSummary = null;
@@ -872,7 +1027,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		targetLabel: string,
 		targetFiles: readonly GitFileChange[],
 		isFolder: boolean,
-		pos: MenuPosition,
+		pos: MenuPosition | "keyboard",
 	) {
 		if (busy || targetFiles.length === 0) return;
 		const unstaged = targetFiles.filter((f) => f.worktree || !f.staged);
@@ -924,13 +1079,8 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				detail: overLimit ? "Max 256 files" : undefined,
 			},
 		);
-		task.spawn(async () => {
-			const picked = await Menu.OpenAsync({
-				...menuPlacement(pos),
-				label: targetLabel,
-				items,
-			});
-			if (!picked || directory !== loadedDirectory) return;
+		openMenuWithMode(pos, targetLabel, items, (picked) => {
+			if (directory !== loadedDirectory) return;
 			switch (picked) {
 				case "stage":
 					runBatchGitStageAction(
@@ -984,8 +1134,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		},
 		collapsedSet: Set<string>,
 		options?: {
-			readonly key: string;
-			readonly onContextMenu: UiHandler;
+			readonly key?: string;
+			readonly active?: boolean;
+			readonly onPress?: UiHandler;
+			readonly onContextMenu?: UiHandler;
 			readonly selection?: {
 				readonly checked: boolean;
 				readonly indeterminate: boolean;
@@ -993,23 +1145,26 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			};
 		},
 	): UiNode {
-		const toggleCollapse = view.Handler(() => {
-			if (collapsedSet.has(entry.id)) {
-				collapsedSet.delete(entry.id);
-			} else {
-				collapsedSet.add(entry.id);
-			}
-			changed.Fire();
-		});
+		const toggleCollapse =
+			options?.onPress ??
+			view.Handler(() => {
+				if (collapsedSet.has(entry.id)) {
+					collapsedSet.delete(entry.id);
+				} else {
+					collapsedSet.add(entry.id);
+				}
+				changed.Fire();
+			});
+		const isActive = Boolean(options?.active);
 		const labelRow = [
 			ui.text(entry.collapsed ? "▸" : "▾", {
 				size: 11,
-				color: "text-weaker",
+				color: isActive ? "text-strong" : "text-weaker",
 			}),
 			ui.text(entry.name, {
 				size: 12,
-				weight: "medium",
-				color: "text-weak",
+				weight: isActive ? "semibold" : "medium",
+				color: isActive ? "text-strong" : "text-weak",
 				truncate: true,
 				grow: 1,
 				minW: 0,
@@ -1022,7 +1177,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		];
 		return ui.frame(
 			{
-				...(options ? { key: options.key } : {}),
+				...(options?.key ? { key: options.key } : {}),
 				direction: "row",
 				w: "full",
 				pl: 6 + entry.depth * 14,
@@ -1031,10 +1186,15 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				gap: 5,
 				align: "center",
 				radius: 4,
-				hover: "surface-hover",
-				help: options ? `${entry.id} (right-click for actions)` : entry.id,
+				fill: isActive ? "surface-selected" : undefined,
+				hover: isActive ? undefined : "surface-hover",
+				help: options?.onContextMenu
+					? `${entry.id} (right-click for actions)`
+					: entry.id,
 				...(options?.selection ? {} : { onPress: toggleCollapse }),
-				...(options ? { onContextMenu: options.onContextMenu } : {}),
+				...(options?.onContextMenu
+					? { onContextMenu: options.onContextMenu }
+					: {}),
 			},
 			options?.selection
 				? [
@@ -1071,9 +1231,11 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			readonly depth: number;
 			readonly item: GitFileChange;
 		},
+		activeKey: string,
 	): UiNode {
 		const file = entry.item;
-		const isSelected = file.path === selectedFilePath;
+		const navKey = `file:${file.path}`;
+		const isSelected = navKey === activeKey;
 		const isMarked = markedChangePaths.has(file.path);
 		const rowKey = `git-change-file:${file.path}`;
 		return ui.frame(
@@ -1092,13 +1254,14 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				help: file.originalPath
 					? `${file.originalPath} → ${file.path} (right-click for actions)`
 					: `${file.path} (right-click for actions)`,
-				onContextMenu: view.Handler((ev) =>
+				onContextMenu: view.Handler((ev) => {
+					activeItemKeys.changes = navKey;
 					openChangesItemMenu(directory, entry.name, [file], false, {
 						anchorKey: rowKey,
 						x: ev.x,
 						y: ev.y,
-					}),
-				),
+					});
+				}),
 			},
 			[
 				ui.checkbox({
@@ -1119,13 +1282,15 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						gap: 6,
 						align: "center",
 						onPress: view.Handler(() => {
-							const defaultSide: GitDiffSide =
-								file.staged && !file.worktree
-									? "staged"
-									: !file.staged && file.worktree
-										? "worktree"
-										: "all";
-							loadFileDiff(directory, file.path, defaultSide);
+							handleRowClick("changes", navKey, activeKey, () => {
+								const defaultSide: GitDiffSide =
+									file.staged && !file.worktree
+										? "staged"
+										: !file.staged && file.worktree
+											? "worktree"
+											: "all";
+								loadFileDiff(directory, file.path, defaultSide);
+							});
 						}),
 					},
 					[
@@ -1297,6 +1462,24 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			return renderDiffPane(view, directory);
 		}
 
+		const treeEntries = buildPathTree(
+			filtered,
+			(file) => file.path,
+			collapsedChangeDirs,
+		);
+		const activeKey = resolveActiveKey(
+			treeEntries.map((e) =>
+				e.kind === "folder" ? `folder:${e.id}` : `file:${e.item.path}`,
+			),
+			activeItemKeys.changes ?? "",
+		);
+		if (activeKey && !activeItemKeys.changes) {
+			activeItemKeys.changes = activeKey;
+		}
+		if (filtered.length > 0) {
+			activeListMounted = true;
+		}
+
 		const listColumn = ui.col(
 			{
 				w: split ? 300 : "full",
@@ -1311,6 +1494,8 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						placeholder: "Filter files…",
 						grow: 1,
 						minW: 120,
+						keys: ["Escape"],
+						onSubmit: view.Handler(() => focusActiveList()),
 					}),
 					(hasMarked ? markedUnstagedPaths.length > 0 : unstagedCount > 0)
 						? ui.iconButton({
@@ -1443,6 +1628,8 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						)
 					: ui.frame(
 							{
+								key: GIT_LIST_KEY,
+								focusable: true,
 								direction: "col",
 								w: "full",
 								grow: 1,
@@ -1456,13 +1643,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 								radius: 6,
 								scrollY: true,
 							},
-							buildPathTree(
-								filtered,
-								(file) => file.path,
-								collapsedChangeDirs,
-							).map((entry) => {
+							treeEntries.map((entry) => {
 								if (entry.kind === "folder") {
 									const folderKey = `git-change-folder:${entry.id}`;
+									const navKey = `folder:${entry.id}`;
 									const folderFiles = filesInFolder(
 										filtered,
 										(file) => file.path,
@@ -1478,6 +1662,17 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 										markedInFolder > 0 && markedInFolder < folderFiles.length;
 									return renderTreeFolderRow(view, entry, collapsedChangeDirs, {
 										key: folderKey,
+										active: navKey === activeKey,
+										onPress: view.Handler(() => {
+											handleRowClick("changes", navKey, activeKey, () => {
+												if (collapsedChangeDirs.has(entry.id)) {
+													collapsedChangeDirs.delete(entry.id);
+												} else {
+													collapsedChangeDirs.add(entry.id);
+												}
+												changed.Fire();
+											});
+										}),
 										selection: {
 											checked: allMarked,
 											indeterminate: someMarked,
@@ -1490,6 +1685,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 											},
 										},
 										onContextMenu: view.Handler((ev) => {
+											activeItemKeys.changes = navKey;
 											openChangesItemMenu(
 												directory,
 												entry.id,
@@ -1504,7 +1700,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 										}),
 									});
 								}
-								return renderFileTreeLeaf(view, directory, entry);
+								return renderFileTreeLeaf(view, directory, entry, activeKey);
 							}),
 						),
 			],
@@ -2216,7 +2412,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	function openLocalBranchMenu(
 		directory: string,
 		branch: GitBranchInfo,
-		pos: MenuPosition,
+		pos: MenuPosition | "keyboard",
 	) {
 		if (busy) return;
 		const currentBranch = statusSummary?.branch ?? "current";
@@ -2270,13 +2466,8 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				},
 			);
 		}
-		task.spawn(async () => {
-			const picked = await Menu.OpenAsync({
-				...menuPlacement(pos),
-				label: branch.name,
-				items,
-			});
-			if (!picked || directory !== loadedDirectory) return;
+		openMenuWithMode(pos, branch.name, items, (picked) => {
+			if (directory !== loadedDirectory) return;
 			switch (picked) {
 				case "checkout":
 					runGitAction(`Checkout ${branch.name}`, directory, {
@@ -2323,23 +2514,23 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	function openRemoteBranchMenu(
 		directory: string,
 		branchName: string,
-		pos: MenuPosition,
+		pos: MenuPosition | "keyboard",
 	) {
 		if (busy) return;
-		task.spawn(async () => {
-			const picked = await Menu.OpenAsync({
-				...menuPlacement(pos),
-				label: branchName,
-				items: [{ id: "checkout-remote", title: "Checkout", icon: "branch" }],
-			});
-			if (!picked || directory !== loadedDirectory) return;
-			if (picked === "checkout-remote") {
-				runGitAction(`Checkout ${branchName}`, directory, {
-					action: "checkout-remote",
-					branch: branchName,
-				});
-			}
-		});
+		openMenuWithMode(
+			pos,
+			branchName,
+			[{ id: "checkout-remote", title: "Checkout", icon: "branch" }],
+			(picked) => {
+				if (directory !== loadedDirectory) return;
+				if (picked === "checkout-remote") {
+					runGitAction(`Checkout ${branchName}`, directory, {
+						action: "checkout-remote",
+						branch: branchName,
+					});
+				}
+			},
+		);
 	}
 
 	function promptCreateBranch(directory: string) {
@@ -2402,6 +2593,8 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						branchSubTab === "tags" ? "Search tags…" : "Search branches…",
 					grow: 1,
 					minW: 120,
+					keys: ["Escape"],
+					onSubmit: view.Handler(() => focusActiveList()),
 				}),
 				ui.iconButton({
 					icon: "git-branch-new",
@@ -2419,39 +2612,77 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							size: 12,
 							color: "text-weak",
 						})
-					: ui.frame(
-							{
-								direction: "col",
-								w: "full",
-								grow: 1,
-								minH: 0,
-								gap: 1,
-								px: 6,
-								py: 6,
-								fill: "bg-weak",
-								border: "border-weak",
-								borderWidth: 1,
-								radius: 6,
-								scrollY: true,
-							},
-							buildPathTree(local, (b) => b.name, collapsedLocalBranchDirs).map(
-								(entry) => {
+					: (() => {
+							activeListMounted = true;
+							const localTree = buildPathTree(
+								local,
+								(b) => b.name,
+								collapsedLocalBranchDirs,
+							);
+							const activeKey = resolveActiveKey(
+								localTree.map((e) =>
+									e.kind === "folder"
+										? `folder:${e.id}`
+										: `branch:${e.item.name}`,
+								),
+								activeItemKeys["branches-local"] ?? "",
+							);
+							return ui.frame(
+								{
+									key: GIT_LIST_KEY,
+									focusable: true,
+									direction: "col",
+									w: "full",
+									grow: 1,
+									minH: 0,
+									gap: 1,
+									px: 6,
+									py: 6,
+									fill: "bg-weak",
+									border: "border-weak",
+									borderWidth: 1,
+									radius: 6,
+									scrollY: true,
+								},
+								localTree.map((entry) => {
 									if (entry.kind === "folder") {
+										const navKey = `folder:${entry.id}`;
 										return renderTreeFolderRow(
 											view,
 											entry,
 											collapsedLocalBranchDirs,
+											{
+												active: navKey === activeKey,
+												onPress: view.Handler(() => {
+													handleRowClick(
+														"branches-local",
+														navKey,
+														activeKey,
+														() => {
+															if (collapsedLocalBranchDirs.has(entry.id)) {
+																collapsedLocalBranchDirs.delete(entry.id);
+															} else {
+																collapsedLocalBranchDirs.add(entry.id);
+															}
+															changed.Fire();
+														},
+													);
+												}),
+											},
 										);
 									}
 									const b = entry.item;
+									const navKey = `branch:${b.name}`;
+									const isActive = navKey === activeKey;
 									const rowKey = `git-local-branch:${b.name}`;
-									const openMenu = view.Handler((ev) =>
+									const openMenu = view.Handler((ev) => {
+										activeItemKeys["branches-local"] = navKey;
 										openLocalBranchMenu(directory, b, {
 											anchorKey: rowKey,
 											x: ev.x,
 											y: ev.y,
-										}),
-									);
+										});
+									});
 									return ui.frame(
 										{
 											key: rowKey,
@@ -2463,12 +2694,19 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 											gap: 6,
 											align: "center",
 											radius: 4,
-											fill: b.current ? "surface-selected" : undefined,
-											hover: b.current ? undefined : "surface-hover",
+											fill: isActive ? "surface-selected" : undefined,
+											hover: isActive ? undefined : "surface-hover",
 											help: b.upstream
-												? `${b.name} → ${b.upstream} (right-click or click for actions)`
-												: `${b.name} (right-click or click for actions)`,
-											onPress: openMenu,
+												? `${b.name} → ${b.upstream} (right-click or press a for actions)`
+												: `${b.name} (right-click or press a for actions)`,
+											onPress: view.Handler(() => {
+												handleRowClick(
+													"branches-local",
+													navKey,
+													activeKey,
+													() => openLocalBranchMenu(directory, b, "keyboard"),
+												);
+											}),
 											onContextMenu: openMenu,
 										},
 										[
@@ -2479,8 +2717,9 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 											ui.text(entry.name, {
 												size: 12,
 												mono: true,
-												weight: b.current ? "semibold" : "regular",
-												color: b.current ? "text-strong" : "text-base",
+												weight: isActive || b.current ? "semibold" : "regular",
+												color:
+													isActive || b.current ? "text-strong" : "text-base",
 												truncate: true,
 												grow: 1,
 												minW: 0,
@@ -2511,82 +2750,132 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 												: null,
 										],
 									);
-								},
-							),
-						)
+								}),
+							);
+						})()
 				: branchSubTab === "remote"
 					? remote.length === 0
 						? ui.text("No matching remote branches.", {
 								size: 12,
 								color: "text-weak",
 							})
-						: ui.frame(
-								{
-									direction: "col",
-									w: "full",
-									grow: 1,
-									minH: 0,
-									gap: 1,
-									px: 6,
-									py: 6,
-									fill: "bg-weak",
-									border: "border-weak",
-									borderWidth: 1,
-									radius: 6,
-									scrollY: true,
-								},
-								buildPathTree(
+						: (() => {
+								activeListMounted = true;
+								const remoteTree = buildPathTree(
 									remote,
 									(rb) => rb.name,
 									collapsedRemoteBranchDirs,
-								).map((entry) => {
-									if (entry.kind === "folder") {
-										return renderTreeFolderRow(
-											view,
-											entry,
-											collapsedRemoteBranchDirs,
+								);
+								const activeKey = resolveActiveKey(
+									remoteTree.map((e) =>
+										e.kind === "folder"
+											? `folder:${e.id}`
+											: `remote-branch:${e.item.name}`,
+									),
+									activeItemKeys["branches-remote"] ?? "",
+								);
+								return ui.frame(
+									{
+										key: GIT_LIST_KEY,
+										focusable: true,
+										direction: "col",
+										w: "full",
+										grow: 1,
+										minH: 0,
+										gap: 1,
+										px: 6,
+										py: 6,
+										fill: "bg-weak",
+										border: "border-weak",
+										borderWidth: 1,
+										radius: 6,
+										scrollY: true,
+									},
+									remoteTree.map((entry) => {
+										if (entry.kind === "folder") {
+											const navKey = `folder:${entry.id}`;
+											return renderTreeFolderRow(
+												view,
+												entry,
+												collapsedRemoteBranchDirs,
+												{
+													active: navKey === activeKey,
+													onPress: view.Handler(() => {
+														handleRowClick(
+															"branches-remote",
+															navKey,
+															activeKey,
+															() => {
+																if (collapsedRemoteBranchDirs.has(entry.id)) {
+																	collapsedRemoteBranchDirs.delete(entry.id);
+																} else {
+																	collapsedRemoteBranchDirs.add(entry.id);
+																}
+																changed.Fire();
+															},
+														);
+													}),
+												},
+											);
+										}
+										const rb = entry.item;
+										const navKey = `remote-branch:${rb.name}`;
+										const isActive = navKey === activeKey;
+										const rowKey = `git-remote-branch:${rb.name}`;
+										const openMenu = view.Handler((ev) => {
+											activeItemKeys["branches-remote"] = navKey;
+											openRemoteBranchMenu(directory, rb.name, {
+												anchorKey: rowKey,
+												x: ev.x,
+												y: ev.y,
+											});
+										});
+										return ui.frame(
+											{
+												key: rowKey,
+												direction: "row",
+												w: "full",
+												pl: 8 + entry.depth * 14,
+												pr: 8,
+												py: 5,
+												gap: 6,
+												align: "center",
+												radius: 4,
+												fill: isActive ? "surface-selected" : undefined,
+												hover: isActive ? undefined : "surface-hover",
+												help: `${rb.name} (right-click or press a for actions)`,
+												onPress: view.Handler(() => {
+													handleRowClick(
+														"branches-remote",
+														navKey,
+														activeKey,
+														() =>
+															openRemoteBranchMenu(
+																directory,
+																rb.name,
+																"keyboard",
+															),
+													);
+												}),
+												onContextMenu: openMenu,
+											},
+											[
+												ui.text("◦", { size: 10, color: "text-weaker" }),
+												ui.text(entry.name, {
+													size: 12,
+													mono: true,
+													weight: isActive ? "semibold" : "regular",
+													color: isActive ? "text-strong" : "text-base",
+													truncate: true,
+													grow: 1,
+													minW: 0,
+												}),
+												ui.badge({ text: "remote", variant: "neutral" }),
+											],
 										);
-									}
-									const rb = entry.item;
-									const rowKey = `git-remote-branch:${rb.name}`;
-									const openMenu = view.Handler((ev) =>
-										openRemoteBranchMenu(directory, rb.name, {
-											anchorKey: rowKey,
-											x: ev.x,
-											y: ev.y,
-										}),
-									);
-									return ui.frame(
-										{
-											key: rowKey,
-											direction: "row",
-											w: "full",
-											pl: 8 + entry.depth * 14,
-											pr: 8,
-											py: 5,
-											gap: 6,
-											align: "center",
-											radius: 4,
-											hover: "surface-hover",
-											help: `${rb.name} (right-click or click for actions)`,
-											onPress: openMenu,
-											onContextMenu: openMenu,
-										},
-										[
-											ui.text("◦", { size: 10, color: "text-weaker" }),
-											ui.text(entry.name, {
-												size: 12,
-												mono: true,
-												color: "text-base",
-												truncate: true,
-												grow: 1,
-												minW: 0,
-											}),
-											ui.badge({ text: "remote", variant: "neutral" }),
-										],
-									);
-								}),
-							)
+									}),
+								);
+							})()
 					: tagsLoading
 						? ui.row({ gap: 6, align: "center", py: 8 }, [
 								ui.loader({ size: 12 }),
@@ -2594,77 +2883,103 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							])
 						: tagsError
 							? ui.text(tagsError, { size: 12, color: "status-danger" })
-							: ui.col(
-									{ w: "full", grow: 1, minH: 0, gap: 4, scrollY: true },
-									filteredTags.length === 0
-										? [
-												ui.text("No tags found.", {
-													size: 12,
-													color: "text-weak",
-												}),
-											]
-										: filteredTags.map((tag) =>
-												ui.frame(
-													{
-														direction: "row",
-														w: "full",
-														px: 8,
-														py: 6,
-														gap: 6,
-														align: "center",
-														fill: "surface-1",
-														border: "border-weak",
-														borderWidth: 1,
-														radius: 6,
-													},
-													[
-														ui.col({ grow: 1, minW: 0, gap: 2 }, [
-															ui.row({ gap: 6, align: "center" }, [
-																ui.icon("git-tag", {
-																	size: 13,
-																	color: "icon-weak",
-																}),
-																ui.text(tag.name, {
-																	size: 12,
-																	mono: true,
-																	weight: "medium",
-																	color: "text-strong",
-																}),
-																tag.sha
-																	? ui.text(tag.sha.slice(0, 7), {
+							: (() => {
+									if (filteredTags.length > 0) activeListMounted = true;
+									const activeKey = resolveActiveKey(
+										filteredTags.map((t) => `tag:${t.name}`),
+										activeItemKeys["branches-tags"] ?? "",
+									);
+									return ui.frame(
+										{
+											key: GIT_LIST_KEY,
+											focusable: true,
+											direction: "col",
+											w: "full",
+											grow: 1,
+											minH: 0,
+											gap: 4,
+											scrollY: true,
+										},
+										filteredTags.length === 0
+											? [
+													ui.text("No tags found.", {
+														size: 12,
+														color: "text-weak",
+													}),
+												]
+											: filteredTags.map((tag) => {
+													const navKey = `tag:${tag.name}`;
+													const isActive = navKey === activeKey;
+													return ui.frame(
+														{
+															key: `git-tag:${tag.name}`,
+															direction: "row",
+															w: "full",
+															px: 8,
+															py: 6,
+															gap: 6,
+															align: "center",
+															fill: isActive ? "surface-selected" : "surface-1",
+															border: "border-weak",
+															borderWidth: 1,
+															radius: 6,
+															onPress: view.Handler(() => {
+																handleRowClick(
+																	"branches-tags",
+																	navKey,
+																	activeKey,
+																);
+															}),
+														},
+														[
+															ui.col({ grow: 1, minW: 0, gap: 2 }, [
+																ui.row({ gap: 6, align: "center" }, [
+																	ui.icon("git-tag", {
+																		size: 13,
+																		color: "icon-weak",
+																	}),
+																	ui.text(tag.name, {
+																		size: 12,
+																		mono: true,
+																		weight: "medium",
+																		color: "text-strong",
+																	}),
+																	tag.sha
+																		? ui.text(tag.sha.slice(0, 7), {
+																				size: 11,
+																				mono: true,
+																				color: "text-weaker",
+																			})
+																		: null,
+																]),
+																tag.subject
+																	? ui.text(tag.subject, {
 																			size: 11,
-																			mono: true,
-																			color: "text-weaker",
+																			color: "text-weak",
+																			truncate: true,
 																		})
 																	: null,
 															]),
-															tag.subject
-																? ui.text(tag.subject, {
-																		size: 11,
-																		color: "text-weak",
-																		truncate: true,
-																	})
-																: null,
-														]),
-														ui.iconButton({
-															icon: "trash",
-															label: `Delete tag ${tag.name}`,
-															help: `Delete tag ${tag.name}`,
-															size: "small",
-															variant: "ghost",
-															disabled: busy,
-															onPress: view.Handler(() =>
-																executeGitWrite(
-																	`Delete tag ${tag.name}`,
-																	directory,
-																	{ action: "tag-delete", name: tag.name },
+															ui.iconButton({
+																icon: "trash",
+																label: `Delete tag ${tag.name}`,
+																help: `Delete tag ${tag.name}`,
+																size: "small",
+																variant: "ghost",
+																disabled: busy,
+																onPress: view.Handler(() =>
+																	executeGitWrite(
+																		`Delete tag ${tag.name}`,
+																		directory,
+																		{ action: "tag-delete", name: tag.name },
+																	),
 																),
-															),
-														}),
-													],
-												),
-											),
-								),
+															}),
+														],
+													);
+												}),
+									);
+								})(),
 		]);
 	}
 
@@ -2801,7 +3116,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	function openCommitContextMenu(
 		directory: string,
 		row: GitGraphRow,
-		pos: MenuPosition,
+		pos: MenuPosition | "keyboard",
 	) {
 		const c = row.commit;
 		const localBranch = row.branch
@@ -2861,94 +3176,94 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				enabled: !busy,
 			});
 		}
-		task.spawn(async () => {
-			const picked = await Menu.OpenAsync({
-				...menuPlacement(pos),
-				label: `${c.shortSha} · ${c.subject}`,
-				items,
-			});
-			if (!picked || directory !== loadedDirectory) return;
-			if (picked === "view") {
-				loadCommitDetail(directory, c.sha);
-			} else if (picked === "copy-sha") {
-				System.CopyText(c.sha);
-				Toast.Success("Git", `Copied ${c.shortSha}`);
-			} else if (picked === "copy-msg") {
-				System.CopyText(c.subject);
-				Toast.Success("Git", "Copied commit message");
-			} else if (picked === "branch-create") {
-				const entered = await Dialog.PromptAsync({
-					title: "Create branch",
-					body: `Create a new branch at commit ${c.shortSha} (${c.subject}).`,
-					placeholder: "feature/my-branch",
-					confirmLabel: "Create",
-				});
-				const name = entered?.trim() ?? "";
-				if (!name || directory !== loadedDirectory) return;
-				executeGitWrite(`Create branch ${name}`, directory, {
-					action: "branch-create",
-					name,
-					from: c.sha,
-				});
-			} else if (picked === "tag-create") {
-				const entered = await Dialog.PromptAsync({
-					title: "Create tag",
-					body: `Create a tag at commit ${c.shortSha} (${c.subject}).`,
-					placeholder: "v1.0.0",
-					confirmLabel: "Create",
-				});
-				const name = entered?.trim() ?? "";
-				if (!name || directory !== loadedDirectory) return;
-				executeGitWrite(`Create tag ${name}`, directory, {
-					action: "tag",
-					name,
-					from: c.sha,
-				});
-			} else if (picked === "edit-message" && rebaseRange) {
-				const entered = await Dialog.PromptAsync({
-					title: "Edit commit message",
-					body: `Update commit message for ${c.shortSha}.`,
-					initial: c.subject,
-					placeholder: "Commit message",
-					confirmLabel: "Save",
-				});
-				const message = entered?.trim() ?? "";
-				if (!message || directory !== loadedDirectory) return;
-				if (c.sha === rebaseRange.headSha) {
-					executeGitWrite("Edit commit message", directory, {
-						action: "reword",
-						message,
+		openMenuWithMode(
+			pos,
+			`${c.shortSha} · ${c.subject}`,
+			items,
+			async (picked) => {
+				if (directory !== loadedDirectory) return;
+				if (picked === "view") {
+					loadCommitDetail(directory, c.sha);
+				} else if (picked === "copy-sha") {
+					System.CopyText(c.sha);
+					Toast.Success("Git", `Copied ${c.shortSha}`);
+				} else if (picked === "copy-msg") {
+					System.CopyText(c.subject);
+					Toast.Success("Git", "Copied commit message");
+				} else if (picked === "branch-create") {
+					const entered = await Dialog.PromptAsync({
+						title: "Create branch",
+						body: `Create a new branch at commit ${c.shortSha} (${c.subject}).`,
+						placeholder: "feature/my-branch",
+						confirmLabel: "Create",
 					});
-				} else {
-					executeGitWrite(`Reword ${c.shortSha}`, directory, {
-						action: "rebase-interactive",
-						onto: rebaseRange.onto,
-						entries: rebaseRange.commits.map((cm) =>
-							cm.sha === c.sha
-								? { action: "reword", sha: cm.sha, message }
-								: { action: "pick", sha: cm.sha },
-						),
+					const name = entered?.trim() ?? "";
+					if (!name || directory !== loadedDirectory) return;
+					executeGitWrite(`Create branch ${name}`, directory, {
+						action: "branch-create",
+						name,
+						from: c.sha,
+					});
+				} else if (picked === "tag-create") {
+					const entered = await Dialog.PromptAsync({
+						title: "Create tag",
+						body: `Create a tag at commit ${c.shortSha} (${c.subject}).`,
+						placeholder: "v1.0.0",
+						confirmLabel: "Create",
+					});
+					const name = entered?.trim() ?? "";
+					if (!name || directory !== loadedDirectory) return;
+					executeGitWrite(`Create tag ${name}`, directory, {
+						action: "tag",
+						name,
+						from: c.sha,
+					});
+				} else if (picked === "edit-message" && rebaseRange) {
+					const entered = await Dialog.PromptAsync({
+						title: "Edit commit message",
+						body: `Update commit message for ${c.shortSha}.`,
+						initial: c.subject,
+						placeholder: "Commit message",
+						confirmLabel: "Save",
+					});
+					const message = entered?.trim() ?? "";
+					if (!message || directory !== loadedDirectory) return;
+					if (c.sha === rebaseRange.headSha) {
+						executeGitWrite("Edit commit message", directory, {
+							action: "reword",
+							message,
+						});
+					} else {
+						executeGitWrite(`Reword ${c.shortSha}`, directory, {
+							action: "rebase-interactive",
+							onto: rebaseRange.onto,
+							entries: rebaseRange.commits.map((cm) =>
+								cm.sha === c.sha
+									? { action: "reword", sha: cm.sha, message }
+									: { action: "pick", sha: cm.sha },
+							),
+						});
+					}
+				} else if (picked === "interactive-rebase" && rebaseRange) {
+					openInteractiveRebaseDialog(
+						directory,
+						rebaseRange.onto,
+						rebaseRange.commits,
+					);
+				} else if (picked === "cherry-pick" && localBranch) {
+					runGitAction(`Cherry-pick ${c.shortSha}`, directory, {
+						action: "cherry-pick",
+						branch: localBranch.name,
+						commits: [c.sha],
+					});
+				} else if (picked === "revert") {
+					executeGitWrite(`Revert ${c.shortSha}`, directory, {
+						action: "revert",
+						sha: c.sha,
 					});
 				}
-			} else if (picked === "interactive-rebase" && rebaseRange) {
-				openInteractiveRebaseDialog(
-					directory,
-					rebaseRange.onto,
-					rebaseRange.commits,
-				);
-			} else if (picked === "cherry-pick" && localBranch) {
-				runGitAction(`Cherry-pick ${c.shortSha}`, directory, {
-					action: "cherry-pick",
-					branch: localBranch.name,
-					commits: [c.sha],
-				});
-			} else if (picked === "revert") {
-				executeGitWrite(`Revert ${c.shortSha}`, directory, {
-					action: "revert",
-					sha: c.sha,
-				});
-			}
-		});
+			},
+		);
 	}
 
 	function renderCommitDetailView(
@@ -2968,96 +3283,119 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					color: "text-weak",
 				});
 			}
-			const rows = buildPathTree(files, (f) => f.path, collapsedCommitDirs).map(
-				(node) => {
-					if (node.kind === "folder") {
-						return ui.frame(
-							{
-								direction: "row",
-								w: "full",
-								pl: 6 + node.depth * 14,
-								pr: 6,
-								py: 3,
-								gap: 4,
-								align: "center",
-								radius: 4,
-								hover: "surface-hover",
-								onPress: view.Handler(() => {
-									if (node.collapsed) collapsedCommitDirs.delete(node.id);
-									else collapsedCommitDirs.add(node.id);
-									changed.Fire();
-								}),
-							},
-							[
-								ui.icon(node.collapsed ? "chevron-right" : "chevron-down", {
-									size: 12,
-									color: "icon-weak",
-								}),
-								ui.icon("folder", { size: 13, color: "icon-weak" }),
-								ui.text(node.name, {
-									size: 12,
-									color: "text-weak",
-									truncate: true,
-									grow: 1,
-									minW: 0,
-								}),
-							],
-						);
-					}
-					const f = node.item;
-					const isSel = f.path === selectedCommitFilePath;
+			activeListMounted = true;
+			const commitTree = buildPathTree(
+				files,
+				(f) => f.path,
+				collapsedCommitDirs,
+			);
+			const activeKey = resolveActiveKey(
+				commitTree.map((n) =>
+					n.kind === "folder" ? `folder:${n.id}` : `file:${n.item.path}`,
+				),
+				activeItemKeys["commit-files"] ?? "",
+			);
+			const rows = commitTree.map((node) => {
+				if (node.kind === "folder") {
+					const navKey = `folder:${node.id}`;
+					const isActive = navKey === activeKey;
 					return ui.frame(
 						{
 							direction: "row",
 							w: "full",
-							pl: 18 + node.depth * 14,
+							pl: 6 + node.depth * 14,
 							pr: 6,
-							py: 4,
-							gap: 6,
+							py: 3,
+							gap: 4,
 							align: "center",
 							radius: 4,
-							fill: isSel ? "surface-selected" : undefined,
-							hover: isSel ? undefined : "surface-hover",
-							help: f.path,
-							onPress: view.Handler(() => selectCommitFile(f.path)),
+							fill: isActive ? "surface-selected" : undefined,
+							hover: isActive ? undefined : "surface-hover",
+							onPress: view.Handler(() => {
+								handleRowClick("commit-files", navKey, activeKey, () => {
+									if (node.collapsed) collapsedCommitDirs.delete(node.id);
+									else collapsedCommitDirs.add(node.id);
+									changed.Fire();
+								});
+							}),
 						},
 						[
-							ui.icon("file", { size: 13, color: "icon-weak" }),
+							ui.icon(node.collapsed ? "chevron-right" : "chevron-down", {
+								size: 12,
+								color: isActive ? "text-strong" : "icon-weak",
+							}),
+							ui.icon("folder", { size: 13, color: "icon-weak" }),
 							ui.text(node.name, {
 								size: 12,
-								weight: isSel ? "semibold" : "regular",
-								color: isSel ? "text-strong" : "text-base",
+								weight: isActive ? "semibold" : "regular",
+								color: isActive ? "text-strong" : "text-weak",
 								truncate: true,
 								grow: 1,
 								minW: 0,
 							}),
-							f.binary
-								? ui.text("bin", {
-										size: 10,
-										mono: true,
-										color: "text-weaker",
-									})
-								: null,
-							!f.binary && typeof f.additions === "number" && f.additions > 0
-								? ui.text(`+${f.additions}`, {
-										size: 10,
-										mono: true,
-										color: "status-success",
-									})
-								: null,
-							!f.binary && typeof f.deletions === "number" && f.deletions > 0
-								? ui.text(`-${f.deletions}`, {
-										size: 10,
-										mono: true,
-										color: "status-danger",
-									})
-								: null,
 						],
 					);
-				},
-			);
+				}
+				const f = node.item;
+				const navKey = `file:${f.path}`;
+				const isSel = navKey === activeKey;
+				return ui.frame(
+					{
+						direction: "row",
+						w: "full",
+						pl: 18 + node.depth * 14,
+						pr: 6,
+						py: 4,
+						gap: 6,
+						align: "center",
+						radius: 4,
+						fill: isSel ? "surface-selected" : undefined,
+						hover: isSel ? undefined : "surface-hover",
+						help: f.path,
+						onPress: view.Handler(() => {
+							handleRowClick("commit-files", navKey, activeKey, () =>
+								selectCommitFile(f.path),
+							);
+						}),
+					},
+					[
+						ui.icon("file", { size: 13, color: "icon-weak" }),
+						ui.text(node.name, {
+							size: 12,
+							weight: isSel ? "semibold" : "regular",
+							color: isSel ? "text-strong" : "text-base",
+							truncate: true,
+							grow: 1,
+							minW: 0,
+						}),
+						f.binary
+							? ui.text("bin", {
+									size: 10,
+									mono: true,
+									color: "text-weaker",
+								})
+							: null,
+						!f.binary && typeof f.additions === "number" && f.additions > 0
+							? ui.text(`+${f.additions}`, {
+									size: 10,
+									mono: true,
+									color: "status-success",
+								})
+							: null,
+						!f.binary && typeof f.deletions === "number" && f.deletions > 0
+							? ui.text(`-${f.deletions}`, {
+									size: 10,
+									mono: true,
+									color: "status-danger",
+								})
+							: null,
+					],
+				);
+			});
 			return ui.frame(
 				{
+					key: GIT_LIST_KEY,
+					focusable: true,
 					direction: "col",
 					w: narrow ? "full" : 240,
 					grow: narrow ? 1 : 0,
@@ -3263,7 +3601,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	function openStashContextMenu(
 		directory: string,
 		stash: GitStashInfo,
-		pos: MenuPosition,
+		pos: MenuPosition | "keyboard",
 	) {
 		const items: MenuEntry[] = [
 			{
@@ -3299,37 +3637,37 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				enabled: !busy,
 			},
 		];
-		task.spawn(async () => {
-			const picked = await Menu.OpenAsync({
-				...menuPlacement(pos),
-				label: stash.branch
-					? `${stash.ref} (${stash.branch}) · ${stash.message}`
-					: `${stash.ref} · ${stash.message}`,
-				items,
-			});
-			if (!picked || directory !== loadedDirectory) return;
-			if (picked === "view") {
-				loadCommitDetail(directory, stash.ref);
-			} else if (picked === "apply") {
-				executeGitWrite(`Apply ${stash.ref}`, directory, {
-					action: "stash-apply",
-					index: stash.index,
-				});
-			} else if (picked === "pop") {
-				executeGitWrite(`Pop ${stash.ref}`, directory, {
-					action: "stash-pop",
-					index: stash.index,
-				});
-			} else if (picked === "copy-msg") {
-				System.CopyText(stash.message);
-				Toast.Success("Git", "Copied stash message");
-			} else if (picked === "drop") {
-				executeGitWrite(`Drop ${stash.ref}`, directory, {
-					action: "stash-drop",
-					index: stash.index,
-				});
-			}
-		});
+		openMenuWithMode(
+			pos,
+			stash.branch
+				? `${stash.ref} (${stash.branch}) · ${stash.message}`
+				: `${stash.ref} · ${stash.message}`,
+			items,
+			(picked) => {
+				if (directory !== loadedDirectory) return;
+				if (picked === "view") {
+					loadCommitDetail(directory, stash.ref);
+				} else if (picked === "apply") {
+					executeGitWrite(`Apply ${stash.ref}`, directory, {
+						action: "stash-apply",
+						index: stash.index,
+					});
+				} else if (picked === "pop") {
+					executeGitWrite(`Pop ${stash.ref}`, directory, {
+						action: "stash-pop",
+						index: stash.index,
+					});
+				} else if (picked === "copy-msg") {
+					System.CopyText(stash.message);
+					Toast.Success("Git", "Copied stash message");
+				} else if (picked === "drop") {
+					executeGitWrite(`Drop ${stash.ref}`, directory, {
+						action: "stash-drop",
+						index: stash.index,
+					});
+				}
+			},
+		);
 	}
 
 	function renderHistorySubTab(
@@ -3388,115 +3726,134 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 										size: 12,
 										color: "text-weak",
 									})
-								: ui.frame(
-										{
-											direction: "col",
-											w: "full",
-											grow: 1,
-											minH: 0,
-											gap: 0,
-											px: 6,
-											py: 6,
-											fill: "bg-weak",
-											border: "border-weak",
-											borderWidth: 1,
-											radius: 6,
-											scrollY: true,
-										},
-										(() => {
-											const knownRemotes = new Set<string>(["origin"]);
-											for (const r of remotes) {
-												if (r.name) knownRemotes.add(r.name);
-											}
-											for (const b of statusSummary?.remoteBranches ?? []) {
-												const slash = b.name.indexOf("/");
-												if (slash > 0) knownRemotes.add(b.name.slice(0, slash));
-											}
-											const narrow = width < 520;
-											const maxBadges = narrow ? 1 : 2;
-											return buildGitGraphRows(commits, knownRemotes).map(
-												(row) => {
-													const c = row.commit;
-													const isSel = c.sha === selectedCommitSha;
-													const classifiedRefs = c.refs.map((ref) =>
-														classifyGitRef(ref, knownRemotes),
-													);
-													const isHead = classifiedRefs.some(
-														(r) => r.kind === "head",
-													);
-													const helpParts = [
-														c.shortSha,
-														row.branch ? `(${row.branch})` : "",
-														c.author,
-														c.date ?? "",
-													].filter(Boolean);
-													return ui.frame(
-														{
-															direction: "row",
-															w: "full",
-															h: 26,
-															px: 6,
-															py: 0,
-															gap: 6,
-															align: "center",
-															radius: 4,
-															fill: isSel ? "surface-selected" : undefined,
-															hover: isSel ? undefined : "surface-hover",
-															help: `${helpParts.join(" · ")}\n${c.subject}`,
-															onPress: view.Handler(() =>
-																loadCommitDetail(directory, c.sha),
-															),
-															key: `git-commit-${c.sha}`,
-															onContextMenu: view.Handler((ev) =>
-																openCommitContextMenu(directory, row, {
-																	anchorKey: `git-commit-${c.sha}`,
-																	x: ev.x,
-																	y: ev.y,
+								: (() => {
+										activeListMounted = true;
+										const activeKey = resolveActiveKey(
+											commits.map((c) => `commit:${c.sha}`),
+											activeItemKeys["history-commits"] ?? "",
+										);
+										return ui.frame(
+											{
+												key: GIT_LIST_KEY,
+												focusable: true,
+												direction: "col",
+												w: "full",
+												grow: 1,
+												minH: 0,
+												gap: 0,
+												px: 6,
+												py: 6,
+												fill: "bg-weak",
+												border: "border-weak",
+												borderWidth: 1,
+												radius: 6,
+												scrollY: true,
+											},
+											(() => {
+												const knownRemotes = new Set<string>(["origin"]);
+												for (const r of remotes) {
+													if (r.name) knownRemotes.add(r.name);
+												}
+												for (const b of statusSummary?.remoteBranches ?? []) {
+													const slash = b.name.indexOf("/");
+													if (slash > 0)
+														knownRemotes.add(b.name.slice(0, slash));
+												}
+												const narrow = width < 520;
+												const maxBadges = narrow ? 1 : 2;
+												return buildGitGraphRows(commits, knownRemotes).map(
+													(row) => {
+														const c = row.commit;
+														const navKey = `commit:${c.sha}`;
+														const isSel = navKey === activeKey;
+														const classifiedRefs = c.refs.map((ref) =>
+															classifyGitRef(ref, knownRemotes),
+														);
+														const isHead = classifiedRefs.some(
+															(r) => r.kind === "head",
+														);
+														const helpParts = [
+															c.shortSha,
+															row.branch ? `(${row.branch})` : "",
+															c.author,
+															c.date ?? "",
+														].filter(Boolean);
+														return ui.frame(
+															{
+																direction: "row",
+																w: "full",
+																h: 26,
+																px: 6,
+																py: 0,
+																gap: 6,
+																align: "center",
+																radius: 4,
+																fill: isSel ? "surface-selected" : undefined,
+																hover: isSel ? undefined : "surface-hover",
+																help: `${helpParts.join(" · ")}\n${c.subject}`,
+																onPress: view.Handler(() => {
+																	handleRowClick(
+																		"history-commits",
+																		navKey,
+																		activeKey,
+																		() => loadCommitDetail(directory, c.sha),
+																	);
 																}),
-															),
-														},
-														[
-															renderCommitGraph(row, isSel),
-															...classifiedRefs
-																.slice(0, maxBadges)
-																.map((ref) => {
-																	const text =
-																		ref.label.length > 18
-																			? `${ref.label.slice(0, 17)}…`
-																			: ref.label;
-																	return ui.badge({
-																		text,
-																		variant:
-																			ref.kind === "head"
-																				? "accent"
-																				: ref.kind === "local"
-																					? "success"
-																					: ref.kind === "tag"
-																						? "warning"
-																						: "neutral",
+																key: `git-commit-${c.sha}`,
+																onContextMenu: view.Handler((ev) => {
+																	activeItemKeys["history-commits"] = navKey;
+																	openCommitContextMenu(directory, row, {
+																		anchorKey: `git-commit-${c.sha}`,
+																		x: ev.x,
+																		y: ev.y,
 																	});
 																}),
-															ui.text(c.subject, {
-																size: 12,
-																weight:
-																	isHead || isSel ? "semibold" : "regular",
-																color:
-																	isHead || isSel ? "text-strong" : "text-base",
-																truncate: true,
-																grow: 1,
-																minW: 0,
-															}),
-															ui.text(c.shortSha, {
-																size: 10,
-																mono: true,
-																color: "text-weaker",
-															}),
-														],
-													);
-												},
-											);
-										})(),
-									)
+															},
+															[
+																renderCommitGraph(row, isSel),
+																...classifiedRefs
+																	.slice(0, maxBadges)
+																	.map((ref) => {
+																		const text =
+																			ref.label.length > 18
+																				? `${ref.label.slice(0, 17)}…`
+																				: ref.label;
+																		return ui.badge({
+																			text,
+																			variant:
+																				ref.kind === "head"
+																					? "accent"
+																					: ref.kind === "local"
+																						? "success"
+																						: ref.kind === "tag"
+																							? "warning"
+																							: "neutral",
+																		});
+																	}),
+																ui.text(c.subject, {
+																	size: 12,
+																	weight:
+																		isHead || isSel ? "semibold" : "regular",
+																	color:
+																		isHead || isSel
+																			? "text-strong"
+																			: "text-base",
+																	truncate: true,
+																	grow: 1,
+																	minW: 0,
+																}),
+																ui.text(c.shortSha, {
+																	size: 10,
+																	mono: true,
+																	color: "text-weaker",
+																}),
+															],
+														);
+													},
+												);
+											})(),
+										);
+									})()
 				: stashesLoading
 					? ui.row({ gap: 6, align: "center", py: 8 }, [
 							ui.loader({ size: 12 }),
@@ -3511,66 +3868,85 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 										size: 12,
 										color: "text-weak",
 									})
-								: ui.frame(
-										{
-											direction: "col",
-											w: "full",
-											grow: 1,
-											minH: 0,
-											gap: 1,
-											px: 6,
-											py: 6,
-											fill: "bg-weak",
-											border: "border-weak",
-											borderWidth: 1,
-											radius: 6,
-											scrollY: true,
-										},
-										stashes.map((s) =>
-											ui.frame(
-												{
-													direction: "row",
-													w: "full",
-													px: 8,
-													py: 5,
-													gap: 6,
-													align: "center",
-													radius: 4,
-													hover: "surface-hover",
-													key: `git-stash-${s.index}`,
-													help: s.branch
-														? `${s.ref} (${s.branch}) — ${s.message}`
-														: `${s.ref} — ${s.message}`,
-													onPress: view.Handler(() =>
-														loadCommitDetail(directory, s.ref),
-													),
-													onContextMenu: view.Handler((ev) =>
-														openStashContextMenu(directory, s, {
-															anchorKey: `git-stash-${s.index}`,
-															x: ev.x,
-															y: ev.y,
+								: (() => {
+										activeListMounted = true;
+										const activeKey = resolveActiveKey(
+											stashes.map((s) => `stash:${s.ref}`),
+											activeItemKeys["history-stashes"] ?? "",
+										);
+										return ui.frame(
+											{
+												key: GIT_LIST_KEY,
+												focusable: true,
+												direction: "col",
+												w: "full",
+												grow: 1,
+												minH: 0,
+												gap: 1,
+												px: 6,
+												py: 6,
+												fill: "bg-weak",
+												border: "border-weak",
+												borderWidth: 1,
+												radius: 6,
+												scrollY: true,
+											},
+											stashes.map((s) => {
+												const navKey = `stash:${s.ref}`;
+												const isActive = navKey === activeKey;
+												return ui.frame(
+													{
+														direction: "row",
+														w: "full",
+														px: 8,
+														py: 5,
+														gap: 6,
+														align: "center",
+														radius: 4,
+														fill: isActive ? "surface-selected" : undefined,
+														hover: isActive ? undefined : "surface-hover",
+														key: `git-stash-${s.index}`,
+														help: s.branch
+															? `${s.ref} (${s.branch}) — ${s.message}`
+															: `${s.ref} — ${s.message}`,
+														onPress: view.Handler(() => {
+															handleRowClick(
+																"history-stashes",
+																navKey,
+																activeKey,
+																() => loadCommitDetail(directory, s.ref),
+															);
 														}),
-													),
-												},
-												[
-													ui.badge({ text: s.ref, variant: "neutral" }),
-													s.branch
-														? ui.badge({
-																text: s.branch,
-																variant: "accent",
-															})
-														: null,
-													ui.text(s.message, {
-														size: 12,
-														color: "text-base",
-														truncate: true,
-														grow: 1,
-														minW: 0,
-													}),
-												],
-											),
-										),
-									),
+														onContextMenu: view.Handler((ev) => {
+															activeItemKeys["history-stashes"] = navKey;
+															openStashContextMenu(directory, s, {
+																anchorKey: `git-stash-${s.index}`,
+																x: ev.x,
+																y: ev.y,
+															});
+														}),
+													},
+													[
+														ui.badge({ text: s.ref, variant: "neutral" }),
+														s.branch
+															? ui.badge({
+																	text: s.branch,
+																	variant: "accent",
+																})
+															: null,
+														ui.text(s.message, {
+															size: 12,
+															weight: isActive ? "semibold" : "regular",
+															color: isActive ? "text-strong" : "text-base",
+															truncate: true,
+															grow: 1,
+															minW: 0,
+														}),
+													],
+												);
+											}),
+										);
+									})(),
 		]);
 	}
 
@@ -3645,7 +4021,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	function openWorktreeContextMenu(
 		directory: string,
 		wt: GitWorktreeInfo,
-		pos: MenuPosition,
+		pos: MenuPosition | "keyboard",
 	) {
 		const items: MenuEntry[] = [
 			{ id: "copy-path", title: "Copy path", icon: "copy" },
@@ -3681,44 +4057,44 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				enabled: !busy,
 			});
 		}
-		task.spawn(async () => {
-			const picked = await Menu.OpenAsync({
-				...menuPlacement(pos),
-				label: `${wt.branch || (wt.detached ? "detached" : "worktree")} · ${wt.path}`,
-				items,
-			});
-			if (!picked || directory !== loadedDirectory) return;
-			if (picked === "copy-path") {
-				System.CopyText(wt.path);
-				Toast.Success("Git", "Copied worktree path");
-			} else if (picked === "copy-branch" && wt.branch) {
-				System.CopyText(wt.branch);
-				Toast.Success("Git", `Copied ${wt.branch}`);
-			} else if (picked === "copy-head" && wt.head) {
-				System.CopyText(wt.head);
-				Toast.Success("Git", `Copied ${wt.head.slice(0, 7)}`);
-			} else if (picked === "add") {
-				promptAddWorktree(directory);
-			} else if (picked === "remove") {
-				const confirmed = await Dialog.ConfirmAsync({
-					title: "Remove worktree",
-					body: `Remove linked worktree at ${wt.path}?`,
-					confirmLabel: "Remove",
-					destructive: true,
-				});
-				if (!confirmed || directory !== loadedDirectory) return;
-				runGitAction(`Remove worktree`, directory, {
-					action: "worktree-remove",
-					path: wt.path,
-				});
-			}
-		});
+		openMenuWithMode(
+			pos,
+			`${wt.branch || (wt.detached ? "detached" : "worktree")} · ${wt.path}`,
+			items,
+			async (picked) => {
+				if (directory !== loadedDirectory) return;
+				if (picked === "copy-path") {
+					System.CopyText(wt.path);
+					Toast.Success("Git", "Copied worktree path");
+				} else if (picked === "copy-branch" && wt.branch) {
+					System.CopyText(wt.branch);
+					Toast.Success("Git", `Copied ${wt.branch}`);
+				} else if (picked === "copy-head" && wt.head) {
+					System.CopyText(wt.head);
+					Toast.Success("Git", `Copied ${wt.head.slice(0, 7)}`);
+				} else if (picked === "add") {
+					promptAddWorktree(directory);
+				} else if (picked === "remove") {
+					const confirmed = await Dialog.ConfirmAsync({
+						title: "Remove worktree",
+						body: `Remove linked worktree at ${wt.path}?`,
+						confirmLabel: "Remove",
+						destructive: true,
+					});
+					if (!confirmed || directory !== loadedDirectory) return;
+					runGitAction(`Remove worktree`, directory, {
+						action: "worktree-remove",
+						path: wt.path,
+					});
+				}
+			},
+		);
 	}
 
 	function openRemoteContextMenu(
 		directory: string,
 		remote: GitRemoteInfo,
-		pos: MenuPosition,
+		pos: MenuPosition | "keyboard",
 	) {
 		const items: MenuEntry[] = [
 			{
@@ -3750,49 +4126,49 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				enabled: !busy,
 			},
 		];
-		task.spawn(async () => {
-			const picked = await Menu.OpenAsync({
-				...menuPlacement(pos),
-				label: `${remote.name} · ${remote.fetchUrl}`,
-				items,
-			});
-			if (!picked || directory !== loadedDirectory) return;
-			if (picked === "fetch") {
-				runGitAction("Fetch", directory, { action: "fetch" });
-			} else if (picked === "copy-url") {
-				System.CopyText(remote.fetchUrl);
-				Toast.Success("Git", "Copied remote URL");
-			} else if (picked === "set-url") {
-				const entered = await Dialog.PromptAsync({
-					title: `Edit URL for ${remote.name}`,
-					body: `Update the URL for remote ${remote.name}.`,
-					initial: remote.fetchUrl,
-					placeholder: "git@github.com:org/repo.git",
-					confirmLabel: "Save",
-				});
-				const url = entered?.trim() ?? "";
-				if (!url || directory !== loadedDirectory) return;
-				executeGitWrite(`Set URL for ${remote.name}`, directory, {
-					action: "remote-set-url",
-					name: remote.name,
-					url,
-				});
-			} else if (picked === "add") {
-				promptAddRemote(directory);
-			} else if (picked === "remove") {
-				const confirmed = await Dialog.ConfirmAsync({
-					title: "Remove remote",
-					body: `Remove remote ${remote.name} (${remote.fetchUrl})?`,
-					confirmLabel: "Remove",
-					destructive: true,
-				});
-				if (!confirmed || directory !== loadedDirectory) return;
-				runGitAction(`Remove remote ${remote.name}`, directory, {
-					action: "remote-remove",
-					name: remote.name,
-				});
-			}
-		});
+		openMenuWithMode(
+			pos,
+			`${remote.name} · ${remote.fetchUrl}`,
+			items,
+			async (picked) => {
+				if (directory !== loadedDirectory) return;
+				if (picked === "fetch") {
+					runGitAction("Fetch", directory, { action: "fetch" });
+				} else if (picked === "copy-url") {
+					System.CopyText(remote.fetchUrl);
+					Toast.Success("Git", "Copied remote URL");
+				} else if (picked === "set-url") {
+					const entered = await Dialog.PromptAsync({
+						title: `Edit URL for ${remote.name}`,
+						body: `Update the URL for remote ${remote.name}.`,
+						initial: remote.fetchUrl,
+						placeholder: "git@github.com:org/repo.git",
+						confirmLabel: "Save",
+					});
+					const url = entered?.trim() ?? "";
+					if (!url || directory !== loadedDirectory) return;
+					executeGitWrite(`Set URL for ${remote.name}`, directory, {
+						action: "remote-set-url",
+						name: remote.name,
+						url,
+					});
+				} else if (picked === "add") {
+					promptAddRemote(directory);
+				} else if (picked === "remove") {
+					const confirmed = await Dialog.ConfirmAsync({
+						title: "Remove remote",
+						body: `Remove remote ${remote.name} (${remote.fetchUrl})?`,
+						confirmLabel: "Remove",
+						destructive: true,
+					});
+					if (!confirmed || directory !== loadedDirectory) return;
+					runGitAction(`Remove remote ${remote.name}`, directory, {
+						action: "remote-remove",
+						name: remote.name,
+					});
+				}
+			},
+		);
 	}
 
 	function renderWorktreesSubTab(view: View, directory: string): UiNode {
@@ -3847,142 +4223,865 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 									size: 12,
 									color: "text-weak",
 								})
-							: ui.frame(
-									{
-										direction: "col",
-										w: "full",
-										grow: 1,
-										minH: 0,
-										gap: 1,
-										px: 6,
-										py: 6,
-										fill: "bg-weak",
-										border: "border-weak",
-										borderWidth: 1,
-										radius: 6,
-										scrollY: true,
-									},
-									worktrees.map((wt) => {
-										const label =
-											wt.branch || (wt.detached ? "detached" : "worktree");
-										return ui.frame(
-											{
-												direction: "row",
-												w: "full",
-												px: 8,
-												py: 5,
-												gap: 6,
-												align: "center",
-												radius: 4,
-												fill: wt.current ? "surface-selected" : undefined,
-												hover: wt.current ? undefined : "surface-hover",
-												key: `git-wt-${wt.path}`,
-												help: `${label} · ${wt.path}${wt.head ? ` (${wt.head.slice(0, 7)})` : ""}`,
-												onContextMenu: view.Handler((ev) =>
-													openWorktreeContextMenu(directory, wt, {
-														anchorKey: `git-wt-${wt.path}`,
-														x: ev.x,
-														y: ev.y,
+							: (() => {
+									activeListMounted = true;
+									const activeKey = resolveActiveKey(
+										worktrees.map((wt) => `worktree:${wt.path}`),
+										activeItemKeys.worktrees ?? "",
+									);
+									return ui.frame(
+										{
+											key: GIT_LIST_KEY,
+											focusable: true,
+											direction: "col",
+											w: "full",
+											grow: 1,
+											minH: 0,
+											gap: 1,
+											px: 6,
+											py: 6,
+											fill: "bg-weak",
+											border: "border-weak",
+											borderWidth: 1,
+											radius: 6,
+											scrollY: true,
+										},
+										worktrees.map((wt) => {
+											const label =
+												wt.branch || (wt.detached ? "detached" : "worktree");
+											const navKey = `worktree:${wt.path}`;
+											const isActive = navKey === activeKey;
+											return ui.frame(
+												{
+													direction: "row",
+													w: "full",
+													px: 8,
+													py: 5,
+													gap: 6,
+													align: "center",
+													radius: 4,
+													fill: isActive ? "surface-selected" : undefined,
+													hover: isActive ? undefined : "surface-hover",
+													key: `git-wt-${wt.path}`,
+													help: `${label} · ${wt.path}${wt.head ? ` (${wt.head.slice(0, 7)})` : ""}`,
+													onPress: view.Handler(() => {
+														handleRowClick("worktrees", navKey, activeKey, () =>
+															openWorktreeContextMenu(
+																directory,
+																wt,
+																"keyboard",
+															),
+														);
 													}),
-												),
-											},
-											[
-												ui.icon("git-worktree", {
-													size: 13,
-													color: wt.current ? "accent" : "icon-weak",
-												}),
-												ui.text(label, {
-													size: 12,
-													weight: wt.current ? "semibold" : "regular",
-													color: wt.current ? "text-strong" : "text-base",
-												}),
-												wt.current
-													? ui.badge({ text: "current", variant: "accent" })
-													: null,
-												wt.main
-													? ui.badge({ text: "main", variant: "neutral" })
-													: null,
-												wt.locked
-													? ui.badge({ text: "locked", variant: "warning" })
-													: null,
-												wt.prunable
-													? ui.badge({ text: "prunable", variant: "warning" })
-													: null,
-												ui.text(wt.path, {
-													size: 11,
-													mono: true,
-													color: "text-weaker",
-													truncate: true,
-													grow: 1,
-													minW: 0,
-												}),
-												wt.head
-													? ui.text(wt.head.slice(0, 7), {
-															size: 10,
-															mono: true,
-															color: "text-weaker",
-														})
-													: null,
-											],
-										);
-									}),
-								)
+													onContextMenu: view.Handler((ev) => {
+														activeItemKeys.worktrees = navKey;
+														openWorktreeContextMenu(directory, wt, {
+															anchorKey: `git-wt-${wt.path}`,
+															x: ev.x,
+															y: ev.y,
+														});
+													}),
+												},
+												[
+													ui.icon("git-worktree", {
+														size: 13,
+														color: wt.current ? "accent" : "icon-weak",
+													}),
+													ui.text(label, {
+														size: 12,
+														weight:
+															isActive || wt.current ? "semibold" : "regular",
+														color:
+															isActive || wt.current
+																? "text-strong"
+																: "text-base",
+													}),
+													wt.current
+														? ui.badge({ text: "current", variant: "accent" })
+														: null,
+													wt.main
+														? ui.badge({ text: "main", variant: "neutral" })
+														: null,
+													wt.locked
+														? ui.badge({ text: "locked", variant: "warning" })
+														: null,
+													wt.prunable
+														? ui.badge({ text: "prunable", variant: "warning" })
+														: null,
+													ui.text(wt.path, {
+														size: 11,
+														mono: true,
+														color: "text-weaker",
+														truncate: true,
+														grow: 1,
+														minW: 0,
+													}),
+													wt.head
+														? ui.text(wt.head.slice(0, 7), {
+																size: 10,
+																mono: true,
+																color: "text-weaker",
+															})
+														: null,
+												],
+											);
+										}),
+									);
+								})()
 						: remotes.length === 0
 							? ui.text("No remotes configured.", {
 									size: 12,
 									color: "text-weak",
 								})
-							: ui.frame(
-									{
-										direction: "col",
-										w: "full",
-										grow: 1,
-										minH: 0,
-										gap: 1,
-										px: 6,
-										py: 6,
-										fill: "bg-weak",
-										border: "border-weak",
-										borderWidth: 1,
-										radius: 6,
-										scrollY: true,
-									},
-									remotes.map((r) =>
-										ui.frame(
-											{
-												direction: "row",
-												w: "full",
-												px: 8,
-												py: 5,
-												gap: 6,
-												align: "center",
-												radius: 4,
-												hover: "surface-hover",
-												key: `git-remote-${r.name}`,
-												help: `${r.name} — ${r.fetchUrl}`,
-												onContextMenu: view.Handler((ev) =>
-													openRemoteContextMenu(directory, r, {
-														anchorKey: `git-remote-${r.name}`,
-														x: ev.x,
-														y: ev.y,
+							: (() => {
+									activeListMounted = true;
+									const activeKey = resolveActiveKey(
+										remotes.map((r) => `remote:${r.name}`),
+										activeItemKeys.remotes ?? "",
+									);
+									return ui.frame(
+										{
+											key: GIT_LIST_KEY,
+											focusable: true,
+											direction: "col",
+											w: "full",
+											grow: 1,
+											minH: 0,
+											gap: 1,
+											px: 6,
+											py: 6,
+											fill: "bg-weak",
+											border: "border-weak",
+											borderWidth: 1,
+											radius: 6,
+											scrollY: true,
+										},
+										remotes.map((r) => {
+											const navKey = `remote:${r.name}`;
+											const isActive = navKey === activeKey;
+											return ui.frame(
+												{
+													direction: "row",
+													w: "full",
+													px: 8,
+													py: 5,
+													gap: 6,
+													align: "center",
+													radius: 4,
+													fill: isActive ? "surface-selected" : undefined,
+													hover: isActive ? undefined : "surface-hover",
+													key: `git-remote-${r.name}`,
+													help: `${r.name} — ${r.fetchUrl}`,
+													onPress: view.Handler(() => {
+														handleRowClick("remotes", navKey, activeKey, () =>
+															openRemoteContextMenu(directory, r, "keyboard"),
+														);
 													}),
-												),
-											},
-											[
-												ui.badge({ text: r.name, variant: "neutral" }),
-												ui.text(r.fetchUrl, {
-													size: 11,
-													mono: true,
-													color: "text-weaker",
-													truncate: true,
-													grow: 1,
-													minW: 0,
-												}),
-											],
-										),
-									),
-								),
+													onContextMenu: view.Handler((ev) => {
+														activeItemKeys.remotes = navKey;
+														openRemoteContextMenu(directory, r, {
+															anchorKey: `git-remote-${r.name}`,
+															x: ev.x,
+															y: ev.y,
+														});
+													}),
+												},
+												[
+													ui.badge({ text: r.name, variant: "neutral" }),
+													ui.text(r.fetchUrl, {
+														size: 11,
+														mono: true,
+														weight: isActive ? "semibold" : "regular",
+														color: isActive ? "text-strong" : "text-weaker",
+														truncate: true,
+														grow: 1,
+														minW: 0,
+													}),
+												],
+											);
+										}),
+									);
+								})(),
 		]);
+	}
+
+	interface ActiveListContext {
+		readonly scope: string;
+		readonly keys: readonly string[];
+		readonly treeItems?: readonly KeyboardTreeItem[];
+		readonly collapseSet?: Set<string>;
+		readonly onEnter?: (activeKey: string) => void;
+		readonly onSpace?: (activeKey: string) => void;
+		readonly onAction?: (activeKey: string) => void;
+	}
+
+	function switchSubTab(next: GitSubTab, directory: string) {
+		subTab = next;
+		if (next === "history") {
+			if (historySubTab === "commits" && !commitsLoaded && !commitsLoading) {
+				loadCommits(directory);
+			} else if (
+				historySubTab === "stashes" &&
+				!stashesLoaded &&
+				!stashesLoading
+			) {
+				loadStashes(directory);
+			}
+		} else if (next === "worktrees" && !worktreesLoaded && !worktreesLoading) {
+			loadWorktrees(directory);
+		} else if (
+			next === "branches" &&
+			branchSubTab === "tags" &&
+			!tagsLoaded &&
+			!tagsLoading
+		) {
+			loadTags(directory);
+		}
+		changed.Fire();
+	}
+
+	function getActiveListContext(
+		directory: string,
+		width: number,
+	): ActiveListContext | null {
+		if (subTab === "changes") {
+			const split = width >= 720 && Boolean(selectedFilePath);
+			if (selectedFilePath && !split) return null;
+			const files = statusSummary?.files ?? [];
+			const filtered = filterGitFiles(files, fileFilterEditor.Text());
+			const entries = buildPathTree(
+				filtered,
+				(f) => f.path,
+				collapsedChangeDirs,
+			);
+			const treeItems: KeyboardTreeItem[] = entries.map((e) =>
+				e.kind === "folder"
+					? { key: `folder:${e.id}`, kind: "folder", depth: e.depth }
+					: { key: `file:${e.item.path}`, kind: "leaf", depth: e.depth },
+			);
+			return {
+				scope: "changes",
+				keys: treeItems.map((t) => t.key),
+				treeItems,
+				collapseSet: collapsedChangeDirs,
+				onEnter: (key) => {
+					if (key.startsWith("folder:")) {
+						const id = key.slice("folder:".length);
+						if (collapsedChangeDirs.has(id)) collapsedChangeDirs.delete(id);
+						else collapsedChangeDirs.add(id);
+						changed.Fire();
+					} else if (key.startsWith("file:")) {
+						const filePath = key.slice("file:".length);
+						const file = filtered.find((f) => f.path === filePath);
+						if (!file) return;
+						const defaultSide: GitDiffSide =
+							file.staged && !file.worktree
+								? "staged"
+								: !file.staged && file.worktree
+									? "worktree"
+									: "all";
+						loadFileDiff(directory, file.path, defaultSide);
+					}
+				},
+				onSpace: (key) => {
+					if (key.startsWith("folder:")) {
+						const id = key.slice("folder:".length);
+						const folderFiles = filesInFolder(filtered, (f) => f.path, id);
+						const allMarked =
+							folderFiles.length > 0 &&
+							folderFiles.every((f) => markedChangePaths.has(f.path));
+						for (const f of folderFiles) {
+							if (allMarked) markedChangePaths.delete(f.path);
+							else markedChangePaths.add(f.path);
+						}
+						changed.Fire();
+					} else if (key.startsWith("file:")) {
+						const filePath = key.slice("file:".length);
+						if (markedChangePaths.has(filePath)) {
+							markedChangePaths.delete(filePath);
+						} else {
+							markedChangePaths.add(filePath);
+						}
+						changed.Fire();
+					}
+				},
+				onAction: (key) => {
+					if (key.startsWith("folder:")) {
+						const id = key.slice("folder:".length);
+						const folderFiles = filesInFolder(filtered, (f) => f.path, id);
+						openChangesItemMenu(directory, id, folderFiles, true, "keyboard");
+					} else if (key.startsWith("file:")) {
+						const filePath = key.slice("file:".length);
+						const file = filtered.find((f) => f.path === filePath);
+						if (file) {
+							const name = file.path.split("/").pop() || file.path;
+							openChangesItemMenu(directory, name, [file], false, "keyboard");
+						}
+					}
+				},
+			};
+		}
+
+		if (subTab === "branches") {
+			const query = branchFilterEditor.Text();
+			if (branchSubTab === "local") {
+				const local = filterGitBranches(
+					statusSummary?.localBranches ?? [],
+					query,
+				);
+				const entries = buildPathTree(
+					local,
+					(b) => b.name,
+					collapsedLocalBranchDirs,
+				);
+				const treeItems: KeyboardTreeItem[] = entries.map((e) =>
+					e.kind === "folder"
+						? { key: `folder:${e.id}`, kind: "folder", depth: e.depth }
+						: { key: `branch:${e.item.name}`, kind: "leaf", depth: e.depth },
+				);
+				return {
+					scope: "branches-local",
+					keys: treeItems.map((t) => t.key),
+					treeItems,
+					collapseSet: collapsedLocalBranchDirs,
+					onEnter: (key) => {
+						if (key.startsWith("folder:")) {
+							const id = key.slice("folder:".length);
+							if (collapsedLocalBranchDirs.has(id)) {
+								collapsedLocalBranchDirs.delete(id);
+							} else {
+								collapsedLocalBranchDirs.add(id);
+							}
+							changed.Fire();
+						} else if (key.startsWith("branch:")) {
+							const name = key.slice("branch:".length);
+							const b = local.find((x) => x.name === name);
+							if (b) openLocalBranchMenu(directory, b, "keyboard");
+						}
+					},
+					onAction: (key) => {
+						if (!key.startsWith("branch:")) return;
+						const name = key.slice("branch:".length);
+						const b = local.find((x) => x.name === name);
+						if (b) openLocalBranchMenu(directory, b, "keyboard");
+					},
+				};
+			}
+			if (branchSubTab === "remote") {
+				const remote = filterGitBranches(
+					statusSummary?.remoteBranches ?? [],
+					query,
+				);
+				const entries = buildPathTree(
+					remote,
+					(rb) => rb.name,
+					collapsedRemoteBranchDirs,
+				);
+				const treeItems: KeyboardTreeItem[] = entries.map((e) =>
+					e.kind === "folder"
+						? { key: `folder:${e.id}`, kind: "folder", depth: e.depth }
+						: {
+								key: `remote-branch:${e.item.name}`,
+								kind: "leaf",
+								depth: e.depth,
+							},
+				);
+				return {
+					scope: "branches-remote",
+					keys: treeItems.map((t) => t.key),
+					treeItems,
+					collapseSet: collapsedRemoteBranchDirs,
+					onEnter: (key) => {
+						if (key.startsWith("folder:")) {
+							const id = key.slice("folder:".length);
+							if (collapsedRemoteBranchDirs.has(id)) {
+								collapsedRemoteBranchDirs.delete(id);
+							} else {
+								collapsedRemoteBranchDirs.add(id);
+							}
+							changed.Fire();
+						} else if (key.startsWith("remote-branch:")) {
+							const name = key.slice("remote-branch:".length);
+							openRemoteBranchMenu(directory, name, "keyboard");
+						}
+					},
+					onAction: (key) => {
+						if (!key.startsWith("remote-branch:")) return;
+						const name = key.slice("remote-branch:".length);
+						openRemoteBranchMenu(directory, name, "keyboard");
+					},
+				};
+			}
+			const filteredTags = filterGitBranches(tags, query);
+			return {
+				scope: "branches-tags",
+				keys: filteredTags.map((t) => `tag:${t.name}`),
+				onAction: (key) => {
+					if (!key.startsWith("tag:")) return;
+					const name = key.slice("tag:".length);
+					openMenuWithMode(
+						"keyboard",
+						name,
+						[
+							{
+								id: "delete",
+								title: `Delete tag ${name}`,
+								icon: "trash",
+								danger: true,
+								enabled: !busy,
+							},
+						],
+						(picked) => {
+							if (picked === "delete" && directory === loadedDirectory) {
+								executeGitWrite(`Delete tag ${name}`, directory, {
+									action: "tag-delete",
+									name,
+								});
+							}
+						},
+					);
+				},
+			};
+		}
+
+		if (subTab === "history") {
+			const inCommitDetail =
+				(historySubTab === "commits" &&
+					selectedCommitSha &&
+					!selectedCommitSha.startsWith("stash@{")) ||
+				(historySubTab === "stashes" &&
+					selectedCommitSha.startsWith("stash@{"));
+			if (inCommitDetail) {
+				const narrow = width < 720;
+				if (narrow && selectedCommitFilePath) return null;
+				const files = commitDetail?.files ?? [];
+				const entries = buildPathTree(
+					files,
+					(f) => f.path,
+					collapsedCommitDirs,
+				);
+				const treeItems: KeyboardTreeItem[] = entries.map((e) =>
+					e.kind === "folder"
+						? { key: `folder:${e.id}`, kind: "folder", depth: e.depth }
+						: { key: `file:${e.item.path}`, kind: "leaf", depth: e.depth },
+				);
+				return {
+					scope: "commit-files",
+					keys: treeItems.map((t) => t.key),
+					treeItems,
+					collapseSet: collapsedCommitDirs,
+					onEnter: (key) => {
+						if (key.startsWith("folder:")) {
+							const id = key.slice("folder:".length);
+							if (collapsedCommitDirs.has(id)) collapsedCommitDirs.delete(id);
+							else collapsedCommitDirs.add(id);
+							changed.Fire();
+						} else if (key.startsWith("file:")) {
+							selectCommitFile(key.slice("file:".length));
+						}
+					},
+				};
+			}
+			if (historySubTab === "commits") {
+				const knownRemotes = new Set<string>(["origin"]);
+				for (const r of remotes) {
+					if (r.name) knownRemotes.add(r.name);
+				}
+				for (const b of statusSummary?.remoteBranches ?? []) {
+					const slash = b.name.indexOf("/");
+					if (slash > 0) knownRemotes.add(b.name.slice(0, slash));
+				}
+				const rows = buildGitGraphRows(commits, knownRemotes);
+				return {
+					scope: "history-commits",
+					keys: commits.map((c) => `commit:${c.sha}`),
+					onEnter: (key) => {
+						if (!key.startsWith("commit:")) return;
+						loadCommitDetail(directory, key.slice("commit:".length));
+					},
+					onAction: (key) => {
+						if (!key.startsWith("commit:")) return;
+						const sha = key.slice("commit:".length);
+						const row = rows.find((r) => r.commit.sha === sha);
+						if (row) openCommitContextMenu(directory, row, "keyboard");
+					},
+				};
+			}
+			return {
+				scope: "history-stashes",
+				keys: stashes.map((s) => `stash:${s.ref}`),
+				onEnter: (key) => {
+					if (!key.startsWith("stash:")) return;
+					loadCommitDetail(directory, key.slice("stash:".length));
+				},
+				onAction: (key) => {
+					if (!key.startsWith("stash:")) return;
+					const ref = key.slice("stash:".length);
+					const s = stashes.find((x) => x.ref === ref);
+					if (s) openStashContextMenu(directory, s, "keyboard");
+				},
+			};
+		}
+
+		if (worktreeSubTab === "worktrees") {
+			return {
+				scope: "worktrees",
+				keys: worktrees.map((wt) => `worktree:${wt.path}`),
+				onEnter: (key) => {
+					if (!key.startsWith("worktree:")) return;
+					const wtPath = key.slice("worktree:".length);
+					const wt = worktrees.find((x) => x.path === wtPath);
+					if (wt) openWorktreeContextMenu(directory, wt, "keyboard");
+				},
+				onAction: (key) => {
+					if (!key.startsWith("worktree:")) return;
+					const wtPath = key.slice("worktree:".length);
+					const wt = worktrees.find((x) => x.path === wtPath);
+					if (wt) openWorktreeContextMenu(directory, wt, "keyboard");
+				},
+			};
+		}
+		return {
+			scope: "remotes",
+			keys: remotes.map((r) => `remote:${r.name}`),
+			onEnter: (key) => {
+				if (!key.startsWith("remote:")) return;
+				const name = key.slice("remote:".length);
+				const r = remotes.find((x) => x.name === name);
+				if (r) openRemoteContextMenu(directory, r, "keyboard");
+			},
+			onAction: (key) => {
+				if (!key.startsWith("remote:")) return;
+				const name = key.slice("remote:".length);
+				const r = remotes.find((x) => x.name === name);
+				if (r) openRemoteContextMenu(directory, r, "keyboard");
+			},
+		};
+	}
+
+	function handleKeyboardMenuKey(rawKey: string | undefined) {
+		if (!keyboardMenu) return;
+		const key = normalizeGitKeyName(rawKey);
+		if (key === "Escape") {
+			keyboardMenu = null;
+			changed.Fire();
+			focusActiveList();
+			return;
+		}
+		if (key === "j" || key === "ArrowDown") {
+			keyboardMenu.selectedIndex = stepMenuIndex(
+				keyboardMenu.items,
+				keyboardMenu.selectedIndex,
+				1,
+			);
+			changed.Fire();
+			return;
+		}
+		if (key === "k" || key === "ArrowUp") {
+			keyboardMenu.selectedIndex = stepMenuIndex(
+				keyboardMenu.items,
+				keyboardMenu.selectedIndex,
+				-1,
+			);
+			changed.Fire();
+			return;
+		}
+		if (key === "Enter") {
+			const menu = keyboardMenu;
+			const item = menu.items[menu.selectedIndex];
+			keyboardMenu = null;
+			cancelPendingFocus();
+			changed.Fire();
+			Layout.Focus(resolveActiveListKey());
+			if (item?.id && item.enabled !== false) {
+				menu.onPick(item.id);
+			}
+		}
+	}
+
+	function handleGitPanelKey(
+		directory: string,
+		width: number,
+		rawKey: string | undefined,
+	) {
+		if (keyboardMenu) {
+			handleKeyboardMenuKey(rawKey);
+			return;
+		}
+		const key = normalizeGitKeyName(rawKey);
+		if (!key) return;
+
+		if (key === "Tab" || key === "shift+Tab") {
+			const next = cycleValue(GIT_TABS, subTab, key === "shift+Tab" ? -1 : 1);
+			switchSubTab(next, directory);
+			focusActiveList();
+			return;
+		}
+
+		if (key === "[" || key === "]") {
+			const delta = key === "[" ? -1 : 1;
+			if (subTab === "branches") {
+				branchSubTab = cycleValue(GIT_BRANCH_SUBTABS, branchSubTab, delta);
+				if (branchSubTab === "tags" && !tagsLoaded && !tagsLoading) {
+					loadTags(directory);
+				}
+				changed.Fire();
+				focusActiveList();
+			} else if (subTab === "history") {
+				historySubTab = cycleValue(GIT_HISTORY_SUBTABS, historySubTab, delta);
+				if (historySubTab === "commits" && !commitsLoaded && !commitsLoading) {
+					loadCommits(directory);
+				} else if (
+					historySubTab === "stashes" &&
+					!stashesLoaded &&
+					!stashesLoading
+				) {
+					loadStashes(directory);
+				}
+				changed.Fire();
+				focusActiveList();
+			} else if (subTab === "worktrees") {
+				worktreeSubTab = cycleValue(
+					GIT_WORKTREE_SUBTABS,
+					worktreeSubTab,
+					delta,
+				);
+				changed.Fire();
+				focusActiveList();
+			}
+			return;
+		}
+
+		if (key === "/") {
+			if (subTab === "changes") {
+				const split = width >= 720 && Boolean(selectedFilePath);
+				if (!selectedFilePath || split) {
+					cancelPendingFocus();
+					fileFilterEditor.Focus();
+				}
+			} else if (subTab === "branches") {
+				cancelPendingFocus();
+				branchFilterEditor.Focus();
+			}
+			return;
+		}
+
+		if (key === "Escape") {
+			if (subTab === "changes" && fileFilterEditor.Text().length > 0) {
+				fileFilterEditor.SetText("");
+				changed.Fire();
+				focusActiveList();
+				return;
+			}
+			if (subTab === "branches" && branchFilterEditor.Text().length > 0) {
+				branchFilterEditor.SetText("");
+				changed.Fire();
+				focusActiveList();
+				return;
+			}
+			if (subTab === "changes" && selectedFilePath) {
+				selectedFilePath = "";
+				fileDiff = null;
+				fileDiffDoc = null;
+				changed.Fire();
+				focusActiveList();
+				return;
+			}
+			if (subTab === "history" && selectedCommitSha) {
+				if (selectedCommitFilePath) {
+					selectedCommitFilePath = "";
+					commitFileDiffDoc = null;
+				} else {
+					selectedCommitSha = "";
+					commitDetail = null;
+					selectedCommitFilePath = "";
+					commitFileDiffDoc = null;
+				}
+				changed.Fire();
+				focusActiveList();
+				return;
+			}
+			cancelPendingFocus();
+			Composer.Focus();
+			return;
+		}
+
+		const listCtx = getActiveListContext(directory, width);
+		if (!listCtx || listCtx.keys.length === 0) return;
+		const activeKey = resolveActiveKey(
+			listCtx.keys,
+			activeItemKeys[listCtx.scope] ?? "",
+		);
+
+		if (key === "j" || key === "ArrowDown") {
+			activeItemKeys[listCtx.scope] = stepListSelection(
+				listCtx.keys,
+				activeKey,
+				1,
+			);
+			changed.Fire();
+			return;
+		}
+		if (key === "k" || key === "ArrowUp") {
+			activeItemKeys[listCtx.scope] = stepListSelection(
+				listCtx.keys,
+				activeKey,
+				-1,
+			);
+			changed.Fire();
+			return;
+		}
+		if (key === "h" || key === "ArrowLeft") {
+			if (!listCtx.treeItems) return;
+			const parentKey = findTreeParentKey(listCtx.treeItems, activeKey);
+			if (parentKey) {
+				activeItemKeys[listCtx.scope] = parentKey;
+				changed.Fire();
+			} else if (activeKey.startsWith("folder:") && listCtx.collapseSet) {
+				const folderId = activeKey.slice("folder:".length);
+				if (!listCtx.collapseSet.has(folderId)) {
+					listCtx.collapseSet.add(folderId);
+					changed.Fire();
+				}
+			}
+			return;
+		}
+		if (key === "Enter") {
+			if (activeKey) {
+				activeItemKeys[listCtx.scope] = activeKey;
+				listCtx.onEnter?.(activeKey);
+			}
+			return;
+		}
+		if (key === "Space") {
+			if (activeKey) {
+				activeItemKeys[listCtx.scope] = activeKey;
+				listCtx.onSpace?.(activeKey);
+			}
+			return;
+		}
+		if (key === "a") {
+			if (activeKey) {
+				activeItemKeys[listCtx.scope] = activeKey;
+				listCtx.onAction?.(activeKey);
+			}
+		}
+	}
+
+	function renderKeyboardActionMenu(view: View): UiNode | null {
+		if (!keyboardMenu) return null;
+		const menu = keyboardMenu;
+		return ui.frame(
+			{
+				key: GIT_MENU_KEY,
+				focusable: true,
+				direction: "col",
+				pin: { top: 44, left: 12, right: 12 },
+				px: 6,
+				py: 6,
+				gap: 2,
+				fill: "bg-base",
+				border: "border-strong",
+				borderWidth: 1,
+				radius: 8,
+				keys: ["j", "k", "ArrowDown", "ArrowUp", "Enter", "Escape"],
+				onKey: view.Handler((ev) => handleKeyboardMenuKey(ev.keyName)),
+			},
+			[
+				ui.row({ w: "full", px: 6, py: 4, gap: 6, align: "center" }, [
+					ui.text(menu.label, {
+						size: 11,
+						weight: "semibold",
+						color: "text-strong",
+						truncate: true,
+						grow: 1,
+						minW: 0,
+					}),
+					ui.text("j/k · ↵ · esc", {
+						size: 10,
+						mono: true,
+						color: "text-weaker",
+					}),
+					ui.iconButton({
+						icon: "close",
+						label: "Close menu",
+						size: "small",
+						variant: "ghost",
+						onPress: view.Handler(() => {
+							keyboardMenu = null;
+							changed.Fire();
+							focusActiveList();
+						}),
+					}),
+				]),
+				...menu.items.map((item, idx) => {
+					if (item.kind === "separator") {
+						return ui.frame({
+							w: "full",
+							h: 1,
+							my: 2,
+							fill: "border-weak",
+						});
+					}
+					const enabled = item.enabled !== false;
+					const isSelected = idx === menu.selectedIndex;
+					return ui.frame(
+						{
+							direction: "row",
+							w: "full",
+							px: 8,
+							py: 5,
+							gap: 8,
+							align: "center",
+							radius: 4,
+							fill: isSelected ? "surface-selected" : undefined,
+							hover: enabled && !isSelected ? "surface-hover" : undefined,
+							opacity: enabled ? 1 : 0.45,
+							onPress: view.Handler(() => {
+								if (!enabled || !item.id) return;
+								const picked = item.id;
+								const onPick = menu.onPick;
+								keyboardMenu = null;
+								cancelPendingFocus();
+								changed.Fire();
+								Layout.Focus(resolveActiveListKey());
+								onPick(picked);
+							}),
+						},
+						[
+							item.icon
+								? ui.icon(item.icon, {
+										size: 13,
+										color: item.danger
+											? "status-danger"
+											: isSelected
+												? "text-strong"
+												: "icon-weak",
+									})
+								: null,
+							ui.text(item.title ?? "", {
+								size: 12,
+								weight: isSelected ? "semibold" : "regular",
+								color: item.danger
+									? "status-danger"
+									: isSelected
+										? "text-strong"
+										: "text-base",
+								truncate: true,
+								grow: 1,
+								minW: 0,
+							}),
+							item.detail
+								? ui.text(item.detail, {
+										size: 10,
+										color: "text-weaker",
+									})
+								: null,
+						],
+					);
+				}),
+			],
+		);
 	}
 
 	return {
@@ -3999,270 +5098,278 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			}
 		},
 		setSubTab(tab: GitSubTab, directory: string) {
-			subTab = tab;
-			if (tab === "history") {
-				if (historySubTab === "commits" && !commitsLoaded && !commitsLoading) {
-					loadCommits(directory);
-				} else if (
-					historySubTab === "stashes" &&
-					!stashesLoaded &&
-					!stashesLoading
-				) {
-					loadStashes(directory);
-				}
-			} else if (tab === "worktrees" && !worktreesLoaded && !worktreesLoading) {
-				loadWorktrees(directory);
-			} else if (
-				tab === "branches" &&
-				branchSubTab === "tags" &&
-				!tagsLoaded &&
-				!tagsLoading
-			) {
-				loadTags(directory);
-			}
-			changed.Fire();
+			switchSubTab(tab, directory);
 		},
+		focusActiveList,
 		summary() {
 			return statusSummary;
 		},
 		version() {
-			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}`;
+			const menuState = keyboardMenu ? `m:${keyboardMenu.selectedIndex}` : "";
+			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}:${menuState}`;
 		},
 		render(view: View, directory: string, width: number): UiNode {
 			if (directory && directory !== loadedDirectory && !statusLoading) {
 				loadStatus(directory);
 			}
+			activeListMounted = false;
 			const branch = statusSummary?.branch ?? "HEAD";
 			const remoteName = inferPushRemote();
-			return ui.col({ w: "full", grow: 1, minH: 0, pad: 10, gap: 8 }, [
-				ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
-					ui.badge({ text: branch, variant: "accent" }),
-					statusSummary
-						? statusSummary.clean
-							? ui.badge({ text: "clean", variant: "success" })
-							: ui.badge({
-									text: `${statusSummary.files.length} changed`,
+			return ui.frame(
+				{
+					key: GIT_ROOT_KEY,
+					focusable: true,
+					direction: "col",
+					w: "full",
+					grow: 1,
+					minH: 0,
+					pad: 10,
+					gap: 8,
+					keys: GIT_PANEL_KEYS,
+					onKey: view.Handler((ev) =>
+						handleGitPanelKey(directory, width, ev.keyName),
+					),
+				},
+				[
+					ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+						ui.badge({ text: branch, variant: "accent" }),
+						statusSummary
+							? statusSummary.clean
+								? ui.badge({ text: "clean", variant: "success" })
+								: ui.badge({
+										text: `${statusSummary.files.length} changed`,
+										variant: "warning",
+									})
+							: null,
+						statusSummary && statusSummary.ahead > 0
+							? ui.badge({
+									text: `↑${statusSummary.ahead}`,
+									variant: "neutral",
+								})
+							: null,
+						statusSummary && statusSummary.behind > 0
+							? ui.badge({
+									text: `↓${statusSummary.behind}`,
 									variant: "warning",
 								})
-						: null,
-					statusSummary && statusSummary.ahead > 0
-						? ui.badge({ text: `↑${statusSummary.ahead}`, variant: "neutral" })
-						: null,
-					statusSummary && statusSummary.behind > 0
-						? ui.badge({ text: `↓${statusSummary.behind}`, variant: "warning" })
-						: null,
-					ui.spacer(),
-					ui.iconButton({
-						icon: "git-fetch",
-						label: "Fetch",
-						help: "Fetch from remote",
-						size: "small",
-						variant: "ghost",
-						disabled: busy || statusLoading,
-						onPress: view.Handler(() =>
-							runGitAction("Fetch", directory, { action: "fetch" }),
-						),
-					}),
-					ui.iconButton({
-						icon: "git-pull",
-						label: "Pull",
-						help: "Pull from remote",
-						size: "small",
-						variant: "ghost",
-						disabled: busy || statusLoading,
-						onPress: view.Handler(() =>
-							runGitAction("Pull", directory, { action: "pull" }),
-						),
-					}),
-					ui.iconButton({
-						icon: "git-push",
-						label: "Push",
-						help: "Push to remote",
-						size: "small",
-						variant: "ghost",
-						disabled: busy || statusLoading || !statusSummary,
-						onPress: view.Handler(() =>
-							executeGitWrite(`Push ${branch}`, directory, {
-								action: "push",
-								branch,
-								remote: remoteName,
-								setUpstream: !statusSummary?.upstream,
-							}),
-						),
-					}),
-					ui.iconButton({
-						icon: "refresh",
-						label: "Refresh Git",
-						help: "Refresh Git",
-						size: "small",
-						variant: "ghost",
-						disabled: statusLoading,
-						onPress: view.Handler(() => refreshCurrentTab(directory)),
-					}),
-				]),
-				operationInfo
-					? ui.frame(
-							{
-								direction: "row",
-								w: "full",
-								px: 8,
-								py: 6,
-								gap: 6,
-								align: "center",
-								fill: "status-warning-bg",
-								radius: 6,
-							},
-							[
-								ui.text(
-									`${operationInfo.operation} in progress (${operationInfo.conflicts.length} conflicts)`,
-									{ size: 12, color: "status-warning", grow: 1 },
-								),
-								ui.button({
-									text: "Abort",
-									size: "small",
-									variant: "danger",
-									disabled: busy,
-									onPress: view.Handler(() => {
-										if (operationInfo?.operation === "rebase") {
-											executeGitWrite("Abort rebase", directory, {
-												action: "rebase-abort",
-											});
-										} else {
-											runGitAction("Abort conflict", directory, {
-												action: "conflict-abort",
-											});
-										}
-									}),
+							: null,
+						ui.spacer(),
+						ui.iconButton({
+							icon: "git-fetch",
+							label: "Fetch",
+							help: "Fetch from remote",
+							size: "small",
+							variant: "ghost",
+							disabled: busy || statusLoading,
+							onPress: view.Handler(() =>
+								runGitAction("Fetch", directory, { action: "fetch" }),
+							),
+						}),
+						ui.iconButton({
+							icon: "git-pull",
+							label: "Pull",
+							help: "Pull from remote",
+							size: "small",
+							variant: "ghost",
+							disabled: busy || statusLoading,
+							onPress: view.Handler(() =>
+								runGitAction("Pull", directory, { action: "pull" }),
+							),
+						}),
+						ui.iconButton({
+							icon: "git-push",
+							label: "Push",
+							help: "Push to remote",
+							size: "small",
+							variant: "ghost",
+							disabled: busy || statusLoading || !statusSummary,
+							onPress: view.Handler(() =>
+								executeGitWrite(`Push ${branch}`, directory, {
+									action: "push",
+									branch,
+									remote: remoteName,
+									setUpstream: !statusSummary?.upstream,
 								}),
-							],
-						)
-					: null,
-				pendingConfirm
-					? ui.frame(
-							{
-								direction: "row",
-								w: "full",
-								px: 8,
-								py: 6,
-								gap: 6,
-								align: "center",
-								fill: "status-warning-bg",
-								border: "border-strong",
-								borderWidth: 1,
-								radius: 6,
-							},
-							[
-								ui.col({ grow: 1, minW: 0, gap: 1 }, [
-									ui.text(`Confirm ${pendingConfirm.label}`, {
-										size: 12,
-										weight: "semibold",
-										color: "status-warning",
-									}),
+							),
+						}),
+						ui.iconButton({
+							icon: "refresh",
+							label: "Refresh Git",
+							help: "Refresh Git",
+							size: "small",
+							variant: "ghost",
+							disabled: statusLoading,
+							onPress: view.Handler(() => refreshCurrentTab(directory)),
+						}),
+					]),
+					operationInfo
+						? ui.frame(
+								{
+									direction: "row",
+									w: "full",
+									px: 8,
+									py: 6,
+									gap: 6,
+									align: "center",
+									fill: "status-warning-bg",
+									radius: 6,
+								},
+								[
 									ui.text(
-										`${pendingConfirm.action} · ${pendingConfirm.target || pendingConfirm.digest.slice(0, 12)}`,
-										{
-											size: 11,
-											mono: true,
-											color: "text-weak",
-											truncate: true,
-										},
+										`${operationInfo.operation} in progress (${operationInfo.conflicts.length} conflicts)`,
+										{ size: 12, color: "status-warning", grow: 1 },
 									),
-								]),
-								ui.button({
-									text: "Cancel",
-									size: "small",
-									variant: "ghost",
-									onPress: view.Handler(() => {
-										pendingConfirm = null;
-										changed.Fire();
+									ui.button({
+										text: "Abort",
+										size: "small",
+										variant: "danger",
+										disabled: busy,
+										onPress: view.Handler(() => {
+											if (operationInfo?.operation === "rebase") {
+												executeGitWrite("Abort rebase", directory, {
+													action: "rebase-abort",
+												});
+											} else {
+												runGitAction("Abort conflict", directory, {
+													action: "conflict-abort",
+												});
+											}
+										}),
 									}),
-								}),
-								ui.button({
-									text: "Confirm",
-									size: "small",
-									variant: "danger",
-									disabled: busy,
-									onPress: view.Handler(() => {
-										const current = pendingConfirm;
-										if (!current) return;
-										pendingConfirm = null;
-										executeGitWrite(
-											current.label,
-											current.directory,
-											current.payload,
-											current.digest,
-										);
+								],
+							)
+						: null,
+					pendingConfirm
+						? ui.frame(
+								{
+									direction: "row",
+									w: "full",
+									px: 8,
+									py: 6,
+									gap: 6,
+									align: "center",
+									fill: "status-warning-bg",
+									border: "border-strong",
+									borderWidth: 1,
+									radius: 6,
+								},
+								[
+									ui.col({ grow: 1, minW: 0, gap: 1 }, [
+										ui.text(`Confirm ${pendingConfirm.label}`, {
+											size: 12,
+											weight: "semibold",
+											color: "status-warning",
+										}),
+										ui.text(
+											`${pendingConfirm.action} · ${pendingConfirm.target || pendingConfirm.digest.slice(0, 12)}`,
+											{
+												size: 11,
+												mono: true,
+												color: "text-weak",
+												truncate: true,
+											},
+										),
+									]),
+									ui.button({
+										text: "Cancel",
+										size: "small",
+										variant: "ghost",
+										onPress: view.Handler(() => {
+											pendingConfirm = null;
+											changed.Fire();
+										}),
 									}),
-								}),
-							],
-						)
-					: null,
-				ui.segmented({
-					value: subTab,
-					items: [
-						{ id: "changes", label: "Changes" },
-						{ id: "branches", label: "Branches" },
-						{ id: "history", label: "History" },
-						{ id: "worktrees", label: "Worktrees" },
-					],
-					onChange: view.Handler((ev) => {
-						const next: GitSubTab =
-							ev.value === "branches" ||
-							ev.value === "history" ||
-							ev.value === "worktrees"
-								? ev.value
-								: "changes";
-						subTab = next;
-						if (next === "history") {
-							if (
-								historySubTab === "commits" &&
-								!commitsLoaded &&
-								!commitsLoading
-							) {
-								loadCommits(directory);
+									ui.button({
+										text: "Confirm",
+										size: "small",
+										variant: "danger",
+										disabled: busy,
+										onPress: view.Handler(() => {
+											const current = pendingConfirm;
+											if (!current) return;
+											pendingConfirm = null;
+											executeGitWrite(
+												current.label,
+												current.directory,
+												current.payload,
+												current.digest,
+											);
+										}),
+									}),
+								],
+							)
+						: null,
+					ui.segmented({
+						value: subTab,
+						items: [
+							{ id: "changes", label: "Changes" },
+							{ id: "branches", label: "Branches" },
+							{ id: "history", label: "History" },
+							{ id: "worktrees", label: "Worktrees" },
+						],
+						onChange: view.Handler((ev) => {
+							const next: GitSubTab =
+								ev.value === "branches" ||
+								ev.value === "history" ||
+								ev.value === "worktrees"
+									? ev.value
+									: "changes";
+							subTab = next;
+							if (next === "history") {
+								if (
+									historySubTab === "commits" &&
+									!commitsLoaded &&
+									!commitsLoading
+								) {
+									loadCommits(directory);
+								} else if (
+									historySubTab === "stashes" &&
+									!stashesLoaded &&
+									!stashesLoading
+								) {
+									loadStashes(directory);
+								}
 							} else if (
-								historySubTab === "stashes" &&
-								!stashesLoaded &&
-								!stashesLoading
+								next === "worktrees" &&
+								!worktreesLoaded &&
+								!worktreesLoading
 							) {
-								loadStashes(directory);
+								loadWorktrees(directory);
+							} else if (
+								next === "branches" &&
+								branchSubTab === "tags" &&
+								!tagsLoaded &&
+								!tagsLoading
+							) {
+								loadTags(directory);
 							}
-						} else if (
-							next === "worktrees" &&
-							!worktreesLoaded &&
-							!worktreesLoading
-						) {
-							loadWorktrees(directory);
-						} else if (
-							next === "branches" &&
-							branchSubTab === "tags" &&
-							!tagsLoaded &&
-							!tagsLoading
-						) {
-							loadTags(directory);
-						}
-						changed.Fire();
+							changed.Fire();
+						}),
 					}),
-				}),
-				statusLoading && !statusSummary
-					? ui.row({ gap: 6, align: "center", py: 10 }, [
-							ui.loader({ size: 12 }),
-							ui.text("Loading Git status…", { size: 12, color: "text-weak" }),
-						])
-					: statusError
-						? ui.text(statusError, {
-								size: 12,
-								color: "status-danger",
-								wrap: true,
-							})
-						: subTab === "changes"
-							? renderChangesSubTab(view, directory, width)
-							: subTab === "branches"
-								? renderBranchesSubTab(view, directory)
-								: subTab === "history"
-									? renderHistorySubTab(view, directory, width)
-									: renderWorktreesSubTab(view, directory),
-			]);
+					statusLoading && !statusSummary
+						? ui.row({ gap: 6, align: "center", py: 10 }, [
+								ui.loader({ size: 12 }),
+								ui.text("Loading Git status…", {
+									size: 12,
+									color: "text-weak",
+								}),
+							])
+						: statusError
+							? ui.text(statusError, {
+									size: 12,
+									color: "status-danger",
+									wrap: true,
+								})
+							: subTab === "changes"
+								? renderChangesSubTab(view, directory, width)
+								: subTab === "branches"
+									? renderBranchesSubTab(view, directory)
+									: subTab === "history"
+										? renderHistorySubTab(view, directory, width)
+										: renderWorktreesSubTab(view, directory),
+					renderKeyboardActionMenu(view),
+				],
+			);
 		},
 	};
 }
