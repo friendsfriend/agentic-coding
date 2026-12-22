@@ -49,6 +49,7 @@ interface SessionReviewState {
 	generalHeight: number;
 	generalCollapsed: boolean;
 	changesCollapsed: boolean;
+	maximized: boolean;
 	collapsedDirs: Set<string>;
 	draftStart?: Anchor;
 	draftEnd?: Anchor;
@@ -384,6 +385,7 @@ export default plugin.defineWindow((ctx) => {
 				generalHeight: 260,
 				generalCollapsed: false,
 				changesCollapsed: false,
+				maximized: false,
 				collapsedDirs: new Set<string>(),
 				dragging: false,
 				dragMoved: false,
@@ -455,6 +457,38 @@ export default plugin.defineWindow((ctx) => {
 		);
 	}
 
+	function restoreMaximized(state: SessionReviewState) {
+		if (!state.maximized) return;
+		state.maximized = false;
+	}
+
+	function toggleMaximized(state: SessionReviewState) {
+		state.maximized = !state.maximized;
+		changed.Fire();
+	}
+
+	function maximizeReview(
+		sessionId: string,
+		reviewId: string,
+		directory?: string,
+	) {
+		const state = getState(sessionId);
+		if (state.review?.id === reviewId) {
+			clearViewing(state);
+			state.maximized = true;
+			changed.Fire();
+			return;
+		}
+		if (state.viewingReview?.id === reviewId) {
+			state.viewAttempt += 1;
+			state.viewLoading = false;
+			state.maximized = true;
+			changed.Fire();
+			return;
+		}
+		fetchReviewSnapshot(sessionId, reviewId, directory, true);
+	}
+
 	function applyReview(
 		sessionId: string,
 		state: SessionReviewState,
@@ -467,6 +501,9 @@ export default plugin.defineWindow((ctx) => {
 		if (!next) {
 			if (previousId && state.expandedReviewId === previousId) {
 				state.expandedReviewId = null;
+			}
+			if (!state.viewingReview) {
+				restoreMaximized(state);
 			}
 			state.parsedFiles = [];
 			state.selectedFile = "";
@@ -492,6 +529,7 @@ export default plugin.defineWindow((ctx) => {
 		if (previousId !== next.id) {
 			clearSelection(state);
 			clearViewing(state);
+			restoreMaximized(state);
 			state.expandedReviewId = null;
 			state.generalDraft = "";
 			state.inlineDraft = "";
@@ -583,6 +621,7 @@ export default plugin.defineWindow((ctx) => {
 		sessionId: string,
 		reviewId: string,
 		directory?: string,
+		maximize?: boolean,
 	) {
 		const state = getState(sessionId);
 		if (!Server.IsLive()) return;
@@ -626,6 +665,9 @@ export default plugin.defineWindow((ctx) => {
 			current.viewingReview = raw;
 			current.viewingParsedFiles = raw.files.map(parseReviewFile);
 			current.selectedFile = current.viewingParsedFiles[0]?.path ?? "";
+			if (maximize) {
+				current.maximized = true;
+			}
 			clearSelection(current);
 			changed.Fire();
 		});
@@ -637,6 +679,7 @@ export default plugin.defineWindow((ctx) => {
 		directory?: string,
 	) {
 		const state = getState(sessionId);
+		restoreMaximized(state);
 		state.expandedReviewId = reviewId;
 		if (Layout.PanelState("main", sessionId) === "visible") {
 			Layout.HidePanel("main", { sessionId });
@@ -870,6 +913,32 @@ export default plugin.defineWindow((ctx) => {
 			clearViewing(state);
 			loadPending(routed.id, routed.directory);
 			Layout.OpenPanel("main", { sessionId: routed.id });
+		},
+	});
+
+	ctx.AddCommand({
+		id: "toggle-maximize",
+		title: "Developer Review: Toggle Maximize",
+		description: "Maximize or restore the Developer Review panel",
+		group: "Review",
+		section: "navigation",
+		bind: "mod+f",
+		requiresSession: true,
+		run: () => {
+			const routed = Sessions.Routed();
+			if (!routed) return false;
+			const st = getState(routed.id);
+			if (st.maximized) {
+				toggleMaximized(st);
+				return;
+			}
+			const visible =
+				Layout.PanelState("main", routed.id) === "visible" ||
+				Boolean(st.expandedReviewId);
+			if ((!st.review && !st.viewingReview) || !visible) {
+				return false;
+			}
+			toggleMaximized(st);
 		},
 	});
 
@@ -2147,6 +2216,20 @@ export default plugin.defineWindow((ctx) => {
 								: null,
 						]),
 						ui.spacer(),
+						ui.iconButton({
+							icon: state.maximized ? "collapse" : "outline-maximize",
+							label: state.maximized
+								? "Restore review panel (⌘F)"
+								: "Maximize review panel (⌘F)",
+							help: state.maximized
+								? "Restore review panel width (⌘F)"
+								: "Maximize review panel (⌘F)",
+							size: "small",
+							variant: "ghost",
+							onPress: view.Handler(() => {
+								toggleMaximized(state);
+							}),
+						}),
 						canExpandInline
 							? ui.iconButton({
 									icon: "speech-bubble",
@@ -2168,6 +2251,7 @@ export default plugin.defineWindow((ctx) => {
 										variant: "ghost",
 										onPress: view.Handler(() => {
 											clearViewing(state);
+											if (!state.review) restoreMaximized(state);
 											state.selectedFile = state.parsedFiles[0]?.path ?? "";
 											clearSelection(state);
 											changed.Fire();
@@ -2207,6 +2291,16 @@ export default plugin.defineWindow((ctx) => {
 						),
 						ui.badge({ text: review.scope, variant: "accent" }),
 						ui.spacer(),
+						ui.iconButton({
+							icon: "outline-maximize",
+							label: "Maximize review (⌘F)",
+							help: "Maximize review (⌘F)",
+							size: "small",
+							variant: "ghost",
+							onPress: view.Handler(() => {
+								toggleMaximized(state);
+							}),
+						}),
 						!readOnly && state.generalCollapsed ? quickDecisionButtons : null,
 					]);
 
@@ -2509,7 +2603,8 @@ export default plugin.defineWindow((ctx) => {
 						matches.map((entry) => {
 							const badge = statusBadgeProps(entry.status);
 							const s = entry.stats;
-							const isExpanded = state.expandedReviewId === entry.id;
+							const isExpanded =
+								!state.maximized && state.expandedReviewId === entry.id;
 							const resolvedReview =
 								state.viewingReview?.id === entry.id
 									? state.viewingReview
@@ -2597,6 +2692,16 @@ export default plugin.defineWindow((ctx) => {
 											ui.spacer(),
 										],
 									),
+									ui.iconButton({
+										icon: "outline-maximize",
+										label: "Maximize review (⌘F)",
+										help: "Maximize review (⌘F)",
+										size: "small",
+										variant: "ghost",
+										onPress: view.Handler(() => {
+											maximizeReview(props.sessionId, entry.id);
+										}),
+									}),
 									ui.iconButton({
 										icon: "layout-right",
 										label: "Open in sidebar",
@@ -2729,7 +2834,8 @@ export default plugin.defineWindow((ctx) => {
 			}
 			const review = state.review;
 			if (!review) return null;
-			const isExpanded = state.expandedReviewId === review.id;
+			const isExpanded =
+				!state.maximized && state.expandedReviewId === review.id;
 			if (isExpanded) {
 				syncEditorsForSession(sessionId);
 			}
@@ -2819,6 +2925,16 @@ export default plugin.defineWindow((ctx) => {
 									ui.spacer(),
 								],
 							),
+							ui.iconButton({
+								icon: "outline-maximize",
+								label: "Maximize review (⌘F)",
+								help: "Maximize review (⌘F)",
+								size: "small",
+								variant: "ghost",
+								onPress: view.Handler(() => {
+									maximizeReview(sessionId, review.id, props.directory);
+								}),
+							}),
 							ui.iconButton({
 								icon: "layout-right",
 								label: "Open in sidebar",
@@ -2913,6 +3029,7 @@ export default plugin.defineWindow((ctx) => {
 				: state.parsedFiles;
 			const isExpandedInline = Boolean(
 				review &&
+					!state.maximized &&
 					state.expandedReviewId === review.id &&
 					(!isViewingHistory || hasTranscriptCard(state, review.id)),
 			);
@@ -2921,7 +3038,7 @@ export default plugin.defineWindow((ctx) => {
 			const collapsedKey = [...state.collapsedDirs].sort().join(",");
 			return view.Memo(
 				"dev-review-panel",
-				`${props.sessionId}:${props.width}:${state.loading}:${state.viewLoading}:${state.busy}:${state.error}:${isViewingHistory}:${isExpandedInline}:${review?.id ?? ""}:${review?.status ?? ""}:${review?.comments.length ?? 0}:${state.selectedFile}:${state.viewMode}:${state.fileFilter}:${state.treeWidth}:${state.narrowTreeHeight}:${state.generalHeight}:${state.generalCollapsed}:${state.changesCollapsed}:${collapsedKey}:${draftKey}:${editorVersions}:${changed.Version()}`,
+				`${props.sessionId}:${props.width}:${state.loading}:${state.viewLoading}:${state.busy}:${state.error}:${isViewingHistory}:${isExpandedInline}:${state.maximized}:${review?.id ?? ""}:${review?.status ?? ""}:${review?.comments.length ?? 0}:${state.selectedFile}:${state.viewMode}:${state.fileFilter}:${state.treeWidth}:${state.narrowTreeHeight}:${state.generalHeight}:${state.generalCollapsed}:${state.changesCollapsed}:${collapsedKey}:${draftKey}:${editorVersions}:${changed.Version()}`,
 				() => {
 					if ((state.loading || state.viewLoading) && !review) {
 						return ui.col(
@@ -3014,6 +3131,39 @@ export default plugin.defineWindow((ctx) => {
 						);
 					}
 
+					if (state.maximized) {
+						return ui.col(
+							{
+								w: "full",
+								h: "full",
+								pad: 20,
+								align: "center",
+								justify: "center",
+								gap: 10,
+								fill: "bg-base",
+							},
+							[
+								ui.icon("outline-maximize", {
+									size: 24,
+									color: "status-info",
+								}),
+								ui.text("Developer Review is maximized.", {
+									size: 13,
+									color: "text-weak",
+								}),
+								ui.button({
+									text: "Restore to Sidebar (⌘F)",
+									icon: "collapse",
+									size: "small",
+									variant: "primary",
+									onPress: view.Handler(() => {
+										toggleMaximized(state);
+									}),
+								}),
+							],
+						);
+					}
+
 					return renderReviewWorkspace(view, {
 						sessionId: props.sessionId,
 						directory: props.directory,
@@ -3025,6 +3175,98 @@ export default plugin.defineWindow((ctx) => {
 						narrow: props.width < 680,
 					});
 				},
+			);
+		},
+	});
+
+	ctx.AddSlot({
+		id: "maximized-review",
+		at: "window.overlay",
+		render: (view, props) => {
+			const sessionId = props.sessionId ?? Sessions.Routed()?.id ?? "";
+			const directory = props.directory ?? Sessions.Routed()?.directory ?? "";
+			if (!sessionId) return null;
+			const state = states.get(sessionId);
+			if (!state?.maximized) return null;
+			const isViewingHistory = Boolean(
+				state.viewingReview && state.viewingReview.id !== state.review?.id,
+			);
+			const review = isViewingHistory ? state.viewingReview : state.review;
+			const parsedFiles = isViewingHistory
+				? state.viewingParsedFiles
+				: state.parsedFiles;
+			if (!review) return null;
+			syncEditorsForSession(sessionId);
+			const session = Sessions.Get(sessionId) ?? Sessions.Routed();
+			const sessionTitle = session?.title?.trim() || "Developer Review";
+			const projectPath = (session?.directory || directory).trim();
+			const editorVersions = `${generalEditor.Version()}:${inlineEditor.Version()}`;
+			const draftKey = `${state.draftStart ? anchorKey(state.draftStart) : ""}:${state.draftEnd ? anchorKey(state.draftEnd) : ""}:${state.dragging}`;
+			const collapsedKey = [...state.collapsedDirs].sort().join(",");
+			const width = props.width ?? 1200;
+			return view.Memo(
+				"dev-review-maximized",
+				`${sessionId}:${sessionTitle}:${projectPath}:${width}:${props.height ?? 0}:${state.busy}:${state.error}:${isViewingHistory}:${review.id}:${review.status ?? ""}:${review.comments.length}:${state.selectedFile}:${state.viewMode}:${state.fileFilter}:${state.treeWidth}:${state.narrowTreeHeight}:${state.generalHeight}:${state.generalCollapsed}:${state.changesCollapsed}:${collapsedKey}:${draftKey}:${editorVersions}:${changed.Version()}`,
+				() =>
+					ui.frame(
+						{
+							direction: "col",
+							w: "full",
+							h: "full",
+							fill: "bg-base",
+							keys: ["Escape"],
+							onKey: view.Handler((ev) => {
+								if (ev.key === "Escape") {
+									restoreMaximized(state);
+									changed.Fire();
+								}
+							}),
+						},
+						[
+							ui.frame(
+								{
+									direction: "col",
+									w: "full",
+									h: 56,
+									px: 88,
+									gap: 2,
+									align: "center",
+									justify: "center",
+									fill: "surface-1",
+									border: "border-weak",
+									borderSides: [0, 0, 1, 0],
+								},
+								[
+									ui.text(sessionTitle, {
+										size: 13,
+										weight: "medium",
+										color: "text-strong",
+										truncate: true,
+									}),
+									projectPath
+										? ui.text(projectPath, {
+												size: 11,
+												mono: true,
+												color: "text-weak",
+												truncate: true,
+											})
+										: null,
+								],
+							),
+							ui.col({ w: "full", grow: 1, minH: 0 }, [
+								renderReviewWorkspace(view, {
+									sessionId,
+									directory,
+									state,
+									review,
+									parsedFiles,
+									readOnly: isViewingHistory,
+									placement: "panel",
+									narrow: width < 680,
+								}),
+							]),
+						],
+					),
 			);
 		},
 	});
