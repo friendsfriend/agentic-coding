@@ -5,6 +5,11 @@ import * as z from "zod/v4";
 import {
 	type Capability,
 	ENVIRONMENT_APPLICATIONS_APP_URI,
+	ENVIRONMENT_CLUSTER_DESCRIBE_APP_URI,
+	ENVIRONMENT_CLUSTER_EVENTS_APP_URI,
+	ENVIRONMENT_CLUSTER_NAMESPACES_APP_URI,
+	ENVIRONMENT_CLUSTER_RESOURCES_APP_URI,
+	ENVIRONMENT_CLUSTERS_APP_URI,
 	ENVIRONMENT_CONFIG_REVISION_APP_URI,
 	ENVIRONMENT_CONTAINER_STATS_APP_URI,
 	ENVIRONMENT_GIT_APP_URI,
@@ -25,6 +30,7 @@ import {
 	ENVIRONMENT_LOGS_APP_URI,
 	ENVIRONMENT_NOTIFICATIONS_APP_URI,
 	ENVIRONMENT_OPERATION_APP_URI,
+	ENVIRONMENT_POD_LOGS_APP_URI,
 	ENVIRONMENT_SERVICES_APP_URI,
 	ENVIRONMENT_STATUS_APP_URI,
 	ENVIRONMENT_TELEMETRY_APP_URI,
@@ -547,6 +553,84 @@ const gitStashesResult = {
 	],
 };
 
+const clustersResult = {
+	clusters: [
+		{
+			id: "local-kind",
+			context: "kind-local",
+			repositories: ["/fixture/repo"],
+		},
+	],
+};
+
+const clusterResourcesResult = {
+	cluster: "local-kind",
+	namespace: "default",
+	output: "NAME READY STATUS\napi-1 1/1 Running\n",
+	truncated: false,
+	items: [
+		{
+			kind: "pod",
+			name: "api-1",
+			status: "Running",
+			ready: "1/1",
+			restarts: 2,
+			containers: ["api"],
+			age: "5m",
+			createdAt: "2026-12-22T09:55:00Z",
+		},
+		{
+			kind: "deployment",
+			name: "api",
+			status: "Available",
+			ready: "1/1",
+			age: "1d",
+		},
+	],
+};
+
+const clusterNamespacesResult = {
+	cluster: "local-kind",
+	namespaces: ["default", "staging"],
+};
+
+const clusterEventsResult = {
+	cluster: "local-kind",
+	namespace: "default",
+	output:
+		"15m Warning BackOff pod/api-1 Back-off restarting failed container\n",
+	truncated: false,
+	events: [
+		{
+			type: "Warning",
+			reason: "BackOff",
+			object: "pod/api-1",
+			message: "Back-off restarting failed container",
+			count: 4,
+			lastTimestamp: "2026-12-22T10:00:00Z",
+		},
+	],
+};
+
+const clusterDescribeResult = {
+	cluster: "local-kind",
+	namespace: "default",
+	kind: "pod",
+	name: "api-1",
+	output: "Name: api-1\nNamespace: default\nStatus: Running\n",
+	truncated: false,
+};
+
+const podLogsResult = {
+	cluster: "local-kind",
+	namespace: "default",
+	pod: "api-1",
+	container: "api",
+	previous: false,
+	output: "line one\nline two error\n",
+	truncated: false,
+};
+
 const operationResult = {
 	id: "00000000-0000-4000-8000-000000000004",
 	scope: "00000000-0000-4000-8000-000000000002",
@@ -1062,6 +1146,132 @@ const env_git_stashesCapability: Capability = {
 	invoke: async () => gitStashesResult,
 };
 
+const envClusters: Capability = {
+	name: "env_clusters",
+	description: "List Kubernetes clusters.",
+	inputSchema: z.strictObject({}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List Kubernetes clusters" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_CLUSTERS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => clustersResult,
+};
+
+const envClusterResources: Capability = {
+	name: "env_cluster_resources",
+	description: "Inspect a Kubernetes namespace.",
+	inputSchema: z.strictObject({
+		cluster: z.string(),
+		namespace: z.string(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Inspect Kubernetes namespace" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_CLUSTER_RESOURCES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => clusterResourcesResult,
+};
+
+const envClusterNamespaces: Capability = {
+	name: "env_cluster_namespaces",
+	description: "List Kubernetes namespaces.",
+	inputSchema: z.strictObject({ cluster: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List Kubernetes namespaces" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_CLUSTER_NAMESPACES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => clusterNamespacesResult,
+};
+
+const envClusterEvents: Capability = {
+	name: "env_cluster_events",
+	description: "List Kubernetes namespace events.",
+	inputSchema: z.strictObject({
+		cluster: z.string(),
+		namespace: z.string(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List Kubernetes namespace events" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_CLUSTER_EVENTS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => clusterEventsResult,
+};
+
+const envClusterDescribe: Capability = {
+	name: "env_cluster_describe",
+	description: "Describe a Kubernetes resource.",
+	inputSchema: z.strictObject({
+		cluster: z.string(),
+		namespace: z.string(),
+		kind: z.string(),
+		name: z.string(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Describe Kubernetes resource" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_CLUSTER_DESCRIBE_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => clusterDescribeResult,
+};
+
+const envPodLogs: Capability = {
+	name: "env_pod_logs",
+	description: "Read Kubernetes pod logs.",
+	inputSchema: z.strictObject({
+		cluster: z.string(),
+		namespace: z.string(),
+		pod: z.string(),
+		container: z.string().optional(),
+		tail: z.number().int().min(1).max(1000).optional(),
+		previous: z.boolean().optional(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Read Kubernetes pod logs" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_POD_LOGS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => podLogsResult,
+};
+
 const capabilities: EnvironmentCapabilities = {
 	list: () => [
 		envList,
@@ -1090,6 +1300,12 @@ const capabilities: EnvironmentCapabilities = {
 		env_git_cherry_planCapability,
 		env_git_tagsCapability,
 		env_git_stashesCapability,
+		envClusters,
+		envClusterResources,
+		envClusterNamespaces,
+		envClusterEvents,
+		envClusterDescribe,
+		envPodLogs,
 	],
 	invoke: async (name) => {
 		if (name === "env_launch")
@@ -1125,6 +1341,12 @@ const capabilities: EnvironmentCapabilities = {
 		if (name === "env_git_cherry_plan") return gitCherryPlanResult;
 		if (name === "env_git_tags") return gitTagsResult;
 		if (name === "env_git_stashes") return gitStashesResult;
+		if (name === "env_clusters") return clustersResult;
+		if (name === "env_cluster_resources") return clusterResourcesResult;
+		if (name === "env_cluster_namespaces") return clusterNamespacesResult;
+		if (name === "env_cluster_events") return clusterEventsResult;
+		if (name === "env_cluster_describe") return clusterDescribeResult;
+		if (name === "env_pod_logs") return podLogsResult;
 		return applications;
 	},
 };
@@ -1609,6 +1831,118 @@ test("read-only status, history, logs, workspace, services and operation views a
 					"is-collapsed",
 				],
 				result: gitStashesResult,
+			},
+			{
+				tool: "env_clusters",
+				uri: ENVIRONMENT_CLUSTERS_APP_URI,
+				name: "Kubernetes clusters",
+				title: "Kubernetes clusters",
+				arguments: {},
+				snippets: [
+					"<title>Kubernetes clusters</title>",
+					"env_clusters",
+					"Filter clusters",
+					"Authorized clusters",
+					"Read-only cluster authorization list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: clustersResult,
+			},
+			{
+				tool: "env_cluster_resources",
+				uri: ENVIRONMENT_CLUSTER_RESOURCES_APP_URI,
+				name: "Kubernetes resources",
+				title: "Kubernetes resources",
+				arguments: { cluster: "local-kind", namespace: "default" },
+				snippets: [
+					"<title>Kubernetes resources</title>",
+					"env_cluster_resources",
+					"Filter resources",
+					"Namespace resources",
+					"Read-only namespace resources",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: clusterResourcesResult,
+			},
+			{
+				tool: "env_cluster_namespaces",
+				uri: ENVIRONMENT_CLUSTER_NAMESPACES_APP_URI,
+				name: "Kubernetes namespaces",
+				title: "Kubernetes namespaces",
+				arguments: { cluster: "local-kind" },
+				snippets: [
+					"<title>Kubernetes namespaces</title>",
+					"env_cluster_namespaces",
+					"Filter namespaces",
+					"Non-system namespaces",
+					"Read-only namespace list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: clusterNamespacesResult,
+			},
+			{
+				tool: "env_cluster_events",
+				uri: ENVIRONMENT_CLUSTER_EVENTS_APP_URI,
+				name: "Kubernetes events",
+				title: "Kubernetes events",
+				arguments: { cluster: "local-kind", namespace: "default" },
+				snippets: [
+					"<title>Kubernetes events</title>",
+					"env_cluster_events",
+					"Filter events",
+					"Recent events",
+					"Read-only namespace events",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: clusterEventsResult,
+			},
+			{
+				tool: "env_cluster_describe",
+				uri: ENVIRONMENT_CLUSTER_DESCRIBE_APP_URI,
+				name: "Kubernetes describe",
+				title: "Kubernetes describe",
+				arguments: {
+					cluster: "local-kind",
+					namespace: "default",
+					kind: "pod",
+					name: "api-1",
+				},
+				snippets: [
+					"<title>Kubernetes describe</title>",
+					"env_cluster_describe",
+					"Filter describe output",
+					"outputSection",
+					"Read-only kubectl describe output",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: clusterDescribeResult,
+			},
+			{
+				tool: "env_pod_logs",
+				uri: ENVIRONMENT_POD_LOGS_APP_URI,
+				name: "Kubernetes pod logs",
+				title: "Kubernetes pod logs",
+				arguments: {
+					cluster: "local-kind",
+					namespace: "default",
+					pod: "api-1",
+					container: "api",
+				},
+				snippets: [
+					"<title>Kubernetes pod logs</title>",
+					"env_pod_logs",
+					"Filter log lines",
+					"Pod logs",
+					"Read-only bounded pod logs",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: podLogsResult,
 			},
 			{
 				tool: "env_operation",

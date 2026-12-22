@@ -4,6 +4,11 @@ import type {
 } from "@modelcontextprotocol/server";
 import {
 	ENVIRONMENT_APPLICATIONS_APP_URI,
+	ENVIRONMENT_CLUSTER_DESCRIBE_APP_URI,
+	ENVIRONMENT_CLUSTER_EVENTS_APP_URI,
+	ENVIRONMENT_CLUSTER_NAMESPACES_APP_URI,
+	ENVIRONMENT_CLUSTER_RESOURCES_APP_URI,
+	ENVIRONMENT_CLUSTERS_APP_URI,
 	ENVIRONMENT_CONFIG_REVISION_APP_URI,
 	ENVIRONMENT_CONTAINER_STATS_APP_URI,
 	ENVIRONMENT_GIT_APP_URI,
@@ -24,6 +29,7 @@ import {
 	ENVIRONMENT_LOGS_APP_URI,
 	ENVIRONMENT_NOTIFICATIONS_APP_URI,
 	ENVIRONMENT_OPERATION_APP_URI,
+	ENVIRONMENT_POD_LOGS_APP_URI,
 	ENVIRONMENT_SERVICES_APP_URI,
 	ENVIRONMENT_STATUS_APP_URI,
 	ENVIRONMENT_TELEMETRY_APP_URI,
@@ -52,6 +58,14 @@ import {
 import historyViewHtml from "./apps/history-view.html.txt" with {
 	type: "text",
 };
+import {
+	clusterDescribeViewHtml,
+	clusterEventsViewHtml,
+	clusterNamespacesViewHtml,
+	clusterResourcesViewHtml,
+	clustersViewHtml,
+	podLogsViewHtml,
+} from "./apps/kubernetes-views.ts";
 import launchConsoleHtml from "./apps/launch-console.html.txt" with {
 	type: "text",
 };
@@ -502,6 +516,102 @@ const resources: ReadonlyMap<string, McpAppResource> = new Map([
 				_meta: { ui: { csp: {} } },
 			},
 			html: gitStashesViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_CLUSTERS_APP_URI,
+		{
+			uri: ENVIRONMENT_CLUSTERS_APP_URI,
+			name: "Kubernetes clusters",
+			config: {
+				title: "Kubernetes clusters",
+				description:
+					"Authorized Kubernetes clusters with ID, context and repository scope.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: clustersViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_CLUSTER_RESOURCES_APP_URI,
+		{
+			uri: ENVIRONMENT_CLUSTER_RESOURCES_APP_URI,
+			name: "Kubernetes resources",
+			config: {
+				title: "Kubernetes resources",
+				description:
+					"Bounded wide table of deployments, statefulsets, pods and services in one namespace.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: clusterResourcesViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_CLUSTER_NAMESPACES_APP_URI,
+		{
+			uri: ENVIRONMENT_CLUSTER_NAMESPACES_APP_URI,
+			name: "Kubernetes namespaces",
+			config: {
+				title: "Kubernetes namespaces",
+				description:
+					"Non-system Kubernetes namespaces in one authorized cluster.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: clusterNamespacesViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_CLUSTER_EVENTS_APP_URI,
+		{
+			uri: ENVIRONMENT_CLUSTER_EVENTS_APP_URI,
+			name: "Kubernetes events",
+			config: {
+				title: "Kubernetes events",
+				description:
+					"Recent bounded namespace events with type, reason, object and message.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: clusterEventsViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_CLUSTER_DESCRIBE_APP_URI,
+		{
+			uri: ENVIRONMENT_CLUSTER_DESCRIBE_APP_URI,
+			name: "Kubernetes describe",
+			config: {
+				title: "Kubernetes describe",
+				description:
+					"Bounded kubectl describe output for one named resource kind.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: clusterDescribeViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_POD_LOGS_APP_URI,
+		{
+			uri: ENVIRONMENT_POD_LOGS_APP_URI,
+			name: "Kubernetes pod logs",
+			config: {
+				title: "Kubernetes pod logs",
+				description:
+					"Bounded tail logs for one pod, optionally a container or previous instance.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: podLogsViewHtml,
 		},
 	],
 ]);

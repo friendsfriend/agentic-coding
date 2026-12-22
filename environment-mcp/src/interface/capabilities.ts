@@ -80,6 +80,16 @@ export const ENVIRONMENT_GIT_CHERRY_PLAN_APP_URI =
 export const ENVIRONMENT_GIT_TAGS_APP_URI = "ui://environment-mcp/git-tags";
 export const ENVIRONMENT_GIT_STASHES_APP_URI =
 	"ui://environment-mcp/git-stashes";
+export const ENVIRONMENT_CLUSTERS_APP_URI = "ui://environment-mcp/clusters";
+export const ENVIRONMENT_CLUSTER_RESOURCES_APP_URI =
+	"ui://environment-mcp/cluster-resources";
+export const ENVIRONMENT_CLUSTER_NAMESPACES_APP_URI =
+	"ui://environment-mcp/cluster-namespaces";
+export const ENVIRONMENT_CLUSTER_EVENTS_APP_URI =
+	"ui://environment-mcp/cluster-events";
+export const ENVIRONMENT_CLUSTER_DESCRIBE_APP_URI =
+	"ui://environment-mcp/cluster-describe";
+export const ENVIRONMENT_POD_LOGS_APP_URI = "ui://environment-mcp/pod-logs";
 export type Capability = {
 	name: string;
 	description: string;
@@ -1171,6 +1181,10 @@ export function createCapabilities(deps: {
 							deps.repositories.filter(repositoryVisible),
 						),
 					}),
+					{
+						resourceUri: ENVIRONMENT_CLUSTERS_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_cluster_resources",
@@ -1189,6 +1203,10 @@ export function createCapabilities(deps: {
 							signal,
 						)),
 					}),
+					{
+						resourceUri: ENVIRONMENT_CLUSTER_RESOURCES_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_cluster_namespaces",
@@ -1205,6 +1223,10 @@ export function createCapabilities(deps: {
 							signal,
 						)),
 					}),
+					{
+						resourceUri: ENVIRONMENT_CLUSTER_NAMESPACES_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_cluster_events",
@@ -1223,6 +1245,10 @@ export function createCapabilities(deps: {
 							signal,
 						)),
 					}),
+					{
+						resourceUri: ENVIRONMENT_CLUSTER_EVENTS_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_cluster_describe",
@@ -1258,6 +1284,10 @@ export function createCapabilities(deps: {
 							signal,
 						)),
 					}),
+					{
+						resourceUri: ENVIRONMENT_CLUSTER_DESCRIBE_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_pod_logs",
@@ -1303,6 +1333,10 @@ export function createCapabilities(deps: {
 							signal,
 						)),
 					}),
+					{
+						resourceUri: ENVIRONMENT_POD_LOGS_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 			]
 		: [];

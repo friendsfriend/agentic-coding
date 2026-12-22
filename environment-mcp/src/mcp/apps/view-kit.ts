@@ -1367,8 +1367,22 @@ const runtimeScript = String.raw`
 		return pre;
 	}
 
-	function codeElement(value) {
-		return element("pre", "code-block", text(value) || "No output recorded.");
+	function codeElement(value, query) {
+		var raw = text(value);
+		if (!raw.trim()) return element("pre", "code-block", "No output recorded.");
+		var lines = raw.split("\n");
+		var tokens = queryTokens(query || "");
+		if (tokens.length) {
+			lines = lines.filter(function (line) {
+				var lower = line.toLowerCase();
+				return tokens.every(function (token) {
+					return lower.indexOf(token) !== -1;
+				});
+			});
+			if (!lines.length)
+				return element("pre", "code-block", "No output lines match this filter.");
+		}
+		return element("pre", "code-block", lines.join("\n"));
 	}
 
 	function setFooter(status, meta, title) {
