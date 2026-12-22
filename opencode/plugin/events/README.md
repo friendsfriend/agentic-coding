@@ -13,8 +13,9 @@ identity, watch name, server and event name, not action bodies, trigger argument
 or event payloads. Scroll within the section to see more entries.
 
 The section loads on mount and when you open a different session. Navigating
-clears the previous rows and cancels or ignores its in-flight read. It is a
-**snapshot**: click **Refresh** or choose **Refresh event watches** from the
+clears the previous rows and cancels or ignores its in-flight read. Click
+**▼ Events** to collapse or expand the section. It is a
+**snapshot**: click **↻** or choose **Refresh event watches** from the
 keyboard command palette. Loading, a missing API, and a failed read are shown
 separately from a successful empty result. Refresh is read-only and does not
 change environment completion routing.

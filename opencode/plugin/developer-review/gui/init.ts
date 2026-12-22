@@ -5,26 +5,43 @@ import {
 	anchorKey,
 	buildFileTree,
 	buildSplitRows,
+	collectFeedbackTargets,
+	collectHunkTargets,
 	type DiffRow,
 	type FileFilter,
 	fileFeedbackCounts,
 	filterReviewFiles,
 	formatAnchor,
 	isRangeNote,
+	type NavTarget,
 	type ParsedFile,
 	parseReviewFile,
+	parseReviewSummaryList,
 	type Review,
 	type ReviewAnnotation,
 	type ReviewComment,
+	type ReviewStatus,
+	type ReviewSummary,
 	resolveSelectionSpan,
+	stepNavTarget,
 } from "./model";
 
 interface SessionReviewState {
 	attempt: number;
 	loading: boolean;
+	viewAttempt: number;
+	viewLoading: boolean;
 	review: Review | null;
 	parsedFiles: ParsedFile[];
+	history: ReviewSummary[];
+	expandedReviewId: string | null;
+	viewingReview: Review | null;
+	viewingParsedFiles: ParsedFile[];
 	selectedFile: string;
+	focusedRowPath: string;
+	focusedRowIndex?: number;
+	focusedKind?: "hunk" | "feedback";
+	focusToken: number;
 	viewMode: "unified" | "split";
 	fileFilter: FileFilter;
 	treeWidth: number;
@@ -66,9 +83,17 @@ export default plugin.defineWindow((ctx) => {
 			state = {
 				attempt: 0,
 				loading: false,
+				viewAttempt: 0,
+				viewLoading: false,
 				review: null,
 				parsedFiles: [],
+				history: [],
+				expandedReviewId: null,
+				viewingReview: null,
+				viewingParsedFiles: [],
 				selectedFile: "",
+				focusedRowPath: "",
+				focusToken: 0,
 				viewMode: "unified",
 				fileFilter: "all",
 				treeWidth: 260,
@@ -113,6 +138,38 @@ export default plugin.defineWindow((ctx) => {
 		state.dragHunk = undefined;
 	}
 
+	function clearViewing(state: SessionReviewState) {
+		state.viewAttempt += 1;
+		state.viewLoading = false;
+		state.viewingReview = null;
+		state.viewingParsedFiles = [];
+		state.focusedRowPath = "";
+		state.focusedRowIndex = undefined;
+		state.focusedKind = undefined;
+	}
+
+	function jumpToTarget(
+		state: SessionReviewState,
+		target: NavTarget,
+		kind: "hunk" | "feedback",
+	) {
+		if (state.selectedFile !== target.path) {
+			state.selectedFile = target.path;
+			clearSelection(state);
+		}
+		state.focusedRowPath = target.path;
+		state.focusedRowIndex = target.rowIndex;
+		state.focusedKind = kind;
+		state.focusToken += 1;
+		changed.Fire();
+	}
+
+	function hasTranscriptCard(state: SessionReviewState, reviewId: string) {
+		return state.history.some(
+			(entry) => entry.id === reviewId && Boolean(entry.messageID),
+		);
+	}
+
 	function applyReview(
 		sessionId: string,
 		state: SessionReviewState,
@@ -123,8 +180,14 @@ export default plugin.defineWindow((ctx) => {
 		state.loading = false;
 		state.error = "";
 		if (!next) {
+			if (previousId && state.expandedReviewId === previousId) {
+				state.expandedReviewId = null;
+			}
 			state.parsedFiles = [];
 			state.selectedFile = "";
+			state.focusedRowPath = "";
+			state.focusedRowIndex = undefined;
+			state.focusedKind = undefined;
 			clearSelection(state);
 			state.generalDraft = "";
 			state.inlineDraft = "";
@@ -143,6 +206,8 @@ export default plugin.defineWindow((ctx) => {
 		}
 		if (previousId !== next.id) {
 			clearSelection(state);
+			clearViewing(state);
+			state.expandedReviewId = null;
 			state.generalDraft = "";
 			state.inlineDraft = "";
 			state.fileFilter = "all";
@@ -153,7 +218,9 @@ export default plugin.defineWindow((ctx) => {
 			}
 			if (!openedReviews.has(next.id)) {
 				openedReviews.add(next.id);
-				Layout.OpenPanel("main", { sessionId });
+				if (Layout.PanelState("main", sessionId) !== "visible") {
+					state.expandedReviewId = next.id;
+				}
 			}
 		}
 	}
@@ -178,6 +245,17 @@ export default plugin.defineWindow((ctx) => {
 		return json;
 	}
 
+	function isValidReview(raw: unknown): raw is Review {
+		if (!raw || typeof raw !== "object") return false;
+		const r = raw as Partial<Review>;
+		return (
+			typeof r.id === "string" &&
+			Array.isArray(r.files) &&
+			Array.isArray(r.annotations) &&
+			Array.isArray(r.comments)
+		);
+	}
+
 	function loadPending(sessionId: string, directory?: string) {
 		const state = getState(sessionId);
 		const attempt = state.attempt + 1;
@@ -190,37 +268,140 @@ export default plugin.defineWindow((ctx) => {
 		}
 		state.loading = true;
 		changed.Fire();
+		const options = rpcOptions(sessionId, directory);
 		task.spawn(async () => {
-			const res = await Server.RpcAsync(
-				RPC_ID,
-				"pending",
-				{ sessionID: sessionId },
-				rpcOptions(sessionId, directory),
-			);
+			const [pendingRes, historyRes] = await Promise.all([
+				Server.RpcAsync(RPC_ID, "pending", { sessionID: sessionId }, options),
+				Server.RpcAsync(RPC_ID, "history", { sessionID: sessionId }, options),
+			]);
 			const current = getState(sessionId);
 			if (current.attempt !== attempt) return;
-			if (!res.ok) {
+			if (historyRes.ok) {
+				current.history = parseReviewSummaryList(
+					unwrapRpcOutput(historyRes.json),
+				);
+			}
+			if (!pendingRes.ok) {
 				current.loading = false;
-				current.error = res.error ?? "Unable to load pending review.";
+				current.error = pendingRes.error ?? "Unable to load pending review.";
 				changed.Fire();
 				return;
 			}
-			const raw = unwrapRpcOutput(res.json) as
-				| Partial<Review>
-				| null
-				| undefined;
-			const valid =
-				raw &&
-				typeof raw === "object" &&
-				typeof raw.id === "string" &&
-				Array.isArray(raw.files) &&
-				Array.isArray(raw.annotations) &&
-				Array.isArray(raw.comments)
-					? (raw as Review)
-					: null;
+			const raw = unwrapRpcOutput(pendingRes.json);
+			const valid = isValidReview(raw) ? raw : null;
 			applyReview(sessionId, current, valid);
 			changed.Fire();
 		});
+	}
+
+	function fetchReviewSnapshot(
+		sessionId: string,
+		reviewId: string,
+		directory?: string,
+	) {
+		const state = getState(sessionId);
+		if (!Server.IsLive()) return;
+		const viewAttempt = state.viewAttempt + 1;
+		state.viewAttempt = viewAttempt;
+		state.viewLoading = true;
+		changed.Fire();
+		task.spawn(async () => {
+			const res = await Server.RpcAsync(
+				RPC_ID,
+				"getReview",
+				{ sessionID: sessionId, reviewID: reviewId },
+				rpcOptions(sessionId, directory),
+			);
+			const current = getState(sessionId);
+			if (current.viewAttempt !== viewAttempt) return;
+			current.viewLoading = false;
+			if (!res.ok) {
+				if (current.expandedReviewId === reviewId) {
+					current.expandedReviewId = null;
+				}
+				Toast.Error(
+					"Developer Review",
+					res.error ?? "Unable to open review snapshot.",
+				);
+				changed.Fire();
+				return;
+			}
+			const raw = unwrapRpcOutput(res.json);
+			if (!isValidReview(raw)) {
+				if (current.expandedReviewId === reviewId) {
+					current.expandedReviewId = null;
+				}
+				Toast.Error(
+					"Developer Review",
+					"Review snapshot is no longer available in this server session.",
+				);
+				changed.Fire();
+				return;
+			}
+			current.viewingReview = raw;
+			current.viewingParsedFiles = raw.files.map(parseReviewFile);
+			current.selectedFile = current.viewingParsedFiles[0]?.path ?? "";
+			clearSelection(current);
+			changed.Fire();
+		});
+	}
+
+	function expandInlineReview(
+		sessionId: string,
+		reviewId: string,
+		directory?: string,
+	) {
+		const state = getState(sessionId);
+		state.expandedReviewId = reviewId;
+		if (Layout.PanelState("main", sessionId) === "visible") {
+			Layout.HidePanel("main", { sessionId });
+		}
+		if (state.review?.id === reviewId) {
+			clearViewing(state);
+			changed.Fire();
+			return;
+		}
+		if (state.viewingReview?.id === reviewId) {
+			state.viewAttempt += 1;
+			state.viewLoading = false;
+			changed.Fire();
+			return;
+		}
+		fetchReviewSnapshot(sessionId, reviewId, directory);
+	}
+
+	function collapseInlineReview(sessionId: string, reviewId: string) {
+		const state = getState(sessionId);
+		if (state.expandedReviewId !== reviewId) return;
+		state.expandedReviewId = null;
+		if (state.review?.id !== reviewId) {
+			clearViewing(state);
+		}
+		changed.Fire();
+	}
+
+	function openReviewInSidebar(
+		sessionId: string,
+		reviewId: string,
+		directory?: string,
+	) {
+		const state = getState(sessionId);
+		state.expandedReviewId = null;
+		if (state.review?.id === reviewId) {
+			clearViewing(state);
+			changed.Fire();
+			Layout.OpenPanel("main", { sessionId });
+			return;
+		}
+		if (state.viewingReview?.id === reviewId) {
+			state.viewAttempt += 1;
+			state.viewLoading = false;
+			changed.Fire();
+			Layout.OpenPanel("main", { sessionId });
+			return;
+		}
+		fetchReviewSnapshot(sessionId, reviewId, directory);
+		Layout.OpenPanel("main", { sessionId });
 	}
 
 	function submitInlineComment(
@@ -337,6 +518,39 @@ export default plugin.defineWindow((ctx) => {
 		});
 	}
 
+	function finishAndCreatePR(sessionId: string, directory?: string) {
+		const state = getState(sessionId);
+		const review = state.review;
+		if (!review || state.busy) return;
+		state.busy = true;
+		state.error = "";
+		changed.Fire();
+		const options = rpcOptions(sessionId, directory);
+		task.spawn(async () => {
+			const res = await Server.RpcAsync(
+				RPC_ID,
+				"finishAndCreatePR",
+				{
+					sessionID: sessionId,
+					reviewID: review.id,
+				},
+				options,
+			);
+			state.busy = false;
+			const reply = unwrapRpcOutput(res.json) as { error?: string } | undefined;
+			if (!res.ok || reply?.error) {
+				state.error =
+					reply?.error ?? res.error ?? "Could not approve and request PR.";
+				Toast.Error("Developer Review", state.error);
+				changed.Fire();
+				return;
+			}
+			Toast.Success("Developer Review", "Approved — requested PR creation.");
+			applyReview(sessionId, state, null);
+			changed.Fire();
+		});
+	}
+
 	Server.OnEvent("rpc.developer-review.changed").Connect((event) => {
 		const data = event.data as { sessionID?: string } | undefined;
 		const routed = Sessions.Routed();
@@ -366,72 +580,25 @@ export default plugin.defineWindow((ctx) => {
 		run: () => {
 			const routed = Sessions.Routed();
 			if (!routed) return;
+			const state = getState(routed.id);
+			state.expandedReviewId = null;
+			clearViewing(state);
 			loadPending(routed.id, routed.directory);
 			Layout.OpenPanel("main", { sessionId: routed.id });
 		},
 	});
 
-	ctx.AddSlot({
-		id: "pending-banner",
-		at: "composer.before",
-		order: 10,
-		render: (view, props) => {
-			const sessionId = props.sessionId ?? Sessions.Routed()?.id;
-			if (!sessionId) return null;
-			const state = getState(sessionId);
-			if (!state.review && !state.loading && state.attempt === 0) {
-				loadPending(sessionId, props.directory);
-			}
-			const review = state.review;
-			if (!review) return null;
-			return view.Memo(
-				"dev-review-banner",
-				`${sessionId}:${review.id}:${review.comments.length}:${changed.Version()}`,
-				() =>
-					ui.frame(
-						{
-							direction: "row",
-							w: "full",
-							px: 12,
-							py: 8,
-							gap: 8,
-							align: "center",
-							fill: "status-info-bg",
-							border: "border-base",
-							borderWidth: 1,
-							radius: 8,
-						},
-						[
-							ui.icon("review", { size: 14, color: "status-info" }),
-							ui.text("Developer review awaiting decision", {
-								size: 12,
-								weight: "semibold",
-								color: "text-strong",
-							}),
-							ui.badge({
-								text: `${review.files.length} file${review.files.length === 1 ? "" : "s"}`,
-								variant: "neutral",
-							}),
-							review.comments.length > 0
-								? ui.badge({
-										text: `${review.comments.length} comment${review.comments.length === 1 ? "" : "s"}`,
-										variant: "accent",
-									})
-								: null,
-							ui.spacer(),
-							ui.button({
-								text: "Open Review",
-								size: "small",
-								variant: "primary",
-								onPress: view.Handler(() => {
-									Layout.OpenPanel("main", { sessionId });
-								}),
-							}),
-						],
-					),
-			);
-		},
-	});
+	function statusBadgeProps(status: ReviewStatus): {
+		text: string;
+		variant: "accent" | "success" | "warning" | "neutral";
+	} {
+		if (status === "accepted") return { text: "Accepted", variant: "success" };
+		if (status === "changes_requested")
+			return { text: "Changes Requested", variant: "warning" };
+		if (status === "cancelled")
+			return { text: "Cancelled", variant: "neutral" };
+		return { text: "Pending Review", variant: "accent" };
+	}
 
 	function rowColors(kind: DiffRow["kind"], isSelected: boolean) {
 		const fill: Color =
@@ -560,10 +727,14 @@ export default plugin.defineWindow((ctx) => {
 		annotationsByKey: Map<string, ReviewAnnotation[]>,
 		commentsByKey: Map<string, ReviewComment[]>,
 		span: ReturnType<typeof resolveSelectionSpan>,
-	): UiNode[] {
-		const out: UiNode[] = [];
+	): Array<() => UiNode> {
+		const out: Array<() => UiNode> = [];
 		const seen = new Set<string>();
 		let showComposerHere = false;
+		const focusedFeedbackIndex =
+			state.focusedRowPath === file.path && state.focusedKind === "feedback"
+				? state.focusedRowIndex
+				: undefined;
 
 		for (const row of rowsInBand) {
 			const rowAnchor = row.anchor;
@@ -571,9 +742,12 @@ export default plugin.defineWindow((ctx) => {
 			const key = anchorKey(rowAnchor);
 			if (seen.has(key)) continue;
 			seen.add(key);
+			const highlightCard =
+				focusedFeedbackIndex !== undefined &&
+				row.index === focusedFeedbackIndex;
 
 			for (const ann of annotationsByKey.get(key) ?? []) {
-				out.push(
+				out.push(() =>
 					ui.row({ w: "full", px: 10, py: 4 }, [
 						ui.frame(
 							{
@@ -583,13 +757,17 @@ export default plugin.defineWindow((ctx) => {
 								py: 8,
 								gap: 8,
 								align: "center",
-								fill: "status-info-bg",
-								border: "status-info",
-								borderWidth: 1,
+								fill: highlightCard ? "accent-subtle" : "status-info-bg",
+								border: highlightCard ? "accent" : "status-info",
+								borderWidth: highlightCard ? 2 : 1,
+								shadow: highlightCard ? "raised" : undefined,
 								radius: 6,
 							},
 							[
-								ui.icon("info", { size: 13, color: "status-info" }),
+								ui.icon("info", {
+									size: 13,
+									color: highlightCard ? "accent" : "status-info",
+								}),
 								ui.badge({ text: "Agent Note", variant: "accent" }),
 								ui.text(ann.text, {
 									size: 12,
@@ -608,7 +786,7 @@ export default plugin.defineWindow((ctx) => {
 				const label = isRangeNote(comment)
 					? `Your Comment (${formatAnchor(comment.range.start)}–${formatAnchor(comment.range.end)})`
 					: "Your Comment";
-				out.push(
+				out.push(() =>
 					ui.row({ w: "full", px: 10, py: 4 }, [
 						ui.frame(
 							{
@@ -618,13 +796,17 @@ export default plugin.defineWindow((ctx) => {
 								py: 8,
 								gap: 8,
 								align: "center",
-								fill: "status-warning-bg",
-								border: "status-warning",
-								borderWidth: 1,
+								fill: highlightCard ? "accent-subtle" : "status-warning-bg",
+								border: highlightCard ? "accent" : "status-warning",
+								borderWidth: highlightCard ? 2 : 1,
+								shadow: highlightCard ? "raised" : undefined,
 								radius: 6,
 							},
 							[
-								ui.icon("review", { size: 13, color: "status-warning" }),
+								ui.icon("review", {
+									size: 13,
+									color: highlightCard ? "accent" : "status-warning",
+								}),
 								ui.badge({ text: label, variant: "warning" }),
 								ui.text(comment.text, {
 									size: 12,
@@ -649,7 +831,7 @@ export default plugin.defineWindow((ctx) => {
 			const rangeLabel = span.end
 				? `${formatAnchor(span.start)}–${formatAnchor(span.end)}`
 				: formatAnchor(span.start);
-			out.push(
+			out.push(() =>
 				ui.frame(
 					{
 						direction: "col",
@@ -721,6 +903,8 @@ export default plugin.defineWindow((ctx) => {
 		state: SessionReviewState,
 		review: Review,
 		file: ParsedFile,
+		readOnly: boolean,
+		placement: "panel" | "inline",
 	): UiNode {
 		const annotationsByKey = new Map<string, ReviewAnnotation[]>();
 		for (const note of review.annotations) {
@@ -740,11 +924,9 @@ export default plugin.defineWindow((ctx) => {
 			commentsByKey.set(key, list);
 		}
 
-		const span = resolveSelectionSpan(
-			file.rows,
-			state.draftStart,
-			state.draftEnd,
-		);
+		const span = readOnly
+			? null
+			: resolveSelectionSpan(file.rows, state.draftStart, state.draftEnd);
 		const isRowSelected = (row: DiffRow) =>
 			Boolean(
 				span &&
@@ -752,8 +934,39 @@ export default plugin.defineWindow((ctx) => {
 					row.index >= span.minIndex &&
 					row.index <= span.maxIndex,
 			);
+		const focusedIdx =
+			state.focusedRowPath === file.path ? state.focusedRowIndex : undefined;
+		const focusedHunk =
+			focusedIdx !== undefined && state.focusedKind === "hunk"
+				? file.rows.find((row) => row.index === focusedIdx)?.hunk
+				: undefined;
 
-		const children: UiNode[] = [];
+		const rawItems: Array<{
+			key: string;
+			render: () => UiNode;
+			inFocusedHunk: boolean;
+			isFocusedFeedbackLine: boolean;
+		}> = [];
+		let scrollToIndex: number | undefined;
+		const pushItem = (
+			key: string,
+			render: () => UiNode,
+			opts?: {
+				inFocusedHunk?: boolean;
+				isFocusedFeedbackLine?: boolean;
+				scrollHere?: boolean;
+			},
+		) => {
+			if (opts?.scrollHere) {
+				scrollToIndex = rawItems.length;
+			}
+			rawItems.push({
+				key,
+				render,
+				inFocusedHunk: Boolean(opts?.inFocusedHunk),
+				isFocusedFeedbackLine: Boolean(opts?.isFocusedFeedbackLine),
+			});
+		};
 
 		if (state.viewMode === "split") {
 			const splitRows = buildSplitRows(file.rows);
@@ -772,26 +985,39 @@ export default plugin.defineWindow((ctx) => {
 				}
 			}
 
-			for (const entry of splitRows) {
+			for (let sIdx = 0; sIdx < splitRows.length; sIdx++) {
+				const entry = splitRows[sIdx];
+				if (!entry) continue;
 				if (entry.banner) {
 					if (entry.banner.kind === "meta") continue;
-					children.push(
-						ui.row(
-							{
-								w: "full",
-								px: 10,
-								py: 3,
-								fill: "surface-2",
-							},
-							[
-								ui.text(entry.banner.text, {
-									size: 11,
-									mono: true,
-									color: "text-weak",
-									wrap: true,
-								}),
-							],
-						),
+					const banner = entry.banner;
+					const isFocusedRow =
+						focusedIdx !== undefined && banner.index === focusedIdx;
+					const inFocusedHunk =
+						focusedHunk !== undefined && banner.hunk === focusedHunk;
+					pushItem(
+						`sb-${banner.index}`,
+						() =>
+							ui.row(
+								{
+									w: "full",
+									px: 10,
+									py: 3,
+									fill: inFocusedHunk ? "accent-subtle" : "surface-2",
+								},
+								[
+									ui.text(banner.text, {
+										size: 11,
+										mono: true,
+										color: inFocusedHunk ? "text-strong" : "text-weak",
+										wrap: true,
+									}),
+								],
+							),
+						{
+							inFocusedHunk,
+							scrollHere: isFocusedRow && state.focusedKind === "hunk",
+						},
 					);
 					continue;
 				}
@@ -817,7 +1043,9 @@ export default plugin.defineWindow((ctx) => {
 						(side === "old"
 							? leftIndexMap.get(row.index)
 							: rightIndexMap.get(row.index)) ?? -1;
-					const handlers = bindRowSelection(view, state, row, list, idx);
+					const handlers = readOnly
+						? {}
+						: bindRowSelection(view, state, row, list, idx);
 					return ui.row(
 						{
 							grow: 1,
@@ -848,32 +1076,55 @@ export default plugin.defineWindow((ctx) => {
 					);
 				};
 
-				children.push(
-					ui.row({ w: "full", gap: 1, fill: "border-weak" }, [
-						renderHalf(entry.left, "old"),
-						renderHalf(entry.right, "new"),
-					]),
+				const leftRow = entry.left;
+				const rightRow = entry.right;
+				const isFocusedRow =
+					focusedIdx !== undefined &&
+					(leftRow?.index === focusedIdx || rightRow?.index === focusedIdx);
+				const rowHunk = leftRow?.hunk ?? rightRow?.hunk;
+				const inFocusedHunk =
+					focusedHunk !== undefined && rowHunk === focusedHunk;
+				pushItem(
+					`sp-${sIdx}`,
+					() =>
+						ui.row({ w: "full", gap: 1, fill: "border-weak" }, [
+							renderHalf(leftRow, "old"),
+							renderHalf(rightRow, "new"),
+						]),
+					{
+						inFocusedHunk,
+						isFocusedFeedbackLine:
+							isFocusedRow && state.focusedKind === "feedback",
+						scrollHere: isFocusedRow && state.focusedKind === "hunk",
+					},
 				);
 
 				const bandRows: DiffRow[] = [];
-				if (entry.left) bandRows.push(entry.left);
-				if (entry.right && entry.right !== entry.left) {
-					bandRows.push(entry.right);
+				if (leftRow) bandRows.push(leftRow);
+				if (rightRow && rightRow !== leftRow) {
+					bandRows.push(rightRow);
 				}
 				if (bandRows.length > 0) {
-					children.push(
-						...renderInlineNotesAndComposer(
-							view,
-							sessionId,
-							directory,
-							state,
-							file,
-							bandRows,
-							annotationsByKey,
-							commentsByKey,
-							span,
-						),
+					const extras = renderInlineNotesAndComposer(
+						view,
+						sessionId,
+						directory,
+						state,
+						file,
+						bandRows,
+						annotationsByKey,
+						commentsByKey,
+						span,
 					);
+					for (let eIdx = 0; eIdx < extras.length; eIdx++) {
+						const renderExtra = extras[eIdx];
+						if (renderExtra) {
+							pushItem(`sn-${sIdx}-${eIdx}`, renderExtra, {
+								inFocusedHunk,
+								scrollHere: isFocusedRow && state.focusedKind === "feedback",
+							});
+						}
+					}
 				}
 			}
 		} else {
@@ -886,71 +1137,1292 @@ export default plugin.defineWindow((ctx) => {
 			for (const row of file.rows) {
 				if (row.kind === "meta") continue;
 				const rowAnchor = row.anchor;
-				const { fill, color } = rowColors(row.kind, isRowSelected(row));
 				const idx = selectableIdxMap.get(row.index) ?? -1;
-				const handlers = bindRowSelection(
-					view,
-					state,
-					row,
-					selectableRows,
-					idx,
-				);
-				children.push(
-					ui.row(
-						{
-							w: "full",
-							px: 8,
-							py: 2,
-							gap: 8,
-							align: "center",
-							fill,
-							...handlers,
-						},
-						[
-							ui.text(
-								rowAnchor?.oldLine !== undefined
-									? String(rowAnchor.oldLine).padStart(4, " ")
-									: "    ",
-								{ size: 11, mono: true, tabular: true, color: "text-weaker" },
-							),
-							ui.text(
-								rowAnchor?.newLine !== undefined
-									? String(rowAnchor.newLine).padStart(4, " ")
-									: "    ",
-								{ size: 11, mono: true, tabular: true, color: "text-weaker" },
-							),
-							ui.text(row.text, {
-								size: 12,
-								mono: true,
-								color,
-								grow: 1,
-								minW: 0,
-								wrap: true,
-							}),
-						],
-					),
+				const isFocusedRow =
+					focusedIdx !== undefined && row.index === focusedIdx;
+				const inFocusedHunk =
+					focusedHunk !== undefined && row.hunk === focusedHunk;
+				pushItem(
+					`ur-${row.index}`,
+					() => {
+						const baseColors = rowColors(row.kind, isRowSelected(row));
+						const fill: Color =
+							row.kind === "hunk" && inFocusedHunk
+								? "accent-subtle"
+								: baseColors.fill;
+						const color: Color =
+							row.kind === "hunk" && inFocusedHunk
+								? "text-strong"
+								: baseColors.color;
+						const handlers = readOnly
+							? {}
+							: bindRowSelection(view, state, row, selectableRows, idx);
+						return ui.row(
+							{
+								w: "full",
+								px: 8,
+								py: 2,
+								gap: 8,
+								align: "center",
+								fill,
+								...handlers,
+							},
+							[
+								ui.text(
+									rowAnchor?.oldLine !== undefined
+										? String(rowAnchor.oldLine).padStart(4, " ")
+										: "    ",
+									{ size: 11, mono: true, tabular: true, color: "text-weaker" },
+								),
+								ui.text(
+									rowAnchor?.newLine !== undefined
+										? String(rowAnchor.newLine).padStart(4, " ")
+										: "    ",
+									{ size: 11, mono: true, tabular: true, color: "text-weaker" },
+								),
+								ui.text(row.text, {
+									size: 12,
+									mono: true,
+									color,
+									grow: 1,
+									minW: 0,
+									wrap: true,
+								}),
+							],
+						);
+					},
+					{
+						inFocusedHunk,
+						isFocusedFeedbackLine:
+							isFocusedRow && state.focusedKind === "feedback",
+						scrollHere: isFocusedRow && state.focusedKind === "hunk",
+					},
 				);
 
 				if (rowAnchor) {
-					children.push(
-						...renderInlineNotesAndComposer(
-							view,
-							sessionId,
-							directory,
-							state,
-							file,
-							[row],
-							annotationsByKey,
-							commentsByKey,
-							span,
-						),
+					const extras = renderInlineNotesAndComposer(
+						view,
+						sessionId,
+						directory,
+						state,
+						file,
+						[row],
+						annotationsByKey,
+						commentsByKey,
+						span,
 					);
+					for (let eIdx = 0; eIdx < extras.length; eIdx++) {
+						const renderExtra = extras[eIdx];
+						if (renderExtra) {
+							pushItem(`un-${row.index}-${eIdx}`, renderExtra, {
+								inFocusedHunk,
+								scrollHere: isFocusedRow && state.focusedKind === "feedback",
+							});
+						}
+					}
 				}
 			}
 		}
 
-		return ui.col({ w: "full", grow: 1, scrollY: true }, children);
+		const items = rawItems.map((item, i) => {
+			if (item.inFocusedHunk) {
+				const prevIn = rawItems[i - 1]?.inFocusedHunk ?? false;
+				const nextIn = rawItems[i + 1]?.inFocusedHunk ?? false;
+				const top = prevIn ? 0 : 2;
+				const bottom = nextIn ? 0 : 2;
+				return {
+					key: item.key,
+					render: () =>
+						ui.frame(
+							{
+								direction: "col",
+								w: "full",
+								border: "accent",
+								borderSides: [top, 2, bottom, 2],
+							},
+							[item.render()],
+						),
+				};
+			}
+			if (item.isFocusedFeedbackLine) {
+				return {
+					key: item.key,
+					render: () =>
+						ui.frame(
+							{
+								direction: "col",
+								w: "full",
+								border: "accent",
+								borderSides: [0, 0, 0, 3],
+							},
+							[item.render()],
+						),
+				};
+			}
+			return { key: item.key, render: item.render };
+		});
+
+		return ui.virtualList({
+			key: `${placement}:${review.id}:${file.path}:${state.viewMode}`,
+			w: "full",
+			grow: 1,
+			minH: 0,
+			count: items.length,
+			estimatedRowHeight: 24,
+			version: `${review.id}:${file.path}:${state.viewMode}:${review.comments.length}:${review.annotations.length}:${state.focusedRowPath}:${state.focusedRowIndex ?? ""}:${state.focusedKind ?? ""}:${state.focusToken}:${span ? `${span.minIndex}-${span.maxIndex}` : ""}:${state.dragging}:${inlineEditor.Version()}:${changed.Version()}`,
+			scrollToIndex,
+			rowKey: (idx) => items[idx]?.key ?? String(idx),
+			renderRow: (idx) => items[idx]?.render() ?? ui.row({}),
+		});
 	}
+
+	function renderReviewWorkspace(
+		view: View,
+		opts: {
+			sessionId: string;
+			directory?: string;
+			state: SessionReviewState;
+			review: Review;
+			parsedFiles: ParsedFile[];
+			readOnly: boolean;
+			placement: "panel" | "inline";
+			narrow: boolean;
+		},
+	): UiNode {
+		const {
+			sessionId,
+			directory,
+			state,
+			review,
+			parsedFiles,
+			readOnly,
+			placement,
+			narrow,
+		} = opts;
+		const generalText = generalEditor.Text();
+		const counts = fileFeedbackCounts(review);
+		const totalAdd = parsedFiles.reduce((sum, file) => sum + file.additions, 0);
+		const totalDel = parsedFiles.reduce((sum, file) => sum + file.deletions, 0);
+		const generalComments = review.comments.filter(
+			(comment) => !isRangeNote(comment) && !comment.anchor,
+		);
+		const willRequestChanges =
+			review.comments.length > 0 || generalText.trim().length > 0;
+		const filteredFiles = filterReviewFiles(
+			parsedFiles,
+			counts,
+			state.fileFilter,
+		);
+		const selected =
+			filteredFiles.find((file) => file.path === state.selectedFile) ??
+			parsedFiles.find((file) => file.path === state.selectedFile) ??
+			filteredFiles[0] ??
+			parsedFiles[0];
+		const treeEntries = buildFileTree(filteredFiles, state.collapsedDirs);
+		const canExpandInline = !readOnly || hasTranscriptCard(state, review.id);
+
+		const fileTreePane = ui.col(
+			{
+				w: "full",
+				h: "full",
+				minW: 0,
+				minH: 0,
+				fill: "bg-weak",
+			},
+			[
+				ui.frame(
+					{
+						direction: "row",
+						w: "full",
+						px: 8,
+						py: 6,
+						border: "border-weak",
+						borderSides: [0, 0, 1, 0],
+					},
+					[
+						ui.frame(
+							{
+								direction: "row",
+								w: "full",
+								pad: 2,
+								gap: 2,
+								fill: "surface-1",
+								border: "border-weak",
+								borderWidth: 1,
+								radius: 6,
+							},
+							(
+								[
+									{ id: "all", label: "All" },
+									{ id: "highlighted", label: "Highlighted" },
+									{ id: "commented", label: "Comments" },
+								] as const
+							).map((item) => {
+								const active = state.fileFilter === item.id;
+								return ui.frame(
+									{
+										direction: "row",
+										grow: 1,
+										minW: 0,
+										py: 4,
+										px: 6,
+										justify: "center",
+										align: "center",
+										radius: 4,
+										fill: active ? "surface-selected" : undefined,
+										hover: active ? undefined : "surface-hover",
+										onPress: view.Handler(() => {
+											state.fileFilter = item.id;
+											changed.Fire();
+										}),
+									},
+									[
+										ui.text(item.label, {
+											size: 11,
+											weight: active ? "semibold" : "medium",
+											color: active ? "text-strong" : "text-weak",
+											truncate: true,
+										}),
+									],
+								);
+							}),
+						),
+					],
+				),
+				ui.col(
+					{
+						w: "full",
+						grow: 1,
+						minH: 0,
+						gap: 1,
+						px: 6,
+						py: 6,
+						scrollY: true,
+					},
+					treeEntries.length === 0
+						? [
+								ui.col(
+									{
+										w: "full",
+										pad: 16,
+										align: "center",
+										justify: "center",
+									},
+									[
+										ui.text("No files match this filter.", {
+											size: 12,
+											color: "text-weaker",
+										}),
+									],
+								),
+							]
+						: treeEntries.map((entry) => {
+								if (entry.kind === "folder") {
+									return ui.frame(
+										{
+											direction: "row",
+											w: "full",
+											pl: 6 + entry.depth * 14,
+											pr: 6,
+											py: 4,
+											gap: 5,
+											align: "center",
+											radius: 4,
+											hover: "surface-hover",
+											help: entry.id,
+											onPress: view.Handler(() => {
+												if (state.collapsedDirs.has(entry.id)) {
+													state.collapsedDirs.delete(entry.id);
+												} else {
+													state.collapsedDirs.add(entry.id);
+												}
+												changed.Fire();
+											}),
+										},
+										[
+											ui.text(entry.collapsed ? "▸" : "▾", {
+												size: 11,
+												color: "text-weaker",
+											}),
+											ui.text(entry.name, {
+												size: 12,
+												weight: "medium",
+												color: "text-weak",
+												truncate: true,
+												grow: 1,
+												minW: 0,
+											}),
+										],
+									);
+								}
+
+								const file = entry.file;
+								const active = file.path === selected?.path;
+								const fc = counts.get(file.path);
+								const markerColor: Color =
+									file.indicator === "A"
+										? "status-success"
+										: file.indicator === "D"
+											? "status-danger"
+											: "status-warning";
+								return ui.frame(
+									{
+										direction: "row",
+										w: "full",
+										pl: 8 + entry.depth * 14,
+										pr: 8,
+										py: 4,
+										gap: 6,
+										align: "center",
+										radius: 4,
+										fill: active ? "surface-selected" : undefined,
+										hover: active ? undefined : "surface-hover",
+										help: file.path,
+										onPress: view.Handler(() => {
+											state.selectedFile = file.path;
+											state.focusedRowPath = "";
+											state.focusedRowIndex = undefined;
+											state.focusedKind = undefined;
+											clearSelection(state);
+											changed.Fire();
+										}),
+									},
+									[
+										ui.text(file.indicator, {
+											size: 11,
+											mono: true,
+											weight: "semibold",
+											color: markerColor,
+										}),
+										ui.text(entry.name, {
+											size: 12,
+											weight: active ? "semibold" : "regular",
+											color: active ? "text-strong" : "text-base",
+											truncate: true,
+											grow: 1,
+											minW: 0,
+										}),
+										fc && fc.agent > 0
+											? ui.text(`A${fc.agent}`, {
+													size: 10,
+													mono: true,
+													color: "status-info",
+												})
+											: null,
+										fc && fc.developer > 0
+											? ui.text(`C${fc.developer}`, {
+													size: 10,
+													mono: true,
+													color: "accent",
+												})
+											: null,
+										file.additions > 0
+											? ui.text(`+${file.additions}`, {
+													size: 11,
+													mono: true,
+													tabular: true,
+													color: "status-success",
+												})
+											: null,
+										file.deletions > 0
+											? ui.text(`-${file.deletions}`, {
+													size: 11,
+													mono: true,
+													tabular: true,
+													color: "status-danger",
+												})
+											: null,
+									],
+								);
+							}),
+				),
+			],
+		);
+
+		const navFiles = filteredFiles.length > 0 ? filteredFiles : parsedFiles;
+		const hunkTargets = collectHunkTargets(navFiles);
+		const feedbackTargets = collectFeedbackTargets(navFiles, review);
+		const activeHunkIdx =
+			state.focusedRowIndex !== undefined
+				? hunkTargets.findIndex(
+						(t) =>
+							t.path === state.focusedRowPath &&
+							t.rowIndex === state.focusedRowIndex,
+					)
+				: -1;
+		const activeFeedbackIdx =
+			state.focusedRowIndex !== undefined
+				? feedbackTargets.findIndex(
+						(t) =>
+							t.path === state.focusedRowPath &&
+							t.rowIndex === state.focusedRowIndex,
+					)
+				: -1;
+
+		const diffPane = ui.col(
+			{
+				w: "full",
+				h: "full",
+				minW: 0,
+				minH: 0,
+				fill: "bg-base",
+			},
+			selected
+				? [
+						ui.frame(
+							{
+								direction: "row",
+								w: "full",
+								px: 12,
+								py: 7,
+								gap: 8,
+								align: "center",
+								fill: "surface-1",
+								border: "border-weak",
+								borderSides: [0, 0, 1, 0],
+							},
+							[
+								ui.text(selected.path, {
+									size: 12,
+									mono: true,
+									weight: "medium",
+									color: "text-strong",
+									truncate: true,
+									grow: 1,
+									minW: 0,
+									help: selected.path,
+								}),
+								ui.frame(
+									{
+										direction: "row",
+										align: "center",
+										gap: 2,
+										px: 4,
+										py: 1,
+										fill: "bg-weak",
+										border: "border-weak",
+										borderWidth: 1,
+										radius: 6,
+									},
+									[
+										ui.icon("code-lines", { size: 12, color: "text-weak" }),
+										ui.text(
+											hunkTargets.length > 0
+												? activeHunkIdx >= 0
+													? `${activeHunkIdx + 1}/${hunkTargets.length}`
+													: `${hunkTargets.length}`
+												: "0",
+											{
+												size: 11,
+												mono: true,
+												tabular: true,
+												color: "text-weak",
+											},
+										),
+										ui.button({
+											text: "↑",
+											size: "small",
+											variant: "ghost",
+											disabled: hunkTargets.length === 0,
+											help: "Previous change hunk",
+											onPress: view.Handler(() => {
+												const next = stepNavTarget(
+													hunkTargets,
+													selected.path,
+													state.focusedRowPath === selected.path
+														? state.focusedRowIndex
+														: undefined,
+													-1,
+												);
+												if (next) jumpToTarget(state, next.target, "hunk");
+											}),
+										}),
+										ui.button({
+											text: "↓",
+											size: "small",
+											variant: "ghost",
+											disabled: hunkTargets.length === 0,
+											help: "Next change hunk",
+											onPress: view.Handler(() => {
+												const next = stepNavTarget(
+													hunkTargets,
+													selected.path,
+													state.focusedRowPath === selected.path
+														? state.focusedRowIndex
+														: undefined,
+													1,
+												);
+												if (next) jumpToTarget(state, next.target, "hunk");
+											}),
+										}),
+									],
+								),
+								ui.frame(
+									{
+										direction: "row",
+										align: "center",
+										gap: 2,
+										px: 4,
+										py: 1,
+										fill: "bg-weak",
+										border: "border-weak",
+										borderWidth: 1,
+										radius: 6,
+									},
+									[
+										ui.icon("comment", { size: 12, color: "status-info" }),
+										ui.text(
+											feedbackTargets.length > 0
+												? activeFeedbackIdx >= 0
+													? `${activeFeedbackIdx + 1}/${feedbackTargets.length}`
+													: `${feedbackTargets.length}`
+												: "0",
+											{
+												size: 11,
+												mono: true,
+												tabular: true,
+												color: "text-weak",
+											},
+										),
+										ui.button({
+											text: "↑",
+											size: "small",
+											variant: "ghost",
+											disabled: feedbackTargets.length === 0,
+											help: "Previous comment or agent note",
+											onPress: view.Handler(() => {
+												const next = stepNavTarget(
+													feedbackTargets,
+													selected.path,
+													state.focusedRowPath === selected.path
+														? state.focusedRowIndex
+														: undefined,
+													-1,
+												);
+												if (next) jumpToTarget(state, next.target, "feedback");
+											}),
+										}),
+										ui.button({
+											text: "↓",
+											size: "small",
+											variant: "ghost",
+											disabled: feedbackTargets.length === 0,
+											help: "Next comment or agent note",
+											onPress: view.Handler(() => {
+												const next = stepNavTarget(
+													feedbackTargets,
+													selected.path,
+													state.focusedRowPath === selected.path
+														? state.focusedRowIndex
+														: undefined,
+													1,
+												);
+												if (next) jumpToTarget(state, next.target, "feedback");
+											}),
+										}),
+									],
+								),
+								ui.segmented({
+									value: state.viewMode,
+									items: [
+										{ id: "unified", label: "Unified" },
+										{ id: "split", label: "Split" },
+									],
+									onChange: view.Handler((ev) => {
+										state.viewMode = ev.value === "split" ? "split" : "unified";
+										changed.Fire();
+									}),
+								}),
+							],
+						),
+						renderDiffFile(
+							view,
+							sessionId,
+							directory,
+							state,
+							review,
+							selected,
+							readOnly,
+							placement,
+						),
+					]
+				: [
+						ui.col(
+							{
+								w: "full",
+								grow: 1,
+								align: "center",
+								justify: "center",
+							},
+							[
+								ui.text("Select a file to inspect its changes.", {
+									size: 12,
+									color: "text-weak",
+								}),
+							],
+						),
+					],
+		);
+
+		const quickDecisionButtons = ui.row({ gap: 6, align: "center" }, [
+			!willRequestChanges
+				? ui.button({
+						text: "Create PR",
+						size: "small",
+						variant: "outline",
+						disabled: state.busy,
+						onPress: view.Handler(() =>
+							finishAndCreatePR(sessionId, directory),
+						),
+					})
+				: null,
+			ui.button({
+				text: willRequestChanges ? "Request Changes" : "Accept",
+				size: "small",
+				variant: willRequestChanges ? "danger" : "primary",
+				disabled: state.busy,
+				onPress: view.Handler(() => finishReview(sessionId, directory)),
+			}),
+		]);
+
+		const overviewHeaderRow =
+			placement === "panel"
+				? ui.row({ w: "full", gap: 8, align: "center" }, [
+						ui.frame(
+							{
+								direction: "row",
+								px: 6,
+								py: 3,
+								gap: 6,
+								align: "center",
+								radius: 4,
+								hover: "surface-hover",
+								onPress: view.Handler(() => {
+									state.generalCollapsed = !state.generalCollapsed;
+									changed.Fire();
+								}),
+							},
+							[
+								ui.text(state.generalCollapsed ? "▸" : "▾", {
+									size: 12,
+									color: "text-weak",
+								}),
+								ui.text("Developer Review", {
+									size: 13,
+									weight: "semibold",
+									color: "text-strong",
+								}),
+							],
+						),
+						ui.badge({ text: review.scope, variant: "accent" }),
+						ui.row({ gap: 6, align: "center" }, [
+							totalAdd > 0
+								? ui.text(`+${totalAdd}`, {
+										size: 11,
+										mono: true,
+										tabular: true,
+										color: "status-success",
+									})
+								: null,
+							totalDel > 0
+								? ui.text(`-${totalDel}`, {
+										size: 11,
+										mono: true,
+										tabular: true,
+										color: "status-danger",
+									})
+								: null,
+						]),
+						ui.spacer(),
+						canExpandInline
+							? ui.button({
+									text: "In Transcript",
+									size: "small",
+									variant: "ghost",
+									onPress: view.Handler(() => {
+										expandInlineReview(sessionId, review.id, directory);
+									}),
+								})
+							: null,
+						readOnly
+							? ui.row({ gap: 6, align: "center" }, [
+									ui.badge(statusBadgeProps(review.status ?? "accepted")),
+									ui.button({
+										text: state.review ? "Back to Live" : "Close",
+										size: "small",
+										variant: "ghost",
+										onPress: view.Handler(() => {
+											clearViewing(state);
+											state.selectedFile = state.parsedFiles[0]?.path ?? "";
+											clearSelection(state);
+											changed.Fire();
+										}),
+									}),
+								])
+							: state.generalCollapsed
+								? quickDecisionButtons
+								: null,
+					])
+				: ui.row({ w: "full", gap: 8, align: "center" }, [
+						ui.frame(
+							{
+								direction: "row",
+								px: 6,
+								py: 3,
+								gap: 6,
+								align: "center",
+								radius: 4,
+								hover: "surface-hover",
+								onPress: view.Handler(() => {
+									state.generalCollapsed = !state.generalCollapsed;
+									changed.Fire();
+								}),
+							},
+							[
+								ui.text(state.generalCollapsed ? "▸" : "▾", {
+									size: 12,
+									color: "text-weak",
+								}),
+								ui.text("Overview", {
+									size: 12,
+									weight: "semibold",
+									color: "text-strong",
+								}),
+							],
+						),
+						ui.badge({ text: review.scope, variant: "accent" }),
+						ui.spacer(),
+						!readOnly && state.generalCollapsed ? quickDecisionButtons : null,
+					]);
+
+		const splitPane =
+			placement === "panel"
+				? ui.splitPane(
+						{
+							w: "full",
+							grow: 1,
+							minH: 0,
+							dir: narrow ? "vertical" : "horizontal",
+							size: narrow ? state.narrowTreeHeight : state.treeWidth,
+							minSize: narrow ? 120 : 180,
+							maxSize: narrow ? 360 : 560,
+							onResize: view.Handler((ev) => {
+								if (typeof ev.size === "number") {
+									if (narrow) state.narrowTreeHeight = ev.size;
+									else state.treeWidth = ev.size;
+									changed.Fire();
+								}
+							}),
+						},
+						[fileTreePane, diffPane],
+					)
+				: ui.splitPane(
+						{
+							w: "full",
+							h: 460,
+							minH: 320,
+							dir: "horizontal",
+							size: Math.min(state.treeWidth, 420),
+							minSize: 180,
+							maxSize: 420,
+							onResize: view.Handler((ev) => {
+								if (typeof ev.size === "number") {
+									state.treeWidth = ev.size;
+									changed.Fire();
+								}
+							}),
+						},
+						[fileTreePane, diffPane],
+					);
+
+		return ui.col(
+			placement === "panel"
+				? { w: "full", h: "full", fill: "bg-base" }
+				: { w: "full", fill: "bg-base" },
+			[
+				// Header & collapsible overview section
+				ui.frame(
+					{
+						direction: "col",
+						w: "full",
+						px: placement === "panel" ? 20 : 14,
+						py: placement === "panel" ? 12 : 10,
+						gap: 10,
+						fill: "surface-1",
+						border: "border-weak",
+						borderSides: [0, 0, 1, 0],
+					},
+					[
+						overviewHeaderRow,
+						state.error
+							? ui.text(state.error, {
+									size: 12,
+									color: "status-danger",
+								})
+							: null,
+						state.generalCollapsed
+							? null
+							: ui.col({ w: "full", px: 6, gap: 10, pt: 2 }, [
+									ui.markdown({
+										source: review.summary,
+										size: "small",
+										w: "full",
+									}),
+									readOnly
+										? null
+										: ui.field({
+												editor: generalEditor,
+												placeholder:
+													"General feedback draft (leave empty to accept, or type to request changes)…",
+												multiline: true,
+												minH: 64,
+												w: "full",
+											}),
+									...generalComments.map((note) =>
+										ui.row({ w: "full", gap: 8, align: "start" }, [
+											ui.badge({ text: "General", variant: "accent" }),
+											ui.markdown({
+												source: note.text,
+												size: "small",
+												grow: 1,
+												minW: 0,
+											}),
+										]),
+									),
+									readOnly
+										? null
+										: ui.row({ w: "full", justify: "end", gap: 8 }, [
+												!willRequestChanges
+													? ui.button({
+															text: "Create PR",
+															size: "small",
+															variant: "outline",
+															disabled: state.busy,
+															onPress: view.Handler(() =>
+																finishAndCreatePR(sessionId, directory),
+															),
+														})
+													: null,
+												ui.button({
+													text: willRequestChanges
+														? "Request Changes"
+														: "Accept",
+													size: "small",
+													variant: willRequestChanges ? "danger" : "primary",
+													disabled: state.busy,
+													onPress: view.Handler(() =>
+														finishReview(sessionId, directory),
+													),
+												}),
+											]),
+								]),
+					],
+				),
+				// Resizable body
+				splitPane,
+			],
+		);
+	}
+
+	ctx.AddSlot({
+		id: "transcript-review-summary",
+		at: "session.message.footer",
+		order: 15,
+		render: (view, props) => {
+			const state = getState(props.sessionId);
+			if (!state.loading && state.attempt === 0) {
+				loadPending(props.sessionId);
+			}
+			const matches = state.history.filter(
+				(entry) =>
+					entry.messageID === props.messageId && entry.id !== state.review?.id,
+			);
+			if (matches.length === 0) return null;
+			const key = matches
+				.map(
+					(m) =>
+						`${m.id}:${m.status}:${m.stats.files}:${m.stats.comments}:${m.stats.annotations}:${state.expandedReviewId === m.id ? 1 : 0}`,
+				)
+				.join("|");
+			return view.Memo(
+				`dev-review-msg-${props.messageId}`,
+				`${key}:${changed.Version()}`,
+				() =>
+					ui.col(
+						{ w: "full", gap: 6, pt: 6 },
+						matches.map((entry) => {
+							const badge = statusBadgeProps(entry.status);
+							const s = entry.stats;
+							const isExpanded = state.expandedReviewId === entry.id;
+							const resolvedReview =
+								state.viewingReview?.id === entry.id
+									? state.viewingReview
+									: null;
+							const resolvedFiles =
+								state.viewingReview?.id === entry.id
+									? state.viewingParsedFiles
+									: [];
+
+							const headerRow = ui.row(
+								{
+									w: "full",
+									px: 12,
+									py: 8,
+									gap: 8,
+									align: "center",
+									fill:
+										entry.status === "pending" ? "status-info-bg" : "surface-1",
+								},
+								[
+									ui.frame(
+										{
+											direction: "row",
+											grow: 1,
+											minW: 0,
+											gap: 8,
+											align: "center",
+											onPress: view.Handler(() => {
+												if (isExpanded) {
+													collapseInlineReview(props.sessionId, entry.id);
+												} else {
+													expandInlineReview(props.sessionId, entry.id);
+												}
+											}),
+										},
+										[
+											ui.text(isExpanded ? "▾" : "▸", {
+												size: 12,
+												color: "text-weak",
+											}),
+											ui.icon("review", {
+												size: 14,
+												color:
+													entry.status === "pending"
+														? "status-info"
+														: entry.status === "accepted"
+															? "status-success"
+															: entry.status === "changes_requested"
+																? "status-warning"
+																: "icon-weak",
+											}),
+											ui.badge(badge),
+											ui.text(`${s.files} file${s.files === 1 ? "" : "s"}`, {
+												size: 12,
+												color: "text-base",
+											}),
+											s.additions > 0
+												? ui.text(`+${s.additions}`, {
+														size: 11,
+														mono: true,
+														tabular: true,
+														color: "status-success",
+													})
+												: null,
+											s.deletions > 0
+												? ui.text(`-${s.deletions}`, {
+														size: 11,
+														mono: true,
+														tabular: true,
+														color: "status-danger",
+													})
+												: null,
+											s.annotations > 0
+												? ui.badge({
+														text: `${s.annotations} note${s.annotations === 1 ? "" : "s"}`,
+														variant: "neutral",
+													})
+												: null,
+											s.comments > 0
+												? ui.badge({
+														text: `${s.comments} comment${s.comments === 1 ? "" : "s"}`,
+														variant: "warning",
+													})
+												: null,
+											ui.spacer(),
+										],
+									),
+									ui.button({
+										text: "Sidebar",
+										icon: "layout-right",
+										size: "small",
+										variant: "ghost",
+										onPress: view.Handler(() => {
+											openReviewInSidebar(props.sessionId, entry.id);
+										}),
+									}),
+									ui.button({
+										text: isExpanded ? "Collapse" : "Expand",
+										size: "small",
+										variant:
+											!isExpanded && entry.status === "pending"
+												? "primary"
+												: "ghost",
+										onPress: view.Handler(() => {
+											if (isExpanded) {
+												collapseInlineReview(props.sessionId, entry.id);
+											} else {
+												expandInlineReview(props.sessionId, entry.id);
+											}
+										}),
+									}),
+								],
+							);
+
+							let expandedBody: UiNode | null = null;
+							if (isExpanded) {
+								if (!resolvedReview && (state.viewLoading || state.loading)) {
+									expandedBody = ui.col(
+										{
+											w: "full",
+											h: 180,
+											align: "center",
+											justify: "center",
+											gap: 8,
+											fill: "bg-base",
+										},
+										[
+											ui.loader({ size: 16 }),
+											ui.text("Loading review snapshot…", {
+												size: 12,
+												color: "text-weak",
+											}),
+										],
+									);
+								} else if (resolvedReview) {
+									expandedBody = renderReviewWorkspace(view, {
+										sessionId: props.sessionId,
+										state,
+										review: resolvedReview,
+										parsedFiles: resolvedFiles,
+										readOnly: true,
+										placement: "inline",
+										narrow: false,
+									});
+								} else {
+									expandedBody = ui.col(
+										{
+											w: "full",
+											pad: 16,
+											align: "center",
+											justify: "center",
+											gap: 6,
+											fill: "bg-base",
+										},
+										[
+											ui.text("Review details are not currently loaded.", {
+												size: 12,
+												color: "text-weak",
+											}),
+											ui.button({
+												text: "Retry",
+												size: "small",
+												variant: "ghost",
+												onPress: view.Handler(() => {
+													expandInlineReview(props.sessionId, entry.id);
+												}),
+											}),
+										],
+									);
+								}
+							}
+
+							return ui.frame(
+								{
+									direction: "col",
+									w: "full",
+									fill: "bg-base",
+									border:
+										entry.status === "pending" ? "status-info" : "border-weak",
+									borderWidth: 1,
+									radius: 8,
+								},
+								[
+									headerRow,
+									expandedBody
+										? ui.frame(
+												{
+													direction: "col",
+													w: "full",
+													border: "border-weak",
+													borderSides: [1, 0, 0, 0],
+												},
+												[expandedBody],
+											)
+										: null,
+								],
+							);
+						}),
+					),
+			);
+		},
+	});
+
+	ctx.AddSlot({
+		id: "pending-banner",
+		at: "composer.before",
+		order: 10,
+		render: (view, props) => {
+			const sessionId = props.sessionId ?? Sessions.Routed()?.id;
+			if (!sessionId) return null;
+			const state = getState(sessionId);
+			if (!state.review && !state.loading && state.attempt === 0) {
+				loadPending(sessionId, props.directory);
+			}
+			const review = state.review;
+			if (!review) return null;
+			const isExpanded = state.expandedReviewId === review.id;
+			if (isExpanded) {
+				syncEditorsForSession(sessionId);
+			}
+			const editorVersions = isExpanded
+				? `${generalEditor.Version()}:${inlineEditor.Version()}`
+				: "";
+			const totalAdd = state.parsedFiles.reduce(
+				(sum, file) => sum + file.additions,
+				0,
+			);
+			const totalDel = state.parsedFiles.reduce(
+				(sum, file) => sum + file.deletions,
+				0,
+			);
+			return view.Memo(
+				"dev-review-banner",
+				`${sessionId}:${review.id}:${review.comments.length}:${review.annotations.length}:${isExpanded}:${editorVersions}:${changed.Version()}`,
+				() => {
+					const headerRow = ui.row(
+						{
+							w: "full",
+							px: 12,
+							py: 8,
+							gap: 8,
+							align: "center",
+							fill: "status-info-bg",
+						},
+						[
+							ui.frame(
+								{
+									direction: "row",
+									grow: 1,
+									minW: 0,
+									gap: 8,
+									align: "center",
+									onPress: view.Handler(() => {
+										if (isExpanded) {
+											collapseInlineReview(sessionId, review.id);
+										} else {
+											expandInlineReview(sessionId, review.id, props.directory);
+										}
+									}),
+								},
+								[
+									ui.text(isExpanded ? "▾" : "▸", {
+										size: 12,
+										color: "text-weak",
+									}),
+									ui.icon("review", { size: 14, color: "status-info" }),
+									ui.text("Developer review awaiting decision", {
+										size: 12,
+										weight: "semibold",
+										color: "text-strong",
+									}),
+									ui.badge({
+										text: `${review.files.length} file${review.files.length === 1 ? "" : "s"}`,
+										variant: "neutral",
+									}),
+									totalAdd > 0
+										? ui.text(`+${totalAdd}`, {
+												size: 11,
+												mono: true,
+												tabular: true,
+												color: "status-success",
+											})
+										: null,
+									totalDel > 0
+										? ui.text(`-${totalDel}`, {
+												size: 11,
+												mono: true,
+												tabular: true,
+												color: "status-danger",
+											})
+										: null,
+									review.annotations.length > 0
+										? ui.badge({
+												text: `${review.annotations.length} note${review.annotations.length === 1 ? "" : "s"}`,
+												variant: "neutral",
+											})
+										: null,
+									review.comments.length > 0
+										? ui.badge({
+												text: `${review.comments.length} comment${review.comments.length === 1 ? "" : "s"}`,
+												variant: "warning",
+											})
+										: null,
+									ui.spacer(),
+								],
+							),
+							ui.button({
+								text: "Sidebar",
+								icon: "layout-right",
+								size: "small",
+								variant: "ghost",
+								onPress: view.Handler(() => {
+									openReviewInSidebar(sessionId, review.id, props.directory);
+								}),
+							}),
+							ui.button({
+								text: isExpanded ? "Collapse" : "Expand",
+								size: "small",
+								variant: isExpanded ? "ghost" : "primary",
+								onPress: view.Handler(() => {
+									if (isExpanded) {
+										collapseInlineReview(sessionId, review.id);
+									} else {
+										expandInlineReview(sessionId, review.id, props.directory);
+									}
+								}),
+							}),
+						],
+					);
+
+					return ui.frame(
+						{
+							direction: "col",
+							w: "full",
+							fill: "bg-base",
+							border: "status-info",
+							borderWidth: 1,
+							radius: 8,
+						},
+						[
+							headerRow,
+							isExpanded
+								? ui.frame(
+										{
+											direction: "col",
+											w: "full",
+											border: "border-weak",
+											borderSides: [1, 0, 0, 0],
+										},
+										[
+											renderReviewWorkspace(view, {
+												sessionId,
+												directory: props.directory,
+												state,
+												review,
+												parsedFiles: state.parsedFiles,
+												readOnly: false,
+												placement: "inline",
+												narrow: false,
+											}),
+										],
+									)
+								: null,
+						],
+					);
+				},
+			);
+		},
+	});
 
 	ctx.AddPanel({
 		id: "main",
@@ -962,19 +2434,34 @@ export default plugin.defineWindow((ctx) => {
 		render: (view, props) => {
 			const state = getState(props.sessionId);
 			syncEditorsForSession(props.sessionId);
-			if (!state.review && !state.loading && state.attempt === 0) {
+			if (
+				!state.review &&
+				!state.viewingReview &&
+				!state.loading &&
+				state.attempt === 0
+			) {
 				loadPending(props.sessionId, props.directory);
 			}
-			const review = state.review;
-			const generalText = generalEditor.Text();
+			const isViewingHistory = Boolean(
+				state.viewingReview && state.viewingReview.id !== state.review?.id,
+			);
+			const review = isViewingHistory ? state.viewingReview : state.review;
+			const parsedFiles = isViewingHistory
+				? state.viewingParsedFiles
+				: state.parsedFiles;
+			const isExpandedInline = Boolean(
+				review &&
+					state.expandedReviewId === review.id &&
+					(!isViewingHistory || hasTranscriptCard(state, review.id)),
+			);
 			const editorVersions = `${generalEditor.Version()}:${inlineEditor.Version()}`;
 			const draftKey = `${state.draftStart ? anchorKey(state.draftStart) : ""}:${state.draftEnd ? anchorKey(state.draftEnd) : ""}:${state.dragging}`;
 			const collapsedKey = [...state.collapsedDirs].sort().join(",");
 			return view.Memo(
 				"dev-review-panel",
-				`${props.sessionId}:${props.width}:${state.loading}:${state.busy}:${state.error}:${review?.id ?? ""}:${review?.comments.length ?? 0}:${state.selectedFile}:${state.viewMode}:${state.fileFilter}:${state.treeWidth}:${state.narrowTreeHeight}:${state.generalCollapsed}:${collapsedKey}:${draftKey}:${editorVersions}:${changed.Version()}`,
+				`${props.sessionId}:${props.width}:${state.loading}:${state.viewLoading}:${state.busy}:${state.error}:${isViewingHistory}:${isExpandedInline}:${review?.id ?? ""}:${review?.status ?? ""}:${review?.comments.length ?? 0}:${state.selectedFile}:${state.viewMode}:${state.fileFilter}:${state.treeWidth}:${state.narrowTreeHeight}:${state.generalCollapsed}:${collapsedKey}:${draftKey}:${editorVersions}:${changed.Version()}`,
 				() => {
-					if (state.loading && !review) {
+					if ((state.loading || state.viewLoading) && !review) {
 						return ui.col(
 							{
 								w: "full",
@@ -1028,468 +2515,53 @@ export default plugin.defineWindow((ctx) => {
 							],
 						);
 					}
-
-					const counts = fileFeedbackCounts(review);
-					const totalAdd = state.parsedFiles.reduce(
-						(sum, file) => sum + file.additions,
-						0,
-					);
-					const totalDel = state.parsedFiles.reduce(
-						(sum, file) => sum + file.deletions,
-						0,
-					);
-					const generalComments = review.comments.filter(
-						(comment) => !isRangeNote(comment) && !comment.anchor,
-					);
-					const willRequestChanges =
-						review.comments.length > 0 || generalText.trim().length > 0;
-					const filteredFiles = filterReviewFiles(
-						state.parsedFiles,
-						counts,
-						state.fileFilter,
-					);
-					const selected =
-						filteredFiles.find((file) => file.path === state.selectedFile) ??
-						state.parsedFiles.find(
-							(file) => file.path === state.selectedFile,
-						) ??
-						filteredFiles[0] ??
-						state.parsedFiles[0];
-					const narrow = props.width < 680;
-					const treeEntries = buildFileTree(filteredFiles, state.collapsedDirs);
-
-					const fileTreePane = ui.col(
-						{
-							w: "full",
-							h: "full",
-							minW: 0,
-							minH: 0,
-							fill: "bg-weak",
-						},
-						[
-							ui.frame(
-								{
-									direction: "row",
-									w: "full",
-									px: 8,
-									py: 6,
-									border: "border-weak",
-									borderSides: [0, 0, 1, 0],
-								},
-								[
-									ui.frame(
-										{
-											direction: "row",
-											w: "full",
-											pad: 2,
-											gap: 2,
-											fill: "surface-1",
-											border: "border-weak",
-											borderWidth: 1,
-											radius: 6,
-										},
-										(
-											[
-												{ id: "all", label: "All" },
-												{ id: "highlighted", label: "Highlighted" },
-												{ id: "commented", label: "Comments" },
-											] as const
-										).map((item) => {
-											const active = state.fileFilter === item.id;
-											return ui.frame(
-												{
-													direction: "row",
-													grow: 1,
-													minW: 0,
-													py: 4,
-													px: 6,
-													justify: "center",
-													align: "center",
-													radius: 4,
-													fill: active ? "surface-selected" : undefined,
-													hover: active ? undefined : "surface-hover",
-													onPress: view.Handler(() => {
-														state.fileFilter = item.id;
-														changed.Fire();
-													}),
-												},
-												[
-													ui.text(item.label, {
-														size: 11,
-														weight: active ? "semibold" : "medium",
-														color: active ? "text-strong" : "text-weak",
-														truncate: true,
-													}),
-												],
-											);
-										}),
-									),
-								],
-							),
-							ui.col(
-								{
-									w: "full",
-									grow: 1,
-									minH: 0,
-									gap: 1,
-									px: 6,
-									py: 6,
-									scrollY: true,
-								},
-								treeEntries.length === 0
-									? [
-											ui.col(
-												{
-													w: "full",
-													pad: 16,
-													align: "center",
-													justify: "center",
-												},
-												[
-													ui.text("No files match this filter.", {
-														size: 12,
-														color: "text-weaker",
-													}),
-												],
-											),
-										]
-									: treeEntries.map((entry) => {
-											if (entry.kind === "folder") {
-												return ui.frame(
-													{
-														direction: "row",
-														w: "full",
-														pl: 6 + entry.depth * 14,
-														pr: 6,
-														py: 4,
-														gap: 5,
-														align: "center",
-														radius: 4,
-														hover: "surface-hover",
-														help: entry.id,
-														onPress: view.Handler(() => {
-															if (state.collapsedDirs.has(entry.id)) {
-																state.collapsedDirs.delete(entry.id);
-															} else {
-																state.collapsedDirs.add(entry.id);
-															}
-															changed.Fire();
-														}),
-													},
-													[
-														ui.text(entry.collapsed ? "▸" : "▾", {
-															size: 11,
-															color: "text-weaker",
-														}),
-														ui.text(entry.name, {
-															size: 12,
-															weight: "medium",
-															color: "text-weak",
-															truncate: true,
-															grow: 1,
-															minW: 0,
-														}),
-													],
-												);
-											}
-
-											const file = entry.file;
-											const active = file.path === selected?.path;
-											const fc = counts.get(file.path);
-											const markerColor: Color =
-												file.indicator === "A"
-													? "status-success"
-													: file.indicator === "D"
-														? "status-danger"
-														: "status-warning";
-											return ui.frame(
-												{
-													direction: "row",
-													w: "full",
-													pl: 8 + entry.depth * 14,
-													pr: 8,
-													py: 4,
-													gap: 6,
-													align: "center",
-													radius: 4,
-													fill: active ? "surface-selected" : undefined,
-													hover: active ? undefined : "surface-hover",
-													help: file.path,
-													onPress: view.Handler(() => {
-														state.selectedFile = file.path;
-														clearSelection(state);
-														changed.Fire();
-													}),
-												},
-												[
-													ui.text(file.indicator, {
-														size: 11,
-														mono: true,
-														weight: "semibold",
-														color: markerColor,
-													}),
-													ui.text(entry.name, {
-														size: 12,
-														weight: active ? "semibold" : "regular",
-														color: active ? "text-strong" : "text-base",
-														truncate: true,
-														grow: 1,
-														minW: 0,
-													}),
-													fc && fc.agent > 0
-														? ui.text(`A${fc.agent}`, {
-																size: 10,
-																mono: true,
-																color: "status-info",
-															})
-														: null,
-													fc && fc.developer > 0
-														? ui.text(`C${fc.developer}`, {
-																size: 10,
-																mono: true,
-																color: "accent",
-															})
-														: null,
-													file.additions > 0
-														? ui.text(`+${file.additions}`, {
-																size: 11,
-																mono: true,
-																tabular: true,
-																color: "status-success",
-															})
-														: null,
-													file.deletions > 0
-														? ui.text(`-${file.deletions}`, {
-																size: 11,
-																mono: true,
-																tabular: true,
-																color: "status-danger",
-															})
-														: null,
-												],
-											);
-										}),
-							),
-						],
-					);
-
-					const diffPane = ui.col(
-						{
-							w: "full",
-							h: "full",
-							minW: 0,
-							minH: 0,
-							fill: "bg-base",
-						},
-						selected
-							? [
-									ui.frame(
-										{
-											direction: "row",
-											w: "full",
-											px: 12,
-											py: 7,
-											gap: 8,
-											align: "center",
-											fill: "surface-1",
-											border: "border-weak",
-											borderSides: [0, 0, 1, 0],
-										},
-										[
-											ui.text(selected.path, {
-												size: 12,
-												mono: true,
-												weight: "medium",
-												color: "text-strong",
-												truncate: true,
-												grow: 1,
-												minW: 0,
-												help: selected.path,
-											}),
-											ui.segmented({
-												value: state.viewMode,
-												items: [
-													{ id: "unified", label: "Unified" },
-													{ id: "split", label: "Split" },
-												],
-												onChange: view.Handler((ev) => {
-													state.viewMode =
-														ev.value === "split" ? "split" : "unified";
-													changed.Fire();
-												}),
-											}),
-										],
-									),
-									renderDiffFile(
-										view,
-										props.sessionId,
-										props.directory,
-										state,
-										review,
-										selected,
-									),
-								]
-							: [
-									ui.col(
-										{
-											w: "full",
-											grow: 1,
-											align: "center",
-											justify: "center",
-										},
-										[
-											ui.text("Select a file to inspect its changes.", {
-												size: 12,
-												color: "text-weak",
-											}),
-										],
-									),
-								],
-					);
-
-					return ui.col({ w: "full", h: "full", fill: "bg-base" }, [
-						// Header & collapsible overview section
-						ui.frame(
+					if (isExpandedInline) {
+						return ui.col(
 							{
-								direction: "col",
 								w: "full",
-								px: 20,
-								py: 12,
-								gap: 12,
-								fill: "surface-1",
-								border: "border-weak",
-								borderSides: [0, 0, 1, 0],
+								h: "full",
+								pad: 20,
+								align: "center",
+								justify: "center",
+								gap: 10,
+								fill: "bg-base",
 							},
 							[
-								ui.row({ w: "full", gap: 8, align: "center" }, [
-									ui.frame(
-										{
-											direction: "row",
-											px: 6,
-											py: 3,
-											gap: 6,
-											align: "center",
-											radius: 4,
-											hover: "surface-hover",
-											onPress: view.Handler(() => {
-												state.generalCollapsed = !state.generalCollapsed;
-												changed.Fire();
-											}),
-										},
-										[
-											ui.text(state.generalCollapsed ? "▸" : "▾", {
-												size: 12,
-												color: "text-weak",
-											}),
-											ui.text("Developer Review", {
-												size: 13,
-												weight: "semibold",
-												color: "text-strong",
-											}),
-										],
-									),
-									ui.badge({ text: review.scope, variant: "accent" }),
-									ui.row({ gap: 6, align: "center" }, [
-										totalAdd > 0
-											? ui.text(`+${totalAdd}`, {
-													size: 11,
-													mono: true,
-													tabular: true,
-													color: "status-success",
-												})
-											: null,
-										totalDel > 0
-											? ui.text(`-${totalDel}`, {
-													size: 11,
-													mono: true,
-													tabular: true,
-													color: "status-danger",
-												})
-											: null,
-									]),
-									ui.spacer(),
-									state.generalCollapsed
-										? ui.button({
-												text: willRequestChanges ? "Request Changes" : "Accept",
-												size: "small",
-												variant: willRequestChanges ? "danger" : "primary",
-												disabled: state.busy,
-												onPress: view.Handler(() =>
-													finishReview(props.sessionId, props.directory),
-												),
-											})
-										: null,
-								]),
-								state.error
-									? ui.text(state.error, {
-											size: 12,
-											color: "status-danger",
-										})
-									: null,
-								state.generalCollapsed
-									? null
-									: ui.col({ w: "full", px: 8, gap: 12, pt: 2 }, [
-											ui.markdown({
-												source: review.summary,
-												size: "small",
-												w: "full",
-											}),
-											ui.field({
-												editor: generalEditor,
-												placeholder:
-													"General feedback draft (leave empty to accept, or type to request changes)…",
-												multiline: true,
-												minH: 68,
-												w: "full",
-											}),
-											...generalComments.map((note) =>
-												ui.row({ w: "full", gap: 8, align: "start" }, [
-													ui.badge({ text: "General", variant: "accent" }),
-													ui.markdown({
-														source: note.text,
-														size: "small",
-														grow: 1,
-														minW: 0,
-													}),
-												]),
-											),
-											ui.row({ w: "full", justify: "end" }, [
-												ui.button({
-													text: willRequestChanges
-														? "Request Changes"
-														: "Accept",
-													size: "small",
-													variant: willRequestChanges ? "danger" : "primary",
-													disabled: state.busy,
-													onPress: view.Handler(() =>
-														finishReview(props.sessionId, props.directory),
-													),
-												}),
-											]),
-										]),
-							],
-						),
-						// Resizable body
-						ui.splitPane(
-							{
-								w: "full",
-								grow: 1,
-								minH: 0,
-								dir: narrow ? "vertical" : "horizontal",
-								size: narrow ? state.narrowTreeHeight : state.treeWidth,
-								minSize: narrow ? 120 : 180,
-								maxSize: narrow ? 360 : 560,
-								onResize: view.Handler((ev) => {
-									if (typeof ev.size === "number") {
-										if (narrow) state.narrowTreeHeight = ev.size;
-										else state.treeWidth = ev.size;
-										changed.Fire();
-									}
+								ui.icon("review", { size: 24, color: "status-info" }),
+								ui.text(
+									"This review is currently expanded in the transcript.",
+									{
+										size: 13,
+										color: "text-weak",
+									},
+								),
+								ui.button({
+									text: "Move to Sidebar",
+									icon: "layout-right",
+									size: "small",
+									variant: "primary",
+									onPress: view.Handler(() => {
+										openReviewInSidebar(
+											props.sessionId,
+											review.id,
+											props.directory,
+										);
+									}),
 								}),
-							},
-							[fileTreePane, diffPane],
-						),
-					]);
+							],
+						);
+					}
+
+					return renderReviewWorkspace(view, {
+						sessionId: props.sessionId,
+						directory: props.directory,
+						state,
+						review,
+						parsedFiles,
+						readOnly: isViewingHistory,
+						placement: "panel",
+						narrow: props.width < 680,
+					});
 				},
 			);
 		},

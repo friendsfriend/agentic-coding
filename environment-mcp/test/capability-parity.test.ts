@@ -3,6 +3,8 @@ import fs from "node:fs";
 import type { GitDiffSide } from "../src/domain/git-status.ts";
 import {
 	createCapabilities,
+	ENVIRONMENT_APPLICATIONS_APP_URI,
+	ENVIRONMENT_LAUNCH_APP_URI,
 	type EnvironmentCapabilities,
 } from "../src/interface/capabilities.ts";
 import { describeAction } from "../src/interface/descriptors.ts";
@@ -314,6 +316,18 @@ test("MCP and UI expose exactly the same capabilities from one registry", async 
 	expect(new Set(names).size).toBe(names.length);
 	expect(names).toContain("env_refresh");
 	expect(names).toContain("env_notifications");
+	expect(mcp.find((tool) => tool.name === "env_list")?.config._meta).toEqual({
+		ui: {
+			resourceUri: ENVIRONMENT_APPLICATIONS_APP_URI,
+			visibility: ["model", "app"],
+		},
+	});
+	expect(mcp.find((tool) => tool.name === "env_launch")?.config._meta).toEqual({
+		ui: {
+			resourceUri: ENVIRONMENT_LAUNCH_APP_URI,
+			visibility: ["model", "app"],
+		},
+	});
 	expect(names).toContain("env_acknowledge_notification");
 	expect(names).toContain("env_container_stats");
 	expect(names).toContain("env_providers");

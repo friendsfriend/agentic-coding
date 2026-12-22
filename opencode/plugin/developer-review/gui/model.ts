@@ -26,14 +26,82 @@ export interface ReviewAnnotation {
 	readonly text: string;
 }
 
+export type ReviewStatus =
+	| "pending"
+	| "accepted"
+	| "changes_requested"
+	| "cancelled";
+
+export interface ReviewStats {
+	readonly files: number;
+	readonly additions: number;
+	readonly deletions: number;
+	readonly annotations: number;
+	readonly comments: number;
+}
+
+export interface ReviewSummary {
+	readonly id: string;
+	readonly messageID?: string;
+	readonly scope: string;
+	readonly summary: string;
+	readonly status: ReviewStatus;
+	readonly stats: ReviewStats;
+}
+
 export interface Review {
 	readonly id: string;
+	readonly messageID?: string;
+	readonly status?: ReviewStatus;
 	readonly scope: string;
 	readonly baseline: string;
 	readonly summary: string;
 	readonly files: readonly { readonly path: string; readonly patch: string }[];
 	readonly annotations: readonly ReviewAnnotation[];
 	readonly comments: readonly ReviewComment[];
+}
+
+export function parseReviewSummaryList(raw: unknown): ReviewSummary[] {
+	if (!Array.isArray(raw)) return [];
+	const out: ReviewSummary[] = [];
+	for (const entry of raw) {
+		if (!entry || typeof entry !== "object") continue;
+		const item = entry as Partial<ReviewSummary>;
+		if (
+			typeof item.id !== "string" ||
+			typeof item.scope !== "string" ||
+			typeof item.summary !== "string" ||
+			!item.stats ||
+			typeof item.stats !== "object"
+		) {
+			continue;
+		}
+		const status: ReviewStatus =
+			item.status === "accepted" ||
+			item.status === "changes_requested" ||
+			item.status === "cancelled"
+				? item.status
+				: "pending";
+		const stats = item.stats as Partial<ReviewStats>;
+		out.push({
+			id: item.id,
+			...(typeof item.messageID === "string"
+				? { messageID: item.messageID }
+				: {}),
+			scope: item.scope,
+			summary: item.summary,
+			status,
+			stats: {
+				files: typeof stats.files === "number" ? stats.files : 0,
+				additions: typeof stats.additions === "number" ? stats.additions : 0,
+				deletions: typeof stats.deletions === "number" ? stats.deletions : 0,
+				annotations:
+					typeof stats.annotations === "number" ? stats.annotations : 0,
+				comments: typeof stats.comments === "number" ? stats.comments : 0,
+			},
+		});
+	}
+	return out;
 }
 
 export interface DiffRow {
@@ -374,4 +442,118 @@ export function fileFeedbackCounts(
 		if (path !== undefined) bump(path, "developer");
 	}
 	return counts;
+}
+
+export interface NavTarget {
+	readonly path: string;
+	readonly rowIndex: number;
+}
+
+export function collectHunkTargets(files: readonly ParsedFile[]): NavTarget[] {
+	const targets: NavTarget[] = [];
+	for (const file of files) {
+		let foundHunk = false;
+		for (const row of file.rows) {
+			if (row.kind === "hunk") {
+				targets.push({ path: file.path, rowIndex: row.index });
+				foundHunk = true;
+			}
+		}
+		if (!foundHunk) {
+			const firstChange = file.rows.find(
+				(row) => row.kind === "add" || row.kind === "del",
+			);
+			if (firstChange) {
+				targets.push({ path: file.path, rowIndex: firstChange.index });
+			}
+		}
+	}
+	return targets;
+}
+
+export function collectFeedbackTargets(
+	files: readonly ParsedFile[],
+	review: Review,
+): NavTarget[] {
+	const keysByPath = new Map<string, Set<string>>();
+	const record = (anchor: Anchor | undefined) => {
+		if (!anchor) return;
+		let set = keysByPath.get(anchor.path);
+		if (!set) {
+			set = new Set<string>();
+			keysByPath.set(anchor.path, set);
+		}
+		set.add(anchorKey(anchor));
+	};
+	for (const note of review.annotations) record(note.anchor);
+	for (const comment of review.comments) {
+		record(isRangeNote(comment) ? comment.range.end : comment.anchor);
+	}
+
+	const targets: NavTarget[] = [];
+	for (const file of files) {
+		const keys = keysByPath.get(file.path);
+		if (!keys || keys.size === 0) continue;
+		const seen = new Set<string>();
+		for (const row of file.rows) {
+			if (!row.anchor) continue;
+			const key = anchorKey(row.anchor);
+			if (!keys.has(key) || seen.has(key)) continue;
+			seen.add(key);
+			targets.push({ path: file.path, rowIndex: row.index });
+		}
+	}
+	return targets;
+}
+
+export function stepNavTarget(
+	targets: readonly NavTarget[],
+	currentPath: string,
+	currentRowIndex: number | undefined,
+	direction: 1 | -1,
+): { target: NavTarget; index: number } | null {
+	const count = targets.length;
+	if (count === 0) return null;
+
+	if (currentRowIndex !== undefined) {
+		const exact = targets.findIndex(
+			(t) => t.path === currentPath && t.rowIndex === currentRowIndex,
+		);
+		if (exact >= 0) {
+			const nextIdx = (exact + direction + count) % count;
+			const target = targets[nextIdx];
+			return target ? { target, index: nextIdx } : null;
+		}
+		if (direction === 1) {
+			const nextInFile = targets.findIndex(
+				(t) => t.path === currentPath && t.rowIndex > currentRowIndex,
+			);
+			if (nextInFile >= 0) {
+				const target = targets[nextInFile];
+				return target ? { target, index: nextInFile } : null;
+			}
+		} else {
+			for (let i = count - 1; i >= 0; i--) {
+				const t = targets[i];
+				if (t && t.path === currentPath && t.rowIndex < currentRowIndex) {
+					return { target: t, index: i };
+				}
+			}
+		}
+	}
+
+	if (direction === 1) {
+		const firstInFile = targets.findIndex((t) => t.path === currentPath);
+		const idx = firstInFile >= 0 ? firstInFile : 0;
+		const target = targets[idx];
+		return target ? { target, index: idx } : null;
+	}
+	for (let i = count - 1; i >= 0; i--) {
+		const t = targets[i];
+		if (t && t.path === currentPath) {
+			return { target: t, index: i };
+		}
+	}
+	const last = targets[count - 1];
+	return last ? { target: last, index: count - 1 } : null;
 }

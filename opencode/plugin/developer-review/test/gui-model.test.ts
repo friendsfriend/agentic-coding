@@ -3,12 +3,16 @@ import {
 	anchorKey,
 	buildFileTree,
 	buildSplitRows,
+	collectFeedbackTargets,
+	collectHunkTargets,
 	fileFeedbackCounts,
 	fileName,
 	filterReviewFiles,
 	parseReviewFile,
+	parseReviewSummaryList,
 	type Review,
 	resolveSelectionSpan,
+	stepNavTarget,
 } from "../gui/model";
 
 describe("developer-review gui model", () => {
@@ -115,5 +119,60 @@ describe("developer-review gui model", () => {
 		);
 		expect(reverseSpan?.start).toEqual(anchors[0]);
 		expect(reverseSpan?.end).toEqual(anchors[1]);
+
+		const parsedHistory = parseReviewSummaryList([
+			{
+				id: "rev_1",
+				messageID: "msg_1",
+				scope: "Uncommitted checkout changes",
+				summary: "Add a.ts",
+				status: "accepted",
+				stats: {
+					files: 2,
+					additions: 10,
+					deletions: 3,
+					annotations: 1,
+					comments: 0,
+				},
+			},
+			{ invalid: true },
+		]);
+		expect(parsedHistory).toHaveLength(1);
+		expect(parsedHistory[0]?.messageID).toBe("msg_1");
+		expect(parsedHistory[0]?.status).toBe("accepted");
+		expect(parsedHistory[0]?.stats.additions).toBe(10);
+
+		const hunkTargets = collectHunkTargets([parsed, mod]);
+		expect(hunkTargets.map((t) => t.path)).toEqual([
+			"src/a.ts",
+			"opencode/plugin/vim/init.ts",
+		]);
+		const firstHunk = stepNavTarget(hunkTargets, "src/a.ts", undefined, 1);
+		expect(firstHunk?.index).toBe(0);
+		const secondHunk = stepNavTarget(
+			hunkTargets,
+			firstHunk?.target.path ?? "",
+			firstHunk?.target.rowIndex,
+			1,
+		);
+		expect(secondHunk?.index).toBe(1);
+		const wrappedHunk = stepNavTarget(
+			hunkTargets,
+			secondHunk?.target.path ?? "",
+			secondHunk?.target.rowIndex,
+			1,
+		);
+		expect(wrappedHunk?.index).toBe(0);
+
+		const feedbackTargets = collectFeedbackTargets([parsed, mod], review);
+		expect(feedbackTargets).toHaveLength(2);
+		expect(feedbackTargets.every((t) => t.path === "src/a.ts")).toBe(true);
+		const prevFeedback = stepNavTarget(
+			feedbackTargets,
+			"src/a.ts",
+			undefined,
+			-1,
+		);
+		expect(prevFeedback?.index).toBe(1);
 	});
 });

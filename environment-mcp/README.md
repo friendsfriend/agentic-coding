@@ -81,6 +81,62 @@ content for a host. Operation completion is also available through negotiated
 MCP Tasks and push Events; see [`docs/async-operations.md`](docs/async-operations.md).
 Agents are not required to poll as a permanent workflow.
 
+## MCP Apps view (experimental)
+
+`env_list` and `env_launch` declare MCP Apps tool views through
+`_meta.ui.resourceUri`. The same capability registry entry supplies the MCP
+tool metadata, so there is no separate app action table. The server serves the
+self-contained HTML documents at `ui://environment-mcp/applications` and
+`ui://environment-mcp/launch` from `resources/list` and `resources/read` with
+MIME type `text/html;profile=mcp-app` and an empty CSP origin allow-list. The
+built server embeds the documents, so standalone and stdio-bridge deployments
+serve the same bytes.
+
+On desktop OpenCode/Rune with the experimental `mcp_apps` flag enabled
+(`experimental.mcp_apps: true` in config, `OPENCODE_FLAGS=mcp_apps`, or Desktop
+Settings → Experimental → MCP Apps), an `env_list` call renders the available
+applications in a Catppuccin-themed list (Latte in light mode, Mocha in dark
+mode) with a unified view background. Selecting an entry replaces the list with
+a full-height detail screen matching the table height, with a Back control, the
+full repository path, defaults, and each target's action, runtime, profile,
+launch/dependency relationships and safe executable summary. A search field in
+the table header filters the current page live by application, repository and
+target metadata while keeping the view height stable. The detail body scrolls
+independently when it is taller than the table. Color is reserved for errors
+and execution issues, and Refresh is an icon button in the table header.
+Previous/Next paging keeps visited pages in memory.
+
+An `env_launch` call renders a launch console in the same theme. Its header
+prominently identifies the target and worktree, moves each built image name into
+the header, and omits a redundant state chip once the launch is completed.
+While the operation runs, the console reads `env_operation` incrementally with
+`progressOffset`, appends bounded, syntax-highlighted live launch output with a
+taller log area, and updates the overview above the logs with the active
+prepare/build/run steps and durations. Once a receipt is available, the overview
+shows the recorded prepare/build/run steps and Readiness as colored stages
+(completed green, in-progress yellow, failed red), together with declared
+endpoints and failure details. Launch output sits above Startup logs in vertical
+collapsible panes: focusing one collapses the other, one global Follow option
+tracks the latest output across the sequential flow, scrolls away from the
+bottom to pause, and re-enables when the user scrolls back to the bottom. A
+completed launch automatically focuses Startup logs loaded through `env_logs`
+with a Reload control. The console stays read-only: it does not stop, retry or
+approve the operation. Both views size the frame to their content without page
+scrollbars and shrink the launch log area when the host container reports a
+lower maximum height; only log panes and the detail body scroll internally.
+
+Controls in both views call tools back through the host's `tools/call` proxy,
+so the existing session/scope authorization and tool permission flow still
+apply; the views never receive credentials or runtime handles. Views appear
+inline under the tool call and can be moved to the side panel by the desktop
+host.
+
+Hosts without MCP Apps support (TUI, web, ACP, or the flag disabled) keep the
+ordinary text and `structuredContent` result, and MCP Apps is desktop-only in
+this experimental phase. The views remain read-only presentation for this POC;
+additional tool views follow the same pattern by adding `mcpApp` metadata to the
+capability and a static resource document to `src/mcp/apps.ts`.
+
 ## Install, build and run
 
 For the complete local setup, run from the repository root:
@@ -1165,10 +1221,10 @@ as a shared-controller manifest. No application starts automatically.
   `historical: true` and `retainedAt` for this controller lifetime. It is not
   durable across restart.
 - `env_operation({operationId, progressOffset?})` reads this scope's immediate
-  durable receipt, or live redacted output for an issued operation. Pass the
-  returned offset to receive only newer output; `reset` replaces the local
-  buffer. Live output is in-memory and bounded, and is not a poll loop,
-  implicit retry or resource capability.
+  durable receipt, or live redacted output and active launch step durations for
+  an issued operation. Pass the returned offset to receive only newer output;
+  `reset` replaces the local buffer. Live output is in-memory and bounded, and
+  is not a poll loop, implicit retry or resource capability.
 
 ### Execution and diagnostics
 

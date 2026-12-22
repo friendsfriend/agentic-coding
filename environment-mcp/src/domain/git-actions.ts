@@ -122,8 +122,8 @@ export type GitRemotes = {
 };
 
 export type GitActionRequest =
-	| { action: "fetch" }
-	| { action: "pull" }
+	| { action: "fetch"; passphrase?: string }
+	| { action: "pull"; passphrase?: string }
 	| { action: "checkout"; branch: string }
 	| { action: "checkout-remote"; branch: string; local?: string }
 	| { action: "branch-delete"; branch: string }

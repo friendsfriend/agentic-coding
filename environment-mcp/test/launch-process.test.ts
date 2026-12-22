@@ -53,10 +53,19 @@ test("process run receipts flow through deferred launch completion", async () =>
 		],
 	});
 	let ready = true;
+	let releaseReady!: (value: boolean) => void;
+	let readyStarted!: () => void;
+	const readyGate = new Promise<boolean>((resolve) => {
+		releaseReady = resolve;
+	});
+	const started = new Promise<void>((resolve) => {
+		readyStarted = resolve;
+	});
 	const handle: ProcessHandle = {
 		pid: 4242,
 		async ready() {
-			return ready;
+			readyStarted();
+			return (await readyGate) && ready;
 		},
 		output() {
 			return ready ? "ready" : "not ready";
@@ -93,6 +102,12 @@ test("process run receipts flow through deferred launch completion", async () =>
 			{ app: "api", target: "process" },
 			signal,
 		);
+		await started;
+		const live = agent.read(launched.operation.id);
+		expect(live.progress?.steps).toEqual([
+			expect.objectContaining({ step: "run", status: "running" }),
+		]);
+		releaseReady(true);
 		expect(
 			(await agent.wait(launched.operation.id, 5, signal)).receipt,
 		).toMatchObject({
@@ -100,6 +115,7 @@ test("process run receipts flow through deferred launch completion", async () =>
 			kind: "launch",
 			run: { kind: "process", pid: 4242, readiness: "ready" },
 		});
+		expect(agent.read(launched.operation.id).progress).toBeUndefined();
 		ready = false;
 		const failed = await agent.launch(
 			"process-fail",

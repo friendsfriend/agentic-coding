@@ -74,7 +74,12 @@ test("Agents preserves row interaction and returns owned focus before folding", 
 				status: (id: string) => (id === "child" ? "running" : "idle"),
 				message: { list: () => [] },
 				permission: { sync: async () => {}, list: () => [] },
-				form: { sync: async () => {}, list: () => [] },
+				form: {
+					sync: async () => {
+						throw new Error("unavailable");
+					},
+					list: () => [],
+				},
 			},
 		},
 		keymap: {
@@ -157,7 +162,8 @@ test("Agents preserves row interaction and returns owned focus before folding", 
 	});
 	await ui.flush();
 	expect(style("▼ Agents")?.attributes).toBe(TextAttributes.BOLD);
-	expect(ui.captureCharFrame()).toContain("ctrl+a focus");
+	expect(ui.captureCharFrame()).not.toContain("ctrl+a focus");
+	expect(ui.captureCharFrame()).not.toContain("Attention status unavailable");
 	locate("Audit config for legacy records · Worker");
 	expect(locate("worker-model")[0]).toBe(locate("Audit config")[0]);
 	ui.resize(30, 25);

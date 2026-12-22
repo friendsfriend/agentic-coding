@@ -8,6 +8,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { configByteLimit } from "../src/configuration/read-json.ts";
 import { serverManifestSchema } from "../src/configuration/server-manifest.ts";
 import { decideDependencyUse } from "../src/domain/dependency-policy.ts";
+import { ENVIRONMENT_APPLICATIONS_APP_URI } from "../src/interface/capabilities.ts";
 import { createCatalogService } from "../src/services/catalog-service.ts";
 
 test("v1 dependency policy reuses shared/external services without granting cleanup", () => {
@@ -139,7 +140,8 @@ test("copied build speaks real stdio MCP outside the checkout with no sibling pa
 	);
 	try {
 		await client.connect(transport);
-		expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([
+		const tools = (await client.listTools()).tools;
+		expect(tools.map((tool) => tool.name)).toEqual([
 			"env_workspaces",
 			"env_workspace_retirement",
 			"env_workspace_retire",
@@ -158,6 +160,28 @@ test("copied build speaks real stdio MCP outside the checkout with no sibling pa
 			"env_git_tags",
 			"env_git_stashes",
 		]);
+		expect(tools.find((tool) => tool.name === "env_list")?._meta).toEqual({
+			ui: {
+				resourceUri: ENVIRONMENT_APPLICATIONS_APP_URI,
+				visibility: ["model", "app"],
+			},
+		});
+		expect((await client.listResources()).resources).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					uri: ENVIRONMENT_APPLICATIONS_APP_URI,
+					mimeType: "text/html;profile=mcp-app",
+				}),
+			]),
+		);
+		const applicationsView = await client.readResource({
+			uri: ENVIRONMENT_APPLICATIONS_APP_URI,
+		});
+		expect(applicationsView.contents[0]).toMatchObject({
+			uri: ENVIRONMENT_APPLICATIONS_APP_URI,
+			mimeType: "text/html;profile=mcp-app",
+			_meta: { ui: { csp: {} } },
+		});
 		const skills = new SkillsClient(client);
 		expect(client.getProtocolEra()).toBe("modern");
 		expect(client.getServerCapabilities()).toMatchObject({

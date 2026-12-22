@@ -1,0 +1,105 @@
+import type {
+	McpServer,
+	ReadResourceResult,
+} from "@modelcontextprotocol/server";
+import {
+	ENVIRONMENT_APPLICATIONS_APP_URI,
+	ENVIRONMENT_LAUNCH_APP_URI,
+	type EnvironmentCapabilities,
+} from "../interface/capabilities.ts";
+import applicationsHtml from "./apps/available-applications.html.txt" with {
+	type: "text",
+};
+import launchConsoleHtml from "./apps/launch-console.html.txt" with {
+	type: "text",
+};
+
+export const mcpAppMimeType = "text/html;profile=mcp-app";
+
+type McpAppResource = {
+	uri: string;
+	name: string;
+	config: {
+		title: string;
+		description: string;
+		mimeType: string;
+		_meta: { ui: { csp: Record<string, unknown> } };
+	};
+	html: string;
+};
+
+const resources: ReadonlyMap<string, McpAppResource> = new Map([
+	[
+		ENVIRONMENT_APPLICATIONS_APP_URI,
+		{
+			uri: ENVIRONMENT_APPLICATIONS_APP_URI,
+			name: "Available applications",
+			config: {
+				title: "Available applications",
+				description:
+					"Interactive view of configured environment applications and targets.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: applicationsHtml,
+		},
+	],
+	[
+		ENVIRONMENT_LAUNCH_APP_URI,
+		{
+			uri: ENVIRONMENT_LAUNCH_APP_URI,
+			name: "Launch console",
+			config: {
+				title: "Launch console",
+				description:
+					"Live build output, launch receipt summary and startup logs.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: launchConsoleHtml,
+		},
+	],
+]);
+
+/** Resource documents referenced by capability registry `mcpApp` metadata.
+ * Each view is registered once and its static HTML/asset bundle is embedded in
+ * the built server, like the bundled Agent Skill. */
+export function mcpAppResources(capabilities: EnvironmentCapabilities) {
+	const uris = new Set<string>();
+	for (const capability of capabilities.list()) {
+		if (!capability.mcpApp) continue;
+		uris.add(capability.mcpApp.resourceUri);
+	}
+	return [...uris].map((uri) => {
+		const resource = resources.get(uri);
+		if (!resource) throw new Error(`Unsupported MCP App resource: ${uri}`);
+		return resource;
+	});
+}
+
+/** Attach the UI resources alongside the MCP tool surface derived from the
+ * same capability registry. Non-app hosts simply ignore the resource metadata. */
+export function attachMcpAppResources(
+	server: McpServer,
+	capabilities: EnvironmentCapabilities,
+) {
+	for (const resource of mcpAppResources(capabilities)) {
+		server.registerResource(
+			resource.name,
+			resource.uri,
+			resource.config,
+			async (): Promise<ReadResourceResult> => ({
+				contents: [
+					{
+						uri: resource.uri,
+						mimeType: resource.config.mimeType,
+						text: resource.html,
+						_meta: resource.config._meta,
+					},
+				],
+			}),
+		);
+	}
+}

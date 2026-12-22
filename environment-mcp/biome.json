@@ -6,6 +6,7 @@
 			"scripts/**/*.ts",
 			"test/**",
 			"opencode-plugin/src/**",
+			"opencode-plugin/gui/**",
 			"opencode-plugin/test/**",
 			"opencode-plugin/tui.tsx",
 			"opencode-plugin/server.ts",

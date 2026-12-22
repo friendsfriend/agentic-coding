@@ -1,7 +1,12 @@
 import { isSessionNotFoundError } from "@opencode/client";
 import { Plugin } from "@opencode/plugin";
 import { pendingReviews } from "./pending";
-import { request, rpc } from "./protocol";
+import {
+	formatReviewTitle,
+	type ReviewSummary,
+	request,
+	rpc,
+} from "./protocol";
 
 export default Plugin.define({
 	id: "developer-review",
@@ -37,6 +42,26 @@ export default Plugin.define({
 					throw error;
 				}
 			},
+			history: async ({ sessionID }) => {
+				try {
+					return (await matchesLocation(sessionID))
+						? [...state.history(sessionID)]
+						: [];
+				} catch (error) {
+					if (isSessionNotFoundError(error)) return [];
+					throw error;
+				}
+			},
+			getReview: async ({ sessionID, reviewID }) => {
+				try {
+					return (await matchesLocation(sessionID))
+						? state.getReview(sessionID, reviewID)
+						: null;
+				} catch (error) {
+					if (isSessionNotFoundError(error)) return null;
+					throw error;
+				}
+			},
 			comment: async ({ sessionID, reviewID, comment }, { signal }) =>
 				(await local(sessionID)) && !signal.aborted
 					? state.comment(sessionID, reviewID, comment)
@@ -53,6 +78,10 @@ export default Plugin.define({
 				(await local(sessionID)) && !signal.aborted
 					? state.finish(sessionID, reviewID, draft)
 					: moved,
+			finishAndCreatePR: async ({ sessionID, reviewID }, { signal }) =>
+				(await local(sessionID)) && !signal.aborted
+					? state.finishAndCreatePR(sessionID, reviewID)
+					: moved,
 		});
 		try {
 			const tool = await context.tool.transform((editor) => {
@@ -63,14 +92,41 @@ export default Plugin.define({
 					input: request,
 					async execute(input, call) {
 						const signal = call.signal;
+						let latest: ReviewSummary | undefined;
 						const verdict = await state.run(
 							call.sessionID,
 							context.location.directory,
 							input,
 							signal,
 							() => local(call.sessionID),
+							{
+								messageID: call.messageID,
+								onUpdate: (summary) => {
+									latest = summary;
+									void call
+										.progress({
+											title: formatReviewTitle(summary.status, summary.stats),
+											reviewID: summary.id,
+											status: summary.status,
+											stats: summary.stats,
+										})
+										.catch(() => {});
+								},
+							},
 						);
-						return { content: JSON.stringify(verdict) };
+						return {
+							content: JSON.stringify(verdict),
+							...(latest
+								? {
+										metadata: {
+											title: formatReviewTitle(latest.status, latest.stats),
+											reviewID: latest.id,
+											status: latest.status,
+											stats: latest.stats,
+										},
+									}
+								: {}),
+						};
 					},
 				});
 			});
@@ -78,8 +134,13 @@ export default Plugin.define({
 				for await (const event of context.event.subscribe({
 					types: ["session.moved", "session.deleted"],
 					signal: lifecycle.signal,
-				}))
-					state.cancel(event.data.sessionID);
+				})) {
+					if (event.type === "session.deleted") {
+						state.forget(event.data.sessionID);
+					} else {
+						state.cancel(event.data.sessionID);
+					}
+				}
 			})().catch(() => state.close());
 			return async () => {
 				lifecycle.abort();

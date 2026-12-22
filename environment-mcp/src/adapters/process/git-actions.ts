@@ -903,7 +903,50 @@ export function createSshAskpass(passphrase: string) {
 	};
 }
 
-function reasonFrom(output: string) {
+const passphraseRequiredPattern =
+	/Enter passphrase|incorrect passphrase|passphrase.*(?:key|supplied)|Permission denied \(publickey\)|No such device or address|Load key .*passphrase/i;
+
+function sshEnvForRemote(passphrase?: string) {
+	if (passphrase) {
+		const askpass = createSshAskpass(passphrase);
+		return {
+			env: {
+				...askpass.env,
+				GIT_SSH_COMMAND:
+					process.env.GIT_SSH_COMMAND ||
+					"ssh -o BatchMode=no -o ConnectTimeout=10",
+			},
+			cleanup: askpass.cleanup,
+		};
+	}
+	return {
+		env: {
+			SSH_ASKPASS_REQUIRE: "never",
+			GIT_SSH_COMMAND:
+				process.env.GIT_SSH_COMMAND ||
+				"ssh -o BatchMode=yes -o ConnectTimeout=10",
+		},
+		cleanup: () => {},
+	};
+}
+
+function reasonFrom(output: string, remoteAction = false) {
+	if (remoteAction && passphraseRequiredPattern.test(output))
+		return "passphrase-required";
+	if (
+		remoteAction &&
+		/Authentication failed|Permission denied|could not read Username|terminal prompts disabled/i.test(
+			output,
+		)
+	)
+		return "authentication-required";
+	if (
+		remoteAction &&
+		/does not appear to be a git repository|Could not read from remote/i.test(
+			output,
+		)
+	)
+		return "remote-unavailable";
 	if (
 		/already checked out at|is already checked out|already used by worktree/i.test(
 			output,
@@ -1034,18 +1077,30 @@ export async function runGitAction(
 			break;
 	}
 	try {
-		const result = await capture(repository, args, signal, timeoutMs);
-		const output = redactRemoteCredentials(
-			[result.stdout, result.stderr]
-				.filter((value) => value.trim())
-				.join("\n")
-				.trim(),
+		const isRemoteAction =
+			request.action === "fetch" || request.action === "pull";
+		const passphrase = isRemoteAction ? request.passphrase : undefined;
+		const ssh = isRemoteAction ? sshEnvForRemote(passphrase) : undefined;
+		let result: Awaited<ReturnType<typeof capture>>;
+		try {
+			result = await capture(repository, args, signal, timeoutMs, ssh?.env);
+		} finally {
+			ssh?.cleanup();
+		}
+		const output = redactSecret(
+			redactRemoteCredentials(
+				[result.stdout, result.stderr]
+					.filter((value) => value.trim())
+					.join("\n")
+					.trim(),
+			),
+			passphrase,
 		);
 		let reason = result.timedOut
 			? "timeout"
 			: result.code === 0
 				? undefined
-				: (reasonFrom(output) ?? "git-failed");
+				: (reasonFrom(output, isRemoteAction) ?? "git-failed");
 		const state =
 			request.action === "cherry-pick" && result.code !== 0
 				? await readGitOperation(repository, signal)
@@ -1343,26 +1398,23 @@ export async function runGitWrite(
 				reason: "force-lease-missing",
 			};
 		const { args, timeoutMs } = gitWriteArgs(request, lease);
-		const passphrase =
+		const isRemoteWrite =
 			request.action === "push" ||
 			request.action === "push-force" ||
-			request.action === "push-tag"
-				? request.passphrase
-				: undefined;
-		const askpass = passphrase ? createSshAskpass(passphrase) : undefined;
+			request.action === "push-tag";
+		const passphrase = isRemoteWrite ? request.passphrase : undefined;
+		const ssh = isRemoteWrite ? sshEnvForRemote(passphrase) : undefined;
 		const literalEnv =
 			request.action === "stash" && request.paths?.length
 				? { GIT_LITERAL_PATHSPECS: "1" }
 				: undefined;
 		const execEnv =
-			askpass?.env || literalEnv
-				? { ...askpass?.env, ...literalEnv }
-				: undefined;
+			ssh?.env || literalEnv ? { ...ssh?.env, ...literalEnv } : undefined;
 		let result: Awaited<ReturnType<typeof capture>>;
 		try {
 			result = await capture(repository, args, signal, timeoutMs, execEnv);
 		} finally {
-			askpass?.cleanup();
+			ssh?.cleanup();
 		}
 		const output = redactSecret(
 			redactRemoteCredentials(

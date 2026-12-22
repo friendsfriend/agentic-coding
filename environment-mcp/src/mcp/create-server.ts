@@ -3,6 +3,7 @@ import {
 	SUPPORTED_PROTOCOL_VERSIONS,
 } from "@modelcontextprotocol/server";
 import type { EnvironmentCapabilities } from "../interface/capabilities.ts";
+import { attachMcpAppResources } from "./apps.ts";
 import { toolRefusal, toolResult } from "./tool-result.ts";
 import { mcpToolSurface } from "./tool-surface.ts";
 
@@ -54,6 +55,7 @@ export function createMcpServer(
 			}
 		});
 	}
+	attachMcpAppResources(server, capabilities);
 	for (const extension of extensions) extension.attach(server);
 	return server;
 }

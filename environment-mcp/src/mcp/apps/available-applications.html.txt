@@ -1,0 +1,1483 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Available applications</title>
+<style>
+:root {
+	--ct-base: #eff1f5;
+	--ct-mantle: #e6e9ef;
+	--ct-crust: #dce0e8;
+	--ct-surface0: #ccd0da;
+	--ct-surface1: #bcc0cc;
+	--ct-surface2: #acb0be;
+	--ct-text: #4c4f69;
+	--ct-subtext1: #5c5f77;
+	--ct-subtext0: #6c6f85;
+	--ct-overlay1: #8c8fa1;
+	--ct-overlay0: #9ca0b0;
+	--ct-lavender: #7287fd;
+	--ct-red: #d20f39;
+	--ct-radius: 10px;
+	color-scheme: light;
+	font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+	font-size: 13px;
+	line-height: 1.45;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme]) {
+		--ct-base: #1e1e2e;
+		--ct-mantle: #181825;
+		--ct-crust: #11111b;
+		--ct-surface0: #313244;
+		--ct-surface1: #45475a;
+		--ct-surface2: #585b70;
+		--ct-text: #cdd6f4;
+		--ct-subtext1: #bac2de;
+		--ct-subtext0: #a6adc8;
+		--ct-overlay1: #7f849c;
+		--ct-overlay0: #6c7086;
+		--ct-lavender: #b4befe;
+		--ct-red: #f38ba8;
+		color-scheme: dark;
+	}
+}
+:root[data-theme="dark"] {
+	--ct-base: #1e1e2e;
+	--ct-mantle: #181825;
+	--ct-crust: #11111b;
+	--ct-surface0: #313244;
+	--ct-surface1: #45475a;
+	--ct-surface2: #585b70;
+	--ct-text: #cdd6f4;
+	--ct-subtext1: #bac2de;
+	--ct-subtext0: #a6adc8;
+	--ct-overlay1: #7f849c;
+	--ct-overlay0: #6c7086;
+	--ct-lavender: #b4befe;
+	--ct-red: #f38ba8;
+	color-scheme: dark;
+}
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+[hidden] {
+	display: none !important;
+}
+html,
+body {
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	background: var(--ct-base);
+}
+body {
+	color: var(--ct-text);
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+}
+button {
+	height: 26px;
+	padding: 0 9px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 6px;
+	background: var(--ct-surface0);
+	color: var(--ct-subtext1);
+	font: inherit;
+	cursor: pointer;
+}
+button:hover:not(:disabled) {
+	background: var(--ct-surface1);
+	color: var(--ct-text);
+}
+button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+button:focus-visible {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: 1px;
+}
+#view {
+	padding: 8px;
+	background: var(--ct-base);
+}
+.table {
+	display: flex;
+	flex-direction: column;
+	background: var(--ct-mantle);
+	border: 1px solid var(--ct-surface0);
+	border-radius: var(--ct-radius);
+	overflow: hidden;
+}
+.screen {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+}
+.table-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 8px 12px;
+	background: var(--ct-crust);
+	border-bottom: 1px solid var(--ct-surface0);
+}
+.heading {
+	min-width: 0;
+}
+h1 {
+	margin: 0;
+	color: var(--ct-text);
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 18px;
+}
+.meta-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	margin-top: 2px;
+}
+.summary,
+.availability {
+	color: var(--ct-subtext0);
+	font-size: 12px;
+	line-height: 16px;
+}
+.availability::before {
+	content: "·";
+	margin: 0 5px 0 3px;
+	color: var(--ct-overlay1);
+}
+.header-tools {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: 0 1 260px;
+	min-width: 0;
+}
+.search {
+	flex: 1;
+	min-width: 0;
+	height: 28px;
+	padding: 0 9px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 7px;
+	background: var(--ct-mantle);
+	color: var(--ct-text);
+	font: inherit;
+	font-size: 12px;
+	line-height: 16px;
+	-webkit-appearance: none;
+	appearance: none;
+}
+.search::placeholder {
+	color: var(--ct-subtext0);
+}
+.search:focus {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: 1px;
+	border-color: var(--ct-lavender);
+}
+.search::-webkit-search-cancel-button {
+	cursor: pointer;
+}
+.icon-button {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--ct-subtext0);
+}
+.icon-button:hover:not(:disabled) {
+	background: var(--ct-surface0);
+	color: var(--ct-lavender);
+}
+.icon-button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.error {
+	margin: 10px 12px;
+	padding: 8px 10px;
+	border: 1px solid var(--ct-red);
+	border-radius: 7px;
+	background: var(--ct-crust);
+	color: var(--ct-red);
+	font-size: 12px;
+	line-height: 17px;
+	overflow-wrap: anywhere;
+}
+.list {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+}
+.app {
+	background: var(--ct-mantle);
+}
+.app + .app {
+	border-top: 1px solid var(--ct-surface0);
+}
+.app-toggle {
+	width: 100%;
+	height: auto;
+	min-height: 42px;
+	padding: 7px 12px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: inherit;
+	text-align: left;
+}
+.list .app-toggle:hover {
+	background: var(--ct-surface0);
+	color: var(--ct-text);
+}
+.list .app-toggle:focus-visible {
+	outline: 2px solid var(--ct-lavender);
+	outline-offset: -2px;
+}
+.app-main {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+.app-name {
+	color: var(--ct-text);
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 18px;
+	overflow-wrap: anywhere;
+}
+.app-meta {
+	color: var(--ct-subtext0);
+	font-size: 12px;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.app-side {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+	color: var(--ct-subtext0);
+	font-size: 12px;
+	line-height: 16px;
+}
+.chevron {
+	width: 6px;
+	height: 6px;
+	margin-right: 2px;
+	border-right: 1.25px solid currentColor;
+	border-bottom: 1.25px solid currentColor;
+	transform: rotate(-45deg);
+}
+.detail-head {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+.detail-body {
+	flex: 1;
+	min-height: 0;
+	padding: 12px;
+	overflow-y: auto;
+	background: var(--ct-mantle);
+	scrollbar-width: thin;
+	scrollbar-color: var(--ct-surface1) transparent;
+}
+.detail-body::-webkit-scrollbar {
+	width: 8px;
+}
+.detail-body::-webkit-scrollbar-thumb {
+	background: var(--ct-surface1);
+	border-radius: 999px;
+}
+.detail-body::-webkit-scrollbar-track {
+	background: transparent;
+}
+.detail {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.detail-row {
+	display: grid;
+	grid-template-columns: 84px minmax(0, 1fr);
+	gap: 8px;
+	align-items: start;
+	font-size: 12px;
+	line-height: 17px;
+}
+.detail-label {
+	color: var(--ct-subtext0);
+}
+.detail-value {
+	min-width: 0;
+	color: var(--ct-subtext1);
+	overflow-wrap: anywhere;
+}
+.mono {
+	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace);
+	font-size: 11px;
+}
+.muted {
+	color: var(--ct-subtext0);
+	font-size: 12px;
+	line-height: 17px;
+}
+.section-label {
+	margin-top: 2px;
+	color: var(--ct-subtext0);
+	font-size: 11px;
+	line-height: 16px;
+}
+.targets {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.target {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	padding: 7px 8px;
+	border: 1px solid var(--ct-surface0);
+	border-radius: 7px;
+	background: var(--ct-mantle);
+}
+.target-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.target-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+.target-id {
+	color: var(--ct-text);
+	font-size: 12px;
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+.default-mark {
+	padding: 0 4px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 4px;
+	background: var(--ct-surface0);
+	color: var(--ct-text);
+	font-size: 10px;
+	line-height: 15px;
+}
+.target-meta {
+	color: var(--ct-subtext0);
+	font-size: 11px;
+	overflow-wrap: anywhere;
+}
+.target-line {
+	display: grid;
+	grid-template-columns: 76px minmax(0, 1fr);
+	gap: 6px;
+	align-items: start;
+	font-size: 11px;
+	line-height: 16px;
+}
+.target-key {
+	color: var(--ct-subtext0);
+}
+.target-val {
+	min-width: 0;
+	color: var(--ct-subtext1);
+	overflow-wrap: anywhere;
+}
+.issue {
+	color: var(--ct-red);
+	font-size: 11px;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+.chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.chip {
+	display: inline-flex;
+	align-items: center;
+	padding: 0 6px;
+	border: 1px solid var(--ct-surface1);
+	border-radius: 999px;
+	background: var(--ct-surface0);
+	color: var(--ct-subtext1);
+	font-size: 11px;
+	line-height: 17px;
+}
+.empty {
+	margin: auto 0;
+	padding: 28px 12px;
+	text-align: center;
+}
+.empty strong {
+	color: var(--ct-text);
+	font-weight: 500;
+}
+.empty-detail {
+	margin-top: 2px;
+	color: var(--ct-subtext0);
+	font-size: 12px;
+}
+.table-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 6px 12px;
+	background: var(--ct-crust);
+	border-top: 1px solid var(--ct-surface0);
+}
+.status {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.loading,
+.page {
+	color: var(--ct-subtext0);
+	font-size: 12px;
+	line-height: 16px;
+	white-space: nowrap;
+}
+.pager {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+</style>
+</head>
+<body>
+<div id="view">
+	<section id="table" class="table" aria-label="Available applications">
+		<div id="list-screen" class="screen">
+			<header class="table-header">
+				<div class="heading">
+					<h1>Available applications</h1>
+					<div class="meta-line">
+						<span id="summary" class="summary">Loading environment applications…</span>
+						<span id="availability" class="availability" hidden></span>
+					</div>
+				</div>
+				<div class="header-tools">
+					<input id="search" class="search" type="search" placeholder="Search applications" aria-label="Search applications" aria-controls="applications" autocomplete="off" spellcheck="false">
+					<button id="refresh" class="icon-button" type="button" aria-label="Refresh applications" title="Refresh">
+						<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+							<path d="M13.25 8A5.25 5.25 0 1 1 11.7 4.24M13.25 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+						</svg>
+					</button>
+				</div>
+			</header>
+			<div id="error" class="error" role="alert" hidden></div>
+			<div id="applications" class="list" aria-label="Available applications"></div>
+			<footer class="table-footer">
+				<div class="status">
+					<span id="loading" class="loading" role="status" hidden>Refreshing…</span>
+					<span id="page" class="page"></span>
+				</div>
+				<div class="pager">
+					<button id="previous" type="button" disabled>Previous</button>
+					<button id="next" type="button" disabled>Next</button>
+				</div>
+			</footer>
+		</div>
+		<div id="detail-screen" class="screen" hidden>
+			<header class="table-header">
+				<div class="detail-head">
+					<button id="back" class="icon-button" type="button" aria-label="Back to applications" title="Back">
+						<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+							<path d="M9.5 3.5 5 8l4.5 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+						</svg>
+					</button>
+					<div class="heading">
+						<h1 id="detail-title">Application</h1>
+						<div class="meta-line">
+							<span id="detail-summary" class="summary"></span>
+							<span id="detail-loading" class="availability" role="status" hidden>Refreshing…</span>
+						</div>
+					</div>
+				</div>
+				<button id="detail-refresh" class="icon-button" type="button" aria-label="Refresh applications" title="Refresh">
+					<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+						<path d="M13.25 8A5.25 5.25 0 1 1 11.7 4.24M13.25 2.5v2.6h-2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+					</svg>
+				</button>
+			</header>
+			<div id="detail-error" class="error" role="alert" hidden></div>
+			<div id="detail-body" class="detail-body"></div>
+		</div>
+	</section>
+</div>
+<script>
+(function () {
+	"use strict";
+
+	var parentWindow = window.parent;
+	var nextId = 1;
+	var pending = new Map();
+	var pageCache = new Map();
+	var lastHeight = -1;
+	var state = {
+		offset: 0,
+		limit: 10,
+		repository: "",
+		result: null,
+		loading: false,
+		detailId: "",
+		listHeight: 0,
+		listBaselineHeight: 0,
+		search: "",
+		requestSeq: 0
+	};
+
+	var els = {
+		view: document.getElementById("view"),
+		table: document.getElementById("table"),
+		listScreen: document.getElementById("list-screen"),
+		detailScreen: document.getElementById("detail-screen"),
+		summary: document.getElementById("summary"),
+		availability: document.getElementById("availability"),
+		search: document.getElementById("search"),
+		refresh: document.getElementById("refresh"),
+		loading: document.getElementById("loading"),
+		page: document.getElementById("page"),
+		error: document.getElementById("error"),
+		applications: document.getElementById("applications"),
+		previous: document.getElementById("previous"),
+		next: document.getElementById("next"),
+		back: document.getElementById("back"),
+		detailRefresh: document.getElementById("detail-refresh"),
+		detailTitle: document.getElementById("detail-title"),
+		detailSummary: document.getElementById("detail-summary"),
+		detailLoading: document.getElementById("detail-loading"),
+		detailError: document.getElementById("detail-error"),
+		detailBody: document.getElementById("detail-body")
+	};
+
+	function send(message) {
+		parentWindow.postMessage(message, "*");
+	}
+
+	function request(method, params) {
+		return new Promise(function (resolve, reject) {
+			var id = nextId++;
+			pending.set(id, { resolve: resolve, reject: reject });
+			send({
+				jsonrpc: "2.0",
+				id: id,
+				method: method,
+				params: params || {}
+			});
+		});
+	}
+
+	function notify(method, params) {
+		send({ jsonrpc: "2.0", method: method, params: params || {} });
+	}
+
+	function reportHeight() {
+		var height = Math.ceil(els.view.getBoundingClientRect().height);
+		if (height > 0 && height !== lastHeight) {
+			lastHeight = height;
+			notify("ui/notifications/size-changed", { height: height });
+		}
+	}
+
+	var heightFrame = 0;
+	var scheduleHeight = function () {
+		reportHeight();
+		if (heightFrame) cancelAnimationFrame(heightFrame);
+		heightFrame = requestAnimationFrame(function () {
+			heightFrame = 0;
+			reportHeight();
+		});
+	};
+
+	if (typeof ResizeObserver === "function") {
+		new ResizeObserver(scheduleHeight).observe(els.view);
+	}
+	window.addEventListener("resize", scheduleHeight);
+
+	function applyHostContext(context) {
+		if (!context || typeof context !== "object") return;
+		if (context.theme === "dark" || context.theme === "light") {
+			document.documentElement.setAttribute("data-theme", context.theme);
+		}
+		var styles = context.styles;
+		if (styles && typeof styles === "object") {
+			if (styles.variables && typeof styles.variables === "object") {
+				Object.keys(styles.variables).forEach(function (name) {
+					if (name.slice(0, 2) !== "--") return;
+					var value = styles.variables[name];
+					if (typeof value === "string") {
+						document.documentElement.style.setProperty(name, value);
+					}
+				});
+			}
+			if (
+				styles.css &&
+				typeof styles.css.fonts === "string" &&
+				!document.getElementById("host-fonts")
+			) {
+				var fontStyle = document.createElement("style");
+				fontStyle.id = "host-fonts";
+				fontStyle.textContent = styles.css.fonts;
+				document.head.appendChild(fontStyle);
+			}
+		}
+		scheduleHeight();
+	}
+
+	function text(value) {
+		return typeof value === "string" ? value : "";
+	}
+
+	function element(tag, className, content) {
+		var node = document.createElement(tag);
+		if (className) node.className = className;
+		if (content !== undefined) node.textContent = content;
+		return node;
+	}
+
+	function clear(node) {
+		node.textContent = "";
+	}
+
+	function resultText(result) {
+		if (!result || !Array.isArray(result.content)) return "";
+		return result.content
+			.filter(function (part) {
+				return part && part.type === "text" && typeof part.text === "string";
+			})
+			.map(function (part) {
+				return part.text;
+			})
+			.join(" ");
+	}
+
+	function payloadFrom(result) {
+		if (!result || typeof result !== "object") return null;
+		if (result.isError === true) {
+			throw new Error(
+				resultText(result) || "The environment server refused the request."
+			);
+		}
+		if (
+			result.structuredContent &&
+			typeof result.structuredContent === "object"
+		) {
+			return result.structuredContent;
+		}
+		var raw = resultText(result);
+		if (!raw) return null;
+		try {
+			var parsed = JSON.parse(raw);
+			return parsed && typeof parsed === "object" ? parsed : null;
+		} catch (error) {
+			return null;
+		}
+	}
+
+	function normalizeQuery(input) {
+		var args = input && typeof input === "object" ? input : {};
+		var offset =
+			Number.isInteger(args.offset) && args.offset >= 0
+				? Math.min(args.offset, 64)
+				: 0;
+		var limit =
+			Number.isInteger(args.limit) && args.limit >= 1
+				? Math.min(args.limit, 10)
+				: 10;
+		return {
+			offset: offset,
+			limit: limit,
+			repository: typeof args.repository === "string" ? args.repository : ""
+		};
+	}
+
+	function queryKey(query) {
+		return (
+			query.repository +
+			"\u0000" +
+			String(query.offset) +
+			"\u0000" +
+			String(query.limit)
+		);
+	}
+
+	function shortRepository(path) {
+		if (typeof path !== "string" || !path) return "";
+		var trimmed = path.replace(/\/+$/, "");
+		var index = trimmed.lastIndexOf("/");
+		return index >= 0 && index < trimmed.length - 1
+			? trimmed.slice(index + 1)
+			: trimmed;
+	}
+
+	function targetsOf(app) {
+		return Array.isArray(app.targets)
+			? app.targets.filter(function (target) {
+					return target && typeof target === "object";
+				})
+			: [];
+	}
+
+	function targetCount(app) {
+		var count = targetsOf(app).length;
+		return count === 1 ? "1 target" : count + " targets";
+	}
+
+	function defaultEntries(app) {
+		var defaults =
+			app.defaults && typeof app.defaults === "object" ? app.defaults : {};
+		return Object.keys(defaults)
+			.filter(function (action) {
+				return typeof defaults[action] === "string";
+			})
+			.map(function (action) {
+				return [action, defaults[action]];
+			});
+	}
+
+	function searchableText(app) {
+		var parts = [text(app.id), text(app.repository), text(app.kind)];
+		targetsOf(app).forEach(function (target) {
+			parts.push(
+				text(target.id),
+				text(target.action),
+				text(target.runtime),
+				text(target.profile)
+			);
+		});
+		defaultEntries(app).forEach(function (entry) {
+			parts.push(entry[0], entry[1]);
+		});
+		return parts.join(" ").toLowerCase();
+	}
+
+	function matchesSearch(app, search) {
+		var terms = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
+		if (!terms.length) return true;
+		var haystack = searchableText(app);
+		for (var index = 0; index < terms.length; index += 1) {
+			if (haystack.indexOf(terms[index]) === -1) return false;
+		}
+		return true;
+	}
+
+	function refLabel(ref) {
+		if (!ref || typeof ref !== "object") return "";
+		var app = text(ref.app);
+		var target = text(ref.target);
+		return app && target ? app + "/" + target : app || target;
+	}
+
+	function executableLines(executable) {
+		if (!executable || typeof executable !== "object") return [];
+		var lines = [];
+		function add(label, value) {
+			if (typeof value === "string" && value) lines.push([label, value]);
+		}
+		add("kind", executable.kind);
+		add("provider", executable.provider);
+		add("program", executable.program);
+		add("image", executable.image);
+		add("context", executable.context);
+		add("project", executable.project);
+		add("cluster", executable.cluster);
+		add("namespace", executable.namespace);
+		add("release", executable.release);
+		add("chart", executable.chart);
+		if (Array.isArray(executable.services)) {
+			var services = executable.services.filter(function (item) {
+				return typeof item === "string";
+			});
+			if (services.length) add("services", services.join(", "));
+		}
+		if (Array.isArray(executable.ports)) {
+			var ports = executable.ports
+				.filter(function (port) {
+					return port && typeof port === "object";
+				})
+				.map(function (port) {
+					var host = Number.isInteger(port.host) ? String(port.host) : "";
+					var container = Number.isInteger(port.container)
+						? String(port.container)
+						: "";
+					return host && container ? host + "→" + container : "";
+				})
+				.filter(Boolean);
+			if (ports.length) add("ports", ports.join(", "));
+		}
+		return lines;
+	}
+
+	function appendTargetLine(parent, label, value) {
+		var line = element("div", "target-line");
+		line.appendChild(element("span", "target-key", label));
+		if (typeof value === "string") {
+			line.appendChild(element("span", "target-val", value));
+		} else {
+			var wrapper = element("span", "target-val");
+			wrapper.appendChild(value);
+			line.appendChild(wrapper);
+		}
+		parent.appendChild(line);
+	}
+
+	function chips(values, emptyText) {
+		if (!values.length) return element("span", "muted", emptyText);
+		var wrap = element("div", "chips");
+		values.forEach(function (value) {
+			wrap.appendChild(element("span", "chip", value));
+		});
+		return wrap;
+	}
+
+	function renderTarget(target, defaults) {
+		var box = element("div", "target");
+		var head = element("div", "target-head");
+		var title = element("div", "target-title");
+		var id = text(target.id) || "target";
+		title.appendChild(element("span", "target-id", id));
+		var defaultActions = defaults
+			.filter(function (entry) {
+				return entry[1] === id;
+			})
+			.map(function (entry) {
+				return entry[0];
+			});
+		if (defaultActions.length) {
+			var mark = element("span", "default-mark", "default");
+			mark.title = "Default for " + defaultActions.join(", ");
+			title.appendChild(mark);
+		}
+		head.appendChild(title);
+		var meta = [text(target.action), text(target.runtime), text(target.profile)]
+			.filter(Boolean)
+			.join(" · ");
+		if (meta) head.appendChild(element("span", "target-meta", meta));
+		box.appendChild(head);
+
+		if (typeof target.executionIssue === "string" && target.executionIssue) {
+			box.appendChild(
+				element("div", "issue", "Cannot execute: " + target.executionIssue)
+			);
+		}
+
+		if (target.launch && typeof target.launch === "object") {
+			var launch = [];
+			var prepare = refLabel(target.launch.prepare);
+			if (prepare) launch.push("prepare " + prepare);
+			var buildRefs = Array.isArray(target.launch.build)
+				? target.launch.build.map(refLabel).filter(Boolean)
+				: [];
+			if (buildRefs.length) launch.push("build " + buildRefs.join(", "));
+			if (target.launch.parallelBuilds === false)
+				launch.push("sequential builds");
+			if (launch.length) appendTargetLine(box, "launch", launch.join(" · "));
+		}
+
+		var dependsOn = Array.isArray(target.dependsOn)
+			? target.dependsOn
+					.filter(function (dependency) {
+						return dependency && typeof dependency === "object";
+					})
+					.map(function (dependency) {
+						var service = text(dependency.service);
+						var lifecycle = text(dependency.lifecycle);
+						return service
+							? lifecycle
+								? service + " (" + lifecycle + ")"
+								: service
+							: "";
+					})
+					.filter(Boolean)
+			: [];
+		if (dependsOn.length) {
+			appendTargetLine(box, "depends on", chips(dependsOn, ""));
+		}
+
+		var prerequisites = Array.isArray(target.prerequisites)
+			? target.prerequisites.map(refLabel).filter(Boolean)
+			: [];
+		if (prerequisites.length) {
+			appendTargetLine(box, "requires", chips(prerequisites, ""));
+		}
+
+		if (typeof target.buildOutput === "string" && target.buildOutput) {
+			appendTargetLine(box, "output", target.buildOutput);
+		}
+		if (typeof target.imageOutput === "string" && target.imageOutput) {
+			appendTargetLine(box, "image", target.imageOutput);
+		}
+		if (
+			target.serviceImages &&
+			typeof target.serviceImages === "object" &&
+			!Array.isArray(target.serviceImages)
+		) {
+			var images = Object.keys(target.serviceImages)
+				.map(function (service) {
+					var output = text(target.serviceImages[service]);
+					return output ? service + " → " + output : "";
+				})
+				.filter(Boolean);
+			if (images.length) {
+				appendTargetLine(box, "images", chips(images, ""));
+			}
+		}
+
+		var endpointKeys =
+			target.endpoints &&
+			typeof target.endpoints === "object" &&
+			!Array.isArray(target.endpoints)
+				? Object.keys(target.endpoints)
+				: [];
+		if (endpointKeys.length) {
+			appendTargetLine(box, "endpoints", chips(endpointKeys, ""));
+		}
+
+		executableLines(target.executable).forEach(function (entry) {
+			appendTargetLine(box, entry[0], entry[1]);
+		});
+		return box;
+	}
+
+	function buildDetail(app) {
+		var detail = element("div", "detail");
+		var repository = text(app.repository);
+		if (repository) {
+			var repoRow = element("div", "detail-row");
+			repoRow.appendChild(element("div", "detail-label", "Repository"));
+			repoRow.appendChild(element("div", "detail-value mono", repository));
+			detail.appendChild(repoRow);
+		}
+		var defaults = defaultEntries(app);
+		var defaultsRow = element("div", "detail-row");
+		defaultsRow.appendChild(element("div", "detail-label", "Defaults"));
+		var defaultsValue = element("div", "detail-value");
+		defaultsValue.appendChild(
+			chips(
+				defaults.map(function (entry) {
+					return entry[0] + " → " + entry[1];
+				}),
+				"None"
+			)
+		);
+		defaultsRow.appendChild(defaultsValue);
+		detail.appendChild(defaultsRow);
+
+		var targets = targetsOf(app);
+		detail.appendChild(element("div", "section-label", "Targets"));
+		if (!targets.length) {
+			detail.appendChild(element("div", "muted", "No targets configured"));
+		} else {
+			var list = element("div", "targets");
+			targets.forEach(function (target) {
+				list.appendChild(renderTarget(target, defaults));
+			});
+			detail.appendChild(list);
+		}
+		return detail;
+	}
+
+	function renderApplications(apps) {
+		var active = document.activeElement;
+		var activeCard =
+			active && typeof active.closest === "function"
+				? active.closest(".app")
+				: null;
+		var focusId =
+			activeCard && els.applications.contains(activeCard)
+				? activeCard.getAttribute("data-app-id")
+				: null;
+		clear(els.applications);
+		var searchActive = state.search.trim() !== "";
+		if (searchActive && state.listBaselineHeight > 0) {
+			els.table.style.minHeight = state.listBaselineHeight + "px";
+		} else {
+			els.table.style.minHeight = "";
+		}
+		if (!apps.length) {
+			var empty = element("div", "empty");
+			empty.appendChild(element("strong", "", "No applications configured"));
+			empty.appendChild(
+				element(
+					"div",
+					"empty-detail",
+					"Add applications to the environment configuration to see them here."
+				)
+			);
+			els.applications.appendChild(empty);
+			if (focusId !== null) focusListEntry(focusId);
+			return;
+		}
+		var visible = apps.filter(function (app) {
+			return app && typeof app === "object" && matchesSearch(app, state.search);
+		});
+		if (!visible.length) {
+			var noMatches = element("div", "empty");
+			noMatches.appendChild(
+				element(
+					"strong",
+					"",
+					searchActive
+						? "No matching applications"
+						: "No applications configured"
+				)
+			);
+			noMatches.appendChild(
+				element(
+					"div",
+					"empty-detail",
+					searchActive
+						? "No applications on this page match your search."
+						: "Add applications to the environment configuration to see them here."
+				)
+			);
+			els.applications.appendChild(noMatches);
+			if (focusId !== null) focusListEntry(focusId);
+			return;
+		}
+		var fragment = document.createDocumentFragment();
+		visible.forEach(function (app) {
+			var id = text(app.id) || "Application";
+			var card = element("article", "app");
+			card.setAttribute("data-app-id", id);
+
+			var toggle = element("button", "app-toggle");
+			toggle.type = "button";
+
+			var main = element("span", "app-main");
+			main.appendChild(element("span", "app-name", id));
+			var repository = shortRepository(text(app.repository));
+			var metaParts = [];
+			if (typeof app.kind === "string" && app.kind) metaParts.push(app.kind);
+			if (repository) metaParts.push(repository);
+			main.appendChild(
+				element(
+					"span",
+					"app-meta",
+					metaParts.join(" · ") || "No repository metadata"
+				)
+			);
+			toggle.appendChild(main);
+
+			var side = element("span", "app-side");
+			side.appendChild(element("span", "", targetCount(app)));
+			var chevron = element("span", "chevron");
+			chevron.setAttribute("aria-hidden", "true");
+			side.appendChild(chevron);
+			toggle.appendChild(side);
+			card.appendChild(toggle);
+			fragment.appendChild(card);
+		});
+		els.applications.appendChild(fragment);
+		if (!searchActive) {
+			state.listBaselineHeight = Math.ceil(
+				els.table.getBoundingClientRect().height
+			);
+		}
+		if (focusId !== null) focusListEntry(focusId);
+	}
+
+	function findApp(apps, id) {
+		for (var index = 0; index < apps.length; index += 1) {
+			var app = apps[index];
+			if (app && typeof app === "object" && text(app.id) === id) return app;
+		}
+		return null;
+	}
+
+	function renderDetail(app, preserveScroll) {
+		var id = text(app.id) || "Application";
+		var kind = text(app.kind);
+		var scrollTop = preserveScroll ? els.detailBody.scrollTop : 0;
+		els.detailTitle.textContent = id;
+		els.detailSummary.textContent = (kind ? kind + " · " : "") + targetCount(app);
+		clear(els.detailBody);
+		els.detailBody.appendChild(buildDetail(app));
+		els.detailBody.scrollTop = scrollTop;
+		els.detailScreen.setAttribute("data-app-id", id);
+	}
+
+	function focusControl(node) {
+		if (!node || typeof node.focus !== "function") return;
+		try {
+			node.focus({ preventScroll: true });
+		} catch (error) {
+			node.focus();
+		}
+	}
+
+	function focusListEntry(id) {
+		var rows = els.applications.querySelectorAll(".app-toggle");
+		if (id) {
+			for (var matchIndex = 0; matchIndex < rows.length; matchIndex += 1) {
+				var matchCard = rows[matchIndex].parentElement;
+				if (matchCard && matchCard.getAttribute("data-app-id") === id) {
+					focusControl(rows[matchIndex]);
+					return;
+				}
+			}
+		}
+		if (rows.length) {
+			focusControl(rows[0]);
+			return;
+		}
+		focusControl(els.refresh);
+	}
+
+	function openDetail(id) {
+		if (!id) return;
+		state.listHeight = Math.ceil(els.table.getBoundingClientRect().height);
+		state.detailId = id;
+		showError("");
+		render();
+		scheduleHeight();
+		focusControl(els.back);
+	}
+
+	function closeDetail() {
+		var previousId = state.detailId;
+		state.detailId = "";
+		state.listHeight = 0;
+		clear(els.detailBody);
+		els.detailScreen.removeAttribute("data-app-id");
+		showError("");
+		render();
+		scheduleHeight();
+		focusListEntry(previousId);
+	}
+
+	function showError(message) {
+		var active = state.detailId ? els.detailError : els.error;
+		var inactive = state.detailId ? els.error : els.detailError;
+		inactive.hidden = true;
+		inactive.textContent = "";
+		if (!message) {
+			active.hidden = true;
+			active.textContent = "";
+			return;
+		}
+		active.hidden = false;
+		active.textContent = message;
+	}
+
+	function updateControls() {
+		var result = state.result;
+		var apps = result && Array.isArray(result.apps) ? result.apps : [];
+		var hasNext = Boolean(result && typeof result.nextOffset === "number");
+		els.refresh.disabled = state.loading;
+		els.detailRefresh.disabled = state.loading;
+		els.previous.disabled = state.loading || state.offset <= 0;
+		els.next.disabled = state.loading || !hasNext;
+		els.loading.hidden = !state.loading;
+		els.detailLoading.hidden = !state.loading;
+		if (!result) {
+			els.page.textContent = "";
+			return;
+		}
+		var total = typeof result.total === "number" ? result.total : apps.length;
+		els.page.textContent = apps.length
+			? state.offset + 1 + "–" + (state.offset + apps.length) + " of " + total
+			: total
+				? "No applications on this page"
+				: "No applications";
+	}
+
+	function render() {
+		var result = state.result;
+		if (!result) return;
+		var apps = Array.isArray(result.apps) ? result.apps : [];
+		var returnFocus = false;
+		if (state.detailId) {
+			var current = findApp(apps, state.detailId);
+			if (current) {
+				var preserveScroll =
+					!els.detailScreen.hidden &&
+					els.detailScreen.getAttribute("data-app-id") === state.detailId;
+				els.listScreen.hidden = true;
+				els.detailScreen.hidden = false;
+				els.table.setAttribute("aria-label", "Application details");
+				els.table.style.height =
+					state.listHeight > 0 ? state.listHeight + "px" : "";
+				els.table.style.minHeight = "";
+				renderDetail(current, preserveScroll);
+				updateControls();
+				scheduleHeight();
+				return;
+			}
+			var missingId = state.detailId;
+			var detailWasVisible = !els.detailScreen.hidden;
+			state.detailId = "";
+			state.listHeight = 0;
+			clear(els.detailBody);
+			els.detailScreen.removeAttribute("data-app-id");
+			showError('Application "' + missingId + '" is no longer configured.');
+			returnFocus = detailWasVisible;
+		}
+		els.detailScreen.hidden = true;
+		els.listScreen.hidden = false;
+		els.table.setAttribute("aria-label", "Available applications");
+		els.table.style.height = "";
+		var total = typeof result.total === "number" ? result.total : apps.length;
+		var summary = total === 1 ? "1 application" : total + " applications";
+		if (typeof result.format === "string" && result.format) {
+			summary += " · " + result.format;
+		}
+		els.summary.textContent = summary;
+		var available = result.executionAvailable === true;
+		els.availability.hidden = false;
+		els.availability.textContent = available
+			? "Execution available"
+			: "Metadata only";
+		renderApplications(apps);
+		if (returnFocus) focusListEntry("");
+		updateControls();
+		scheduleHeight();
+	}
+
+	function applyPage(query, payload) {
+		pageCache.set(queryKey(query), payload);
+		state.offset = query.offset;
+		state.limit = query.limit;
+		state.repository = query.repository;
+		state.result = payload;
+		render();
+	}
+
+	function adoptResult(result) {
+		var payload = payloadFrom(result);
+		if (!payload) {
+			throw new Error(
+				"The environment server returned an unreadable application list."
+			);
+		}
+		state.requestSeq += 1;
+		state.loading = false;
+		state.detailId = "";
+		state.listHeight = 0;
+		clear(els.detailBody);
+		els.detailScreen.removeAttribute("data-app-id");
+		showError("");
+		applyPage(
+			{
+				offset: state.offset,
+				limit: state.limit,
+				repository: state.repository
+			},
+			payload
+		);
+	}
+
+	function applyToolInput(params) {
+		var input =
+			params && typeof params === "object" && params.arguments
+				? params.arguments
+				: params;
+		var query = normalizeQuery(input);
+		state.offset = query.offset;
+		state.limit = query.limit;
+		state.repository = query.repository;
+	}
+
+	function loadApplications(next, force) {
+		var key = queryKey(next);
+		if (!force && pageCache.has(key)) {
+			state.requestSeq += 1;
+			state.loading = false;
+			showError("");
+			applyPage(next, pageCache.get(key));
+			return;
+		}
+		if (state.loading && !force) return;
+		state.loading = true;
+		var seq = (state.requestSeq += 1);
+		showError("");
+		updateControls();
+		scheduleHeight();
+		var args = { offset: next.offset, limit: next.limit };
+		if (next.repository) args.repository = next.repository;
+		request("tools/call", { name: "env_list", arguments: args })
+			.then(function (result) {
+				if (seq !== state.requestSeq) return;
+				var payload = payloadFrom(result);
+				if (!payload) {
+					throw new Error(
+						"The environment server returned an unreadable application list."
+					);
+				}
+				state.loading = false;
+				applyPage(next, payload);
+			})
+			.catch(function (error) {
+				if (seq !== state.requestSeq) return;
+				state.loading = false;
+				showError(
+					"Could not load applications: " +
+						(error && error.message ? error.message : String(error))
+				);
+				updateControls();
+				scheduleHeight();
+			});
+	}
+
+	els.applications.addEventListener("click", function (event) {
+		var target = event.target;
+		if (!target || typeof target.closest !== "function") return;
+		var toggle = target.closest(".app-toggle");
+		if (!toggle || !els.applications.contains(toggle)) return;
+		var card = toggle.parentElement;
+		if (!card) return;
+		var id = card.getAttribute("data-app-id");
+		if (id) openDetail(id);
+	});
+
+	function refreshApplications() {
+		loadApplications(
+			{
+				offset: state.offset,
+				limit: state.limit,
+				repository: state.repository
+			},
+			true
+		);
+	}
+
+	els.search.addEventListener("input", function () {
+		state.search = els.search.value;
+		render();
+		scheduleHeight();
+	});
+	els.refresh.addEventListener("click", refreshApplications);
+	els.detailRefresh.addEventListener("click", refreshApplications);
+	els.back.addEventListener("click", closeDetail);
+	document.addEventListener("keydown", function (event) {
+		if (event.key === "Escape" && state.detailId) {
+			event.preventDefault();
+			closeDetail();
+		}
+	});
+	els.previous.addEventListener("click", function () {
+		loadApplications({
+			offset: Math.max(0, state.offset - state.limit),
+			limit: state.limit,
+			repository: state.repository
+		});
+	});
+	els.next.addEventListener("click", function () {
+		var nextOffset = state.result && state.result.nextOffset;
+		if (typeof nextOffset !== "number") return;
+		loadApplications({
+			offset: nextOffset,
+			limit: state.limit,
+			repository: state.repository
+		});
+	});
+
+	window.addEventListener("message", function (event) {
+		if (event.source !== parentWindow) return;
+		var data = event.data;
+		if (!data || typeof data !== "object") return;
+		if (data.id !== undefined && pending.has(data.id)) {
+			var entry = pending.get(data.id);
+			pending.delete(data.id);
+			if (data.error) {
+				entry.reject(
+					new Error(
+						data.error && data.error.message
+							? data.error.message
+							: "Request failed"
+					)
+				);
+			} else {
+				entry.resolve(data.result);
+			}
+			return;
+		}
+		if (data.method === "ui/notifications/tool-input") {
+			applyToolInput(data.params);
+			return;
+		}
+		if (data.method === "ui/notifications/tool-result") {
+			try {
+				adoptResult(data.params);
+			} catch (error) {
+				state.loading = false;
+				showError(error && error.message ? error.message : String(error));
+				updateControls();
+				scheduleHeight();
+			}
+			return;
+		}
+		if (data.method === "ui/notifications/host-context-changed") {
+			applyHostContext(data.params);
+			return;
+		}
+		if (data.method === "ui/resource-teardown" && data.id !== undefined) {
+			send({ jsonrpc: "2.0", id: data.id, result: {} });
+		}
+	});
+
+	async function initialize() {
+		try {
+			var result = await request("ui/initialize", {
+				protocolVersion: "2026-01-26",
+				capabilities: {},
+				clientInfo: {
+					name: "environment-mcp-applications",
+					version: "0.1.0"
+				}
+			});
+			applyHostContext(
+				result && result.hostContext ? result.hostContext : {}
+			);
+		} catch (error) {
+			showError(
+				"Could not initialize the application view: " +
+					(error && error.message ? error.message : String(error))
+			);
+		}
+		notify("ui/notifications/initialized", {});
+		updateControls();
+		scheduleHeight();
+	}
+
+	initialize();
+})();
+</script>
+</body>
+</html>

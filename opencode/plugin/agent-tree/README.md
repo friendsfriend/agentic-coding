@@ -38,8 +38,7 @@ obs 5s · latest 31.0t/s · Model A
   unrelated finished branches remain hidden.
 - Pending permissions and input forms show `attention`, overriding execution
   status until resolved. The host's cached request lists are synced once when
-  a family is mounted or changes, then updated through host events; failures
-  display an attention-status warning.
+  a family is mounted or changes, then updated through host events.
 - The second line shows active time since the sidebar began observing the
   session, excluding observed idle gaps. Reconnect discards interrupted observations
   and resumes from fresh running evidence using one aggregate status read.

@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pendingReviews } from "../src/pending";
-import { diffRows, rpc } from "../src/protocol";
+import { computeReviewStats, diffRows, rpc } from "../src/protocol";
 import plugin from "../src/server";
 import { capture } from "../src/snapshot";
 
@@ -162,15 +162,67 @@ test("waits for Finish, isolates reviews, and only counts developer comments", a
 			],
 		};
 		const controller = new AbortController();
-		const first = state.run("owner", cwd, input, controller.signal);
+		const updates: string[] = [];
+		const first = state.run("owner", cwd, input, controller.signal, undefined, {
+			messageID: "msg_1",
+			onUpdate: (summary) =>
+				updates.push(`${summary.status}:${summary.stats.files}`),
+		});
 		expect(await Promise.race([first, changed.promise])).toBe("owner");
 		const review = state.get("owner");
 		if (!review) throw new Error("No pending review");
 		expect(review.scope).toBe("Uncommitted checkout changes");
+		expect(review.messageID).toBe("msg_1");
+		expect(state.history("owner")[0]?.status).toBe("pending");
+		expect(state.history("owner")[0]?.stats.annotations).toBe(1);
 		expect(state.get("other")).toBeNull();
 		expect(state.finish("other", review.id).error).toBeDefined();
 		expect(state.finish("owner", review.id)).toEqual({});
 		expect(await first).toEqual({ status: "accepted" });
+		expect(state.history("owner")[0]?.status).toBe("accepted");
+		expect(state.getReview("owner", review.id)?.id).toBe(review.id);
+		expect(updates).toEqual(["pending:1", "accepted:1"]);
+
+		changed = Promise.withResolvers<string>();
+		const prRun = state.run("owner", cwd, input, controller.signal);
+		expect(await Promise.race([prRun, changed.promise])).toBe("owner");
+		const prReview = state.get("owner");
+		if (!prReview) throw new Error("No PR review");
+		expect(state.finishAndCreatePR("owner", prReview.id)).toEqual({});
+		expect(await prRun).toEqual({
+			status: "accepted",
+			action: "create_pr",
+			instruction:
+				"The developer approved this review and requested opening a pull request / merge request remotely (follow the repository's Git delivery and publication confirmation rules).",
+		});
+		expect(
+			computeReviewStats(
+				[
+					{
+						path: "doc.md",
+						patch: [
+							"diff --git a/doc.md b/doc.md",
+							"--- a/doc.md",
+							"+++ b/doc.md",
+							"@@ -1,1 +1,1 @@",
+							"---- old separator",
+							"++++ new separator",
+						].join("\n"),
+					},
+				],
+				[],
+				[],
+			),
+		).toEqual({
+			files: 1,
+			additions: 1,
+			deletions: 1,
+			annotations: 0,
+			comments: 0,
+		});
+		state.forget("owner");
+		expect(state.history("owner")).toEqual([]);
+		expect(state.getReview("owner", review.id)).toBeNull();
 
 		changed = Promise.withResolvers<string>();
 		const second = state.run("owner", cwd, input, controller.signal);

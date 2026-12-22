@@ -646,6 +646,50 @@ export function createExecutionService(
 				string,
 				{ text: string; total: number; carry: string }
 			>();
+			const liveLaunchSteps = new Map<
+				string,
+				{
+					step: "prepare" | "build" | "run";
+					status: "running" | "completed" | "failed";
+					startedAt: number;
+					finishedAt?: number;
+				}[]
+			>();
+			const startLiveStep = (id: string, step: "prepare" | "build" | "run") => {
+				const steps = liveLaunchSteps.get(id) ?? [];
+				const existing = steps.find((item) => item.step === step);
+				if (existing) {
+					existing.status = "running";
+					existing.startedAt = performance.now();
+					delete existing.finishedAt;
+				} else {
+					steps.push({ step, status: "running", startedAt: performance.now() });
+				}
+				liveLaunchSteps.set(id, steps);
+			};
+			const finishLiveStep = (
+				id: string,
+				step: "prepare" | "build" | "run",
+				status: "completed" | "failed",
+			) => {
+				const steps = liveLaunchSteps.get(id);
+				const existing = steps
+					?.slice()
+					.reverse()
+					.find((item) => item.step === step);
+				if (!existing) return;
+				existing.status = status;
+				existing.finishedAt = performance.now();
+			};
+			const failRunningLiveSteps = (id: string) => {
+				const steps = liveLaunchSteps.get(id);
+				if (!steps) return;
+				for (const step of steps)
+					if (step.status === "running") {
+						step.status = "failed";
+						step.finishedAt = performance.now();
+					}
+			};
 			const redactionCarryLength = Math.min(
 				65536,
 				Math.max(128, ...redactionValues().map((value) => value.length)),
@@ -2231,6 +2275,7 @@ export function createExecutionService(
 						failedStep = "prepare";
 						const prepare = frozen.launch.prepare;
 						const started = performance.now();
+						startLiveStep(permit.id, "prepare");
 						const result = await dispatch(
 							permit,
 							{
@@ -2245,11 +2290,17 @@ export function createExecutionService(
 						if (!result) throw new OperationRefusal("launch-unavailable");
 						if ("timedOut" in result && result.timedOut)
 							buildEvidenceCertain = false;
+						finishLiveStep(
+							permit.id,
+							"prepare",
+							result.status === "failed" ? "failed" : "completed",
+						);
 						steps.push(launchStep("prepare", result, started));
 						if (result.status === "failed") await fail("prepare-failed");
 					}
 					failedStep = "build";
 					const builds = frozen.launch.builds;
+					if (builds.length) startLiveStep(permit.id, "build");
 					const outcomes: {
 						step?: LaunchStepReceipt;
 						artifact?: ReturnType<typeof launchArtifact>;
@@ -2319,6 +2370,12 @@ export function createExecutionService(
 							artifactByOutput.set(build.output, outcome.artifact.imageId);
 						}
 					}
+					if (builds.length)
+						finishLiveStep(
+							permit.id,
+							"build",
+							buildFailure ? "failed" : "completed",
+						);
 					if (buildFailure) {
 						failureCode = buildFailure.code;
 						throw buildFailure.error;
@@ -2393,6 +2450,7 @@ export function createExecutionService(
 					signal.throwIfAborted();
 					enteredRun = true;
 					const started = performance.now();
+					startLiveStep(permit.id, "run");
 					const runReceipt = await dispatch(
 						permit,
 						{
@@ -2420,6 +2478,11 @@ export function createExecutionService(
 						},
 					);
 					if (!runReceipt) throw new OperationRefusal("launch-unavailable");
+					finishLiveStep(
+						permit.id,
+						"run",
+						runReceipt.status === "failed" ? "failed" : "completed",
+					);
 					steps.push(launchStep("run", runReceipt, started));
 					const receipt: LaunchReceipt = {
 						status: runReceipt.status === "failed" ? "failed" : "completed",
@@ -2510,6 +2573,7 @@ export function createExecutionService(
 						}
 					}
 				} catch (error) {
+					failRunningLiveSteps(permit.id);
 					const effects = operationEffects.get(permit.id);
 					const unresolved =
 						effects?.uncertain === true ||
@@ -3007,11 +3071,41 @@ export function createExecutionService(
 					id: string,
 					progressOffset = 0,
 				): ReturnType<typeof operationView> & {
-					progress?: { offset: number; text: string; reset?: boolean };
+					progress?: {
+						offset: number;
+						text: string;
+						reset?: boolean;
+						steps?: {
+							step: "prepare" | "build" | "run";
+							status: "running" | "completed" | "failed";
+							durationMs: number;
+						}[];
+					};
 				} {
 					const view = operationView(session.read(id), journal.host);
 					const current = liveOutput.get(id);
-					if (!current || current.total === 0) return view;
+					const liveSteps = liveLaunchSteps.get(id);
+					const progressSteps = liveSteps?.length
+						? {
+								steps: liveSteps.map((item) => ({
+									step: item.step,
+									status: item.status,
+									durationMs: Math.max(
+										0,
+										Math.round(
+											(item.finishedAt ?? performance.now()) - item.startedAt,
+										),
+									),
+								})),
+							}
+						: {};
+					if (!current || current.total === 0) {
+						if (!liveSteps?.length) return view;
+						return {
+							...view,
+							progress: { offset: 0, text: "", ...progressSteps },
+						};
+					}
 					const chunkLimit = 64 * 1024;
 					const requested =
 						Number.isFinite(progressOffset) && progressOffset > 0
@@ -3025,6 +3119,7 @@ export function createExecutionService(
 								offset: current.total,
 								text: current.text.slice(-chunkLimit),
 								reset: true,
+								...progressSteps,
 							},
 						};
 					const offset = Math.min(requested, current.total);
@@ -3032,7 +3127,7 @@ export function createExecutionService(
 					const text = current.text.slice(start, start + chunkLimit);
 					return {
 						...view,
-						progress: { offset: offset + text.length, text },
+						progress: { offset: offset + text.length, text, ...progressSteps },
 					};
 				},
 				history(offset = 0, limit = 20, repository?: string) {
@@ -3764,6 +3859,7 @@ export function createExecutionService(
 						operationEffects.delete(id);
 						if (runs.get(id)?.controller === controller) runs.delete(id);
 						liveOutput.delete(id);
+						liveLaunchSteps.delete(id);
 						options.onEvent?.({
 							type: "operation",
 							repository,

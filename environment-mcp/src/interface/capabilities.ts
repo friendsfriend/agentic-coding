@@ -36,6 +36,15 @@ export type CapabilityAnnotations = {
 	idempotentHint?: boolean;
 	openWorldHint?: boolean;
 };
+export type CapabilityMcpApp = {
+	resourceUri: string;
+	visibility?: readonly ("model" | "app")[];
+};
+/** The MCP App view resource served alongside a tool call. This is presentation
+ * metadata only; the capability handler stays independent of MCP. */
+export const ENVIRONMENT_APPLICATIONS_APP_URI =
+	"ui://environment-mcp/applications";
+export const ENVIRONMENT_LAUNCH_APP_URI = "ui://environment-mcp/launch";
 export type Capability = {
 	name: string;
 	description: string;
@@ -44,6 +53,7 @@ export type Capability = {
 	annotations: CapabilityAnnotations;
 	/** Neutral label for the OpenTUI/plugin surface; carries no styling. */
 	ui: { label: string };
+	mcpApp?: CapabilityMcpApp;
 	invoke(
 		input: Record<string, unknown>,
 		context: { signal: AbortSignal },
@@ -72,6 +82,7 @@ function capability<I extends z.ZodType>(
 		input: z.output<I>,
 		context: CapabilityContext,
 	) => Promise<Record<string, unknown>>,
+	mcpApp?: CapabilityMcpApp,
 ): Capability {
 	return {
 		name,
@@ -80,6 +91,7 @@ function capability<I extends z.ZodType>(
 		outputSchema: output,
 		annotations,
 		ui: { label },
+		...(mcpApp ? { mcpApp } : {}),
 		async invoke(raw, context) {
 			const input = inputSchema.parse(raw);
 			const result = await invoke(input, context);
@@ -2210,6 +2222,10 @@ export function createCapabilities(deps: {
 				...deps.catalog.list(input, repositoryVisible),
 				executionAvailable: Boolean(deps.execution),
 			}),
+			{
+				resourceUri: ENVIRONMENT_APPLICATIONS_APP_URI,
+				visibility: ["model", "app"],
+			},
 		),
 		capability(
 			"env_git_changes",
@@ -2456,10 +2472,12 @@ export function createCapabilities(deps: {
 					z.strictObject({
 						...gitActionBase,
 						action: z.literal("fetch"),
+						passphrase: gitPassphrase.optional(),
 					}),
 					z.strictObject({
 						...gitActionBase,
 						action: z.literal("pull"),
+						passphrase: gitPassphrase.optional(),
 					}),
 					z.strictObject({
 						...gitActionBase,
@@ -3013,6 +3031,10 @@ export function createCapabilities(deps: {
 				},
 				async ({ requestId, ...intent }, { signal }) =>
 					execution.launch(requestId, intent, signal),
+				{
+					resourceUri: ENVIRONMENT_LAUNCH_APP_URI,
+					visibility: ["model", "app"],
+				},
 			),
 			capability(
 				"env_status",

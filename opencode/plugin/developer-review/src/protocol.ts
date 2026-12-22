@@ -22,8 +22,37 @@ export const request = S.Struct({
 	summary: S.String,
 	annotations: S.optionalKey(S.Array(S.Struct({ anchor, text: S.String }))),
 });
+export const reviewStatus = S.Literals([
+	"pending",
+	"accepted",
+	"changes_requested",
+	"cancelled",
+]);
+export type ReviewStatus = typeof reviewStatus.Type;
+
+export const reviewStatsSchema = S.Struct({
+	files: S.Number,
+	additions: S.Number,
+	deletions: S.Number,
+	annotations: S.Number,
+	comments: S.Number,
+});
+export type ReviewStats = typeof reviewStatsSchema.Type;
+
+export const reviewSummary = S.Struct({
+	id: S.String,
+	messageID: S.optionalKey(S.String),
+	scope: S.String,
+	summary: S.String,
+	status: reviewStatus,
+	stats: reviewStatsSchema,
+});
+export type ReviewSummary = typeof reviewSummary.Type;
+
 export const review = S.Struct({
 	id: S.String,
+	messageID: S.optionalKey(S.String),
+	status: S.optionalKey(reviewStatus),
 	scope: S.String,
 	baseline: S.String,
 	summary: S.String,
@@ -40,6 +69,14 @@ export const rpc = Rpc.define({
 			input: portable(S.Struct({ sessionID })),
 			output: portable(S.NullOr(review)),
 		},
+		history: {
+			input: portable(S.Struct({ sessionID })),
+			output: portable(S.Array(reviewSummary)),
+		},
+		getReview: {
+			input: portable(S.Struct(identity)),
+			output: portable(S.NullOr(review)),
+		},
 		comment: {
 			input: portable(S.Struct({ ...identity, comment: note })),
 			output: reply,
@@ -54,9 +91,62 @@ export const rpc = Rpc.define({
 			input: portable(S.Struct({ ...identity, draft: S.String })),
 			output: reply,
 		},
+		finishAndCreatePR: { input: portable(S.Struct(identity)), output: reply },
 	},
 	events: { changed: { schema: portable(S.Struct({ sessionID })) } },
 });
+
+export function computeReviewStats(
+	files: readonly { readonly path: string; readonly patch: string }[],
+	annotations: readonly unknown[],
+	comments: readonly unknown[],
+): ReviewStats {
+	let additions = 0;
+	let deletions = 0;
+	for (const file of files) {
+		for (const block of splitPatchBlocks(file.patch)) {
+			for (const row of diffRows(file.path, block)) {
+				if (!row.anchor) continue;
+				if (row.text.startsWith("+")) additions += 1;
+				else if (row.text.startsWith("-")) deletions += 1;
+			}
+		}
+	}
+	return {
+		files: files.length,
+		additions,
+		deletions,
+		annotations: annotations.length,
+		comments: comments.length,
+	};
+}
+
+export function formatReviewTitle(
+	status: ReviewStatus,
+	stats: ReviewStats,
+): string {
+	const label =
+		status === "pending"
+			? "Pending review"
+			: status === "accepted"
+				? "Review accepted"
+				: status === "changes_requested"
+					? "Changes requested"
+					: "Review cancelled";
+	const parts = [
+		`${stats.files} file${stats.files === 1 ? "" : "s"}`,
+		`+${stats.additions} -${stats.deletions}`,
+	];
+	if (stats.annotations > 0) {
+		parts.push(
+			`${stats.annotations} note${stats.annotations === 1 ? "" : "s"}`,
+		);
+	}
+	if (stats.comments > 0) {
+		parts.push(`${stats.comments} comment${stats.comments === 1 ? "" : "s"}`);
+	}
+	return `${label}: ${parts.join(" · ")}`;
+}
 
 export function splitPatchBlocks(patch: string) {
 	return patch ? patch.split(/(?<=\n)(?=diff --git )/) : [];

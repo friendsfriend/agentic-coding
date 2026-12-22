@@ -65,7 +65,9 @@ Agent cues are not developer comments.
 
 The workflow trusts authorized OpenCode clients. Finish is not an agent tool,
 but its RPC is not human authentication or a security boundary. A verdict never
-authorizes a merge or publication.
+bypasses the repository's Git delivery and publication confirmation rules
+(including the **Create PR** action, which records the developer's preference
+to open a remote pull/merge request alongside an `accepted` verdict).
 
 ## Limits and checks
 

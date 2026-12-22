@@ -10,6 +10,18 @@ export function mcpToolSurface(capabilities: EnvironmentCapabilities) {
 			inputSchema: capability.inputSchema,
 			outputSchema: capability.outputSchema,
 			annotations: capability.annotations,
+			...(capability.mcpApp
+				? {
+						_meta: {
+							ui: {
+								resourceUri: capability.mcpApp.resourceUri,
+								...(capability.mcpApp.visibility
+									? { visibility: capability.mcpApp.visibility }
+									: {}),
+							},
+						},
+					}
+				: {}),
 		},
 	}));
 }

@@ -69,7 +69,6 @@ function AgentTree(props: {
 	const [expanded, setExpanded] = createSignal(true);
 	const [focused, setFocused] = createSignal(false);
 	const [selectedID, setSelectedID] = createSignal(props.sessionID);
-	const [attentionUnavailable, setAttentionUnavailable] = createSignal(false);
 	const sessions = createMemo(() => {
 		const rootID = context.data.session.root(props.sessionID);
 		const ids = new Set([
@@ -290,9 +289,8 @@ function AgentTree(props: {
 					await context.data.session.permission.sync(session.id);
 					await context.data.session.form.sync(session.id, session.location);
 				}
-				if (!cancelled) setAttentionUnavailable(false);
 			})().catch(() => {
-				if (!cancelled) setAttentionUnavailable(true);
+				/* Ignore sync failures; cached/event updates still apply. */
 			});
 		}),
 	);
@@ -647,14 +645,7 @@ function AgentTree(props: {
 					</Show>
 				</box>
 				<Show when={expanded()}>
-					<Show
-						when={focused()}
-						fallback={
-							<text fg={theme().text.muted} wrapMode="none">
-								ctrl+a focus
-							</text>
-						}
-					>
+					<Show when={focused()}>
 						<text fg={theme().text.muted} wrapMode="none">
 							↑↓ j/k · m model · Enter · f · Esc
 						</text>
@@ -664,11 +655,6 @@ function AgentTree(props: {
 							{focused()
 								? "No active agents · press f to show All"
 								: "No active agents · ctrl+a then f to show All"}
-						</text>
-					</Show>
-					<Show when={attentionUnavailable()}>
-						<text fg={theme().text.feedback.warning.base}>
-							Attention status unavailable
 						</text>
 					</Show>
 					<scrollbox

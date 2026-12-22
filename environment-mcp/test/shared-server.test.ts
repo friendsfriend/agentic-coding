@@ -8,6 +8,7 @@ import {
 } from "@modelcontextprotocol/client";
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { ENVIRONMENT_APPLICATIONS_APP_URI } from "../src/interface/capabilities.ts";
 import { createHttpUiCapabilityApi } from "../src/ui/http-capability-api.ts";
 
 test("the copied standalone CLI shares private state and one direct capability surface", async () => {
@@ -112,6 +113,22 @@ test("the copied standalone CLI shares private state and one direct capability s
 		expect(actions.map((action) => action.name)).toEqual(names);
 		expect(names).toContain("env_execute");
 		expect(names).toContain("env_refresh");
+		expect(tools.tools.find((tool) => tool.name === "env_list")?._meta).toEqual(
+			{
+				ui: {
+					resourceUri: ENVIRONMENT_APPLICATIONS_APP_URI,
+					visibility: ["model", "app"],
+				},
+			},
+		);
+		const directView = await client.readResource({
+			uri: ENVIRONMENT_APPLICATIONS_APP_URI,
+		});
+		expect(directView.contents[0]).toMatchObject({
+			uri: ENVIRONMENT_APPLICATIONS_APP_URI,
+			mimeType: "text/html;profile=mcp-app",
+			_meta: { ui: { csp: {} } },
+		});
 		const directSkills = new SkillsClient(client);
 		expect(client.getServerCapabilities()).toMatchObject({
 			extensions: { "io.modelcontextprotocol/skills": {} },
@@ -180,6 +197,9 @@ test("the copied standalone CLI shares private state and one direct capability s
 		expect(
 			(await bridge.listTools()).tools.map((tool) => tool.name).sort(),
 		).toEqual(names.sort());
+		expect(
+			await bridge.readResource({ uri: ENVIRONMENT_APPLICATIONS_APP_URI }),
+		).toEqual(directView);
 		expect(
 			(
 				await bridge.callTool({
