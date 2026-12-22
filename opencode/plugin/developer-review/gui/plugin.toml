@@ -5,4 +5,4 @@ version = "0.1.0"
 contract = "1.22"
 entry = "init.ts"
 description = "Review frozen Git diffs with inline agent annotations and developer comments"
-capabilities = ["server-rpc", "embeds"]
+capabilities = ["server-rpc", "embeds", "terminal"]

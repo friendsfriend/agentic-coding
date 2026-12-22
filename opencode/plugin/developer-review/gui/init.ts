@@ -26,6 +26,10 @@ import {
 	stepNavTarget,
 } from "./model";
 
+type PanelOverlayTarget =
+	| { kind: "browser"; tabId: string }
+	| { kind: "terminal"; terminalId: string; title: string; pty: PtySession };
+
 interface SessionReviewState {
 	attempt: number;
 	loading: boolean;
@@ -50,6 +54,7 @@ interface SessionReviewState {
 	generalCollapsed: boolean;
 	changesCollapsed: boolean;
 	maximized: boolean;
+	panelOverlay: PanelOverlayTarget | null;
 	collapsedDirs: Set<string>;
 	draftStart?: Anchor;
 	draftEnd?: Anchor;
@@ -208,14 +213,49 @@ const RPC_ID = "developer-review";
 const ROW_STEP_PX = 20;
 
 export default plugin.defineWindow((ctx) => {
+	const Browser = ctx.GetService("Browser");
+	const Composer = ctx.GetService("Composer");
 	const Contracts = ctx.GetService("Contracts");
 	const Layout = ctx.GetService("Layout");
 	const Server = ctx.GetService("Server");
 	const Sessions = ctx.GetService("Sessions");
 	const System = ctx.GetService("System");
+	const Tabs = ctx.GetService("Tabs");
+	const Terminal = ctx.GetService("Terminal");
 	const Toast = ctx.GetService("Toast");
 	const browserContract = Contracts.Use("browser");
 	const changed = ctx.CreateSignal();
+	const sessionJumpHistory: Array<{
+		id: string;
+		directory: string;
+		serverId: string;
+	}> = [];
+	let sessionJumpIndex = -1;
+	let navigatingJumpHistory = false;
+
+	function recordSessionVisit(session: Session | null | undefined) {
+		if (!session || session.parentId) return;
+		if (navigatingJumpHistory) {
+			navigatingJumpHistory = false;
+			return;
+		}
+		const current = sessionJumpHistory[sessionJumpIndex];
+		if (current?.id === session.id) return;
+		if (sessionJumpIndex < sessionJumpHistory.length - 1) {
+			sessionJumpHistory.splice(sessionJumpIndex + 1);
+		}
+		sessionJumpHistory.push({
+			id: session.id,
+			directory: session.directory,
+			serverId: session.serverId,
+		});
+		if (sessionJumpHistory.length > 50) {
+			sessionJumpHistory.shift();
+		}
+		sessionJumpIndex = sessionJumpHistory.length - 1;
+	}
+
+	recordSessionVisit(Sessions.Routed());
 
 	function openReviewLink(href: string, sessionId: string) {
 		const trimmed = href.trim();
@@ -386,6 +426,7 @@ export default plugin.defineWindow((ctx) => {
 				generalCollapsed: false,
 				changesCollapsed: false,
 				maximized: false,
+				panelOverlay: null,
 				collapsedDirs: new Set<string>(),
 				dragging: false,
 				dragMoved: false,
@@ -458,12 +499,17 @@ export default plugin.defineWindow((ctx) => {
 	}
 
 	function restoreMaximized(state: SessionReviewState) {
-		if (!state.maximized) return;
 		state.maximized = false;
+		state.panelOverlay = null;
 	}
 
 	function toggleMaximized(state: SessionReviewState) {
-		state.maximized = !state.maximized;
+		if (state.maximized || state.panelOverlay) {
+			restoreMaximized(state);
+			changed.Fire();
+			return;
+		}
+		state.maximized = true;
 		changed.Fire();
 	}
 
@@ -473,6 +519,7 @@ export default plugin.defineWindow((ctx) => {
 		directory?: string,
 	) {
 		const state = getState(sessionId);
+		state.panelOverlay = null;
 		if (state.review?.id === reviewId) {
 			clearViewing(state);
 			state.maximized = true;
@@ -489,6 +536,129 @@ export default plugin.defineWindow((ctx) => {
 		fetchReviewSnapshot(sessionId, reviewId, directory, true);
 	}
 
+	function findVisibleTerminalForSession(
+		sessionId: string,
+	): TerminalInfo | null {
+		const stored = Layout.StoredPanels(sessionId);
+		const visibleTerminalKeys: string[] = [];
+		for (const key of stored) {
+			if (
+				key.toLowerCase().includes("terminal") &&
+				Layout.PanelState(key, sessionId) === "visible"
+			) {
+				visibleTerminalKeys.push(key);
+			}
+		}
+		if (visibleTerminalKeys.length === 0) return null;
+		const terminals = Terminal.List(sessionId);
+		for (const key of visibleTerminalKeys) {
+			for (const term of terminals) {
+				if (!term.hidden && key.endsWith(`:${term.id}`)) {
+					return term;
+				}
+			}
+		}
+		for (const term of terminals) {
+			if (!term.hidden) return term;
+		}
+		return null;
+	}
+
+	function jumpSessionHistory(delta: -1 | 1) {
+		const nextIdx = sessionJumpIndex + delta;
+		if (nextIdx < 0 || nextIdx >= sessionJumpHistory.length) return;
+		const target = sessionJumpHistory[nextIdx];
+		if (!target) return;
+		const routed = Sessions.Routed();
+		if (routed) {
+			const st = states.get(routed.id);
+			if (st && (st.maximized || st.panelOverlay)) {
+				restoreMaximized(st);
+				changed.Fire();
+			}
+		}
+		sessionJumpIndex = nextIdx;
+		navigatingJumpHistory = true;
+		Tabs.Open({
+			sessionId: target.id,
+			directory: target.directory,
+			server: target.serverId,
+			focus: true,
+		});
+	}
+
+	function closeActiveView() {
+		const routed = Sessions.Routed();
+		if (!routed) return false;
+		const st = getState(routed.id);
+		if (st.panelOverlay?.kind === "browser") {
+			const tab = Browser.Get(st.panelOverlay.tabId);
+			restoreMaximized(st);
+			changed.Fire();
+			if (tab?.IsOpen()) tab.Close();
+			return;
+		}
+		if (st.panelOverlay?.kind === "terminal") {
+			const pty = st.panelOverlay.pty;
+			restoreMaximized(st);
+			changed.Fire();
+			pty.Close();
+			return;
+		}
+		if (st.maximized) {
+			restoreMaximized(st);
+			changed.Fire();
+			Layout.ClosePanel("main", { sessionId: routed.id });
+			return;
+		}
+		const selectedBrowser = Browser.Selected(routed.id);
+		if (selectedBrowser?.IsOpen()) {
+			selectedBrowser.Close();
+			return;
+		}
+		const visibleTerminal = findVisibleTerminalForSession(routed.id);
+		if (visibleTerminal) {
+			const pty = Terminal.Attach(visibleTerminal.id);
+			if (pty) {
+				pty.Close();
+				return;
+			}
+		}
+		const visiblePanel = Layout.StoredPanels(routed.id).find(
+			(key) => Layout.PanelState(key, routed.id) === "visible",
+		);
+		if (visiblePanel) {
+			Layout.ClosePanel(visiblePanel, { sessionId: routed.id });
+			return;
+		}
+		// Never close the prompt / session tab.
+	}
+
+	function stepSidebarTab(delta: -1 | 1) {
+		const routed = Sessions.Routed();
+		if (!routed) return false;
+		const stored = Layout.StoredPanels(routed.id);
+		if (stored.length === 0) return false;
+		const st = getState(routed.id);
+		if (st.maximized || st.panelOverlay) {
+			restoreMaximized(st);
+			changed.Fire();
+		}
+		let currentIdx = stored.findIndex(
+			(key) => Layout.PanelState(key, routed.id) === "visible",
+		);
+		if (currentIdx < 0) {
+			currentIdx = stored.findIndex(
+				(key) => Layout.PanelState(key, routed.id) === "selected",
+			);
+		}
+		const nextIdx =
+			currentIdx < 0 ? 0 : (currentIdx + delta + stored.length) % stored.length;
+		const nextPanel = stored[nextIdx];
+		if (!nextPanel) return false;
+		Layout.OpenPanel(nextPanel, { sessionId: routed.id });
+	}
+
 	function applyReview(
 		sessionId: string,
 		state: SessionReviewState,
@@ -503,7 +673,7 @@ export default plugin.defineWindow((ctx) => {
 				state.expandedReviewId = null;
 			}
 			if (!state.viewingReview) {
-				restoreMaximized(state);
+				state.maximized = false;
 			}
 			state.parsedFiles = [];
 			state.selectedFile = "";
@@ -529,7 +699,7 @@ export default plugin.defineWindow((ctx) => {
 		if (previousId !== next.id) {
 			clearSelection(state);
 			clearViewing(state);
-			restoreMaximized(state);
+			state.maximized = false;
 			state.expandedReviewId = null;
 			state.generalDraft = "";
 			state.inlineDraft = "";
@@ -887,6 +1057,7 @@ export default plugin.defineWindow((ctx) => {
 	});
 
 	Sessions.RoutedChanged.Connect((session) => {
+		recordSessionVisit(session);
 		if (session) loadPending(session.id, session.directory);
 		changed.Fire();
 	});
@@ -918,27 +1089,146 @@ export default plugin.defineWindow((ctx) => {
 
 	ctx.AddCommand({
 		id: "toggle-maximize",
-		title: "Developer Review: Toggle Maximize",
-		description: "Maximize or restore the Developer Review panel",
+		title: "Workspace: Toggle Maximize View",
+		description:
+			"Maximize or restore the active Developer Review, Browser, or Terminal view",
 		group: "Review",
 		section: "navigation",
-		bind: "mod+f",
+		bind: "mod+shift+m",
+		editable: true,
 		requiresSession: true,
 		run: () => {
 			const routed = Sessions.Routed();
 			if (!routed) return false;
 			const st = getState(routed.id);
-			if (st.maximized) {
-				toggleMaximized(st);
+			if (st.maximized || st.panelOverlay) {
+				restoreMaximized(st);
+				changed.Fire();
 				return;
 			}
-			const visible =
-				Layout.PanelState("main", routed.id) === "visible" ||
-				Boolean(st.expandedReviewId);
-			if ((!st.review && !st.viewingReview) || !visible) {
-				return false;
+			const focusedBrowser = Browser.Focused();
+			if (focusedBrowser?.IsOpen()) {
+				st.panelOverlay = { kind: "browser", tabId: focusedBrowser.Id };
+				changed.Fire();
+				return;
 			}
-			toggleMaximized(st);
+			const hasReview = Boolean(st.review) || Boolean(st.viewingReview);
+			if (hasReview && Layout.PanelState("main", routed.id) === "visible") {
+				st.maximized = true;
+				changed.Fire();
+				return;
+			}
+			const selectedBrowser = Browser.Selected(routed.id);
+			if (selectedBrowser?.IsOpen()) {
+				st.panelOverlay = { kind: "browser", tabId: selectedBrowser.Id };
+				changed.Fire();
+				return;
+			}
+			const visibleTerminal = findVisibleTerminalForSession(routed.id);
+			if (visibleTerminal) {
+				const pty = Terminal.Attach(visibleTerminal.id);
+				if (pty) {
+					st.panelOverlay = {
+						kind: "terminal",
+						terminalId: visibleTerminal.id,
+						title:
+							visibleTerminal.title.trim() ||
+							`Terminal ${visibleTerminal.number}`,
+						pty,
+					};
+					changed.Fire();
+					return;
+				}
+			}
+			if (hasReview && Boolean(st.expandedReviewId)) {
+				st.maximized = true;
+				changed.Fire();
+				return;
+			}
+			return false;
+		},
+	});
+
+	ctx.AddCommand({
+		id: "session-jump-back",
+		title: "Workspace: Jump Back Session",
+		description: "Jump to the previous visited session (vim Ctrl-O style)",
+		group: "Navigation",
+		section: "navigation",
+		bind: "mod+o",
+		editable: true,
+		requiresSession: true,
+		run: () => jumpSessionHistory(-1),
+	});
+
+	ctx.AddCommand({
+		id: "session-jump-forward",
+		title: "Workspace: Jump Forward Session",
+		description: "Jump to the next visited session (vim Ctrl-I style)",
+		group: "Navigation",
+		section: "navigation",
+		bind: "mod+shift+o",
+		editable: true,
+		requiresSession: true,
+		run: () => jumpSessionHistory(1),
+	});
+
+	ctx.AddCommand({
+		id: "close-active-view",
+		title: "Workspace: Close Active View",
+		description:
+			"Close the currently active side panel, browser tab, or terminal (never closes the prompt)",
+		group: "Navigation",
+		section: "navigation",
+		bind: "mod+w",
+		editable: true,
+		requiresSession: true,
+		run: () => closeActiveView(),
+	});
+
+	ctx.AddCommand({
+		id: "sidebar-tab-prev",
+		title: "Workspace: Previous Sidebar Tab",
+		description: "Switch to the previous tab in the sidebar",
+		group: "Navigation",
+		section: "navigation",
+		bind: "mod+[",
+		editable: true,
+		requiresSession: true,
+		run: () => stepSidebarTab(-1),
+	});
+
+	ctx.AddCommand({
+		id: "sidebar-tab-next",
+		title: "Workspace: Next Sidebar Tab",
+		description: "Switch to the next tab in the sidebar",
+		group: "Navigation",
+		section: "navigation",
+		bind: "mod+]",
+		editable: true,
+		requiresSession: true,
+		run: () => stepSidebarTab(1),
+	});
+
+	ctx.AddCommand({
+		id: "focus-prompt",
+		title: "Workspace: Focus Prompt",
+		description: "Restore any maximized view and focus the prompt composer",
+		group: "Navigation",
+		section: "navigation",
+		bind: "mod+e",
+		editable: true,
+		requiresSession: true,
+		run: () => {
+			const routed = Sessions.Routed();
+			if (routed) {
+				const st = states.get(routed.id);
+				if (st && (st.maximized || st.panelOverlay)) {
+					restoreMaximized(st);
+					changed.Fire();
+				}
+			}
+			Composer.Focus();
 		},
 	});
 
@@ -2219,11 +2509,11 @@ export default plugin.defineWindow((ctx) => {
 						ui.iconButton({
 							icon: state.maximized ? "collapse" : "outline-maximize",
 							label: state.maximized
-								? "Restore review panel (⌘F)"
-								: "Maximize review panel (⌘F)",
+								? "Restore review panel (⇧⌘M)"
+								: "Maximize review panel (⇧⌘M)",
 							help: state.maximized
-								? "Restore review panel width (⌘F)"
-								: "Maximize review panel (⌘F)",
+								? "Restore review panel width (⇧⌘M)"
+								: "Maximize review panel (⇧⌘M)",
 							size: "small",
 							variant: "ghost",
 							onPress: view.Handler(() => {
@@ -2293,8 +2583,8 @@ export default plugin.defineWindow((ctx) => {
 						ui.spacer(),
 						ui.iconButton({
 							icon: "outline-maximize",
-							label: "Maximize review (⌘F)",
-							help: "Maximize review (⌘F)",
+							label: "Maximize review (⇧⌘M)",
+							help: "Maximize review (⇧⌘M)",
 							size: "small",
 							variant: "ghost",
 							onPress: view.Handler(() => {
@@ -2694,8 +2984,8 @@ export default plugin.defineWindow((ctx) => {
 									),
 									ui.iconButton({
 										icon: "outline-maximize",
-										label: "Maximize review (⌘F)",
-										help: "Maximize review (⌘F)",
+										label: "Maximize review (⇧⌘M)",
+										help: "Maximize review (⇧⌘M)",
 										size: "small",
 										variant: "ghost",
 										onPress: view.Handler(() => {
@@ -2927,8 +3217,8 @@ export default plugin.defineWindow((ctx) => {
 							),
 							ui.iconButton({
 								icon: "outline-maximize",
-								label: "Maximize review (⌘F)",
-								help: "Maximize review (⌘F)",
+								label: "Maximize review (⇧⌘M)",
+								help: "Maximize review (⇧⌘M)",
 								size: "small",
 								variant: "ghost",
 								onPress: view.Handler(() => {
@@ -3152,7 +3442,7 @@ export default plugin.defineWindow((ctx) => {
 									color: "text-weak",
 								}),
 								ui.button({
-									text: "Restore to Sidebar (⌘F)",
+									text: "Restore to Sidebar (⇧⌘M)",
 									icon: "collapse",
 									size: "small",
 									variant: "primary",
@@ -3187,7 +3477,180 @@ export default plugin.defineWindow((ctx) => {
 			const directory = props.directory ?? Sessions.Routed()?.directory ?? "";
 			if (!sessionId) return null;
 			const state = states.get(sessionId);
-			if (!state?.maximized) return null;
+			if (!state) return null;
+			const session = Sessions.Get(sessionId) ?? Sessions.Routed();
+			const sessionTitle = session?.title?.trim() || "Developer Review";
+			const projectPath = (session?.directory || directory).trim();
+			const width = props.width ?? 1200;
+			const height = props.height ?? 800;
+
+			if (state.panelOverlay?.kind === "browser") {
+				const tab = Browser.Get(state.panelOverlay.tabId);
+				if (!tab || !tab.IsOpen()) {
+					state.panelOverlay = null;
+					return null;
+				}
+				const currentUrl = tab.Url() || projectPath;
+				return view.Memo(
+					"browser-maximized",
+					`${sessionId}:${tab.Id}:${sessionTitle}:${currentUrl}:${tab.CanGoBack()}:${tab.CanGoForward()}:${width}:${height}:${changed.Version()}`,
+					() =>
+						ui.col({ w: "full", h: "full", fill: "bg-base" }, [
+							ui.frame(
+								{
+									direction: "row",
+									w: "full",
+									h: 56,
+									pl: 88,
+									pr: 12,
+									gap: 8,
+									align: "center",
+									fill: "surface-1",
+									border: "border-weak",
+									borderSides: [0, 0, 1, 0],
+								},
+								[
+									ui.col({ grow: 1, minW: 0, gap: 2, align: "center" }, [
+										ui.text(sessionTitle, {
+											size: 13,
+											weight: "medium",
+											color: "text-strong",
+											truncate: true,
+										}),
+										currentUrl
+											? ui.text(currentUrl, {
+													size: 11,
+													mono: true,
+													color: "text-weak",
+													truncate: true,
+												})
+											: null,
+									]),
+									ui.row({ gap: 4, align: "center" }, [
+										ui.iconButton({
+											icon: "outline-arrow-left",
+											label: "Back",
+											help: "Back",
+											size: "small",
+											variant: "ghost",
+											disabled: !tab.CanGoBack(),
+											onPress: view.Handler(() => {
+												tab.Back();
+											}),
+										}),
+										ui.iconButton({
+											icon: "outline-arrow-right",
+											label: "Forward",
+											help: "Forward",
+											size: "small",
+											variant: "ghost",
+											disabled: !tab.CanGoForward(),
+											onPress: view.Handler(() => {
+												tab.Forward();
+											}),
+										}),
+										ui.iconButton({
+											icon: "refresh",
+											label: "Reload",
+											help: "Reload",
+											size: "small",
+											variant: "ghost",
+											onPress: view.Handler(() => {
+												tab.Reload();
+											}),
+										}),
+										ui.iconButton({
+											icon: "collapse",
+											label: "Restore browser (⇧⌘M)",
+											help: "Restore browser (⇧⌘M)",
+											size: "small",
+											variant: "ghost",
+											onPress: view.Handler(() => {
+												restoreMaximized(state);
+												changed.Fire();
+											}),
+										}),
+									]),
+								],
+							),
+							ui.col({ w: "full", grow: 1, minH: 0 }, [
+								ui.browserSurface({
+									tab,
+									w: "full",
+									h: "full",
+									focused: true,
+								}),
+							]),
+						]),
+				);
+			}
+
+			if (state.panelOverlay?.kind === "terminal") {
+				const overlay = state.panelOverlay;
+				const termSubtitle = projectPath
+					? `${overlay.title} · ${projectPath}`
+					: overlay.title;
+				return view.Memo(
+					"terminal-maximized",
+					`${sessionId}:${overlay.terminalId}:${sessionTitle}:${termSubtitle}:${width}:${height}:${changed.Version()}`,
+					() =>
+						ui.col({ w: "full", h: "full", fill: "bg-base" }, [
+							ui.frame(
+								{
+									direction: "row",
+									w: "full",
+									h: 56,
+									pl: 88,
+									pr: 12,
+									gap: 8,
+									align: "center",
+									fill: "surface-1",
+									border: "border-weak",
+									borderSides: [0, 0, 1, 0],
+								},
+								[
+									ui.col({ grow: 1, minW: 0, gap: 2, align: "center" }, [
+										ui.text(sessionTitle, {
+											size: 13,
+											weight: "medium",
+											color: "text-strong",
+											truncate: true,
+										}),
+										ui.text(termSubtitle, {
+											size: 11,
+											mono: true,
+											color: "text-weak",
+											truncate: true,
+										}),
+									]),
+									ui.iconButton({
+										icon: "collapse",
+										label: "Restore terminal (⇧⌘M)",
+										help: "Restore terminal (⇧⌘M)",
+										size: "small",
+										variant: "ghost",
+										onPress: view.Handler(() => {
+											restoreMaximized(state);
+											changed.Fire();
+										}),
+									}),
+								],
+							),
+							ui.col({ w: "full", grow: 1, minH: 0 }, [
+								ui.terminalSurface({
+									session: overlay.pty,
+									w: "full",
+									h: "full",
+									focused: true,
+									width,
+									height: Math.max(200, height - 56),
+								}),
+							]),
+						]),
+				);
+			}
+
+			if (!state.maximized) return null;
 			const isViewingHistory = Boolean(
 				state.viewingReview && state.viewingReview.id !== state.review?.id,
 			);
@@ -3197,16 +3660,12 @@ export default plugin.defineWindow((ctx) => {
 				: state.parsedFiles;
 			if (!review) return null;
 			syncEditorsForSession(sessionId);
-			const session = Sessions.Get(sessionId) ?? Sessions.Routed();
-			const sessionTitle = session?.title?.trim() || "Developer Review";
-			const projectPath = (session?.directory || directory).trim();
 			const editorVersions = `${generalEditor.Version()}:${inlineEditor.Version()}`;
 			const draftKey = `${state.draftStart ? anchorKey(state.draftStart) : ""}:${state.draftEnd ? anchorKey(state.draftEnd) : ""}:${state.dragging}`;
 			const collapsedKey = [...state.collapsedDirs].sort().join(",");
-			const width = props.width ?? 1200;
 			return view.Memo(
 				"dev-review-maximized",
-				`${sessionId}:${sessionTitle}:${projectPath}:${width}:${props.height ?? 0}:${state.busy}:${state.error}:${isViewingHistory}:${review.id}:${review.status ?? ""}:${review.comments.length}:${state.selectedFile}:${state.viewMode}:${state.fileFilter}:${state.treeWidth}:${state.narrowTreeHeight}:${state.generalHeight}:${state.generalCollapsed}:${state.changesCollapsed}:${collapsedKey}:${draftKey}:${editorVersions}:${changed.Version()}`,
+				`${sessionId}:${sessionTitle}:${projectPath}:${width}:${height}:${state.busy}:${state.error}:${isViewingHistory}:${review.id}:${review.status ?? ""}:${review.comments.length}:${state.selectedFile}:${state.viewMode}:${state.fileFilter}:${state.treeWidth}:${state.narrowTreeHeight}:${state.generalHeight}:${state.generalCollapsed}:${state.changesCollapsed}:${collapsedKey}:${draftKey}:${editorVersions}:${changed.Version()}`,
 				() =>
 					ui.frame(
 						{
