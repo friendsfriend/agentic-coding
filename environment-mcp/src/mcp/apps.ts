@@ -30,6 +30,22 @@ import {
 	ENVIRONMENT_NOTIFICATIONS_APP_URI,
 	ENVIRONMENT_OPERATION_APP_URI,
 	ENVIRONMENT_POD_LOGS_APP_URI,
+	ENVIRONMENT_PROVIDER_CHANGE_APP_URI,
+	ENVIRONMENT_PROVIDER_CHANGE_FILES_APP_URI,
+	ENVIRONMENT_PROVIDER_CHANGE_VERSIONS_APP_URI,
+	ENVIRONMENT_PROVIDER_CHANGES_APP_URI,
+	ENVIRONMENT_PROVIDER_CHECKOUT_SOURCE_APP_URI,
+	ENVIRONMENT_PROVIDER_DISCUSSIONS_APP_URI,
+	ENVIRONMENT_PROVIDER_ISSUE_APP_URI,
+	ENVIRONMENT_PROVIDER_ISSUE_COMMENTS_APP_URI,
+	ENVIRONMENT_PROVIDER_ISSUES_APP_URI,
+	ENVIRONMENT_PROVIDER_JOB_LOGS_APP_URI,
+	ENVIRONMENT_PROVIDER_JOBS_APP_URI,
+	ENVIRONMENT_PROVIDER_PIPELINES_APP_URI,
+	ENVIRONMENT_PROVIDER_REPOS_APP_URI,
+	ENVIRONMENT_PROVIDER_REPOSITORY_APP_URI,
+	ENVIRONMENT_PROVIDER_WRITES_APP_URI,
+	ENVIRONMENT_PROVIDERS_APP_URI,
 	ENVIRONMENT_SERVICES_APP_URI,
 	ENVIRONMENT_STATUS_APP_URI,
 	ENVIRONMENT_TELEMETRY_APP_URI,
@@ -73,6 +89,24 @@ import logsViewHtml from "./apps/logs-view.html.txt" with { type: "text" };
 import operationViewHtml from "./apps/operation-view.html.txt" with {
 	type: "text",
 };
+import {
+	providerChangeFilesViewHtml,
+	providerChangesViewHtml,
+	providerChangeVersionsViewHtml,
+	providerChangeViewHtml,
+	providerCheckoutSourceViewHtml,
+	providerDiscussionsViewHtml,
+	providerIssueCommentsViewHtml,
+	providerIssuesViewHtml,
+	providerIssueViewHtml,
+	providerJobLogsViewHtml,
+	providerJobsViewHtml,
+	providerPipelinesViewHtml,
+	providerRepositoryViewHtml,
+	providerReposViewHtml,
+	providersViewHtml,
+	providerWritesViewHtml,
+} from "./apps/provider-views.ts";
 import {
 	configRevisionViewHtml,
 	containerStatsViewHtml,
@@ -612,6 +646,259 @@ const resources: ReadonlyMap<string, McpAppResource> = new Map([
 				_meta: { ui: { csp: {} } },
 			},
 			html: podLogsViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDERS_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDERS_APP_URI,
+			name: "Configured providers",
+			config: {
+				title: "Configured providers",
+				description:
+					"Configured GitHub and GitLab providers with base URL, username and token availability.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providersViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_REPOS_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_REPOS_APP_URI,
+			name: "Provider repositories",
+			config: {
+				title: "Provider repositories",
+				description:
+					"Provider repository search results with reference, description, URL and default branch.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerReposViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_CHECKOUT_SOURCE_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_CHECKOUT_SOURCE_APP_URI,
+			name: "Provider checkout source",
+			config: {
+				title: "Provider checkout source",
+				description:
+					"Resolved provider repository source with remote, default branch and branch choices.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerCheckoutSourceViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_REPOSITORY_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_REPOSITORY_APP_URI,
+			name: "Resolved provider repository",
+			config: {
+				title: "Resolved provider repository",
+				description:
+					"Local repository git remotes resolved to configured provider repository matches.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerRepositoryViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_CHANGES_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_CHANGES_APP_URI,
+			name: "Provider changes",
+			config: {
+				title: "Provider changes",
+				description:
+					"Pull requests or merge requests with number, title, state, branches and author.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerChangesViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_CHANGE_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_CHANGE_APP_URI,
+			name: "Provider change",
+			config: {
+				title: "Provider change",
+				description:
+					"One pull request or merge request with metadata, labels, reviewers and body.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerChangeViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_CHANGE_FILES_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_CHANGE_FILES_APP_URI,
+			name: "Provider change files",
+			config: {
+				title: "Provider change files",
+				description:
+					"Changed files for one change with status, counts and bounded patches.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerChangeFilesViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_CHANGE_VERSIONS_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_CHANGE_VERSIONS_APP_URI,
+			name: "Provider change versions",
+			config: {
+				title: "Provider change versions",
+				description:
+					"Commits or versions for one change with SHA, message, author and date.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerChangeVersionsViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_ISSUES_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_ISSUES_APP_URI,
+			name: "Provider issues",
+			config: {
+				title: "Provider issues",
+				description: "Issues with number, title, state, author and labels.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerIssuesViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_ISSUE_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_ISSUE_APP_URI,
+			name: "Provider issue",
+			config: {
+				title: "Provider issue",
+				description:
+					"One issue with state, author, labels, assignees, timestamps and body.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerIssueViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_DISCUSSIONS_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_DISCUSSIONS_APP_URI,
+			name: "Change discussions",
+			config: {
+				title: "Change discussions",
+				description:
+					"Review comments or merge-request discussion notes with resolution state.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerDiscussionsViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_ISSUE_COMMENTS_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_ISSUE_COMMENTS_APP_URI,
+			name: "Issue comments",
+			config: {
+				title: "Issue comments",
+				description: "Issue comments or notes with author, body and timestamp.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerIssueCommentsViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_PIPELINES_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_PIPELINES_APP_URI,
+			name: "Provider pipelines",
+			config: {
+				title: "Provider pipelines",
+				description:
+					"Recent CI pipelines or workflow runs with status, conclusion, ref and URL.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerPipelinesViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_JOBS_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_JOBS_APP_URI,
+			name: "Provider pipeline jobs",
+			config: {
+				title: "Provider pipeline jobs",
+				description:
+					"Jobs for one pipeline with status, conclusion, stage and URL.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerJobsViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_JOB_LOGS_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_JOB_LOGS_APP_URI,
+			name: "Provider job logs",
+			config: {
+				title: "Provider job logs",
+				description: "Bounded redacted log output for one CI job.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerJobLogsViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_PROVIDER_WRITES_APP_URI,
+		{
+			uri: ENVIRONMENT_PROVIDER_WRITES_APP_URI,
+			name: "Provider write receipts",
+			config: {
+				title: "Provider write receipts",
+				description:
+					"Recent guarded provider write receipts with intent digest, state and bounded result.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: providerWritesViewHtml,
 		},
 	],
 ]);

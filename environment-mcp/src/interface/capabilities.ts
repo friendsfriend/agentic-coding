@@ -90,6 +90,37 @@ export const ENVIRONMENT_CLUSTER_EVENTS_APP_URI =
 export const ENVIRONMENT_CLUSTER_DESCRIBE_APP_URI =
 	"ui://environment-mcp/cluster-describe";
 export const ENVIRONMENT_POD_LOGS_APP_URI = "ui://environment-mcp/pod-logs";
+export const ENVIRONMENT_PROVIDERS_APP_URI = "ui://environment-mcp/providers";
+export const ENVIRONMENT_PROVIDER_REPOS_APP_URI =
+	"ui://environment-mcp/provider-repos";
+export const ENVIRONMENT_PROVIDER_CHECKOUT_SOURCE_APP_URI =
+	"ui://environment-mcp/provider-checkout-source";
+export const ENVIRONMENT_PROVIDER_REPOSITORY_APP_URI =
+	"ui://environment-mcp/provider-repository";
+export const ENVIRONMENT_PROVIDER_CHANGES_APP_URI =
+	"ui://environment-mcp/provider-changes";
+export const ENVIRONMENT_PROVIDER_CHANGE_APP_URI =
+	"ui://environment-mcp/provider-change";
+export const ENVIRONMENT_PROVIDER_CHANGE_FILES_APP_URI =
+	"ui://environment-mcp/provider-change-files";
+export const ENVIRONMENT_PROVIDER_CHANGE_VERSIONS_APP_URI =
+	"ui://environment-mcp/provider-change-versions";
+export const ENVIRONMENT_PROVIDER_ISSUES_APP_URI =
+	"ui://environment-mcp/provider-issues";
+export const ENVIRONMENT_PROVIDER_ISSUE_APP_URI =
+	"ui://environment-mcp/provider-issue";
+export const ENVIRONMENT_PROVIDER_DISCUSSIONS_APP_URI =
+	"ui://environment-mcp/provider-discussions";
+export const ENVIRONMENT_PROVIDER_ISSUE_COMMENTS_APP_URI =
+	"ui://environment-mcp/provider-issue-comments";
+export const ENVIRONMENT_PROVIDER_PIPELINES_APP_URI =
+	"ui://environment-mcp/provider-pipelines";
+export const ENVIRONMENT_PROVIDER_JOBS_APP_URI =
+	"ui://environment-mcp/provider-jobs";
+export const ENVIRONMENT_PROVIDER_JOB_LOGS_APP_URI =
+	"ui://environment-mcp/provider-job-logs";
+export const ENVIRONMENT_PROVIDER_WRITES_APP_URI =
+	"ui://environment-mcp/provider-writes";
 export type Capability = {
 	name: string;
 	description: string;
@@ -303,6 +334,10 @@ export function createCapabilities(deps: {
 					z.strictObject({}),
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: false },
 					async () => ({ providers: providers.list() }),
+					{
+						resourceUri: ENVIRONMENT_PROVIDERS_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_repos",
@@ -323,6 +358,10 @@ export function createCapabilities(deps: {
 						query,
 						repositories: await providers.repositories(provider, query, signal),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_REPOS_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_checkout_source",
@@ -335,6 +374,10 @@ export function createCapabilities(deps: {
 					{ readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 					async ({ provider, repository }, { signal }) =>
 						providers.checkoutSource(provider, repository, signal),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_CHECKOUT_SOURCE_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_repository",
@@ -363,6 +406,10 @@ export function createCapabilities(deps: {
 							);
 						return { repository, matches };
 					},
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_REPOSITORY_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_changes",
@@ -385,6 +432,10 @@ export function createCapabilities(deps: {
 							signal,
 						),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_CHANGES_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_change",
@@ -407,6 +458,10 @@ export function createCapabilities(deps: {
 							signal,
 						),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_CHANGE_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_change_files",
@@ -429,6 +484,10 @@ export function createCapabilities(deps: {
 							signal,
 						)),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_CHANGE_FILES_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_change_versions",
@@ -451,6 +510,10 @@ export function createCapabilities(deps: {
 							signal,
 						),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_CHANGE_VERSIONS_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_issues",
@@ -468,6 +531,10 @@ export function createCapabilities(deps: {
 						state,
 						issues: await providers.issues(provider, repository, state, signal),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_ISSUES_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_issue",
@@ -485,6 +552,10 @@ export function createCapabilities(deps: {
 						number,
 						issue: await providers.issue(provider, repository, number, signal),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_ISSUE_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_discussions",
@@ -507,6 +578,10 @@ export function createCapabilities(deps: {
 							signal,
 						),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_DISCUSSIONS_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_issue_comments",
@@ -529,6 +604,10 @@ export function createCapabilities(deps: {
 							signal,
 						),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_ISSUE_COMMENTS_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_pipelines",
@@ -556,6 +635,10 @@ export function createCapabilities(deps: {
 							ref,
 						),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_PIPELINES_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_jobs",
@@ -573,6 +656,10 @@ export function createCapabilities(deps: {
 						pipeline,
 						jobs: await providers.jobs(provider, repository, pipeline, signal),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_JOBS_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_comment_change",
@@ -1134,6 +1221,10 @@ export function createCapabilities(deps: {
 					async ({ provider }) => ({
 						writes: providers.writes(provider),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_WRITES_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 				capability(
 					"env_provider_job_logs",
@@ -1151,6 +1242,10 @@ export function createCapabilities(deps: {
 						job,
 						...(await providers.jobLogs(provider, repository, job, signal)),
 					}),
+					{
+						resourceUri: ENVIRONMENT_PROVIDER_JOB_LOGS_APP_URI,
+						visibility: ["model", "app"],
+					},
 				),
 			]
 		: [];

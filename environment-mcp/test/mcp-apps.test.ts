@@ -31,6 +31,22 @@ import {
 	ENVIRONMENT_NOTIFICATIONS_APP_URI,
 	ENVIRONMENT_OPERATION_APP_URI,
 	ENVIRONMENT_POD_LOGS_APP_URI,
+	ENVIRONMENT_PROVIDER_CHANGE_APP_URI,
+	ENVIRONMENT_PROVIDER_CHANGE_FILES_APP_URI,
+	ENVIRONMENT_PROVIDER_CHANGE_VERSIONS_APP_URI,
+	ENVIRONMENT_PROVIDER_CHANGES_APP_URI,
+	ENVIRONMENT_PROVIDER_CHECKOUT_SOURCE_APP_URI,
+	ENVIRONMENT_PROVIDER_DISCUSSIONS_APP_URI,
+	ENVIRONMENT_PROVIDER_ISSUE_APP_URI,
+	ENVIRONMENT_PROVIDER_ISSUE_COMMENTS_APP_URI,
+	ENVIRONMENT_PROVIDER_ISSUES_APP_URI,
+	ENVIRONMENT_PROVIDER_JOB_LOGS_APP_URI,
+	ENVIRONMENT_PROVIDER_JOBS_APP_URI,
+	ENVIRONMENT_PROVIDER_PIPELINES_APP_URI,
+	ENVIRONMENT_PROVIDER_REPOS_APP_URI,
+	ENVIRONMENT_PROVIDER_REPOSITORY_APP_URI,
+	ENVIRONMENT_PROVIDER_WRITES_APP_URI,
+	ENVIRONMENT_PROVIDERS_APP_URI,
 	ENVIRONMENT_SERVICES_APP_URI,
 	ENVIRONMENT_STATUS_APP_URI,
 	ENVIRONMENT_TELEMETRY_APP_URI,
@@ -629,6 +645,256 @@ const podLogsResult = {
 	previous: false,
 	output: "line one\nline two error\n",
 	truncated: false,
+};
+
+const providersResult = {
+	providers: [
+		{
+			name: "github",
+			type: "github",
+			baseUrl: "https://github.com",
+			username: "octo",
+			hasToken: true,
+		},
+	],
+};
+
+const providerReposResult = {
+	provider: "github",
+	query: "repo",
+	repositories: [
+		{
+			reference: "owner/repo",
+			name: "repo",
+			description: "Example repository",
+			url: "https://github.com/owner/repo",
+			defaultBranch: "main",
+		},
+	],
+};
+
+const providerCheckoutSourceResult = {
+	reference: "owner/repo",
+	remote: "origin",
+	defaultBranch: "main",
+	branches: ["main", "feature"],
+};
+
+const providerRepositoryResult = {
+	repository: "/fixture/repo",
+	matches: [
+		{
+			provider: "github",
+			type: "github",
+			reference: "owner/repo",
+			host: "github.com",
+			url: "https://github.com/owner/repo",
+		},
+	],
+};
+
+const providerChangesResult = {
+	provider: "github",
+	repository: "owner/repo",
+	state: "open",
+	changes: [
+		{
+			id: "c1",
+			number: 42,
+			title: "Add UI",
+			state: "open",
+			sourceBranch: "feature/ui",
+			targetBranch: "main",
+			author: "octo",
+			url: "https://github.com/owner/repo/pull/42",
+		},
+	],
+};
+
+const providerChangeResult = {
+	provider: "github",
+	repository: "owner/repo",
+	number: 42,
+	change: {
+		id: "c1",
+		number: 42,
+		title: "Add UI",
+		state: "open",
+		sourceBranch: "feature/ui",
+		targetBranch: "main",
+		author: "octo",
+		url: "https://github.com/owner/repo/pull/42",
+		body: "Implements the requested UI.",
+		additions: 12,
+		deletions: 3,
+		changedFiles: 2,
+		headSha: "a".repeat(40),
+		createdAt: "2026-12-22T09:00:00Z",
+		updatedAt: "2026-12-22T10:00:00Z",
+		mergeable: true,
+		mergeStatus: "clean",
+		draft: false,
+		labels: ["ui"],
+		assignees: ["octo"],
+		reviewers: ["rev"],
+		checksStatus: "success",
+		checksUrl: "https://github.com/owner/repo/pull/42/checks",
+	},
+};
+
+const providerChangeFilesResult = {
+	provider: "github",
+	repository: "owner/repo",
+	number: 42,
+	files: [
+		{
+			path: "src/ui.ts",
+			status: "modified",
+			additions: 12,
+			deletions: 3,
+			patch: "@@ -1 +1 @@\n-old\n+new",
+		},
+	],
+	truncated: false,
+};
+
+const providerChangeVersionsResult = {
+	provider: "github",
+	repository: "owner/repo",
+	number: 42,
+	versions: [
+		{
+			sha: "a".repeat(40),
+			message: "Add UI",
+			author: "octo",
+			date: "2026-12-22T10:00:00Z",
+		},
+	],
+};
+
+const providerIssuesResult = {
+	provider: "github",
+	repository: "owner/repo",
+	state: "open",
+	issues: [
+		{
+			id: "i1",
+			number: 7,
+			title: "Fix bug",
+			state: "open",
+			author: "octo",
+			labels: ["bug"],
+			url: "https://github.com/owner/repo/issues/7",
+		},
+	],
+};
+
+const providerIssueResult = {
+	provider: "github",
+	repository: "owner/repo",
+	number: 7,
+	issue: {
+		id: "i1",
+		number: 7,
+		title: "Fix bug",
+		state: "open",
+		author: "octo",
+		labels: ["bug"],
+		url: "https://github.com/owner/repo/issues/7",
+		body: "Bug details.",
+		createdAt: "2026-12-22T09:00:00Z",
+		updatedAt: "2026-12-22T10:00:00Z",
+		assignees: ["octo"],
+	},
+};
+
+const providerDiscussionsResult = {
+	provider: "github",
+	repository: "owner/repo",
+	number: 42,
+	discussions: [
+		{
+			id: "d1",
+			threadId: "t1",
+			author: "rev",
+			body: "Looks good",
+			url: "https://github.com/owner/repo/pull/42#discussion",
+			createdAt: "2026-12-22T10:00:00Z",
+			resolved: false,
+		},
+	],
+};
+
+const providerIssueCommentsResult = {
+	provider: "github",
+	repository: "owner/repo",
+	number: 7,
+	comments: [
+		{
+			id: "c1",
+			author: "octo",
+			body: "Thanks",
+			createdAt: "2026-12-22T10:00:00Z",
+			resolved: false,
+		},
+	],
+};
+
+const providerPipelinesResult = {
+	provider: "github",
+	repository: "owner/repo",
+	ref: "main",
+	pipelines: [
+		{
+			id: 100,
+			name: "CI",
+			status: "completed",
+			conclusion: "success",
+			ref: "main",
+			url: "https://github.com/owner/repo/actions/runs/100",
+			updatedAt: "2026-12-22T10:00:00Z",
+		},
+	],
+};
+
+const providerJobsResult = {
+	provider: "github",
+	repository: "owner/repo",
+	pipeline: 100,
+	jobs: [
+		{
+			id: 200,
+			name: "test",
+			status: "completed",
+			conclusion: "success",
+			stage: "test",
+			url: "https://github.com/owner/repo/actions/jobs/200",
+		},
+	],
+};
+
+const providerJobLogsResult = {
+	provider: "github",
+	repository: "owner/repo",
+	job: 200,
+	output: "test passed\n",
+	truncated: false,
+};
+
+const providerWritesResult = {
+	writes: [
+		{
+			requestId: "req-1",
+			provider: "github",
+			action: "comment-change",
+			target: "owner/repo#42",
+			digest: "d".repeat(64),
+			state: "completed",
+			createdAt: 1760000000000,
+			updatedAt: 1760000001000,
+			result: { id: "1" },
+		},
+	],
 };
 
 const operationResult = {
@@ -1272,6 +1538,338 @@ const envPodLogs: Capability = {
 	invoke: async () => podLogsResult,
 };
 
+const envProviders: Capability = {
+	name: "env_providers",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List providers" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDERS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providersResult,
+};
+
+const envProviderRepos: Capability = {
+	name: "env_provider_repos",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({ provider: z.string(), query: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Search provider repositories" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_REPOS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerReposResult,
+};
+
+const envProviderCheckoutSource: Capability = {
+	name: "env_provider_checkout_source",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({ provider: z.string(), repository: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Inspect provider checkout source" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_CHECKOUT_SOURCE_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerCheckoutSourceResult,
+};
+
+const envProviderRepository: Capability = {
+	name: "env_provider_repository",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({ repository: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Resolve provider repository" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_REPOSITORY_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerRepositoryResult,
+};
+
+const envProviderChanges: Capability = {
+	name: "env_provider_changes",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({
+		provider: z.string(),
+		repository: z.string(),
+		state: z.string().optional(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List provider changes" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_CHANGES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerChangesResult,
+};
+
+const envProviderChange: Capability = {
+	name: "env_provider_change",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({
+		provider: z.string(),
+		repository: z.string(),
+		number: z.number(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Show provider change" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_CHANGE_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerChangeResult,
+};
+
+const envProviderChangeFiles: Capability = {
+	name: "env_provider_change_files",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({
+		provider: z.string(),
+		repository: z.string(),
+		number: z.number(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List provider change files" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_CHANGE_FILES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerChangeFilesResult,
+};
+
+const envProviderChangeVersions: Capability = {
+	name: "env_provider_change_versions",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({
+		provider: z.string(),
+		repository: z.string(),
+		number: z.number(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List provider change versions" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_CHANGE_VERSIONS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerChangeVersionsResult,
+};
+
+const envProviderIssues: Capability = {
+	name: "env_provider_issues",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({
+		provider: z.string(),
+		repository: z.string(),
+		state: z.string().optional(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List provider issues" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_ISSUES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerIssuesResult,
+};
+
+const envProviderIssue: Capability = {
+	name: "env_provider_issue",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({
+		provider: z.string(),
+		repository: z.string(),
+		number: z.number(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Show provider issue" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_ISSUE_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerIssueResult,
+};
+
+const envProviderDiscussions: Capability = {
+	name: "env_provider_discussions",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({
+		provider: z.string(),
+		repository: z.string(),
+		number: z.number(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List provider discussions" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_DISCUSSIONS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerDiscussionsResult,
+};
+
+const envProviderIssueComments: Capability = {
+	name: "env_provider_issue_comments",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({
+		provider: z.string(),
+		repository: z.string(),
+		number: z.number(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List provider issue comments" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_ISSUE_COMMENTS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerIssueCommentsResult,
+};
+
+const envProviderPipelines: Capability = {
+	name: "env_provider_pipelines",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({
+		provider: z.string(),
+		repository: z.string(),
+		ref: z.string().optional(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List provider pipelines" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_PIPELINES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerPipelinesResult,
+};
+
+const envProviderJobs: Capability = {
+	name: "env_provider_jobs",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({
+		provider: z.string(),
+		repository: z.string(),
+		pipeline: z.number(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List provider pipeline jobs" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_JOBS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerJobsResult,
+};
+
+const envProviderJobLogs: Capability = {
+	name: "env_provider_job_logs",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({
+		provider: z.string(),
+		repository: z.string(),
+		job: z.number(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Read provider job log" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_JOB_LOGS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerJobLogsResult,
+};
+
+const envProviderWrites: Capability = {
+	name: "env_provider_writes",
+	description: "Read provider data.",
+	inputSchema: z.strictObject({ provider: z.string().optional() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List provider write receipts" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_PROVIDER_WRITES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => providerWritesResult,
+};
+
 const capabilities: EnvironmentCapabilities = {
 	list: () => [
 		envList,
@@ -1306,6 +1904,22 @@ const capabilities: EnvironmentCapabilities = {
 		envClusterEvents,
 		envClusterDescribe,
 		envPodLogs,
+		envProviders,
+		envProviderRepos,
+		envProviderCheckoutSource,
+		envProviderRepository,
+		envProviderChanges,
+		envProviderChange,
+		envProviderChangeFiles,
+		envProviderChangeVersions,
+		envProviderIssues,
+		envProviderIssue,
+		envProviderDiscussions,
+		envProviderIssueComments,
+		envProviderPipelines,
+		envProviderJobs,
+		envProviderJobLogs,
+		envProviderWrites,
 	],
 	invoke: async (name) => {
 		if (name === "env_launch")
@@ -1347,6 +1961,25 @@ const capabilities: EnvironmentCapabilities = {
 		if (name === "env_cluster_events") return clusterEventsResult;
 		if (name === "env_cluster_describe") return clusterDescribeResult;
 		if (name === "env_pod_logs") return podLogsResult;
+		if (name === "env_providers") return providersResult;
+		if (name === "env_provider_repos") return providerReposResult;
+		if (name === "env_provider_checkout_source")
+			return providerCheckoutSourceResult;
+		if (name === "env_provider_repository") return providerRepositoryResult;
+		if (name === "env_provider_changes") return providerChangesResult;
+		if (name === "env_provider_change") return providerChangeResult;
+		if (name === "env_provider_change_files") return providerChangeFilesResult;
+		if (name === "env_provider_change_versions")
+			return providerChangeVersionsResult;
+		if (name === "env_provider_issues") return providerIssuesResult;
+		if (name === "env_provider_issue") return providerIssueResult;
+		if (name === "env_provider_discussions") return providerDiscussionsResult;
+		if (name === "env_provider_issue_comments")
+			return providerIssueCommentsResult;
+		if (name === "env_provider_pipelines") return providerPipelinesResult;
+		if (name === "env_provider_jobs") return providerJobsResult;
+		if (name === "env_provider_job_logs") return providerJobLogsResult;
+		if (name === "env_provider_writes") return providerWritesResult;
 		return applications;
 	},
 };
@@ -1943,6 +2576,293 @@ test("read-only status, history, logs, workspace, services and operation views a
 					"is-collapsed",
 				],
 				result: podLogsResult,
+			},
+			{
+				tool: "env_providers",
+				uri: ENVIRONMENT_PROVIDERS_APP_URI,
+				name: "Configured providers",
+				title: "Configured providers",
+				arguments: {},
+				snippets: [
+					"<title>Configured providers</title>",
+					"env_providers",
+					"Filter providers",
+					"Configured providers",
+					"Read-only provider configuration",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providersResult,
+			},
+			{
+				tool: "env_provider_repos",
+				uri: ENVIRONMENT_PROVIDER_REPOS_APP_URI,
+				name: "Provider repositories",
+				title: "Provider repositories",
+				arguments: { provider: "github", query: "repo" },
+				snippets: [
+					"<title>Provider repositories</title>",
+					"env_provider_repos",
+					"Filter repositories",
+					"Returned repositories",
+					"Read-only provider repository search",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerReposResult,
+			},
+			{
+				tool: "env_provider_checkout_source",
+				uri: ENVIRONMENT_PROVIDER_CHECKOUT_SOURCE_APP_URI,
+				name: "Provider checkout source",
+				title: "Provider checkout source",
+				arguments: { provider: "github", repository: "owner/repo" },
+				snippets: [
+					"<title>Provider checkout source</title>",
+					"env_provider_checkout_source",
+					"Filter branches",
+					"Repository source",
+					"Branch choices",
+					"Read-only checkout source inspection",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerCheckoutSourceResult,
+			},
+			{
+				tool: "env_provider_repository",
+				uri: ENVIRONMENT_PROVIDER_REPOSITORY_APP_URI,
+				name: "Resolved provider repository",
+				title: "Resolved provider repository",
+				arguments: { repository: "/fixture/repo" },
+				snippets: [
+					"<title>Resolved provider repository</title>",
+					"env_provider_repository",
+					"Filter matches",
+					"Provider matches",
+					"Read-only local remote resolution",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerRepositoryResult,
+			},
+			{
+				tool: "env_provider_changes",
+				uri: ENVIRONMENT_PROVIDER_CHANGES_APP_URI,
+				name: "Provider changes",
+				title: "Provider changes",
+				arguments: {
+					provider: "github",
+					repository: "owner/repo",
+					state: "open",
+				},
+				snippets: [
+					"<title>Provider changes</title>",
+					"env_provider_changes",
+					"Filter changes",
+					"Pull requests and merge requests",
+					"Read-only change list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerChangesResult,
+			},
+			{
+				tool: "env_provider_change",
+				uri: ENVIRONMENT_PROVIDER_CHANGE_APP_URI,
+				name: "Provider change",
+				title: "Provider change",
+				arguments: { provider: "github", repository: "owner/repo", number: 42 },
+				snippets: [
+					"<title>Provider change</title>",
+					"env_provider_change",
+					"Change details",
+					"Read-only change detail",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerChangeResult,
+			},
+			{
+				tool: "env_provider_change_files",
+				uri: ENVIRONMENT_PROVIDER_CHANGE_FILES_APP_URI,
+				name: "Provider change files",
+				title: "Provider change files",
+				arguments: { provider: "github", repository: "owner/repo", number: 42 },
+				snippets: [
+					"<title>Provider change files</title>",
+					"env_provider_change_files",
+					"Filter files and patches",
+					"Changed files",
+					"Read-only provider file list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerChangeFilesResult,
+			},
+			{
+				tool: "env_provider_change_versions",
+				uri: ENVIRONMENT_PROVIDER_CHANGE_VERSIONS_APP_URI,
+				name: "Provider change versions",
+				title: "Provider change versions",
+				arguments: { provider: "github", repository: "owner/repo", number: 42 },
+				snippets: [
+					"<title>Provider change versions</title>",
+					"env_provider_change_versions",
+					"Filter commits",
+					"Commits",
+					"Read-only change version list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerChangeVersionsResult,
+			},
+			{
+				tool: "env_provider_issues",
+				uri: ENVIRONMENT_PROVIDER_ISSUES_APP_URI,
+				name: "Provider issues",
+				title: "Provider issues",
+				arguments: {
+					provider: "github",
+					repository: "owner/repo",
+					state: "open",
+				},
+				snippets: [
+					"<title>Provider issues</title>",
+					"env_provider_issues",
+					"Filter issues",
+					"Issues",
+					"Read-only issue list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerIssuesResult,
+			},
+			{
+				tool: "env_provider_issue",
+				uri: ENVIRONMENT_PROVIDER_ISSUE_APP_URI,
+				name: "Provider issue",
+				title: "Provider issue",
+				arguments: { provider: "github", repository: "owner/repo", number: 7 },
+				snippets: [
+					"<title>Provider issue</title>",
+					"env_provider_issue",
+					"Issue details",
+					"Read-only issue detail",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerIssueResult,
+			},
+			{
+				tool: "env_provider_discussions",
+				uri: ENVIRONMENT_PROVIDER_DISCUSSIONS_APP_URI,
+				name: "Change discussions",
+				title: "Change discussions",
+				arguments: { provider: "github", repository: "owner/repo", number: 42 },
+				snippets: [
+					"<title>Change discussions</title>",
+					"env_provider_discussions",
+					"Filter discussions",
+					"Discussions",
+					"Read-only change discussions",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerDiscussionsResult,
+			},
+			{
+				tool: "env_provider_issue_comments",
+				uri: ENVIRONMENT_PROVIDER_ISSUE_COMMENTS_APP_URI,
+				name: "Issue comments",
+				title: "Issue comments",
+				arguments: { provider: "github", repository: "owner/repo", number: 7 },
+				snippets: [
+					"<title>Issue comments</title>",
+					"env_provider_issue_comments",
+					"Filter comments",
+					"Comments",
+					"Read-only issue comments",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerIssueCommentsResult,
+			},
+			{
+				tool: "env_provider_pipelines",
+				uri: ENVIRONMENT_PROVIDER_PIPELINES_APP_URI,
+				name: "Provider pipelines",
+				title: "Provider pipelines",
+				arguments: {
+					provider: "github",
+					repository: "owner/repo",
+					ref: "main",
+				},
+				snippets: [
+					"<title>Provider pipelines</title>",
+					"env_provider_pipelines",
+					"Filter pipelines",
+					"CI pipelines and workflow runs",
+					"Read-only pipeline list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerPipelinesResult,
+			},
+			{
+				tool: "env_provider_jobs",
+				uri: ENVIRONMENT_PROVIDER_JOBS_APP_URI,
+				name: "Provider pipeline jobs",
+				title: "Provider pipeline jobs",
+				arguments: {
+					provider: "github",
+					repository: "owner/repo",
+					pipeline: 100,
+				},
+				snippets: [
+					"<title>Provider pipeline jobs</title>",
+					"env_provider_jobs",
+					"Filter jobs",
+					"Pipeline jobs",
+					"Read-only pipeline jobs",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerJobsResult,
+			},
+			{
+				tool: "env_provider_job_logs",
+				uri: ENVIRONMENT_PROVIDER_JOB_LOGS_APP_URI,
+				name: "Provider job logs",
+				title: "Provider job logs",
+				arguments: { provider: "github", repository: "owner/repo", job: 200 },
+				snippets: [
+					"<title>Provider job logs</title>",
+					"env_provider_job_logs",
+					"Filter log lines",
+					"Job logs",
+					"Read-only job logs",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerJobLogsResult,
+			},
+			{
+				tool: "env_provider_writes",
+				uri: ENVIRONMENT_PROVIDER_WRITES_APP_URI,
+				name: "Provider write receipts",
+				title: "Provider write receipts",
+				arguments: { provider: "github" },
+				snippets: [
+					"<title>Provider write receipts</title>",
+					"env_provider_writes",
+					"Filter receipts",
+					"Recent write receipts",
+					"Read-only write receipt history",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: providerWritesResult,
 			},
 			{
 				tool: "env_operation",
