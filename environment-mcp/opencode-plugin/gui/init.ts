@@ -1003,6 +1003,14 @@ export default plugin.defineWindow((ctx) => {
 										loadPushHealth();
 									}),
 								}),
+								ui.iconButton({
+									icon: "square-arrow-top-right",
+									label: "Open Dashboard",
+									help: "Open Environment dashboard",
+									size: "small",
+									variant: "ghost",
+									onPress: view.Handler(() => openTab("apps")),
+								}),
 							]),
 							collapsed
 								? null
@@ -1100,12 +1108,6 @@ export default plugin.defineWindow((ctx) => {
 																);
 															}),
 														),
-										ui.button({
-											text: "Open Dashboard",
-											size: "small",
-											variant: "ghost",
-											onPress: view.Handler(() => openTab("apps")),
-										}),
 									]),
 						],
 					),
