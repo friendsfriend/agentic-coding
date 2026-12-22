@@ -1,6 +1,8 @@
 import ui from "@opencode/ui";
 import {
+	buildGitGraphRows,
 	buildPathTree,
+	classifyGitRef,
 	filesInFolder,
 	filterGitBranches,
 	filterGitFiles,
@@ -12,6 +14,7 @@ import {
 	type GitDiffPayload,
 	type GitDiffSide,
 	type GitFileChange,
+	type GitGraphRow,
 	type GitHistorySubTab,
 	type GitOperationInfo,
 	type GitRemoteInfo,
@@ -2178,7 +2181,117 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		]);
 	}
 
-	function renderHistorySubTab(view: View, directory: string): UiNode {
+	function graphLaneColor(colorIdx: number): Color {
+		const palette: readonly Color[] = [
+			"status-success",
+			"accent",
+			"status-warning",
+			"status-danger",
+			"text-weak",
+		];
+		return (
+			palette[
+				((colorIdx % palette.length) + palette.length) % palette.length
+			] ?? "status-success"
+		);
+	}
+
+	function renderCommitGraph(row: GitGraphRow, isSel: boolean): UiNode {
+		const ROW_H = 26;
+		const LANE_W = 14;
+		const children: UiNode[] = [];
+		const addTile = (name: string, color: Color, left: number) => {
+			children.push(
+				ui.icon(name as IconName, {
+					size: ROW_H,
+					color,
+					pin: { top: 0, left },
+				}),
+			);
+		};
+
+		for (const line of row.passThrough) {
+			addTile(
+				"git-graph-v",
+				graphLaneColor(line.colorIdx),
+				line.col * LANE_W - 6,
+			);
+		}
+
+		const nodeColor = graphLaneColor(row.colorIdx);
+		if (row.hasTop && row.hasBottom) {
+			addTile("git-graph-v", nodeColor, row.lane * LANE_W - 6);
+		} else if (row.hasTop) {
+			addTile("git-graph-top", nodeColor, row.lane * LANE_W - 6);
+		} else if (row.hasBottom) {
+			addTile("git-graph-bot", nodeColor, row.lane * LANE_W - 6);
+		}
+
+		for (const edge of row.incoming) {
+			const color = graphLaneColor(edge.colorIdx);
+			if (edge.fromCol > edge.toCol) {
+				addTile("git-graph-in-l", color, (edge.fromCol - 1) * LANE_W + 1);
+				for (let col = edge.toCol; col < edge.fromCol - 1; col += 1) {
+					addTile("git-graph-h", color, col * LANE_W + 1);
+				}
+			} else if (edge.fromCol < edge.toCol) {
+				addTile("git-graph-in-r", color, edge.fromCol * LANE_W + 1);
+				for (let col = edge.fromCol + 1; col < edge.toCol; col += 1) {
+					addTile("git-graph-h", color, col * LANE_W + 1);
+				}
+			}
+		}
+
+		for (const edge of row.outgoing) {
+			const color = graphLaneColor(edge.colorIdx);
+			if (edge.toCol > edge.fromCol) {
+				for (let col = edge.fromCol; col < edge.toCol - 1; col += 1) {
+					addTile("git-graph-h", color, col * LANE_W + 1);
+				}
+				addTile("git-graph-out-r", color, (edge.toCol - 1) * LANE_W + 1);
+			} else if (edge.toCol < edge.fromCol) {
+				for (let col = edge.toCol + 1; col < edge.fromCol; col += 1) {
+					addTile("git-graph-h", color, col * LANE_W + 1);
+				}
+				addTile("git-graph-out-l", color, edge.toCol * LANE_W + 1);
+			}
+		}
+
+		children.push(
+			row.isMerge
+				? ui.frame({
+						w: 9,
+						h: 9,
+						radius: 5,
+						fill: nodeColor,
+						pin: { top: 8.5, left: row.lane * LANE_W + 2.5 },
+					})
+				: ui.frame({
+						w: 9,
+						h: 9,
+						radius: 5,
+						fill: isSel ? "surface-selected" : "bg-weak",
+						border: nodeColor,
+						borderWidth: 1.5,
+						pin: { top: 8.5, left: row.lane * LANE_W + 2.5 },
+					}),
+		);
+
+		return ui.frame(
+			{
+				w: Math.max(1, row.laneCount) * LANE_W,
+				h: ROW_H,
+				shrink: false,
+			},
+			children,
+		);
+	}
+
+	function renderHistorySubTab(
+		view: View,
+		directory: string,
+		width: number,
+	): UiNode {
 		return ui.col({ w: "full", grow: 1, minH: 0, gap: 8 }, [
 			ui.row({ w: "full", gap: 6, align: "center" }, [
 				ui.segmented({
@@ -2279,78 +2392,112 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 														{ size: 12, color: "text-weak" },
 													),
 								])
-							: ui.col(
-									{
-										w: "full",
-										grow: 1,
-										minH: 0,
-										gap: 4,
-										scrollY: true,
-									},
-									commits.length === 0
-										? [
-												ui.text("No commits found.", {
-													size: 12,
-													color: "text-weak",
-												}),
-											]
-										: commits.map((c) => {
-												const isSel = c.sha === selectedCommitSha;
-												return ui.frame(
-													{
-														direction: "col",
-														w: "full",
-														px: 8,
-														py: 6,
-														gap: 2,
-														fill: isSel ? "surface-selected" : "surface-1",
-														border: isSel ? "border-strong" : "border-weak",
-														borderWidth: 1,
-														radius: 6,
-														onPress: view.Handler(() =>
-															loadCommitDetail(directory, c.sha),
-														),
-													},
-													[
-														ui.row({ w: "full", gap: 6, align: "center" }, [
-															ui.badge({
-																text: c.shortSha,
-																variant: "neutral",
-															}),
+							: commits.length === 0
+								? ui.text("No commits found.", {
+										size: 12,
+										color: "text-weak",
+									})
+								: ui.frame(
+										{
+											direction: "col",
+											w: "full",
+											grow: 1,
+											minH: 0,
+											gap: 0,
+											px: 6,
+											py: 6,
+											fill: "bg-weak",
+											border: "border-weak",
+											borderWidth: 1,
+											radius: 6,
+											scrollY: true,
+										},
+										(() => {
+											const knownRemotes = new Set<string>(["origin"]);
+											for (const r of remotes) {
+												if (r.name) knownRemotes.add(r.name);
+											}
+											for (const b of statusSummary?.remoteBranches ?? []) {
+												const slash = b.name.indexOf("/");
+												if (slash > 0) knownRemotes.add(b.name.slice(0, slash));
+											}
+											const narrow = width < 520;
+											const maxBadges = narrow ? 1 : 2;
+											return buildGitGraphRows(commits, knownRemotes).map(
+												(row) => {
+													const c = row.commit;
+													const isSel = c.sha === selectedCommitSha;
+													const classifiedRefs = c.refs.map((ref) =>
+														classifyGitRef(ref, knownRemotes),
+													);
+													const isHead = classifiedRefs.some(
+														(r) => r.kind === "head",
+													);
+													const helpParts = [
+														c.shortSha,
+														row.branch ? `(${row.branch})` : "",
+														c.author,
+														c.date ?? "",
+													].filter(Boolean);
+													return ui.frame(
+														{
+															direction: "row",
+															w: "full",
+															h: 26,
+															px: 6,
+															py: 0,
+															gap: 6,
+															align: "center",
+															radius: 4,
+															fill: isSel ? "surface-selected" : undefined,
+															hover: isSel ? undefined : "surface-hover",
+															help: `${helpParts.join(" · ")}\n${c.subject}`,
+															onPress: view.Handler(() =>
+																loadCommitDetail(directory, c.sha),
+															),
+														},
+														[
+															renderCommitGraph(row, isSel),
+															...classifiedRefs
+																.slice(0, maxBadges)
+																.map((ref) => {
+																	const text =
+																		ref.label.length > 18
+																			? `${ref.label.slice(0, 17)}…`
+																			: ref.label;
+																	return ui.badge({
+																		text,
+																		variant:
+																			ref.kind === "head"
+																				? "accent"
+																				: ref.kind === "local"
+																					? "success"
+																					: ref.kind === "tag"
+																						? "warning"
+																						: "neutral",
+																	});
+																}),
 															ui.text(c.subject, {
 																size: 12,
-																weight: isSel ? "semibold" : "medium",
-																color: "text-strong",
+																weight:
+																	isHead || isSel ? "semibold" : "regular",
+																color:
+																	isHead || isSel ? "text-strong" : "text-base",
 																truncate: true,
 																grow: 1,
 																minW: 0,
 															}),
-														]),
-														ui.row(
-															{
-																w: "full",
-																gap: 6,
-																align: "center",
-																wrap: true,
-															},
-															[
-																ui.text(
-																	[c.author, c.date]
-																		.filter(Boolean)
-																		.join(" · "),
-																	{ size: 10, color: "text-weaker" },
-																),
-																...c.refs
-																	.slice(0, 3)
-																	.map((ref) =>
-																		ui.badge({ text: ref, variant: "accent" }),
-																	),
-															],
-														),
-													],
-												);
-											}),
-								)
+															ui.text(c.shortSha, {
+																size: 10,
+																mono: true,
+																color: "text-weaker",
+															}),
+														],
+													);
+												},
+											);
+										})(),
+									)
 				: stashesLoading
 					? ui.row({ gap: 6, align: "center", py: 8 }, [
 							ui.loader({ size: 12 }),
@@ -2358,86 +2505,96 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						])
 					: stashesError
 						? ui.text(stashesError, { size: 12, color: "status-danger" })
-						: ui.col(
-								{ w: "full", grow: 1, minH: 0, gap: 4, scrollY: true },
-								stashes.length === 0
-									? [
-											ui.text("No stashes saved.", {
-												size: 12,
-												color: "text-weak",
-											}),
-										]
-									: stashes.map((s) =>
-											ui.frame(
-												{
-													direction: "row",
-													w: "full",
-													px: 8,
-													py: 6,
-													gap: 6,
-													align: "center",
-													fill: "surface-1",
-													border: "border-weak",
-													borderWidth: 1,
-													radius: 6,
-												},
-												[
-													ui.col({ grow: 1, minW: 0, gap: 2 }, [
-														ui.row({ gap: 6, align: "center" }, [
-															ui.badge({ text: s.ref, variant: "neutral" }),
-															s.branch
-																? ui.badge({
-																		text: s.branch,
-																		variant: "accent",
-																	})
-																: null,
-														]),
-														ui.text(s.message, {
-															size: 12,
-															color: "text-strong",
-															truncate: true,
+						: stashes.length === 0
+							? ui.text("No stashes saved.", {
+									size: 12,
+									color: "text-weak",
+								})
+							: ui.frame(
+									{
+										direction: "col",
+										w: "full",
+										grow: 1,
+										minH: 0,
+										gap: 1,
+										px: 6,
+										py: 6,
+										fill: "bg-weak",
+										border: "border-weak",
+										borderWidth: 1,
+										radius: 6,
+										scrollY: true,
+									},
+									stashes.map((s) =>
+										ui.frame(
+											{
+												direction: "row",
+												w: "full",
+												px: 8,
+												py: 5,
+												gap: 6,
+												align: "center",
+												radius: 4,
+												hover: "surface-hover",
+												help: s.branch
+													? `${s.ref} (${s.branch}) — ${s.message}`
+													: `${s.ref} — ${s.message}`,
+											},
+											[
+												ui.badge({ text: s.ref, variant: "neutral" }),
+												s.branch
+													? ui.badge({
+															text: s.branch,
+															variant: "accent",
+														})
+													: null,
+												ui.text(s.message, {
+													size: 12,
+													color: "text-base",
+													truncate: true,
+													grow: 1,
+													minW: 0,
+												}),
+												ui.button({
+													text: "Apply",
+													size: "small",
+													variant: "ghost",
+													disabled: busy,
+													onPress: view.Handler(() =>
+														executeGitWrite(`Apply ${s.ref}`, directory, {
+															action: "stash-apply",
+															index: s.index,
 														}),
-													]),
-													ui.button({
-														text: "Apply",
-														size: "small",
-														variant: "ghost",
-														disabled: busy,
-														onPress: view.Handler(() =>
-															executeGitWrite(`Apply ${s.ref}`, directory, {
-																action: "stash-apply",
-																index: s.index,
-															}),
-														),
-													}),
-													ui.button({
-														text: "Pop",
-														size: "small",
-														variant: "ghost",
-														disabled: busy,
-														onPress: view.Handler(() =>
-															executeGitWrite(`Pop ${s.ref}`, directory, {
-																action: "stash-pop",
-																index: s.index,
-															}),
-														),
-													}),
-													ui.button({
-														text: "Drop",
-														size: "small",
-														variant: "ghost",
-														disabled: busy,
-														onPress: view.Handler(() =>
-															executeGitWrite(`Drop ${s.ref}`, directory, {
-																action: "stash-drop",
-																index: s.index,
-															}),
-														),
-													}),
-												],
-											),
+													),
+												}),
+												ui.button({
+													text: "Pop",
+													size: "small",
+													variant: "ghost",
+													disabled: busy,
+													onPress: view.Handler(() =>
+														executeGitWrite(`Pop ${s.ref}`, directory, {
+															action: "stash-pop",
+															index: s.index,
+														}),
+													),
+												}),
+												ui.button({
+													text: "Drop",
+													size: "small",
+													variant: "ghost",
+													disabled: busy,
+													onPress: view.Handler(() =>
+														executeGitWrite(`Drop ${s.ref}`, directory, {
+															action: "stash-drop",
+															index: s.index,
+														}),
+													),
+												}),
+											],
 										),
-							),
+									),
+								),
 		]);
 	}
 
@@ -2821,7 +2978,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							: subTab === "branches"
 								? renderBranchesSubTab(view, directory)
 								: subTab === "history"
-									? renderHistorySubTab(view, directory)
+									? renderHistorySubTab(view, directory, width)
 									: renderWorktreesSubTab(),
 			]);
 		},

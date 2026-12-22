@@ -212,19 +212,28 @@ async function readGitLogRef(
 	signal: AbortSignal,
 ): Promise<GitLog> {
 	try {
-		const listed = await capture(
+		const baseArgs = [
+			"log",
+			"-n",
+			"50",
+			"--topo-order",
+			"--date=iso-strict",
+			"--format=%H%x00%h%x00%an%x00%aI%x00%s%x00%D%x00%P",
+		];
+		let listed = await capture(
 			repository,
-			[
-				"log",
-				"-n",
-				"50",
-				"--date=iso-strict",
-				"--format=%H%x00%h%x00%an%x00%aI%x00%s%x00%D",
-				...(ref ? [ref] : []),
-			],
+			[...baseArgs, ...(ref ? [ref] : ["--branches", "--remotes", "HEAD"])],
 			signal,
 			5000,
 		);
+		if (!ref && !listed.timedOut && listed.code !== 0 && !listed.stdout) {
+			listed = await capture(
+				repository,
+				[...baseArgs, "--branches", "--remotes"],
+				signal,
+				5000,
+			);
+		}
 		if (listed.timedOut)
 			return { repository, commits: [], note: "unavailable" };
 		if (listed.code !== 0 && !listed.stdout)
@@ -239,11 +248,16 @@ async function readGitLogRef(
 				date = "",
 				subject = "",
 				refs = "",
+				parentsRaw = "",
 			] = line.split("\0");
 			if (!sha || !shortSha) continue;
 			const names = refs
 				.split(",")
 				.map((name) => name.trim())
+				.filter(Boolean);
+			const parents = parentsRaw
+				.split(" ")
+				.map((p) => p.trim())
 				.filter(Boolean);
 			commits.push({
 				sha,
@@ -252,6 +266,7 @@ async function readGitLogRef(
 				subject,
 				...(date ? { date } : {}),
 				...(names.length ? { refs: names } : {}),
+				...(parents.length ? { parents } : {}),
 			});
 			if (commits.length >= 50) break;
 		}

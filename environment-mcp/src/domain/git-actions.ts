@@ -49,6 +49,7 @@ export type GitCommit = {
 	author: string;
 	date?: string;
 	refs?: readonly string[];
+	parents?: readonly string[];
 };
 
 export type GitCommitFile = {

@@ -134,8 +134,14 @@ export interface GitCommitSummary {
 	readonly parents: readonly string[];
 }
 
-export interface GitGraphCell {
-	readonly glyph: string;
+export interface GitGraphEdge {
+	readonly fromCol: number;
+	readonly toCol: number;
+	readonly colorIdx: number;
+}
+
+export interface GitGraphLaneLine {
+	readonly col: number;
 	readonly colorIdx: number;
 }
 
@@ -144,7 +150,13 @@ export interface GitGraphRow {
 	readonly lane: number;
 	readonly colorIdx: number;
 	readonly branch?: string;
-	readonly cells: readonly GitGraphCell[];
+	readonly isMerge: boolean;
+	readonly hasTop: boolean;
+	readonly hasBottom: boolean;
+	readonly passThrough: readonly GitGraphLaneLine[];
+	readonly incoming: readonly GitGraphEdge[];
+	readonly outgoing: readonly GitGraphEdge[];
+	readonly laneCount: number;
 }
 
 export interface GitCommitDetail extends GitCommitSummary {
@@ -963,7 +975,12 @@ export function orderedCherryPickShas(
 		.map((commit) => commit.sha);
 }
 
-export function classifyGitRef(ref: string): {
+const DEFAULT_REMOTE_NAMES: ReadonlySet<string> = new Set(["origin"]);
+
+export function classifyGitRef(
+	ref: string,
+	remoteNames: ReadonlySet<string> = DEFAULT_REMOTE_NAMES,
+): {
 	readonly label: string;
 	readonly kind: "head" | "local" | "remote" | "tag";
 } {
@@ -977,25 +994,31 @@ export function classifyGitRef(ref: string): {
 	if (trimmed.startsWith("tag: ")) {
 		return { label: trimmed.slice("tag: ".length), kind: "tag" };
 	}
-	if (trimmed.includes("/")) {
+	const slash = trimmed.indexOf("/");
+	if (slash > 0 && remoteNames.has(trimmed.slice(0, slash))) {
 		return { label: trimmed, kind: "remote" };
 	}
 	return { label: trimmed, kind: "local" };
 }
 
-function primaryBranchFromRefs(refs: readonly string[]): string | undefined {
-	let fallback: string | undefined;
+function primaryBranchFromRefs(
+	refs: readonly string[],
+	remoteNames?: ReadonlySet<string>,
+): string | undefined {
+	let localFallback: string | undefined;
+	let remoteFallback: string | undefined;
 	for (const ref of refs) {
-		const info = classifyGitRef(ref);
+		const info = classifyGitRef(ref, remoteNames);
 		if (info.kind === "head") return info.label;
-		if (info.kind === "local" && !fallback) fallback = info.label;
-		if (info.kind === "remote" && !fallback) fallback = info.label;
+		if (info.kind === "local" && !localFallback) localFallback = info.label;
+		if (info.kind === "remote" && !remoteFallback) remoteFallback = info.label;
 	}
-	return fallback;
+	return localFallback ?? remoteFallback;
 }
 
 export function buildGitGraphRows(
 	commits: readonly GitCommitSummary[],
+	remoteNames?: ReadonlySet<string>,
 ): GitGraphRow[] {
 	interface ActiveLane {
 		sha: string;
@@ -1025,10 +1048,11 @@ export function buildGitGraphRows(
 			}
 		}
 
+		const hasTop = matching.length > 0;
 		let lane: number;
 		let laneColor: number;
 		let laneBranch: string | undefined;
-		const converging = new Map<number, number>();
+		const incoming: GitGraphEdge[] = [];
 
 		if (matching.length > 0) {
 			lane = matching[0] ?? 0;
@@ -1037,7 +1061,13 @@ export function buildGitGraphRows(
 			laneBranch = primary?.branch;
 			for (const idx of matching.slice(1)) {
 				const extra = lanes[idx];
-				if (extra) converging.set(idx, extra.colorIdx);
+				if (extra) {
+					incoming.push({
+						fromCol: idx,
+						toCol: lane,
+						colorIdx: extra.colorIdx,
+					});
+				}
 				lanes[idx] = null;
 			}
 			lanes[lane] = null;
@@ -1047,35 +1077,46 @@ export function buildGitGraphRows(
 			lanes[lane] = null;
 		}
 
-		const refBranch = primaryBranchFromRefs(commit.refs);
+		const passThrough: GitGraphLaneLine[] = [];
+		for (let i = 0; i < lanes.length; i += 1) {
+			const active = lanes[i];
+			if (active && i !== lane) {
+				passThrough.push({ col: i, colorIdx: active.colorIdx });
+			}
+		}
+
+		const refBranch = primaryBranchFromRefs(commit.refs, remoteNames);
 		if (refBranch) {
 			laneBranch = refBranch;
 		}
 
-		const spawned = new Map<number, number>();
-		const joining = new Map<number, number>();
 		const firstParent = commit.parents[0];
+		const hasBottom = Boolean(firstParent);
 		if (firstParent) {
-			const existingFirst = lanes.findIndex((l) => l?.sha === firstParent);
-			if (existingFirst >= 0) {
-				joining.set(existingFirst, laneColor);
-			} else {
-				lanes[lane] = {
-					sha: firstParent,
-					colorIdx: laneColor,
-					...(laneBranch ? { branch: laneBranch } : {}),
-				};
-			}
+			lanes[lane] = {
+				sha: firstParent,
+				colorIdx: laneColor,
+				...(laneBranch ? { branch: laneBranch } : {}),
+			};
 		}
 
+		const outgoing: GitGraphEdge[] = [];
 		for (const parent of commit.parents.slice(1)) {
 			const existing = lanes.findIndex((l) => l?.sha === parent);
-			if (existing >= 0) {
-				joining.set(existing, lanes[existing]?.colorIdx ?? laneColor);
+			if (existing >= 0 && existing !== lane) {
+				outgoing.push({
+					fromCol: lane,
+					toCol: existing,
+					colorIdx: lanes[existing]?.colorIdx ?? laneColor,
+				});
 			} else {
 				const color = nextColor++;
 				const idx = allocLane({ sha: parent, colorIdx: color });
-				spawned.set(idx, color);
+				outgoing.push({
+					fromCol: lane,
+					toCol: idx,
+					colorIdx: color,
+				});
 			}
 		}
 
@@ -1084,67 +1125,16 @@ export function buildGitGraphRows(
 		}
 
 		let maxCol = lane;
-		for (const col of converging.keys()) {
-			if (col > maxCol) maxCol = col;
+		for (const line of passThrough) {
+			if (line.col > maxCol) maxCol = line.col;
 		}
-		for (const col of joining.keys()) {
-			if (col > maxCol) maxCol = col;
+		for (const edge of incoming) {
+			if (edge.fromCol > maxCol) maxCol = edge.fromCol;
+			if (edge.toCol > maxCol) maxCol = edge.toCol;
 		}
-		for (const col of spawned.keys()) {
-			if (col > maxCol) maxCol = col;
-		}
-		if (lanes.length - 1 > maxCol) {
-			maxCol = lanes.length - 1;
-		}
-
-		const spanMin = Math.min(
-			lane,
-			...converging.keys(),
-			...joining.keys(),
-			...spawned.keys(),
-		);
-		const spanMax = Math.max(
-			lane,
-			...converging.keys(),
-			...joining.keys(),
-			...spawned.keys(),
-		);
-
-		const cells: GitGraphCell[] = [];
-		for (let col = 0; col <= maxCol; col += 1) {
-			if (col === lane) {
-				cells.push({
-					glyph: commit.parents.length > 1 ? "◆" : "●",
-					colorIdx: laneColor,
-				});
-			} else if (joining.has(col)) {
-				cells.push({
-					glyph: col < lane ? "├" : "┤",
-					colorIdx: lanes[col]?.colorIdx ?? joining.get(col) ?? laneColor,
-				});
-			} else if (converging.has(col)) {
-				cells.push({
-					glyph: col > lane ? "╯" : "╰",
-					colorIdx: converging.get(col) ?? laneColor,
-				});
-			} else if (spawned.has(col)) {
-				cells.push({
-					glyph: col > lane ? "╮" : "╭",
-					colorIdx: spawned.get(col) ?? laneColor,
-				});
-			} else if (lanes[col]) {
-				cells.push({
-					glyph: "│",
-					colorIdx: lanes[col]?.colorIdx ?? 0,
-				});
-			} else if (col > spanMin && col < spanMax) {
-				cells.push({
-					glyph: "─",
-					colorIdx: laneColor,
-				});
-			} else {
-				cells.push({ glyph: " ", colorIdx: -1 });
-			}
+		for (const edge of outgoing) {
+			if (edge.fromCol > maxCol) maxCol = edge.fromCol;
+			if (edge.toCol > maxCol) maxCol = edge.toCol;
 		}
 
 		rows.push({
@@ -1152,7 +1142,13 @@ export function buildGitGraphRows(
 			lane,
 			colorIdx: laneColor,
 			...(laneBranch ? { branch: laneBranch } : {}),
-			cells,
+			isMerge: commit.parents.length > 1,
+			hasTop,
+			hasBottom,
+			passThrough,
+			incoming,
+			outgoing,
+			laneCount: maxCol + 1,
 		});
 	}
 

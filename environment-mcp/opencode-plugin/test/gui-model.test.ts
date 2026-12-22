@@ -359,6 +359,14 @@ describe("environment-mcp gui model", () => {
 			label: "main",
 			kind: "head",
 		});
+		expect(classifyGitRef("feat/ui")).toEqual({
+			label: "feat/ui",
+			kind: "local",
+		});
+		expect(classifyGitRef("origin/main")).toEqual({
+			label: "origin/main",
+			kind: "remote",
+		});
 		expect(classifyGitRef("tag: v1.0")).toEqual({
 			label: "v1.0",
 			kind: "tag",
@@ -370,7 +378,7 @@ describe("environment-mcp gui model", () => {
 				subject: "merge feat",
 				author: "dev",
 				refs: ["HEAD -> main"],
-				parents: ["c1", "f1"],
+				parents: ["c2", "f1"],
 			},
 			{
 				sha: "f1",
@@ -378,6 +386,14 @@ describe("environment-mcp gui model", () => {
 				subject: "feat commit",
 				author: "dev",
 				refs: ["feat/ui"],
+				parents: ["c1"],
+			},
+			{
+				sha: "c2",
+				shortSha: "c2",
+				subject: "main commit",
+				author: "dev",
+				refs: [],
 				parents: ["c1"],
 			},
 			{
@@ -389,12 +405,69 @@ describe("environment-mcp gui model", () => {
 				parents: [],
 			},
 		]);
-		expect(graph.map((r) => r.cells.map((c) => c.glyph).join(""))).toEqual([
-			"◆╮",
-			"├●",
-			"●",
+		expect(
+			graph.map((r) => ({
+				sha: r.commit.sha,
+				lane: r.lane,
+				isMerge: r.isMerge,
+				hasTop: r.hasTop,
+				hasBottom: r.hasBottom,
+				laneCount: r.laneCount,
+				incoming: r.incoming.map((e) => `${e.fromCol}->${e.toCol}`),
+				outgoing: r.outgoing.map((e) => `${e.fromCol}->${e.toCol}`),
+				passThrough: r.passThrough.map((l) => l.col),
+				branch: r.branch,
+			})),
+		).toEqual([
+			{
+				sha: "m1",
+				lane: 0,
+				isMerge: true,
+				hasTop: false,
+				hasBottom: true,
+				laneCount: 2,
+				incoming: [],
+				outgoing: ["0->1"],
+				passThrough: [],
+				branch: "main",
+			},
+			{
+				sha: "f1",
+				lane: 1,
+				isMerge: false,
+				hasTop: true,
+				hasBottom: true,
+				laneCount: 2,
+				incoming: [],
+				outgoing: [],
+				passThrough: [0],
+				branch: "feat/ui",
+			},
+			{
+				sha: "c2",
+				lane: 0,
+				isMerge: false,
+				hasTop: true,
+				hasBottom: true,
+				laneCount: 2,
+				incoming: [],
+				outgoing: [],
+				passThrough: [1],
+				branch: "main",
+			},
+			{
+				sha: "c1",
+				lane: 0,
+				isMerge: false,
+				hasTop: true,
+				hasBottom: false,
+				laneCount: 2,
+				incoming: ["1->0"],
+				outgoing: [],
+				passThrough: [],
+				branch: "main",
+			},
 		]);
-		expect(graph.map((r) => r.branch)).toEqual(["main", "feat/ui", "main"]);
 	});
 
 	test("resolves first open browser URL from endpoints, container-run ports, and compose services", () => {
