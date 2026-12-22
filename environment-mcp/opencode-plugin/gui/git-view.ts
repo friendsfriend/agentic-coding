@@ -117,10 +117,8 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 
 	let selectedCommitSha = "";
 	let commitDetail: GitCommitDetail | null = null;
-	let commitDiffDoc: DiffDocument | null = null;
 	let selectedCommitFilePath = "";
 	let commitFileDiffDoc: DiffDocument | null = null;
-	let showFullCommitDiff = false;
 	const collapsedCommitDirs = new Set<string>();
 	let commitDetailLoading = false;
 	let commitDetailError = "";
@@ -199,10 +197,8 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		commitDetailLoading = false;
 		selectedCommitSha = "";
 		commitDetail = null;
-		commitDiffDoc = null;
 		selectedCommitFilePath = "";
 		commitFileDiffDoc = null;
-		showFullCommitDiff = false;
 		collapsedCommitDirs.clear();
 		commitDetailError = "";
 		stashesAttempt += 1;
@@ -354,10 +350,8 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		commitDetailLoading = true;
 		commitDetailError = "";
 		commitDetail = null;
-		commitDiffDoc = null;
 		selectedCommitFilePath = "";
 		commitFileDiffDoc = null;
-		showFullCommitDiff = false;
 		collapsedCommitDirs.clear();
 		changed.Fire();
 		task.spawn(async () => {
@@ -373,12 +367,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				changed.Fire();
 				return;
 			}
-			const parsed = parseGitCommitDetail(res.result);
-			commitDetail = parsed;
-			commitDiffDoc =
-				parsed && parsed.diff.trim().length > 0
-					? Diff.FromPatch(parsed.diff)
-					: null;
+			commitDetail = parseGitCommitDetail(res.result);
 			changed.Fire();
 		});
 	}
@@ -2668,7 +2657,6 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 
 	function selectCommitFile(filePath: string) {
 		selectedCommitFilePath = filePath;
-		showFullCommitDiff = false;
 		const patch = commitDetail
 			? extractFileDiffFromPatch(commitDetail.diff, filePath)
 			: "";
@@ -2829,10 +2817,14 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		});
 	}
 
-	function renderCommitDetailView(view: View, width: number): UiNode {
+	function renderCommitDetailView(
+		view: View,
+		directory: string,
+		width: number,
+	): UiNode {
 		const detail = commitDetail;
 		const files = detail?.files ?? [];
-		const viewingDiff = showFullCommitDiff || Boolean(selectedCommitFilePath);
+		const viewingDiff = Boolean(selectedCommitFilePath);
 		const narrow = width < 720;
 
 		const renderFileTree = (): UiNode => {
@@ -2950,34 +2942,30 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		};
 
 		const renderDiffPane = (): UiNode => {
-			const activeDoc = showFullCommitDiff ? commitDiffDoc : commitFileDiffDoc;
-			if (activeDoc) {
+			if (commitFileDiffDoc) {
 				return ui.diffView({
-					diff: activeDoc,
+					diff: commitFileDiffDoc,
 					mode: "unified",
 					w: "full",
 					grow: 1,
 					minH: 180,
 				});
 			}
-			if (!showFullCommitDiff && !selectedCommitFilePath) {
+			if (!selectedCommitFilePath) {
 				return ui.text("Select a file to inspect its diff.", {
 					size: 12,
 					color: "text-weak",
 				});
 			}
 			return ui.text(
-				detail?.note ||
-					(selectedCommitFilePath
-						? `No text diff available for ${selectedCommitFilePath}.`
-						: selectedCommitSha.startsWith("stash@{")
-							? "No diff content for this stash."
-							: "No diff content for this commit."),
+				detail?.note || `No text diff available for ${selectedCommitFilePath}.`,
 				{ size: 12, color: "text-weak" },
 			);
 		};
 
-		const isStashDetail = selectedCommitSha.startsWith("stash@{");
+		const stashMatch = /^stash@\{(\d+)\}$/.exec(selectedCommitSha);
+		const isStashDetail = Boolean(stashMatch);
+		const stashIndex = stashMatch?.[1] ? Number(stashMatch[1]) : null;
 		return ui.col({ w: "full", grow: 1, minH: 0, gap: 6 }, [
 			ui.row({ w: "full", gap: 6, align: "center" }, [
 				ui.iconButton({
@@ -2994,20 +2982,17 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						if (narrow && viewingDiff) {
 							selectedCommitFilePath = "";
 							commitFileDiffDoc = null;
-							showFullCommitDiff = false;
 						} else {
 							selectedCommitSha = "";
 							commitDetail = null;
-							commitDiffDoc = null;
 							selectedCommitFilePath = "";
 							commitFileDiffDoc = null;
-							showFullCommitDiff = false;
 						}
 						changed.Fire();
 					}),
 				}),
 				ui.text(
-					narrow && selectedCommitFilePath && !showFullCommitDiff
+					narrow && selectedCommitFilePath
 						? selectedCommitFilePath
 						: detail
 							? `${isStashDetail ? selectedCommitSha : detail.shortSha} · ${detail.subject}`
@@ -3023,33 +3008,84 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						minW: 0,
 					},
 				),
-				commitDiffDoc
-					? ui.button({
-							text: showFullCommitDiff ? "Files" : "Full diff",
-							size: "small",
-							variant: "ghost",
-							onPress: view.Handler(() => {
-								showFullCommitDiff = !showFullCommitDiff;
-								if (showFullCommitDiff) {
-									selectedCommitFilePath = "";
-									commitFileDiffDoc = null;
-								}
-								changed.Fire();
+				...(isStashDetail && stashIndex !== null
+					? [
+							ui.iconButton({
+								icon: "check",
+								label: "Apply stash",
+								help: "Apply stash",
+								size: "small",
+								variant: "ghost",
+								disabled: busy,
+								onPress: view.Handler(() =>
+									executeGitWrite(`Apply ${selectedCommitSha}`, directory, {
+										action: "stash-apply",
+										index: stashIndex,
+									}),
+								),
 							}),
-						})
-					: null,
+							ui.iconButton({
+								icon: "undo",
+								label: "Pop stash",
+								help: "Pop stash",
+								size: "small",
+								variant: "ghost",
+								disabled: busy,
+								onPress: view.Handler(() =>
+									executeGitWrite(
+										`Pop ${selectedCommitSha}`,
+										directory,
+										{
+											action: "stash-pop",
+											index: stashIndex,
+										},
+										undefined,
+										() => {
+											selectedCommitSha = "";
+											commitDetail = null;
+											selectedCommitFilePath = "";
+											commitFileDiffDoc = null;
+										},
+									),
+								),
+							}),
+							ui.iconButton({
+								icon: "trash",
+								label: "Delete stash",
+								help: "Delete stash",
+								size: "small",
+								variant: "ghost",
+								disabled: busy,
+								onPress: view.Handler(() =>
+									executeGitWrite(
+										`Drop ${selectedCommitSha}`,
+										directory,
+										{
+											action: "stash-drop",
+											index: stashIndex,
+										},
+										undefined,
+										() => {
+											selectedCommitSha = "";
+											commitDetail = null;
+											selectedCommitFilePath = "";
+											commitFileDiffDoc = null;
+										},
+									),
+								),
+							}),
+						]
+					: []),
 				ui.iconButton({
 					icon: "close",
-					label: "Close commit",
+					label: isStashDetail ? "Close stash" : "Close commit",
 					size: "small",
 					variant: "ghost",
 					onPress: view.Handler(() => {
 						selectedCommitSha = "";
 						commitDetail = null;
-						commitDiffDoc = null;
 						selectedCommitFilePath = "";
 						commitFileDiffDoc = null;
-						showFullCommitDiff = false;
 						changed.Fire();
 					}),
 				}),
@@ -3069,7 +3105,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			commitDetailLoading
 				? ui.row({ gap: 6, align: "center" }, [
 						ui.loader({ size: 12 }),
-						ui.text("Loading commit…", {
+						ui.text(isStashDetail ? "Loading stash…" : "Loading commit…", {
 							size: 12,
 							color: "text-weak",
 						}),
@@ -3083,12 +3119,10 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						? viewingDiff
 							? renderDiffPane()
 							: renderFileTree()
-						: showFullCommitDiff
-							? renderDiffPane()
-							: ui.row({ w: "full", grow: 1, minH: 0, gap: 8 }, [
-									renderFileTree(),
-									ui.col({ grow: 1, minW: 0, minH: 0 }, [renderDiffPane()]),
-								]),
+						: ui.row({ w: "full", grow: 1, minH: 0, gap: 8 }, [
+								renderFileTree(),
+								ui.col({ grow: 1, minW: 0, minH: 0 }, [renderDiffPane()]),
+							]),
 		]);
 	}
 
@@ -3214,7 +3248,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					: commitsError
 						? ui.text(commitsError, { size: 12, color: "status-danger" })
 						: selectedCommitSha && !selectedCommitSha.startsWith("stash@{")
-							? renderCommitDetailView(view, width)
+							? renderCommitDetailView(view, directory, width)
 							: commits.length === 0
 								? ui.text("No commits found.", {
 										size: 12,
@@ -3337,7 +3371,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					: stashesError
 						? ui.text(stashesError, { size: 12, color: "status-danger" })
 						: selectedCommitSha.startsWith("stash@{")
-							? renderCommitDetailView(view, width)
+							? renderCommitDetailView(view, directory, width)
 							: stashes.length === 0
 								? ui.text("No stashes saved.", {
 										size: 12,
