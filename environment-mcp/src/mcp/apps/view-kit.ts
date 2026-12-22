@@ -1331,9 +1331,29 @@ const runtimeScript = String.raw`
 		});
 	}
 
-	function diffElement(diff) {
+	function diffElement(diff, query) {
 		var pre = element("pre", "code-block diff");
-		var lines = text(diff).split("\n");
+		var raw = text(diff);
+		var lines = raw ? raw.split("\n") : [];
+		var tokens = queryTokens(query || "");
+		if (tokens.length) {
+			lines = lines.filter(function (line) {
+				var lower = line.toLowerCase();
+				return tokens.every(function (token) {
+					return lower.indexOf(token) !== -1;
+				});
+			});
+		}
+		if (!lines.length) {
+			pre.appendChild(
+				element(
+					"span",
+					"diff-line diff-meta",
+					raw && tokens.length ? "No diff lines match this filter." : "No diff recorded."
+				)
+			);
+			return pre;
+		}
 		lines.forEach(function (line) {
 			var span = element("span", "diff-line");
 			if (line.startsWith("diff --git") || line.startsWith("index ") || line.startsWith("--- ") || line.startsWith("+++ "))
@@ -1344,9 +1364,6 @@ const runtimeScript = String.raw`
 			span.textContent = line || " ";
 			pre.appendChild(span);
 		});
-		if (!text(diff)) {
-			pre.appendChild(element("span", "diff-line diff-meta", "No diff recorded."));
-		}
 		return pre;
 	}
 

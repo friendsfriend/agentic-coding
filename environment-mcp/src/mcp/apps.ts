@@ -6,6 +6,19 @@ import {
 	ENVIRONMENT_APPLICATIONS_APP_URI,
 	ENVIRONMENT_CONFIG_REVISION_APP_URI,
 	ENVIRONMENT_CONTAINER_STATS_APP_URI,
+	ENVIRONMENT_GIT_APP_URI,
+	ENVIRONMENT_GIT_BRANCHES_APP_URI,
+	ENVIRONMENT_GIT_CHANGES_APP_URI,
+	ENVIRONMENT_GIT_CHERRY_PLAN_APP_URI,
+	ENVIRONMENT_GIT_COMMIT_APP_URI,
+	ENVIRONMENT_GIT_DIFF_APP_URI,
+	ENVIRONMENT_GIT_LOG_APP_URI,
+	ENVIRONMENT_GIT_OPERATION_APP_URI,
+	ENVIRONMENT_GIT_REFLOG_APP_URI,
+	ENVIRONMENT_GIT_REMOTES_APP_URI,
+	ENVIRONMENT_GIT_STASHES_APP_URI,
+	ENVIRONMENT_GIT_TAGS_APP_URI,
+	ENVIRONMENT_GIT_WORKTREES_APP_URI,
 	ENVIRONMENT_HISTORY_APP_URI,
 	ENVIRONMENT_LAUNCH_APP_URI,
 	ENVIRONMENT_LOGS_APP_URI,
@@ -21,6 +34,21 @@ import {
 import applicationsHtml from "./apps/available-applications.html.txt" with {
 	type: "text",
 };
+import {
+	gitBranchesViewHtml,
+	gitChangesViewHtml,
+	gitCherryPlanViewHtml,
+	gitCommitViewHtml,
+	gitDiffViewHtml,
+	gitLogViewHtml,
+	gitOperationViewHtml,
+	gitReflogViewHtml,
+	gitRemotesViewHtml,
+	gitStashesViewHtml,
+	gitStatusViewHtml,
+	gitTagsViewHtml,
+	gitWorktreesViewHtml,
+} from "./apps/git-views.ts";
 import historyViewHtml from "./apps/history-view.html.txt" with {
 	type: "text",
 };
@@ -267,6 +295,213 @@ const resources: ReadonlyMap<string, McpAppResource> = new Map([
 				_meta: { ui: { csp: {} } },
 			},
 			html: configRevisionViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_APP_URI,
+			name: "Repository git status",
+			config: {
+				title: "Repository git status",
+				description:
+					"Read-only branch, dirty-file, ahead/behind and detached-HEAD status across authorized repositories.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitStatusViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_CHANGES_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_CHANGES_APP_URI,
+			name: "Repository changes",
+			config: {
+				title: "Repository changes",
+				description:
+					"Read-only changed paths with staged/worktree state and added/deleted line counts.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitChangesViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_DIFF_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_DIFF_APP_URI,
+			name: "Repository diff",
+			config: {
+				title: "Repository diff",
+				description: "Read-only bounded unified diff for one changed path.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitDiffViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_BRANCHES_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_BRANCHES_APP_URI,
+			name: "Repository branches",
+			config: {
+				title: "Repository branches",
+				description:
+					"Read-only local and remote-tracking branches with upstream and ahead/behind state.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitBranchesViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_WORKTREES_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_WORKTREES_APP_URI,
+			name: "Repository worktrees",
+			config: {
+				title: "Repository worktrees",
+				description:
+					"Read-only worktree list with branch, HEAD, main/current, locked and prunable state.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitWorktreesViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_REMOTES_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_REMOTES_APP_URI,
+			name: "Repository remotes",
+			config: {
+				title: "Repository remotes",
+				description:
+					"Read-only configured remotes with sanitized fetch and push URLs.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitRemotesViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_LOG_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_LOG_APP_URI,
+			name: "Repository commit log",
+			config: {
+				title: "Repository commit log",
+				description:
+					"Read-only commit history from current HEAD with SHA, subject, author, date and refs.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitLogViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_REFLOG_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_REFLOG_APP_URI,
+			name: "Repository reflog",
+			config: {
+				title: "Repository reflog",
+				description:
+					"Read-only current-HEAD reflog entries with selector, SHA, subject, author and date.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitReflogViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_COMMIT_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_COMMIT_APP_URI,
+			name: "Repository commit",
+			config: {
+				title: "Repository commit",
+				description:
+					"Read-only commit metadata, changed-file stats and bounded unified diff.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitCommitViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_OPERATION_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_OPERATION_APP_URI,
+			name: "In-progress Git operation",
+			config: {
+				title: "In-progress Git operation",
+				description:
+					"Read-only cherry-pick, rebase, merge or revert state with conflicts and bounded diff.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitOperationViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_CHERRY_PLAN_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_CHERRY_PLAN_APP_URI,
+			name: "Cherry-pick plan",
+			config: {
+				title: "Cherry-pick plan",
+				description:
+					"Read-only source and target commit logs with patch-equivalent presence and merge markers.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitCherryPlanViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_TAGS_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_TAGS_APP_URI,
+			name: "Repository tags",
+			config: {
+				title: "Repository tags",
+				description:
+					"Read-only tag list with object SHA, annotated state, date and subject.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitTagsViewHtml,
+		},
+	],
+	[
+		ENVIRONMENT_GIT_STASHES_APP_URI,
+		{
+			uri: ENVIRONMENT_GIT_STASHES_APP_URI,
+			name: "Repository stashes",
+			config: {
+				title: "Repository stashes",
+				description:
+					"Read-only stash list with index, ref, branch, message and date.",
+				mimeType: mcpAppMimeType,
+				// The document is self-contained: no external origins are needed.
+				_meta: { ui: { csp: {} } },
+			},
+			html: gitStashesViewHtml,
 		},
 	],
 ]);

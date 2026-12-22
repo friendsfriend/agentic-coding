@@ -60,6 +60,26 @@ export const ENVIRONMENT_WORKSPACE_RETIREMENT_APP_URI =
 	"ui://environment-mcp/workspace-retirement";
 export const ENVIRONMENT_CONFIG_REVISION_APP_URI =
 	"ui://environment-mcp/config-revision";
+export const ENVIRONMENT_GIT_APP_URI = "ui://environment-mcp/git";
+export const ENVIRONMENT_GIT_CHANGES_APP_URI =
+	"ui://environment-mcp/git-changes";
+export const ENVIRONMENT_GIT_DIFF_APP_URI = "ui://environment-mcp/git-diff";
+export const ENVIRONMENT_GIT_BRANCHES_APP_URI =
+	"ui://environment-mcp/git-branches";
+export const ENVIRONMENT_GIT_WORKTREES_APP_URI =
+	"ui://environment-mcp/git-worktrees";
+export const ENVIRONMENT_GIT_REMOTES_APP_URI =
+	"ui://environment-mcp/git-remotes";
+export const ENVIRONMENT_GIT_LOG_APP_URI = "ui://environment-mcp/git-log";
+export const ENVIRONMENT_GIT_REFLOG_APP_URI = "ui://environment-mcp/git-reflog";
+export const ENVIRONMENT_GIT_COMMIT_APP_URI = "ui://environment-mcp/git-commit";
+export const ENVIRONMENT_GIT_OPERATION_APP_URI =
+	"ui://environment-mcp/git-operation";
+export const ENVIRONMENT_GIT_CHERRY_PLAN_APP_URI =
+	"ui://environment-mcp/git-cherry-plan";
+export const ENVIRONMENT_GIT_TAGS_APP_URI = "ui://environment-mcp/git-tags";
+export const ENVIRONMENT_GIT_STASHES_APP_URI =
+	"ui://environment-mcp/git-stashes";
 export type Capability = {
 	name: string;
 	description: string;
@@ -2268,6 +2288,10 @@ export function createCapabilities(deps: {
 					throw new OperationRefusal("repository-unauthorized");
 				return deps.git.changes(repository, signal);
 			},
+			{
+				resourceUri: ENVIRONMENT_GIT_CHANGES_APP_URI,
+				visibility: ["model", "app"],
+			},
 		),
 		capability(
 			"env_git_diff",
@@ -2293,6 +2317,10 @@ export function createCapabilities(deps: {
 				if (!session && !deps.repositories.includes(repository))
 					throw new OperationRefusal("repository-unauthorized");
 				return deps.git.diff(repository, path, signal, side);
+			},
+			{
+				resourceUri: ENVIRONMENT_GIT_DIFF_APP_URI,
+				visibility: ["model", "app"],
 			},
 		),
 		capability(
@@ -2326,6 +2354,10 @@ export function createCapabilities(deps: {
 					repositories: await deps.git.status(requested, signal),
 				};
 			},
+			{
+				resourceUri: ENVIRONMENT_GIT_APP_URI,
+				visibility: ["model", "app"],
+			},
 		),
 		capability(
 			"env_git_branches",
@@ -2340,6 +2372,10 @@ export function createCapabilities(deps: {
 				if (!session && !deps.repositories.includes(repository))
 					throw new OperationRefusal("repository-unauthorized");
 				return deps.gitActions.branches(repository, signal);
+			},
+			{
+				resourceUri: ENVIRONMENT_GIT_BRANCHES_APP_URI,
+				visibility: ["model", "app"],
 			},
 		),
 		capability(
@@ -2356,6 +2392,10 @@ export function createCapabilities(deps: {
 					throw new OperationRefusal("repository-unauthorized");
 				return deps.gitActions.worktrees(repository, signal);
 			},
+			{
+				resourceUri: ENVIRONMENT_GIT_WORKTREES_APP_URI,
+				visibility: ["model", "app"],
+			},
 		),
 		capability(
 			"env_git_remotes",
@@ -2370,6 +2410,10 @@ export function createCapabilities(deps: {
 				if (!session && !deps.repositories.includes(repository))
 					throw new OperationRefusal("repository-unauthorized");
 				return deps.gitActions.remotes(repository, signal);
+			},
+			{
+				resourceUri: ENVIRONMENT_GIT_REMOTES_APP_URI,
+				visibility: ["model", "app"],
 			},
 		),
 		capability(
@@ -2386,6 +2430,10 @@ export function createCapabilities(deps: {
 					throw new OperationRefusal("repository-unauthorized");
 				return deps.gitActions.log(repository, signal);
 			},
+			{
+				resourceUri: ENVIRONMENT_GIT_LOG_APP_URI,
+				visibility: ["model", "app"],
+			},
 		),
 		capability(
 			"env_git_reflog",
@@ -2400,6 +2448,10 @@ export function createCapabilities(deps: {
 				if (!session && !deps.repositories.includes(repository))
 					throw new OperationRefusal("repository-unauthorized");
 				return deps.gitActions.reflog(repository, signal);
+			},
+			{
+				resourceUri: ENVIRONMENT_GIT_REFLOG_APP_URI,
+				visibility: ["model", "app"],
 			},
 		),
 		capability(
@@ -2422,6 +2474,10 @@ export function createCapabilities(deps: {
 					throw new OperationRefusal("repository-unauthorized");
 				return deps.gitActions.commit(repository, sha, signal);
 			},
+			{
+				resourceUri: ENVIRONMENT_GIT_COMMIT_APP_URI,
+				visibility: ["model", "app"],
+			},
 		),
 		capability(
 			"env_git_operation",
@@ -2436,6 +2492,10 @@ export function createCapabilities(deps: {
 				if (!session && !deps.repositories.includes(repository))
 					throw new OperationRefusal("repository-unauthorized");
 				return (await deps.gitActions.operation(repository, signal)) ?? {};
+			},
+			{
+				resourceUri: ENVIRONMENT_GIT_OPERATION_APP_URI,
+				visibility: ["model", "app"],
 			},
 		),
 		capability(
@@ -2459,6 +2519,10 @@ export function createCapabilities(deps: {
 					throw new OperationRefusal("repository-unauthorized");
 				return deps.gitActions.cherryPlan(repository, source, signal);
 			},
+			{
+				resourceUri: ENVIRONMENT_GIT_CHERRY_PLAN_APP_URI,
+				visibility: ["model", "app"],
+			},
 		),
 		capability(
 			"env_git_tags",
@@ -2474,6 +2538,10 @@ export function createCapabilities(deps: {
 					throw new OperationRefusal("repository-unauthorized");
 				return deps.gitActions.tags(repository, signal);
 			},
+			{
+				resourceUri: ENVIRONMENT_GIT_TAGS_APP_URI,
+				visibility: ["model", "app"],
+			},
 		),
 		capability(
 			"env_git_stashes",
@@ -2488,6 +2556,10 @@ export function createCapabilities(deps: {
 				if (!session && !deps.repositories.includes(repository))
 					throw new OperationRefusal("repository-unauthorized");
 				return deps.gitActions.stashes(repository, signal);
+			},
+			{
+				resourceUri: ENVIRONMENT_GIT_STASHES_APP_URI,
+				visibility: ["model", "app"],
 			},
 		),
 	];

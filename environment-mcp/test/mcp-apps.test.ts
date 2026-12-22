@@ -7,6 +7,19 @@ import {
 	ENVIRONMENT_APPLICATIONS_APP_URI,
 	ENVIRONMENT_CONFIG_REVISION_APP_URI,
 	ENVIRONMENT_CONTAINER_STATS_APP_URI,
+	ENVIRONMENT_GIT_APP_URI,
+	ENVIRONMENT_GIT_BRANCHES_APP_URI,
+	ENVIRONMENT_GIT_CHANGES_APP_URI,
+	ENVIRONMENT_GIT_CHERRY_PLAN_APP_URI,
+	ENVIRONMENT_GIT_COMMIT_APP_URI,
+	ENVIRONMENT_GIT_DIFF_APP_URI,
+	ENVIRONMENT_GIT_LOG_APP_URI,
+	ENVIRONMENT_GIT_OPERATION_APP_URI,
+	ENVIRONMENT_GIT_REFLOG_APP_URI,
+	ENVIRONMENT_GIT_REMOTES_APP_URI,
+	ENVIRONMENT_GIT_STASHES_APP_URI,
+	ENVIRONMENT_GIT_TAGS_APP_URI,
+	ENVIRONMENT_GIT_WORKTREES_APP_URI,
 	ENVIRONMENT_HISTORY_APP_URI,
 	ENVIRONMENT_LAUNCH_APP_URI,
 	ENVIRONMENT_LOGS_APP_URI,
@@ -337,6 +350,203 @@ const configRevisionResult = {
 	provisioning: true,
 };
 
+const gitStatusResult = {
+	repositories: [
+		{
+			repository: "/fixture/repo",
+			state: "dirty",
+			branch: "main",
+			head: "abcdef12",
+			detached: false,
+			ahead: 1,
+			behind: 2,
+			modified: 2,
+			added: 1,
+			deleted: 0,
+			changed: 3,
+			upstream: "origin/main",
+		},
+	],
+};
+
+const gitChangesResult = {
+	repository: "/fixture/repo",
+	changes: [
+		{
+			path: "src/app.ts",
+			kind: "modified",
+			staged: true,
+			worktree: true,
+			additions: 4,
+			deletions: 2,
+		},
+		{ path: "README.md", kind: "untracked", staged: false, worktree: true },
+	],
+	truncated: false,
+};
+
+const gitDiffResult = {
+	repository: "/fixture/repo",
+	path: "src/app.ts",
+	side: "all",
+	diff: "diff --git a/src/app.ts b/src/app.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n",
+	binary: false,
+	truncated: false,
+};
+
+const gitBranchesResult = {
+	repository: "/fixture/repo",
+	branches: [
+		{
+			name: "main",
+			current: true,
+			upstream: "origin/main",
+			ahead: 1,
+			behind: 0,
+		},
+	],
+	remoteBranches: [{ name: "origin/main", remote: "origin", branch: "main" }],
+	current: "main",
+};
+
+const gitWorktreesResult = {
+	repository: "/fixture/repo",
+	worktrees: [
+		{
+			path: "/fixture/repo",
+			head: "abcdef1234567890",
+			branch: "main",
+			detached: false,
+			bare: false,
+			main: true,
+			current: true,
+		},
+	],
+};
+
+const gitRemotesResult = {
+	repository: "/fixture/repo",
+	remotes: [
+		{
+			name: "origin",
+			fetchUrl: "git@example.invalid:org/repo.git",
+			pushUrl: "git@example.invalid:org/repo.git",
+		},
+	],
+};
+
+const gitLogResult = {
+	repository: "/fixture/repo",
+	commits: [
+		{
+			sha: "a".repeat(40),
+			shortSha: "aaaaaaaa",
+			subject: "Add thing",
+			author: "Dev",
+			date: "2026-12-22T10:00:00Z",
+			refs: ["HEAD", "main"],
+			parents: ["b".repeat(40)],
+		},
+	],
+};
+
+const gitReflogResult = {
+	repository: "/fixture/repo",
+	entries: [
+		{
+			sha: "a".repeat(40),
+			shortSha: "aaaaaaaa",
+			subject: "Add thing",
+			author: "Dev",
+			date: "2026-12-22T10:00:00Z",
+			selector: "HEAD@{0}",
+		},
+	],
+};
+
+const gitCommitResult = {
+	repository: "/fixture/repo",
+	sha: "a".repeat(40),
+	shortSha: "aaaaaaaa",
+	subject: "Add thing",
+	author: "Dev",
+	email: "dev@example.invalid",
+	date: "2026-12-22T10:00:00Z",
+	refs: ["HEAD", "main"],
+	parents: ["b".repeat(40)],
+	body: "Body",
+	files: [{ path: "src/app.ts", additions: 4, deletions: 2 }],
+	diff: "diff --git a/src/app.ts b/src/app.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n",
+	truncated: false,
+};
+
+const gitOperationResult = {
+	repository: "/fixture/repo",
+	operation: "cherry-pick",
+	current: "feature",
+	source: "main",
+	onto: "abc",
+	commits: ["a".repeat(40)],
+	conflicts: ["src/app.ts"],
+	status: "UU src/app.ts",
+	diff: "diff --git a/src/app.ts b/src/app.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n",
+	truncated: false,
+};
+
+const gitCherryPlanResult = {
+	repository: "/fixture/repo",
+	target: "main",
+	source: "feature",
+	sourceCommits: [
+		{
+			sha: "a".repeat(40),
+			shortSha: "aaaaaaaa",
+			subject: "Add thing",
+			author: "Dev",
+			date: "2026-12-22T10:00:00Z",
+		},
+	],
+	targetCommits: [
+		{
+			sha: "b".repeat(40),
+			shortSha: "bbbbbbbb",
+			subject: "Target thing",
+			author: "Dev",
+			date: "2026-12-22T09:00:00Z",
+		},
+	],
+	missing: ["a".repeat(40)],
+	present: [],
+	merges: [],
+	targetOnly: ["b".repeat(40)],
+};
+
+const gitTagsResult = {
+	repository: "/fixture/repo",
+	tags: [
+		{
+			name: "v1.0.0",
+			sha: "a".repeat(40),
+			annotated: true,
+			date: "2026-12-22T10:00:00Z",
+			subject: "Release 1",
+		},
+	],
+};
+
+const gitStashesResult = {
+	repository: "/fixture/repo",
+	stashes: [
+		{
+			index: 0,
+			ref: "stash@{0}",
+			branch: "main",
+			message: "WIP on main",
+			date: "2026-12-22T10:00:00Z",
+		},
+	],
+};
+
 const operationResult = {
 	id: "00000000-0000-4000-8000-000000000004",
 	scope: "00000000-0000-4000-8000-000000000002",
@@ -614,6 +824,244 @@ const envConfigRevision: Capability = {
 	invoke: async () => configRevisionResult,
 };
 
+const env_gitCapability: Capability = {
+	name: "env_git",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({ repositories: z.array(z.string()).optional() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Show repository git status" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitStatusResult,
+};
+
+const env_git_changesCapability: Capability = {
+	name: "env_git_changes",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({ repository: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List repository changes" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_CHANGES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitChangesResult,
+};
+
+const env_git_diffCapability: Capability = {
+	name: "env_git_diff",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({
+		repository: z.string(),
+		path: z.string(),
+		side: z.enum(["all", "staged", "worktree"]).optional(),
+	}),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Read repository diff" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_DIFF_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitDiffResult,
+};
+
+const env_git_branchesCapability: Capability = {
+	name: "env_git_branches",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({ repository: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List repository branches" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_BRANCHES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitBranchesResult,
+};
+
+const env_git_worktreesCapability: Capability = {
+	name: "env_git_worktrees",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({ repository: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List repository worktrees" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_WORKTREES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitWorktreesResult,
+};
+
+const env_git_remotesCapability: Capability = {
+	name: "env_git_remotes",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({ repository: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List repository remotes" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_REMOTES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitRemotesResult,
+};
+
+const env_git_logCapability: Capability = {
+	name: "env_git_log",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({ repository: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List repository commits" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_LOG_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitLogResult,
+};
+
+const env_git_reflogCapability: Capability = {
+	name: "env_git_reflog",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({ repository: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List repository reflog" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_REFLOG_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitReflogResult,
+};
+
+const env_git_commitCapability: Capability = {
+	name: "env_git_commit",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({ repository: z.string(), sha: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Read repository commit" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_COMMIT_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitCommitResult,
+};
+
+const env_git_operationCapability: Capability = {
+	name: "env_git_operation",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({ repository: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Read in-progress git operation" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_OPERATION_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitOperationResult,
+};
+
+const env_git_cherry_planCapability: Capability = {
+	name: "env_git_cherry_plan",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({ repository: z.string(), source: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "Plan a cherry-pick" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_CHERRY_PLAN_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitCherryPlanResult,
+};
+
+const env_git_tagsCapability: Capability = {
+	name: "env_git_tags",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({ repository: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List repository tags" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_TAGS_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitTagsResult,
+};
+
+const env_git_stashesCapability: Capability = {
+	name: "env_git_stashes",
+	description: "Read repository git data.",
+	inputSchema: z.strictObject({ repository: z.string() }),
+	outputSchema: z.record(z.string(), z.unknown()),
+	annotations: {
+		readOnlyHint: true,
+		idempotentHint: true,
+		openWorldHint: false,
+	},
+	ui: { label: "List repository stashes" },
+	mcpApp: {
+		resourceUri: ENVIRONMENT_GIT_STASHES_APP_URI,
+		visibility: ["model", "app"],
+	},
+	invoke: async () => gitStashesResult,
+};
+
 const capabilities: EnvironmentCapabilities = {
 	list: () => [
 		envList,
@@ -629,6 +1077,19 @@ const capabilities: EnvironmentCapabilities = {
 		envNotifications,
 		envWorkspaceRetirement,
 		envConfigRevision,
+		env_gitCapability,
+		env_git_changesCapability,
+		env_git_diffCapability,
+		env_git_branchesCapability,
+		env_git_worktreesCapability,
+		env_git_remotesCapability,
+		env_git_logCapability,
+		env_git_reflogCapability,
+		env_git_commitCapability,
+		env_git_operationCapability,
+		env_git_cherry_planCapability,
+		env_git_tagsCapability,
+		env_git_stashesCapability,
 	],
 	invoke: async (name) => {
 		if (name === "env_launch")
@@ -651,6 +1112,19 @@ const capabilities: EnvironmentCapabilities = {
 		if (name === "env_notifications") return notificationsResult;
 		if (name === "env_workspace_retirement") return workspaceRetirementResult;
 		if (name === "env_config_revision") return configRevisionResult;
+		if (name === "env_git") return gitStatusResult;
+		if (name === "env_git_changes") return gitChangesResult;
+		if (name === "env_git_diff") return gitDiffResult;
+		if (name === "env_git_branches") return gitBranchesResult;
+		if (name === "env_git_worktrees") return gitWorktreesResult;
+		if (name === "env_git_remotes") return gitRemotesResult;
+		if (name === "env_git_log") return gitLogResult;
+		if (name === "env_git_reflog") return gitReflogResult;
+		if (name === "env_git_commit") return gitCommitResult;
+		if (name === "env_git_operation") return gitOperationResult;
+		if (name === "env_git_cherry_plan") return gitCherryPlanResult;
+		if (name === "env_git_tags") return gitTagsResult;
+		if (name === "env_git_stashes") return gitStashesResult;
 		return applications;
 	},
 };
@@ -904,6 +1378,237 @@ test("read-only status, history, logs, workspace, services and operation views a
 					"is-collapsed",
 				],
 				result: configRevisionResult,
+			},
+			{
+				tool: "env_git",
+				uri: ENVIRONMENT_GIT_APP_URI,
+				name: "Repository git status",
+				title: "Repository git status",
+				arguments: { repositories: ["/fixture/repo"] },
+				snippets: [
+					"<title>Repository git status</title>",
+					"env_git",
+					"Filter repositories",
+					"Authorized repositories",
+					"Read-only Git status",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitStatusResult,
+			},
+			{
+				tool: "env_git_changes",
+				uri: ENVIRONMENT_GIT_CHANGES_APP_URI,
+				name: "Repository changes",
+				title: "Repository changes",
+				arguments: { repository: "/fixture/repo" },
+				snippets: [
+					"<title>Repository changes</title>",
+					"env_git_changes",
+					"Filter changed paths",
+					"Changed paths",
+					"Read-only change list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitChangesResult,
+			},
+			{
+				tool: "env_git_diff",
+				uri: ENVIRONMENT_GIT_DIFF_APP_URI,
+				name: "Repository diff",
+				title: "Repository diff",
+				arguments: {
+					repository: "/fixture/repo",
+					path: "src/app.ts",
+					side: "all",
+				},
+				snippets: [
+					"<title>Repository diff</title>",
+					"env_git_diff",
+					"Filter diff lines",
+					"Unified diff",
+					"Read-only unified diff",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitDiffResult,
+			},
+			{
+				tool: "env_git_branches",
+				uri: ENVIRONMENT_GIT_BRANCHES_APP_URI,
+				name: "Repository branches",
+				title: "Repository branches",
+				arguments: { repository: "/fixture/repo" },
+				snippets: [
+					"<title>Repository branches</title>",
+					"env_git_branches",
+					"Filter branches",
+					"Local branches",
+					"Read-only branch list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitBranchesResult,
+			},
+			{
+				tool: "env_git_worktrees",
+				uri: ENVIRONMENT_GIT_WORKTREES_APP_URI,
+				name: "Repository worktrees",
+				title: "Repository worktrees",
+				arguments: { repository: "/fixture/repo" },
+				snippets: [
+					"<title>Repository worktrees</title>",
+					"env_git_worktrees",
+					"Filter worktrees",
+					"Worktrees",
+					"Read-only worktree overview",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitWorktreesResult,
+			},
+			{
+				tool: "env_git_remotes",
+				uri: ENVIRONMENT_GIT_REMOTES_APP_URI,
+				name: "Repository remotes",
+				title: "Repository remotes",
+				arguments: { repository: "/fixture/repo" },
+				snippets: [
+					"<title>Repository remotes</title>",
+					"env_git_remotes",
+					"Filter remotes",
+					"Configured remotes",
+					"Read-only remote list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitRemotesResult,
+			},
+			{
+				tool: "env_git_log",
+				uri: ENVIRONMENT_GIT_LOG_APP_URI,
+				name: "Repository commit log",
+				title: "Repository commit log",
+				arguments: { repository: "/fixture/repo" },
+				snippets: [
+					"<title>Repository commit log</title>",
+					"env_git_log",
+					"Filter commits",
+					"Commits",
+					"Read-only commit log",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitLogResult,
+			},
+			{
+				tool: "env_git_reflog",
+				uri: ENVIRONMENT_GIT_REFLOG_APP_URI,
+				name: "Repository reflog",
+				title: "Repository reflog",
+				arguments: { repository: "/fixture/repo" },
+				snippets: [
+					"<title>Repository reflog</title>",
+					"env_git_reflog",
+					"Filter reflog entries",
+					"HEAD reflog",
+					"Read-only reflog",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitReflogResult,
+			},
+			{
+				tool: "env_git_commit",
+				uri: ENVIRONMENT_GIT_COMMIT_APP_URI,
+				name: "Repository commit",
+				title: "Repository commit",
+				arguments: {
+					repository: "/fixture/repo",
+					sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				},
+				snippets: [
+					"<title>Repository commit</title>",
+					"env_git_commit",
+					"Filter files and diff",
+					"Commit metadata",
+					"Changed files",
+					"Read-only commit detail",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitCommitResult,
+			},
+			{
+				tool: "env_git_operation",
+				uri: ENVIRONMENT_GIT_OPERATION_APP_URI,
+				name: "In-progress Git operation",
+				title: "In-progress Git operation",
+				arguments: { repository: "/fixture/repo" },
+				snippets: [
+					"<title>In-progress Git operation</title>",
+					"env_git_operation",
+					"Filter conflict diff",
+					"Operation state",
+					"Conflict diff",
+					"Read-only operation state",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitOperationResult,
+			},
+			{
+				tool: "env_git_cherry_plan",
+				uri: ENVIRONMENT_GIT_CHERRY_PLAN_APP_URI,
+				name: "Cherry-pick plan",
+				title: "Cherry-pick plan",
+				arguments: { repository: "/fixture/repo", source: "feature" },
+				snippets: [
+					"<title>Cherry-pick plan</title>",
+					"env_git_cherry_plan",
+					"Filter commits",
+					"Source commits",
+					"Target commits",
+					"Read-only cherry-pick plan",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitCherryPlanResult,
+			},
+			{
+				tool: "env_git_tags",
+				uri: ENVIRONMENT_GIT_TAGS_APP_URI,
+				name: "Repository tags",
+				title: "Repository tags",
+				arguments: { repository: "/fixture/repo" },
+				snippets: [
+					"<title>Repository tags</title>",
+					"env_git_tags",
+					"Filter tags",
+					"Tags",
+					"Read-only tag list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitTagsResult,
+			},
+			{
+				tool: "env_git_stashes",
+				uri: ENVIRONMENT_GIT_STASHES_APP_URI,
+				name: "Repository stashes",
+				title: "Repository stashes",
+				arguments: { repository: "/fixture/repo" },
+				snippets: [
+					"<title>Repository stashes</title>",
+					"env_git_stashes",
+					"Filter stashes",
+					"Stashes",
+					"Read-only stash list",
+					"containerDimensions",
+					"is-collapsed",
+				],
+				result: gitStashesResult,
 			},
 			{
 				tool: "env_operation",
