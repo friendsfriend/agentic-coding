@@ -47,6 +47,9 @@ jobs:
             --target linux-x64
 
       - name: Run package tests
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
         run: |
           bun test --cwd packages/opencode
 

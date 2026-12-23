@@ -5,6 +5,10 @@ import { join } from "node:path";
 import plugin from "../../../src/features/review-git/server.ts";
 
 test("review Git reads a candidate and refuses commands and environment-file contents", async () => {
+	const previousNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
+	const previousGlobal = process.env.GIT_CONFIG_GLOBAL;
+	process.env.GIT_CONFIG_NOSYSTEM = "1";
+	process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 	const directory = mkdtempSync(join(tmpdir(), "review-git-"));
 	try {
 		const git = (...args: string[]) => {
@@ -132,6 +136,10 @@ test("review Git reads a candidate and refuses commands and environment-file con
 			tool.execute({ operation: "diff", base }, context),
 		).rejects.toThrow("Git filters");
 	} finally {
+		if (previousNoSystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
+		else process.env.GIT_CONFIG_NOSYSTEM = previousNoSystem;
+		if (previousGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+		else process.env.GIT_CONFIG_GLOBAL = previousGlobal;
 		rmSync(directory, { recursive: true, force: true });
 	}
 });

@@ -58,6 +58,10 @@ test("pending RPC distinguishes lookup failure from confirmed absence", async ()
 });
 
 async function fixture() {
+	const previousNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
+	const previousGlobal = process.env.GIT_CONFIG_GLOBAL;
+	process.env.GIT_CONFIG_NOSYSTEM = "1";
+	process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 	const cwd = await mkdtemp(join(tmpdir(), "review-fixture-"));
 	const git = (...args: string[]) =>
 		execFileSync(
@@ -94,7 +98,14 @@ async function fixture() {
 		cwd,
 		git,
 		put,
-		close: () => rm(cwd, { force: true, recursive: true }),
+		close: async () => {
+			if (previousNoSystem === undefined)
+				delete process.env.GIT_CONFIG_NOSYSTEM;
+			else process.env.GIT_CONFIG_NOSYSTEM = previousNoSystem;
+			if (previousGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+			else process.env.GIT_CONFIG_GLOBAL = previousGlobal;
+			await rm(cwd, { force: true, recursive: true });
+		},
 	};
 }
 
@@ -382,7 +393,8 @@ test("session move/delete cancels before an in-flight location lookup resumes", 
 
 test("pendingMeta and getFilePatch expose file summaries separately from single-file patches", async () => {
 	const { cwd, put, close } = await fixture();
-	const state = pendingReviews(() => {});
+	const ready = Promise.withResolvers<string>();
+	const state = pendingReviews((sessionID) => ready.resolve(sessionID));
 	try {
 		await put("tracked.txt", "updated\n");
 		await put("added.txt", "hello\nworld\n");
@@ -392,7 +404,7 @@ test("pendingMeta and getFilePatch expose file summaries separately from single-
 			{ mode: "direct", summary: "Lazy diff test" },
 			new AbortController().signal,
 		);
-		while (!state.get("owner")) await Bun.sleep(5);
+		expect(await Promise.race([verdict, ready.promise])).toBe("owner");
 
 		const meta = state.getMeta("owner");
 		expect(meta).not.toBeNull();
