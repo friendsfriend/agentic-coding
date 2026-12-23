@@ -92,6 +92,12 @@ export default {
 					env.GIT_NO_REPLACE_OBJECTS = "1";
 					env.GIT_NO_LAZY_FETCH = "1";
 					env.GIT_ALLOW_PROTOCOL = "";
+					if (process.env.GIT_CONFIG_NOSYSTEM === "1") {
+						env.GIT_CONFIG_NOSYSTEM = "1";
+					}
+					if (process.env.GIT_CONFIG_GLOBAL === "/dev/null") {
+						env.GIT_CONFIG_GLOBAL = "/dev/null";
+					}
 					const cwd = ctx.location.directory;
 					const run = (args: string[]) =>
 						exec(
