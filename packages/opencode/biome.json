@@ -1,8 +1,18 @@
 {
 	"$schema": "https://biomejs.dev/schemas/2.4.6/schema.json",
 	"files": {
-		"includes": ["**", "!bun.lock", "!dist", "!gui", "!src/generated", "!pack"]
+		"includes": ["**", "!bun.lock", "!dist", "!src/core/generated", "!pack"]
 	},
 	"formatter": { "indentStyle": "tab" },
-	"linter": { "enabled": true, "rules": { "recommended": true } }
+	"linter": { "enabled": true, "rules": { "recommended": true } },
+	"overrides": [
+		{
+			"includes": ["src/features/environment/**", "gui/**"],
+			"linter": {
+				"rules": {
+					"a11y": { "noStaticElementInteractions": "off" }
+				}
+			}
+		}
+	]
 }

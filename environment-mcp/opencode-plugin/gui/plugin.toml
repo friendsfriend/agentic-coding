@@ -1,8 +1,0 @@
-#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
-id = "environment-mcp"
-name = "Environment"
-version = "0.1.0"
-contract = "1.22"
-entry = "init.ts"
-description = "Inspect and control Environment MCP applications, Git, providers, receipts, and telemetry"
-capabilities = ["server-rpc", "embeds"]

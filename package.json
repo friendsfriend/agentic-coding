@@ -8,7 +8,7 @@
 		"plugin:install": "bun packages/opencode/scripts/install.ts",
 		"plugin:pack": "bun packages/opencode/scripts/pack.ts",
 		"plugin:type-check": "bun run --cwd packages/opencode type-check",
-		"plugin:test": "bun test packages/opencode/test",
+		"plugin:test": "bun run --cwd packages/opencode test",
 		"plugin:lint": "bun run --cwd packages/opencode lint"
 	}
 }

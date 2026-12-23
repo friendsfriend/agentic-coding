@@ -1,6 +1,10 @@
 import { existsSync, watch } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { hostTarget, parseTarget, type TargetInfo } from "../src/platform.ts";
+import {
+	hostTarget,
+	parseTarget,
+	type TargetInfo,
+} from "../src/core/platform.ts";
 import { build } from "./build.ts";
 import { stageLocalPackage } from "./install.ts";
 
@@ -98,12 +102,10 @@ async function runOnce(options: DevOptions) {
 
 const WATCH_ROOTS = [
 	join(packageRoot, "src"),
+	join(packageRoot, "gui"),
 	join(packageRoot, "scripts"),
 	join(repoRoot, "opencode", "agent"),
 	join(repoRoot, "opencode", "skills"),
-	join(repoRoot, "opencode", "plugins"),
-	join(repoRoot, "opencode", "plugin"),
-	join(repoRoot, "environment-mcp", "opencode-plugin"),
 ];
 
 function ignored(path: string): boolean {
@@ -111,9 +113,9 @@ function ignored(path: string): boolean {
 	return (
 		normalized.includes("/node_modules/") ||
 		normalized.includes("/dist/") ||
-		normalized.includes("/src/generated/") ||
+		normalized.includes("/src/core/generated/") ||
 		normalized.includes("/test/") ||
-		normalized.endsWith("/src/generated")
+		normalized.endsWith("/src/core/generated")
 	);
 }
 

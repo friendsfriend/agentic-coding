@@ -107,49 +107,7 @@ function argumentsForInstall(args: string[]) {
 	return { bun, repositories: [...repositories] };
 }
 
-function packageId(entry: unknown) {
-	if (typeof entry === "string") return entry;
-	if (entry && typeof entry === "object" && "package" in entry)
-		return entry.package;
-}
-
-// The document is already validated as JSONC. Locate the effective top-level
-// plugins array so appending unrelated plugins need not reserialize its entries.
-function appendPlugins(text: string, additions: string[]) {
-	const tokens = [
-		...text.matchAll(
-			/"(?:\\[\s\S]|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|[{}[\]:,]|[^\s{}[\]:,/"]+/g,
-		),
-	].filter(([token]) => !token.startsWith("/"));
-	let depth = 0;
-	let start = -1;
-	let end = -1;
-	for (const [index, [token]] of tokens.entries()) {
-		if (
-			depth === 1 &&
-			token.startsWith('"') &&
-			tokens[index + 1]?.[0] === ":" &&
-			JSON.parse(token) === "plugins"
-		) {
-			start = tokens[index + 2]?.[0] === "[" ? index + 2 : -1;
-			end = -1;
-		} else if (start >= 0 && end < 0 && depth === 2 && token === "]") {
-			end = index;
-		}
-		if (token === "{" || token === "[") depth++;
-		if (token === "}" || token === "]") depth--;
-	}
-	if (end < 0) throw new Error("Could not locate the OpenCode plugins array");
-	const comma = end === start + 1 || tokens[end - 1][0] === "," ? "" : ",";
-	const offset = tokens[end].index;
-	return `${text.slice(0, offset)}${comma}\n    ${additions.map((id) => JSON.stringify(id)).join(",\n    ")}\n  ${text.slice(offset)}`;
-}
-
-function openCode(
-	home: string,
-	command: string[] | undefined,
-	clientToken: string | undefined,
-) {
+function openCode(home: string, command: string[] | undefined) {
 	const dir = join(home, ".config/opencode");
 	const candidates = ["opencode.jsonc", "opencode.json"].map((name) => {
 		const path = join(dir, name);
@@ -163,9 +121,6 @@ function openCode(
 		candidates.find(({ servers }) =>
 			Object.hasOwn(servers, "environment-mcp"),
 		) ?? candidates[0];
-	const ui = join(checkout, "environment-mcp/opencode-plugin");
-	const events = join(checkout, "opencode/plugin/events");
-	const developerReview = join(checkout, "opencode/plugin/developer-review");
 	if (command) {
 		const bridge = object(
 			chosen.servers["environment-mcp"] ?? {},
@@ -174,148 +129,9 @@ function openCode(
 		chosen.servers["environment-mcp"] = { ...bridge, type: "local", command };
 		chosen.mcp.servers = chosen.servers;
 		chosen.config.mcp = chosen.mcp;
-
-		const desktopLocal = [
-			join(checkout, "opencode/plugin/agent-tree"),
-			events,
-			join(checkout, "opencode/plugin/vim"),
-			developerReview,
-			...(clientToken ? [ui] : []),
-		];
-		const resolveLocalPluginId = (
-			entry: unknown,
-			managed: readonly string[],
-		) => {
-			const id = packageId(entry);
-			if (
-				typeof id === "string" &&
-				(isAbsolute(id) || id.startsWith("./") || id.startsWith("../"))
-			) {
-				const resolved = resolve(dir, id);
-				if (managed.includes(resolved)) return resolved;
-			}
-			return id;
-		};
-		const existingDesktopPlugins = chosen.config.plugins ?? [];
-		if (!Array.isArray(existingDesktopPlugins))
-			throw new Error(`Expected a plugins array: ${chosen.path}`);
-		const seenDesktop = new Set<string>();
-		chosen.config.plugins = existingDesktopPlugins
-			.filter((entry) => {
-				const id = resolveLocalPluginId(entry, desktopLocal);
-				if (typeof id !== "string" || !desktopLocal.includes(id)) return true;
-				if (seenDesktop.has(id)) return false;
-				seenDesktop.add(id);
-				return true;
-			})
-			.map((entry) => {
-				if (!clientToken || resolveLocalPluginId(entry, desktopLocal) !== ui)
-					return entry;
-				const plugin = typeof entry === "string" ? {} : object(entry, ui);
-				return {
-					...plugin,
-					package: ui,
-					options: {
-						...object(plugin.options ?? {}, `${ui}: options`),
-						url,
-						tokenFile: clientToken,
-					},
-				};
-			})
-			.concat(
-				desktopLocal
-					.filter((id) => !seenDesktop.has(id))
-					.map((id) =>
-						id === ui && clientToken
-							? { package: ui, options: { url, tokenFile: clientToken } }
-							: id,
-					),
-			);
 	}
-
-	const path = join(dir, "cli.json");
-	const before = existing(path);
-	const cli = parse(before, path);
-	const plugins = cli.plugins ?? [];
-	if (!Array.isArray(plugins))
-		throw new Error(`Expected a plugins array: ${path}`);
-	// Match local path spellings relative to cli.json as OpenCode does. Do
-	// not resolve package names or rewrite the retained entry and its options.
-	const localPluginId = (entry: unknown) => {
-		const id = packageId(entry);
-		if (
-			typeof id === "string" &&
-			(isAbsolute(id) || id.startsWith("./") || id.startsWith("../")) &&
-			resolve(dir, id) === events
-		)
-			return events;
-		return id;
-	};
-
-	const local = [
-		join(checkout, "opencode/plugin/agent-tree"),
-		events,
-		join(checkout, "opencode/plugin/vim"),
-	];
-	if (!clientToken) {
-		const firstEvents = plugins.findIndex(
-			(entry) => localPluginId(entry) === events,
-		);
-		const merged = plugins.filter(
-			(entry, index) =>
-				localPluginId(entry) !== events || index === firstEvents,
-		);
-		const additions = local.filter(
-			(id) => !merged.some((entry) => localPluginId(entry) === id),
-		);
-		const desired =
-			merged.length !== plugins.length
-				? json({ ...cli, plugins: [...merged, ...additions] })
-				: !additions.length
-					? before
-					: before !== undefined && Array.isArray(cli.plugins)
-						? appendPlugins(before, additions)
-						: json({ ...cli, plugins: additions });
-		return () => {
-			if (command) update(chosen.path, chosen.before, json(chosen.config));
-			if (desired !== undefined) update(path, before, desired);
-		};
-	}
-	local.push(ui);
-	const seen = new Set<string>();
-	cli.plugins = plugins
-		.filter((entry) => {
-			const id = localPluginId(entry);
-			if (typeof id !== "string" || !local.includes(id)) return true;
-			if (seen.has(id)) return false;
-			seen.add(id);
-			return true;
-		})
-		.map((entry) => {
-			if (packageId(entry) !== ui) return entry;
-			const plugin = typeof entry === "string" ? {} : object(entry, ui);
-			return {
-				...plugin,
-				package: ui,
-				options: {
-					...object(plugin.options ?? {}, `${ui}: options`),
-					url,
-					tokenFile: clientToken,
-				},
-			};
-		})
-		.concat(
-			local
-				.filter((id) => !seen.has(id))
-				.map((id) =>
-					id === ui
-						? { package: ui, options: { url, tokenFile: clientToken } }
-						: id,
-				),
-		);
 	return () => {
 		if (command) update(chosen.path, chosen.before, json(chosen.config));
-		update(path, before, json(cli));
 	};
 }
 
@@ -774,7 +590,7 @@ function install() {
 		);
 	}
 	const agentToken = tokenFor("opencode-agent");
-	const clientToken = tokenFor("opencode-ui");
+	tokenFor("opencode-ui");
 	const writeOpenCode = openCode(
 		home,
 		agentToken
@@ -788,7 +604,6 @@ function install() {
 					agentToken,
 				]
 			: undefined,
-		clientToken,
 	);
 	const writeService = service(
 		home,

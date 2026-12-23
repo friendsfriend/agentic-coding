@@ -10,7 +10,6 @@ agentic-coding/packages/devenv/node_modules/
 __pycache__/
 packages/opencode/dist/
 packages/opencode/pack/
-packages/opencode/gui/
-packages/opencode/src/generated/assets.ts
+packages/opencode/src/core/generated/assets.ts
 packages/environment-mcp-*/bin/environment-mcp
 pack/

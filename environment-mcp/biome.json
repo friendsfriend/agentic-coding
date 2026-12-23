@@ -5,15 +5,8 @@
 			"src/**",
 			"scripts/**/*.ts",
 			"test/**",
-			"opencode-plugin/src/**",
-			"opencode-plugin/gui/**",
-			"opencode-plugin/test/**",
-			"opencode-plugin/tui.tsx",
-			"opencode-plugin/server.ts",
 			"package.json",
-			"opencode-plugin/package.json",
 			"tsconfig.json",
-			"opencode-plugin/tsconfig.json",
 			"biome.json"
 		]
 	},
@@ -25,15 +18,5 @@
 			"style": { "noNonNullAssertion": "error" }
 		}
 	},
-	"assist": { "actions": { "source": { "organizeImports": "on" } } },
-	"overrides": [
-		{
-			"includes": ["opencode-plugin/**"],
-			"linter": {
-				"rules": {
-					"a11y": { "noStaticElementInteractions": "off" }
-				}
-			}
-		}
-	]
+	"assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

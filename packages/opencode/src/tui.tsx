@@ -1,18 +1,18 @@
 /** @jsxImportSource @opentui/solid */
 import { Plugin } from "@opencode/plugin/tui";
-import environmentTui from "../../../environment-mcp/opencode-plugin/tui.tsx";
-import agentTree from "../../../opencode/plugin/agent-tree/src/tui.tsx";
-import developerReview from "../../../opencode/plugin/developer-review/src/tui.tsx";
-import events from "../../../opencode/plugin/events/src/tui.tsx";
-import vim from "../../../opencode/plugin/vim/src/tui.tsx";
 import {
 	type Cleanup,
 	createCleanupChain,
 	defaultDeveloperReview,
 	defaultEnvironmentMcp,
 	withOptions,
-} from "./cleanup.ts";
-import { ensureEnvironmentRuntime, runtimeDiagnostic } from "./runtime.ts";
+} from "./core/cleanup.ts";
+import { ensureEnvironmentRuntime, runtimeDiagnostic } from "./core/runtime.ts";
+import agentTree from "./features/agent-tree/tui.tsx";
+import developerReview from "./features/developer-review/tui.tsx";
+import { EnvironmentPlugin as environmentTui } from "./features/environment/tui.tsx";
+import events from "./features/events/tui.tsx";
+import vim from "./features/vim/tui.tsx";
 
 async function composeSetup(
 	setup: (context: never) => unknown,

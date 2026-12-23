@@ -1,8 +1,16 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import {
+	chmodSync,
+	cpSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { createSolidTransformPlugin } from "@opentui/solid/bun-plugin";
-import type { TargetInfo } from "../src/platform.ts";
-import { hostTarget, parseTarget } from "../src/platform.ts";
+import type { TargetInfo } from "../src/core/platform.ts";
+import { hostTarget, parseTarget } from "../src/core/platform.ts";
 import { generateAssets } from "./generate-assets.ts";
 
 const packageRoot = resolve(import.meta.dir, "..");
@@ -53,6 +61,39 @@ const tuiExternals = [
 	"zod",
 	"zod/*",
 ];
+
+const guiExternals = ["@opencode/plugin", "@opencode/ui"];
+
+async function buildGui() {
+	const guiSource = join(packageRoot, "gui");
+	const guiDist = join(packageRoot, "dist", "gui");
+	mkdirSync(guiDist, { recursive: true });
+	const result = await Bun.build({
+		entrypoints: [join(guiSource, "init.ts")],
+		outdir: guiDist,
+		naming: "init.js",
+		target: "browser",
+		format: "esm",
+		minify: true,
+		external: guiExternals,
+	});
+	if (!result.success) {
+		throw new Error(
+			`Failed to build gui/init.ts:\n${result.logs.map(String).join("\n")}`,
+		);
+	}
+	const iconsSource = join(guiSource, "icons");
+	if (existsSync(iconsSource)) {
+		cpSync(iconsSource, join(guiDist, "icons"), { recursive: true });
+	}
+	const manifest = readFileSync(join(guiSource, "plugin.toml"), "utf8").replace(
+		/^entry\s*=\s*"init\.ts"/m,
+		'entry = "init.js"',
+	);
+	const manifestPath = join(guiDist, "plugin.toml");
+	writeFileSync(manifestPath, manifest);
+	return manifestPath;
+}
 
 async function bundle(
 	entry: string,
@@ -130,11 +171,7 @@ export async function build(
 	const tuiPath = await bundle("src/tui.tsx", "tui.js", tuiExternals, [
 		createSolidTransformPlugin(),
 	]);
-	const guiTarget = join(packageRoot, "gui");
-	rmSync(guiTarget, { recursive: true, force: true });
-	cpSync(join(repoRoot, "environment-mcp/opencode-plugin/gui"), guiTarget, {
-		recursive: true,
-	});
+	const guiPath = await buildGui();
 
 	const binaries: string[] = [];
 	if (options.binaries !== false)
@@ -143,6 +180,7 @@ export async function build(
 	return {
 		server: serverPath,
 		tui: tuiPath,
+		gui: guiPath,
 		binaries,
 		targets: targets.map((target) => target.target),
 	};
@@ -153,12 +191,17 @@ if (import.meta.main) {
 	const skipBinary = args.includes("--skip-binary");
 	const filtered = args.filter((arg) => arg !== "--skip-binary");
 	const result = await build({ targets: filtered, binaries: !skipBinary });
-	if (!existsSync(result.server) || !existsSync(result.tui))
+	if (
+		!existsSync(result.server) ||
+		!existsSync(result.tui) ||
+		!existsSync(result.gui)
+	)
 		throw new Error("Build outputs are missing");
 	console.log(
 		[
 			`Built ${result.server}`,
 			`Built ${result.tui}`,
+			`Built ${result.gui}`,
 			...result.binaries.map((binary) => `Built ${binary}`),
 		].join("\n"),
 	);

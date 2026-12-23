@@ -27,7 +27,7 @@
   listeners, journals or runtime adapters. Standalone uses `createHttpUiCapabilityApi`
   over the authenticated loopback capability transport; an embedded host mounts
   the same view with `mountEnvironmentTui`. Keep the transport out of the renderer.
-- `opencode-plugin/` is an app-centric OpenCode adapter over the same
+- `packages/opencode/src/features/environment/` is an app-centric OpenCode adapter over the same
   `UiCapabilityApi`. It must not add a plugin-local action table or construct
   the server; its inventory, detail, target picker, receipts, logs and telemetry
   stay registry-derived. Execution is direct; there is no approval gate.

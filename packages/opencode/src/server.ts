@@ -1,18 +1,18 @@
 import { Plugin } from "@opencode/plugin";
-import environmentServer from "../../../environment-mcp/opencode-plugin/server.ts";
-import developerReview from "../../../opencode/plugin/developer-review/src/server.ts";
-import openspecWorktree from "../../../opencode/plugin/openspec-worktree/index.ts";
-import reviewGit from "../../../opencode/plugins/review-git.ts";
-import { parseAgentMarkdown, parseSkillMarkdown } from "./assets.ts";
+import { parseAgentMarkdown, parseSkillMarkdown } from "./core/assets.ts";
 import {
 	type Cleanup,
 	createCleanupChain,
 	defaultDeveloperReview,
 	defaultEnvironmentMcp,
 	withOptions,
-} from "./cleanup.ts";
-import { embeddedAgents, embeddedSkills } from "./generated/assets.ts";
-import { ensureEnvironmentRuntime, runtimeDiagnostic } from "./runtime.ts";
+} from "./core/cleanup.ts";
+import { embeddedAgents, embeddedSkills } from "./core/generated/assets.ts";
+import { ensureEnvironmentRuntime, runtimeDiagnostic } from "./core/runtime.ts";
+import developerReview from "./features/developer-review/server.ts";
+import environmentServer from "./features/environment/server.ts";
+import reviewGit from "./features/review-git/server.ts";
+import worktree from "./features/worktree/server.ts";
 
 type Logger = Pick<Console, "warn">;
 
@@ -148,7 +148,7 @@ export default Plugin.define({
 			}
 
 			await composeSetup(reviewGit.setup, context, cleanups);
-			await composeSetup(openspecWorktree.setup, context, cleanups);
+			await composeSetup(worktree.setup, context, cleanups);
 			if (defaultDeveloperReview(context.options))
 				await composeSetup(developerReview.setup, context, cleanups);
 		} catch (error) {

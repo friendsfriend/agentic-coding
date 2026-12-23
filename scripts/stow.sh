@@ -7,7 +7,7 @@ link_tree() {
     local source="$1" target="$2" path relative destination linked wanted=""
     local -a asset_roots=() files=() conflicts=()
 
-    for relative in agent skills plugins plugin/openspec-worktree; do
+    for relative in agent skills; do
         [[ -d "$source/$relative" ]] && asset_roots+=("$source/$relative")
     done
 

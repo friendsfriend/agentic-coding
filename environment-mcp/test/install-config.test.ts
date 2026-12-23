@@ -13,16 +13,11 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 
 const checkout = realpathSync(join(import.meta.dir, "../.."));
 const helper = join(checkout, "environment-mcp/scripts/install-config.ts");
 const fakeBun = "/fake tools/bin/bun";
-const ui = join(checkout, "environment-mcp/opencode-plugin");
-const tree = join(checkout, "opencode/plugin/agent-tree");
-const events = join(checkout, "opencode/plugin/events");
-const vim = join(checkout, "opencode/plugin/vim");
-const developerReview = join(checkout, "opencode/plugin/developer-review");
 const linux = process.platform === "linux";
 const read = (file: string) => readFileSync(file, "utf8");
 const json = (file: string) => JSON.parse(read(file));
@@ -145,7 +140,6 @@ test("fresh installation registers the checkout without targets and creates priv
 		])
 			expect(statSync(path).mode & 0o777).toBe(0o600);
 		const bridge = join(code, "opencode.jsonc");
-		const tui = join(code, "cli.json");
 		expect(json(bridge).mcp.servers["environment-mcp"]).toEqual({
 			type: "local",
 			command: [
@@ -158,28 +152,11 @@ test("fresh installation registers the checkout without targets and creates priv
 				agent,
 			],
 		});
-		expect(json(bridge).plugins).toEqual([
-			tree,
-			events,
-			vim,
-			developerReview,
-			{
-				package: ui,
-				options: { url: "http://127.0.0.1:38471", tokenFile: client },
-			},
-		]);
-		expect(json(tui).plugins).toEqual([
-			tree,
-			events,
-			vim,
-			{
-				package: ui,
-				options: { url: "http://127.0.0.1:38471", tokenFile: client },
-			},
-		]);
+		expect(json(bridge).plugins).toBeUndefined();
+		expect(existsSync(join(code, "cli.json"))).toBe(false);
 		if (linux) expect(read(service(home))).toContain('"--port" "38471"');
 		else expect(existsSync(service(home))).toBe(false);
-		const paths = [bridge, tui, ...(linux ? [service(home)] : [])];
+		const paths = [bridge, ...(linux ? [service(home)] : [])];
 		const inodes = paths.map((path) => statSync(path).ino);
 		expect(install(home, ...args)).toMatchObject({
 			code: 0,
@@ -225,12 +202,7 @@ test("adopts existing entries and backs up only changed OpenCode and compatible 
 		chmodSync(join(config, "custom-agent"), 0o644);
 		const bridge = join(code, "opencode.json");
 		const other = join(code, "opencode.jsonc");
-		const tui = join(code, "cli.json");
 		const browse = { type: "local", command: ["browse"], enabled: false };
-		const existingEvents = {
-			package: `./${relative(code, events)}`,
-			options: { custom: true },
-		};
 		const mcp = {
 			servers: {
 				browse,
@@ -247,18 +219,6 @@ test("adopts existing entries and backs up only changed OpenCode and compatible 
 			[
 				bridge,
 				`// keep in backup\n${JSON.stringify({ mcp, theme: "example" })}\n`,
-			],
-			[
-				tui,
-				JSON.stringify({
-					plugins: [
-						"./herdr-opencode",
-						tree,
-						existingEvents,
-						`${events}/`,
-						{ package: ui, options: { url: "old", custom: true } },
-					],
-				}),
 			],
 		]);
 		if (linux) {
@@ -305,20 +265,6 @@ test("adopts existing entries and backs up only changed OpenCode and compatible 
 				},
 			},
 		});
-		expect(json(tui).plugins).toEqual([
-			"./herdr-opencode",
-			tree,
-			existingEvents,
-			{
-				package: ui,
-				options: {
-					url: "http://127.0.0.1:38471",
-					custom: true,
-					tokenFile: join(config, "custom-ui"),
-				},
-			},
-			vim,
-		]);
 		if (linux) {
 			const unit = service(home);
 			const withoutMarker = read(unit).replace(/^.*\n/, "");
@@ -327,9 +273,9 @@ test("adopts existing entries and backs up only changed OpenCode and compatible 
 			expect(read(`${unit}.bak.1`)).toBe(withoutMarker);
 		}
 
-		const installed = read(tui);
+		const installed = read(bridge);
 		expect(install(home).code).toBe(0);
-		expect(read(tui)).toBe(installed);
+		expect(read(bridge)).toBe(installed);
 		for (const [path, content] of rewrites)
 			expect(read(`${path}.bak`)).toBe(content);
 	}));
@@ -383,16 +329,10 @@ test("environment credentials leave their OpenCode entries and token files untou
 			}),
 		);
 		const bridge = join(code, "opencode.json");
-		const tui = join(code, "cli.json");
-		const existingEvents = { package: `${events}/`, options: { custom: true } };
 		const entries = [
 			[
 				bridge,
 				`// keep this line\n${JSON.stringify({ mcp: { servers: { "environment-mcp": { type: "local", command: ["old", "--token-env", "AGENT_KEY"] } } } })}\n`,
-			],
-			[
-				tui,
-				`// keep this line too\n${JSON.stringify({ plugins: [tree, existingEvents, vim, { package: ui, options: { url: "custom" } }] })}\n`,
 			],
 		];
 		for (const [file, text] of entries) writeFileSync(file, text);
@@ -431,38 +371,8 @@ test("environment credentials leave their OpenCode entries and token files untou
 
 		for (const name of ["agent-token", "client-token"])
 			expect(existsSync(join(config, name))).toBe(false);
-		const preserved = `{ "package": ${JSON.stringify(ui)}, /* keep this */ "options": {"url":"custom"} }`;
-		writeFileSync(
-			tui,
-			`{ "nested": { "plugins": [] }, "plugins": [${preserved}, ${JSON.stringify(existingEvents)},] }\n`,
-		);
-		expect(install(home).code).toBe(0);
-		expect(read(tui)).toContain(preserved);
-		expect(Bun.JSONC.parse(read(tui))).toEqual({
-			nested: { plugins: [] },
-			plugins: [
-				{ package: ui, options: { url: "custom" } },
-				existingEvents,
-				tree,
-				vim,
-			],
-		});
-		const merged = Bun.JSONC.parse(read(tui)) as { plugins: unknown[] };
-		writeFileSync(
-			tui,
-			JSON.stringify({
-				...merged,
-				plugins: [...merged.plugins, { package: events }],
-			}),
-		);
-		expect(install(home).code).toBe(0);
-		expect(json(tui)).toEqual(merged);
-		const installed = read(tui);
-		expect(install(home).code).toBe(0);
-		expect(read(tui)).toBe(installed);
 
 		rmSync(bridge);
-		rmSync(tui);
 		if (linux) rmSync(service(home));
 		const fresh = install(home);
 		expect(fresh.code).toBe(0);
@@ -471,7 +381,7 @@ test("environment credentials leave their OpenCode entries and token files untou
 				"credential variables must be available to the systemd user manager",
 			);
 		expect(existsSync(join(code, "opencode.jsonc"))).toBe(false);
-		expect(json(tui).plugins).toEqual([tree, events, vim]);
+		expect(existsSync(join(code, "cli.json"))).toBe(false);
 	}));
 
 test("backup collisions keep previous backups and reuse an identical primary backup", () =>
@@ -479,18 +389,20 @@ test("backup collisions keep previous backups and reuse an identical primary bac
 		const code = join(home, ".config/opencode");
 		mkdirSync(code, { recursive: true });
 		const bridge = join(code, "opencode.jsonc");
-		const tui = join(code, "cli.json");
 		writeFileSync(bridge, "{}\n");
 		writeFileSync(`${bridge}.bak`, "older backup\n");
 		writeFileSync(`${bridge}.bak.1`, "another older backup\n");
-		writeFileSync(tui, "{}\n");
-		writeFileSync(`${tui}.bak`, "{}\n");
 		expect(install(home).code).toBe(0);
 		expect(read(`${bridge}.bak`)).toBe("older backup\n");
 		expect(read(`${bridge}.bak.1`)).toBe("another older backup\n");
 		expect(read(`${bridge}.bak.2`)).toBe("{}\n");
-		expect(read(`${tui}.bak`)).toBe("{}\n");
-		expect(existsSync(`${tui}.bak.1`)).toBe(false);
+		writeFileSync(bridge, "{}\n");
+		rmSync(`${bridge}.bak.1`);
+		rmSync(`${bridge}.bak.2`);
+		writeFileSync(`${bridge}.bak`, "{}\n");
+		expect(install(home).code).toBe(0);
+		expect(read(`${bridge}.bak`)).toBe("{}\n");
+		expect(existsSync(`${bridge}.bak.1`)).toBe(false);
 	}));
 
 test("fresh configuration rejects more than 64 distinct repositories before writing", () =>

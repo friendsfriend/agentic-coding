@@ -3,44 +3,27 @@
 For material plugin UI work, see [TUI design and evidence](tui-design.md) for
 the owned-surface audit and workflow walkthrough.
 
-## Shipped TUI plugins
+## Shipped OpenCode plugin (`@agentic-coding/opencode`)
 
-- [`plugin/agent-tree/`](plugin/agent-tree/README.md): compact, live agent tree in
-  the native session sidebar, with nested names and right-aligned statuses.
-- [`plugin/events/`](plugin/events/README.md): read-only event watch snapshots for
-  the currently open session.
-- [`plugin/vim/`](plugin/vim/README.md): Vim keybindings for the OpenCode TUI.
-- [`plugin/developer-review/`](plugin/developer-review/README.md): opt-in local
-  frozen-diff review surface for developer sign-off (not enabled by `install.sh`;
-  configure manually per its README).
+All server and TUI plugins are consolidated into [`packages/opencode/`](../packages/opencode/README.md):
 
-OpenCode agent, skill and server-plugin definitions, including an optional
-isolated OpenSpec workflow adapted from `agentic-coding-v2`.
+- **Server surfaces** (`packages/opencode/src/server.ts`): embedded agents (`orchestrator`, `reviewer`), embedded skills (`opencode/skills/*`), `review_git`, worktree/session bridge (`create_worktree`, `list_worktrees`, `remove_worktree`, `move_session`, `start_agent`), `developer_review`, and Environment MCP runtime/bridge integration.
+- **TUI surfaces** (`packages/opencode/src/tui.tsx`): `agent-tree` (compact live agent tree in the session sidebar), `events` (read-only event watch snapshots), `vim` (Vim keybindings), `environment` (Environment MCP sidebar/page), and `developer-review` (opt-in local frozen-diff review surface), built over shared primitives in `packages/opencode/src/ui/`.
+- **Experimental GUI** (`packages/opencode/gui/`): Environment MCP Git view and worktree selector.
+
+OpenCode agent and skill definitions live in `opencode/agent/` and `opencode/skills/`, including an optional isolated OpenSpec workflow adapted from `agentic-coding-v2`.
 
 ## Install
 
-From the repository root, run `./scripts/install.sh` for the
-[full local setup](../README.md#install). It links these workflow assets and
-merges the Environment MCP bridge under `mcp.servers` in the OpenCode JSON/JSONC
-config and the four installer-managed local TUI plugins (`plugin/agent-tree/`,
-`plugin/events/`, `plugin/vim/`, and `environment-mcp/opencode-plugin/`) under
-`plugins` in `~/.config/opencode/cli.json` (OpenCode V2). The bridge uses a
-private agent token on loopback port `38471`; the Environment MCP TUI uses its
-own token. Existing `browse` settings are preserved, and browser automation
-remains a separate install.
+Install the unified [`@agentic-coding/opencode`](../packages/opencode/README.md) plugin from the repository root:
 
-To link only the OpenCode assets (`agent/`, `skills/`, `plugins/`, and
-`plugin/openspec-worktree/`), run `./scripts/stow.sh` from the repository root.
-This cleans up stale repo-owned symlinks, does not install dependencies, and does
-not configure the bridge or TUI plugins.
+```sh
+bun run plugin:install
+```
 
-Stow also links the automatically loaded
-[`agent-prompts` server plugin](plugins/agent-prompts.ts). By default all agents
-shipped in `agent/` keep OpenCode's current built-in prompt for the selected
-model and add their agent instructions separately. Built-in agents and other
-agent IDs are unaffected. If the plugin cannot load, the original Markdown
-prompts still apply as replacements. For an existing installation, rerun
-`./scripts/stow.sh` to link the plugin and use `/reload` if needed.
+This builds and stages the unified plugin, updates `~/.config/opencode/opencode.json` and `~/.config/opencode/cli.json`, and migrates away from legacy repo symlinks and split plugin paths.
+
+To install only the standalone Environment MCP bridge (`mcp.servers["environment-mcp"]`) and symlink `agent/` and `skills/`, run `./scripts/install.sh` (or `./scripts/stow.sh` to link only `agent/` and `skills/` without installing dependencies or configuring the bridge). Existing `browse` settings are preserved, and browser automation remains a separate install.
 
 Add the orchestrator default to
 `~/.config/opencode/opencode.json` (also tracked as a reference snippet in
@@ -176,7 +159,7 @@ inherits OpenCode's default permissions.
 ## Worktree and session bridge
 
 OpenCode's built-in `subagent` tool creates child sessions, but children inherit
-the parent's directory. The server plugin in `plugin/openspec-worktree/` exposes
+the parent's directory. The worktree feature in `packages/opencode/src/features/worktree/` exposes
 the native worktree/session APIs as tools:
 
 - `create_worktree({ name?, branch?, from?, directory? })` → `{ directory }`

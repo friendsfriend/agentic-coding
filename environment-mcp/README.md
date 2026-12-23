@@ -1162,7 +1162,9 @@ approval surface or approval capability.
 
 ### OpenCode TUI plugin
 
-`opencode-plugin/` is a local OpenCode 2.4.3 TUI plugin that presents the
+The Environment MCP OpenCode TUI and server integration lives in the unified
+[`@agentic-coding/opencode`](../packages/opencode/README.md) package under
+`packages/opencode/src/features/environment/`. It presents the
 environment inventory and execution surfaces, not the MCP tool list. It
 registers a full-screen `environment` route, `/environment`, `<leader>v`,
 `/git`, `/issues`, `/changes`, and a clickable home-footer chip. The shell has Applications,
@@ -1177,8 +1179,8 @@ covers missed events and external changes. Build/test/run execute directly and
 stream progress before showing the settled receipt. The plugin never constructs MCP registration, listeners, journals,
 runtime adapters or an approval surface.
 
-Use the [repository installer](#install-build-and-run) or follow the
-[manual `cli.json` setup](opencode-plugin/README.md#install).
+Install the unified plugin via `bun run plugin:install` or see
+[`packages/opencode/README.md`](../packages/opencode/README.md) for setup details.
 
 For push troubleshooting, the location-scoped OpenCode plugin RPC
 `environment-push-v1.diagnostics` accepts `{}` and reports connection and replay
@@ -1191,10 +1193,8 @@ operation after a bridge failure.
 
 Open with `/environment` or `<leader>v` (default `ctrl+x v`). Override
 `ENVIRONMENT_MCP_URL`/`ENVIRONMENT_MCP_TOKEN_FILE` or pass `url`/`tokenFile`
-plugin options. The plugin package has its own type-check/test dependencies;
-`bun run --cwd opencode-plugin type-check` and `bun run --cwd opencode-plugin test`
-are the focused gates, while the server package's lint/type-check/test also
-cover its sources. The adapter generates a fresh `requestId` for each exact
+plugin options. `bun run plugin:lint`, `bun run plugin:type-check`, and
+`bun run plugin:test` are the gates for the unified plugin package. The adapter generates a fresh `requestId` for each exact
 review. The current capability registry exposes git read/actions, linked
 worktree execution, provider reads and guarded writes, app/target configuration
 writes, scoped container stats and read-only Kubernetes inspection including

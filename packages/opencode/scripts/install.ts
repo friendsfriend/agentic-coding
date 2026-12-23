@@ -621,12 +621,6 @@ function stagePackage(
 			recursive: true,
 			preserveTimestamps: true,
 		});
-		const guiSource = join(packageRoot, "gui");
-		if (existsSync(guiSource))
-			cpSync(guiSource, join(installedPackage, "gui"), {
-				recursive: true,
-				preserveTimestamps: true,
-			});
 		mkdirSync(installedPlatform, { recursive: true, mode: 0o755 });
 		for (const file of ["package.json", "README.md"]) {
 			const source = join(platform.directory, file);

@@ -29,12 +29,6 @@ jobs:
         run: |
           for dir in \
             environment-mcp \
-            environment-mcp/opencode-plugin \
-            opencode/tui-components \
-            opencode/plugin/agent-tree \
-            opencode/plugin/developer-review \
-            opencode/plugin/events \
-            opencode/plugin/vim \
             packages/opencode; do
             bun install --cwd "$dir" --frozen-lockfile --registry https://registry.npmjs.org/
           done

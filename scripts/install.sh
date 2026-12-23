@@ -44,9 +44,7 @@ fi
 helper="$root/environment-mcp/scripts/install-config.ts"
 "$bun" "$helper" --check-repositories --bun "$bun" "${repositories[@]}"
 
-for package in environment-mcp environment-mcp/opencode-plugin opencode/plugin/agent-tree opencode/plugin/events opencode/plugin/vim; do
-    "$bun" install --cwd "$root/$package" --frozen-lockfile
-done
+"$bun" install --cwd "$root/environment-mcp" --frozen-lockfile
 "$bun" run --cwd "$root/environment-mcp" build
 unit_status=$("$bun" "$helper" --bun "$bun" "${repositories[@]}")
 read -r unit_change unit_hash <<< "$unit_status"

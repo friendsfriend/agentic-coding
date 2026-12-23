@@ -9,7 +9,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import type { TargetInfo } from "../src/platform.ts";
+import type { TargetInfo } from "../src/core/platform.ts";
 import {
 	hostTarget,
 	parseTarget,
@@ -17,7 +17,7 @@ import {
 	releaseAssetName,
 	releaseTag,
 	SUPPORTED_TARGETS,
-} from "../src/platform.ts";
+} from "../src/core/platform.ts";
 import { build } from "./build.ts";
 
 const packageRoot = resolve(import.meta.dir, "..");
@@ -184,9 +184,6 @@ export async function packRelease(options: PackOptions) {
 		if (existsSync(source)) cpSync(source, join(pluginDir, file));
 	}
 	cpSync(distDir, join(pluginDir, "dist"), { recursive: true });
-	const guiDir = join(packageRoot, "gui");
-	if (existsSync(guiDir))
-		cpSync(guiDir, join(pluginDir, "gui"), { recursive: true });
 
 	const result = {
 		version: manifest.version,
