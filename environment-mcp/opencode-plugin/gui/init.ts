@@ -208,6 +208,7 @@ export default plugin.defineWindow((ctx) => {
 	let providerSubTab: ProviderSubTab = "issues";
 	let telemetryTab: TelemetryTab = "traces";
 	let telemetryAppFilter = "all";
+	let telemetryErrorsOnly = false;
 	let telemetryAppPickerOpen = false;
 	let telemetryAppPickerIndex = 0;
 	let selectedAppId = "";
@@ -357,17 +358,45 @@ export default plugin.defineWindow((ctx) => {
 	function handleEnvRowClick(
 		scope: string,
 		rowKey: string,
-		resolvedActiveKey: string,
+		_resolvedActiveKey: string,
 		onOpen?: () => void,
 	) {
-		if (resolvedActiveKey !== rowKey) {
-			activeEnvKeys[scope] = rowKey;
-			changed.Fire();
-			focusEnvActiveList();
+		activeEnvKeys[scope] = rowKey;
+		if (onOpen) {
+			onOpen();
 			return;
 		}
-		activeEnvKeys[scope] = rowKey;
-		onOpen?.();
+		changed.Fire();
+		focusEnvActiveList();
+	}
+
+	function handleEnvRowHover(view: View, scope: string, rowKey: string) {
+		return view.Handler((ev) => {
+			if (ev.entered && activeEnvKeys[scope] !== rowKey) {
+				activeEnvKeys[scope] = rowKey;
+				changed.Fire();
+			}
+		});
+	}
+
+	function renderEnvRowMenuButton(
+		view: View,
+		anchorKey: string,
+		isSelected: boolean,
+		onOpen: () => void,
+	): UiNode {
+		return ui.frame({ revealOnHover: !isSelected }, [
+			ui.iconButton({
+				key: anchorKey,
+				icon: "outline-dots",
+				label: "Actions",
+				help: "Actions",
+				size: "small",
+				variant: "ghost",
+				menuTrigger: true,
+				onPress: view.Handler(onOpen),
+			}),
+		]);
 	}
 
 	function envMenuPlacement(pos: EnvMenuPosition) {
@@ -1878,6 +1907,7 @@ export default plugin.defineWindow((ctx) => {
 										const navKey = `app:${app.id}`;
 										const isActive = navKey === activeKey;
 										const rowKey = `env-app:${app.id}`;
+										const menuAnchorKey = `${rowKey}:menu`;
 										const isRunning = app.status.toLowerCase() === "running";
 										const openUrl = isRunning ? firstOpenUrlForApp(app) : null;
 										const portLabel = openUrl
@@ -1888,14 +1918,17 @@ export default plugin.defineWindow((ctx) => {
 												key: rowKey,
 												direction: "row",
 												w: "full",
-												px: 8,
+												pl: 8,
+												pr: 6,
 												py: 5,
 												gap: 6,
 												align: "center",
 												radius: 4,
+												hoverGroup: true,
 												fill: isActive ? "surface-selected" : undefined,
 												hover: isActive ? undefined : "surface-hover",
-												help: `${app.id} · ${app.kind} · ${app.targets.length} targets (right-click or press a for actions)`,
+												help: `${app.id} · ${app.kind} · ${app.targets.length} targets`,
+												onHover: handleEnvRowHover(view, "apps", navKey),
 												onPress: view.Handler(() => {
 													handleEnvRowClick("apps", navKey, activeKey, () =>
 														openAppDetail(app),
@@ -1940,6 +1973,17 @@ export default plugin.defineWindow((ctx) => {
 													text: app.status,
 													variant: statusBadgeVariant(app.status),
 												}),
+												renderEnvRowMenuButton(
+													view,
+													menuAnchorKey,
+													isActive,
+													() => {
+														activeEnvKeys.apps = navKey;
+														openAppContextMenu(app, {
+															anchorKey: menuAnchorKey,
+														});
+													},
+												),
 											],
 										);
 									}),
@@ -2118,6 +2162,7 @@ export default plugin.defineWindow((ctx) => {
 						opts?: { readonly active?: boolean; readonly scopeKey?: string },
 					): UiNode => {
 						const rowKey = `env-ep:${openedApp.id}:${opts?.scopeKey ?? "top"}:${ep}`;
+						const menuAnchorKey = `${rowKey}:menu`;
 						const portLabel = formatUrlPortLabel(ep);
 						const isActive = Boolean(opts?.active);
 						return ui.frame(
@@ -2125,16 +2170,27 @@ export default plugin.defineWindow((ctx) => {
 								key: rowKey,
 								direction: "row",
 								w: "full",
-								px: 8,
+								pl: 8,
+								pr: 6,
 								py: 5,
 								gap: 6,
 								align: "center",
+								hoverGroup: true,
 								fill: isActive ? "surface-selected" : "surface-1",
 								border: isActive ? "border-strong" : "border-weak",
 								borderWidth: 1,
 								radius: 6,
 								hover: isActive ? undefined : "surface-hover",
-								help: `Open ${ep} in browser (right-click for options)`,
+								help: `Open ${ep} in browser`,
+								...(opts?.scopeKey === "tab"
+									? {
+											onHover: handleEnvRowHover(
+												view,
+												"app-endpoints",
+												`ep:${ep}`,
+											),
+										}
+									: {}),
 								onPress: view.Handler(() => {
 									if (opts?.scopeKey === "tab") {
 										handleEnvRowClick(
@@ -2178,6 +2234,12 @@ export default plugin.defineWindow((ctx) => {
 											color: "text-weak",
 										})
 									: null,
+								renderEnvRowMenuButton(view, menuAnchorKey, isActive, () => {
+									if (opts?.scopeKey === "tab") {
+										activeEnvKeys["app-endpoints"] = `ep:${ep}`;
+									}
+									openEndpointContextMenu(ep, { anchorKey: menuAnchorKey });
+								}),
 							],
 						);
 					};
@@ -2226,6 +2288,7 @@ export default plugin.defineWindow((ctx) => {
 											const navKey = `target:${t.id}`;
 											const isActive = navKey === targetActiveKey;
 											const rowKey = `env-target:${openedApp.id}:${t.id}`;
+											const menuAnchorKey = `${rowKey}:menu`;
 											const tRunning = t.status.toLowerCase() === "running";
 											const runtimeLabel = t.profile
 												? `${t.runtime} · ${t.profile}`
@@ -2235,24 +2298,33 @@ export default plugin.defineWindow((ctx) => {
 													key: rowKey,
 													direction: "row",
 													w: "full",
-													px: 8,
+													pl: 8,
+													pr: 6,
 													py: 5,
 													gap: 6,
 													align: "center",
 													radius: 4,
+													hoverGroup: true,
 													fill: isActive ? "surface-selected" : undefined,
 													hover: isActive ? undefined : "surface-hover",
-													help: `${t.id} (${t.action}) · ${runtimeLabel} (click to select, click again or press a for actions)`,
-													onPress: view.Handler(() => {
-														if (selectedTargetId !== t.id) {
+													help: `${t.id} (${t.action}) · ${runtimeLabel}`,
+													onHover: view.Handler((ev) => {
+														if (
+															ev.entered &&
+															(selectedTargetId !== t.id ||
+																activeEnvKeys["app-targets"] !== navKey)
+														) {
 															selectedTargetId = t.id;
 															activeEnvKeys["app-targets"] = navKey;
 															changed.Fire();
-															if (!split) focusEnvActiveList();
-															return;
 														}
+													}),
+													onPress: view.Handler(() => {
+														selectedTargetId = t.id;
 														activeEnvKeys["app-targets"] = navKey;
-														openTargetContextMenu(openedApp, t, "keyboard");
+														openTargetContextMenu(openedApp, t, {
+															anchorKey: rowKey,
+														});
 													}),
 													onContextMenu: view.Handler((ev) => {
 														selectedTargetId = t.id;
@@ -2297,6 +2369,18 @@ export default plugin.defineWindow((ctx) => {
 														text: t.status,
 														variant: statusBadgeVariant(t.status),
 													}),
+													renderEnvRowMenuButton(
+														view,
+														menuAnchorKey,
+														isActive,
+														() => {
+															selectedTargetId = t.id;
+															activeEnvKeys["app-targets"] = navKey;
+															openTargetContextMenu(openedApp, t, {
+																anchorKey: menuAnchorKey,
+															});
+														},
+													),
 												],
 											);
 										}),
@@ -2487,6 +2571,7 @@ export default plugin.defineWindow((ctx) => {
 															const navKey = `stat:${stat.name}`;
 															const isActive = navKey === statActiveKey;
 															const rowKey = `env-app-stat:${openedApp.id}:${stat.name}`;
+															const menuAnchorKey = `${rowKey}:menu`;
 															const memRatio =
 																stat.memoryLimitBytes > 0
 																	? Math.min(
@@ -2505,17 +2590,25 @@ export default plugin.defineWindow((ctx) => {
 																	py: 6,
 																	gap: 4,
 																	radius: 4,
+																	hoverGroup: true,
 																	fill: isActive
 																		? "surface-selected"
 																		: undefined,
 																	hover: isActive ? undefined : "surface-hover",
+																	onHover: handleEnvRowHover(
+																		view,
+																		"app-stats",
+																		navKey,
+																	),
 																	onPress: view.Handler(() => {
 																		handleEnvRowClick(
 																			"app-stats",
 																			navKey,
 																			statActiveKey,
 																			() =>
-																				openTelemetryStatMenu(stat, "keyboard"),
+																				openTelemetryStatMenu(stat, {
+																					anchorKey: rowKey,
+																				}),
 																		);
 																	}),
 																	onContextMenu: view.Handler((ev) => {
@@ -2563,6 +2656,17 @@ export default plugin.defineWindow((ctx) => {
 																					size: 10,
 																					mono: true,
 																					color: "text-weaker",
+																				},
+																			),
+																			renderEnvRowMenuButton(
+																				view,
+																				menuAnchorKey,
+																				isActive,
+																				() => {
+																					activeEnvKeys["app-stats"] = navKey;
+																					openTelemetryStatMenu(stat, {
+																						anchorKey: menuAnchorKey,
+																					});
 																				},
 																			),
 																		],
@@ -2920,6 +3024,7 @@ export default plugin.defineWindow((ctx) => {
 									const navKey = `provider:${item.id || idx}`;
 									const isActive = navKey === activeKey;
 									const rowKey = `env-provider:${item.id || idx}`;
+									const menuAnchorKey = `${rowKey}:menu`;
 									const meta = [item.author, item.subtitle]
 										.filter(Boolean)
 										.join(" · ");
@@ -2928,16 +3033,17 @@ export default plugin.defineWindow((ctx) => {
 											key: rowKey,
 											direction: "row",
 											w: "full",
-											px: 8,
+											pl: 8,
+											pr: 6,
 											py: 5,
 											gap: 6,
 											align: "center",
 											radius: 4,
+											hoverGroup: true,
 											fill: isActive ? "surface-selected" : undefined,
 											hover: isActive ? undefined : "surface-hover",
-											help: meta
-												? `${item.title} (${meta})`
-												: `${item.title} (right-click or press a for actions)`,
+											help: meta ? `${item.title} (${meta})` : item.title,
+											onHover: handleEnvRowHover(view, "provider", navKey),
 											onPress: view.Handler(() => {
 												handleEnvRowClick("provider", navKey, activeKey, () => {
 													if (item.url) System.OpenExternal(item.url);
@@ -2979,6 +3085,17 @@ export default plugin.defineWindow((ctx) => {
 												text: item.state,
 												variant: statusBadgeVariant(item.state),
 											}),
+											renderEnvRowMenuButton(
+												view,
+												menuAnchorKey,
+												isActive,
+												() => {
+													activeEnvKeys.provider = navKey;
+													openProviderItemMenu(item, {
+														anchorKey: menuAnchorKey,
+													});
+												},
+											),
 										],
 									);
 								}),
@@ -3038,24 +3155,28 @@ export default plugin.defineWindow((ctx) => {
 									const navKey = `history:${row.id || idx}`;
 									const isActive = navKey === activeKey;
 									const rowKey = `env-history:${row.id || idx}`;
+									const menuAnchorKey = `${rowKey}:menu`;
 									return ui.frame(
 										{
 											key: rowKey,
 											direction: "row",
 											w: "full",
-											px: 8,
+											pl: 8,
+											pr: 6,
 											py: 5,
 											gap: 6,
 											align: "center",
 											radius: 4,
+											hoverGroup: true,
 											fill: isActive ? "surface-selected" : undefined,
 											hover: isActive ? undefined : "surface-hover",
 											help: row.summary
 												? `${row.action} · ${row.target}\n${row.summary}`
 												: `${row.action} · ${row.target}`,
+											onHover: handleEnvRowHover(view, "history", navKey),
 											onPress: view.Handler(() => {
 												handleEnvRowClick("history", navKey, activeKey, () =>
-													openHistoryRowMenu(row, "keyboard"),
+													openHistoryRowMenu(row, { anchorKey: rowKey }),
 												);
 											}),
 											onContextMenu: view.Handler((ev) => {
@@ -3087,6 +3208,17 @@ export default plugin.defineWindow((ctx) => {
 														color: "text-weaker",
 													})
 												: null,
+											renderEnvRowMenuButton(
+												view,
+												menuAnchorKey,
+												isActive,
+												() => {
+													activeEnvKeys.history = navKey;
+													openHistoryRowMenu(row, {
+														anchorKey: menuAnchorKey,
+													});
+												},
+											),
 										],
 									);
 								}),
@@ -3267,6 +3399,7 @@ export default plugin.defineWindow((ctx) => {
 				ui.iconButton({
 					icon: "copy",
 					label: "Copy trace ID",
+					help: "Copy trace ID",
 					size: "small",
 					variant: "ghost",
 					onPress: view.Handler(() => {
@@ -3277,6 +3410,7 @@ export default plugin.defineWindow((ctx) => {
 				ui.iconButton({
 					icon: "refresh",
 					label: "Refresh trace",
+					help: "Refresh trace",
 					size: "small",
 					variant: "ghost",
 					onPress: view.Handler(() =>
@@ -3727,7 +3861,14 @@ export default plugin.defineWindow((ctx) => {
 		);
 	}
 
-	function renderTelemetryFilterBar(view: View, placeholder: string): UiNode {
+	function renderTelemetryFilterBar(
+		view: View,
+		placeholder: string,
+		options?: {
+			readonly showErrorsFilter?: boolean;
+			readonly errorTraceCount?: number;
+		},
+	): UiNode {
 		const allOptions = telemetryAppOptions();
 		const selectedApp = allOptions.some((o) => o.value === telemetryAppFilter)
 			? telemetryAppFilter
@@ -3745,6 +3886,7 @@ export default plugin.defineWindow((ctx) => {
 					)
 				: 0;
 		const hasQuery = telemetrySearchEditor.Text().length > 0;
+		const errCount = options?.errorTraceCount ?? 0;
 		return ui.col({ w: "full", gap: 6 }, [
 			ui.row({ w: "full", gap: 6, align: "center" }, [
 				ui.frame(
@@ -3810,6 +3952,7 @@ export default plugin.defineWindow((ctx) => {
 					? ui.iconButton({
 							icon: "close",
 							label: "Clear search",
+							help: "Clear search",
 							size: "small",
 							variant: "ghost",
 							onPress: view.Handler(() => {
@@ -3817,6 +3960,46 @@ export default plugin.defineWindow((ctx) => {
 								changed.Fire();
 							}),
 						})
+					: null,
+				options?.showErrorsFilter
+					? ui.frame(
+							{
+								direction: "row",
+								h: 28,
+								px: 8,
+								gap: 5,
+								align: "center",
+								fill: telemetryErrorsOnly ? "status-danger-bg" : "surface-1",
+								hover: telemetryErrorsOnly ? undefined : "surface-hover",
+								border: telemetryErrorsOnly ? "status-danger" : "border-weak",
+								borderWidth: 1,
+								radius: 6,
+								help: telemetryErrorsOnly
+									? "Showing error traces only (click to show all)"
+									: "Show error traces only",
+								onPress: view.Handler(() => {
+									telemetryErrorsOnly = !telemetryErrorsOnly;
+									changed.Fire();
+									focusTelemetryList();
+								}),
+							},
+							[
+								ui.box({
+									w: 6,
+									h: 6,
+									radius: 3,
+									fill:
+										telemetryErrorsOnly || errCount > 0
+											? "status-danger"
+											: "text-weaker",
+								}),
+								ui.text(errCount > 0 ? `Errors (${errCount})` : "Errors", {
+									size: 11,
+									weight: telemetryErrorsOnly ? "semibold" : "regular",
+									color: telemetryErrorsOnly ? "status-danger" : "text-base",
+								}),
+							],
+						)
 					: null,
 			]),
 			telemetryAppPickerOpen
@@ -3895,6 +4078,12 @@ export default plugin.defineWindow((ctx) => {
 													radius: 4,
 													fill: isFocused ? "surface-selected" : undefined,
 													hover: isFocused ? undefined : "surface-hover",
+													onHover: view.Handler((ev) => {
+														if (ev.entered && telemetryAppPickerIndex !== idx) {
+															telemetryAppPickerIndex = idx;
+															changed.Fire();
+														}
+													}),
 													onPress: view.Handler(() => {
 														telemetryAppFilter = opt.value;
 														telemetryAppPickerOpen = false;
@@ -3937,11 +4126,17 @@ export default plugin.defineWindow((ctx) => {
 			return renderTraceDetailView(view);
 		}
 		const query = telemetrySearchEditor.Text();
-		const filtered = filterTelemetryTraces(
+		const matchingAppAndQuery = filterTelemetryTraces(
 			otelTraces,
 			telemetryAppFilter,
 			query,
 		);
+		const errorTraceCount = matchingAppAndQuery.filter(
+			(t) => t.errors > 0,
+		).length;
+		const filtered = telemetryErrorsOnly
+			? matchingAppAndQuery.filter((t) => t.errors > 0)
+			: matchingAppAndQuery;
 		const keys = filtered.map((t) => `trace:${t.app}:${t.traceId}`);
 		const activeKey = resolveActiveKey(
 			keys,
@@ -3951,7 +4146,10 @@ export default plugin.defineWindow((ctx) => {
 			activeEnvKeys.telemetryTraces = activeKey;
 		}
 		return ui.col({ w: "full", grow: 1, minH: 0, px: 10, py: 8, gap: 8 }, [
-			renderTelemetryFilterBar(view, "Search traces, spans, trace ID…"),
+			renderTelemetryFilterBar(view, "Search traces, spans, trace ID…", {
+				showErrorsFilter: true,
+				errorTraceCount,
+			}),
 			otelLoading && otelTraces.length === 0
 				? ui.frame(
 						{
@@ -4056,6 +4254,7 @@ export default plugin.defineWindow((ctx) => {
 								filtered.map((trace) => {
 									const navKey = `trace:${trace.app}:${trace.traceId}`;
 									const rowKey = `trace-row-${trace.app}-${trace.traceId}`;
+									const menuAnchorKey = `${rowKey}:menu`;
 									const isActive = activeKey === navKey;
 									return ui.frame(
 										{
@@ -4066,10 +4265,16 @@ export default plugin.defineWindow((ctx) => {
 											py: 6,
 											gap: 3,
 											radius: 5,
+											hoverGroup: true,
 											fill: isActive ? "surface-selected" : "surface-1",
 											hover: isActive ? undefined : "surface-hover",
 											border: isActive ? "border-strong" : "border-weak",
 											borderWidth: 1,
+											onHover: handleEnvRowHover(
+												view,
+												"telemetryTraces",
+												navKey,
+											),
 											onPress: view.Handler(() => {
 												activeEnvKeys.telemetryTraces = navKey;
 												openTraceDetail(trace.app, trace.traceId);
@@ -4115,6 +4320,17 @@ export default plugin.defineWindow((ctx) => {
 													weight: "medium",
 													color: "text-strong",
 												}),
+												renderEnvRowMenuButton(
+													view,
+													menuAnchorKey,
+													isActive,
+													() => {
+														activeEnvKeys.telemetryTraces = navKey;
+														openTraceRowMenu(trace, {
+															anchorKey: menuAnchorKey,
+														});
+													},
+												),
 											]),
 											ui.row({ w: "full", gap: 6, align: "center" }, [
 												ui.badge({ text: trace.app, variant: "neutral" }),
@@ -4270,6 +4486,7 @@ export default plugin.defineWindow((ctx) => {
 									const metricKey = `${metric.app}:${metric.name}`;
 									const navKey = `metric:${metricKey}`;
 									const rowKey = `metric-row-${metric.app}-${metric.name}`;
+									const menuAnchorKey = `${rowKey}:menu`;
 									const isActive = activeKey === navKey;
 									const isExpanded = expandedMetricKeys.has(metricKey);
 									const latest =
@@ -4289,10 +4506,16 @@ export default plugin.defineWindow((ctx) => {
 											py: 6,
 											gap: 4,
 											radius: 5,
+											hoverGroup: true,
 											fill: isActive ? "surface-selected" : "surface-1",
 											hover: isActive ? undefined : "surface-hover",
 											border: isActive ? "border-strong" : "border-weak",
 											borderWidth: 1,
+											onHover: handleEnvRowHover(
+												view,
+												"telemetryMetrics",
+												navKey,
+											),
 											onPress: view.Handler(() => {
 												activeEnvKeys.telemetryMetrics = navKey;
 												if (expandedMetricKeys.has(metricKey)) {
@@ -4334,6 +4557,17 @@ export default plugin.defineWindow((ctx) => {
 													weight: "semibold",
 													color: "accent",
 												}),
+												renderEnvRowMenuButton(
+													view,
+													menuAnchorKey,
+													isActive,
+													() => {
+														activeEnvKeys.telemetryMetrics = navKey;
+														openMetricRowMenu(metric, {
+															anchorKey: menuAnchorKey,
+														});
+													},
+												),
 											]),
 											metric.description
 												? ui.text(metric.description, {
@@ -4756,6 +4990,7 @@ export default plugin.defineWindow((ctx) => {
 				otelTraces,
 				telemetryAppFilter,
 				telemetrySearchEditor.Text(),
+				telemetryErrorsOnly,
 			);
 			const keys = filtered.map((t) => `trace:${t.app}:${t.traceId}`);
 			if (keys.length === 0) return;
@@ -5258,7 +5493,7 @@ export default plugin.defineWindow((ctx) => {
 			const appFilterSearchVersion = telemetryAppFilterEditor.Version();
 			return view.Memo(
 				"env-telemetry-panel",
-				`${props.sessionId}:${props.width}:${telemetryTab}:${telemetryAppFilter}:${telemetryAppPickerOpen}:${telemetryAppPickerIndex}:${appFilterSearchVersion}:${searchVersion}:${activeKey}:${menuVersion}:${otelLoading}:${otelLoaded}:${otelError}:${otelTraces.length}:${otelMetrics.length}:${openedTraceApp}:${openedTraceId}:${openedTraceLoading}:${openedTraceError}:${selectedSpanId}:${expandedMetricKeys.size}:${pushOk}:${changed.Version()}`,
+				`${props.sessionId}:${props.width}:${telemetryTab}:${telemetryAppFilter}:${telemetryErrorsOnly}:${telemetryAppPickerOpen}:${telemetryAppPickerIndex}:${appFilterSearchVersion}:${searchVersion}:${activeKey}:${menuVersion}:${otelLoading}:${otelLoaded}:${otelError}:${otelTraces.length}:${otelMetrics.length}:${openedTraceApp}:${openedTraceId}:${openedTraceLoading}:${openedTraceError}:${selectedSpanId}:${expandedMetricKeys.size}:${pushOk}:${changed.Version()}`,
 				() =>
 					ui.frame(
 						{

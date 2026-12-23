@@ -2380,9 +2380,13 @@ export function filterTelemetryTraces(
 	traces: readonly TelemetryTraceSummary[],
 	appFilter: string,
 	query: string,
+	errorsOnly = false,
 ): TelemetryTraceSummary[] {
 	const needle = query.trim().toLowerCase();
 	return traces.filter((trace) => {
+		if (errorsOnly && trace.errors <= 0) {
+			return false;
+		}
 		if (appFilter && appFilter !== "all" && trace.app !== appFilter) {
 			return false;
 		}

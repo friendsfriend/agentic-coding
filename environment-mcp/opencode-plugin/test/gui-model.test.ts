@@ -962,6 +962,9 @@ describe("environment-mcp gui model", () => {
 		expect(
 			filterTelemetryTraces(allTraces, "all", "orders").map((t) => t.root),
 		).toEqual(["GET /orders"]);
+		expect(
+			filterTelemetryTraces(allTraces, "all", "", true).map((t) => t.app),
+		).toEqual(["api"]);
 
 		const allMetrics = [...apiSnap.metrics, ...webSnap.metrics];
 		expect(filterTelemetryMetrics(allMetrics, "web", "")).toHaveLength(1);

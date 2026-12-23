@@ -337,17 +337,45 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	function handleRowClick(
 		scope: string,
 		rowKey: string,
-		resolvedActiveKey: string,
+		_resolvedActiveKey: string,
 		onOpen?: () => void,
 	) {
-		if (resolvedActiveKey !== rowKey) {
-			activeItemKeys[scope] = rowKey;
-			changed.Fire();
-			focusActiveList();
+		activeItemKeys[scope] = rowKey;
+		if (onOpen) {
+			onOpen();
 			return;
 		}
-		activeItemKeys[scope] = rowKey;
-		onOpen?.();
+		changed.Fire();
+		focusActiveList();
+	}
+
+	function handleRowHover(view: View, scope: string, rowKey: string) {
+		return view.Handler((ev) => {
+			if (ev.entered && activeItemKeys[scope] !== rowKey) {
+				activeItemKeys[scope] = rowKey;
+				changed.Fire();
+			}
+		});
+	}
+
+	function renderRowMenuButton(
+		view: View,
+		anchorKey: string,
+		isSelected: boolean,
+		onOpen: () => void,
+	): UiNode {
+		return ui.frame({ revealOnHover: !isSelected }, [
+			ui.iconButton({
+				key: anchorKey,
+				icon: "outline-dots",
+				label: "Actions",
+				help: "Actions",
+				size: "small",
+				variant: "ghost",
+				menuTrigger: true,
+				onPress: view.Handler(onOpen),
+			}),
+		]);
 	}
 
 	function openKeyboardActionMenu(
@@ -1241,7 +1269,9 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			readonly key?: string;
 			readonly active?: boolean;
 			readonly onPress?: UiHandler;
+			readonly onHover?: UiHandler;
 			readonly onContextMenu?: UiHandler;
+			readonly onMenu?: () => void;
 			readonly selection?: {
 				readonly checked: boolean;
 				readonly indeterminate: boolean;
@@ -1260,6 +1290,12 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				changed.Fire();
 			});
 		const isActive = Boolean(options?.active);
+		const menuAnchorKey = options?.key
+			? `${options.key}:menu`
+			: `folder:${entry.id}:menu`;
+		const menuButton = options?.onMenu
+			? renderRowMenuButton(view, menuAnchorKey, isActive, options.onMenu)
+			: null;
 		const labelRow = [
 			ui.text(entry.collapsed ? "▸" : "▾", {
 				size: 11,
@@ -1285,17 +1321,17 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				direction: "row",
 				w: "full",
 				pl: 6 + entry.depth * 14,
-				pr: 8,
+				pr: 6,
 				py: 4,
 				gap: 5,
 				align: "center",
 				radius: 4,
+				hoverGroup: true,
 				fill: isActive ? "surface-selected" : undefined,
 				hover: isActive ? undefined : "surface-hover",
-				help: options?.onContextMenu
-					? `${entry.id} (right-click for actions)`
-					: entry.id,
+				help: entry.id,
 				...(options?.selection ? {} : { onPress: toggleCollapse }),
+				...(options?.onHover ? { onHover: options.onHover } : {}),
 				...(options?.onContextMenu
 					? { onContextMenu: options.onContextMenu }
 					: {}),
@@ -1322,8 +1358,9 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							},
 							labelRow,
 						),
+						menuButton,
 					]
-				: labelRow,
+				: [...labelRow, menuButton],
 		);
 	}
 
@@ -1342,6 +1379,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		const isSelected = navKey === activeKey;
 		const isMarked = markedChangePaths.has(file.path);
 		const rowKey = `git-change-file:${file.path}`;
+		const menuAnchorKey = `${rowKey}:menu`;
 		return ui.frame(
 			{
 				key: rowKey,
@@ -1353,11 +1391,13 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				gap: 6,
 				align: "center",
 				radius: 4,
+				hoverGroup: true,
 				fill: isSelected ? "surface-selected" : undefined,
 				hover: isSelected ? undefined : "surface-hover",
 				help: file.originalPath
-					? `${file.originalPath} → ${file.path} (right-click for actions)`
-					: `${file.path} (right-click for actions)`,
+					? `${file.originalPath} → ${file.path}`
+					: file.path,
+				onHover: handleRowHover(view, "changes", navKey),
 				onContextMenu: view.Handler((ev) => {
 					activeItemKeys.changes = navKey;
 					openChangesItemMenu(directory, entry.name, [file], false, {
@@ -1429,6 +1469,12 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						})
 					: null,
 				file.staged ? ui.badge({ text: "staged", variant: "success" }) : null,
+				renderRowMenuButton(view, menuAnchorKey, isSelected, () => {
+					activeItemKeys.changes = navKey;
+					openChangesItemMenu(directory, entry.name, [file], false, {
+						anchorKey: menuAnchorKey,
+					});
+				}),
 			],
 		);
 	}
@@ -1601,6 +1647,20 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						keys: ["Escape"],
 						onSubmit: view.Handler(() => focusActiveList()),
 					}),
+					fileFilterEditor.Text().length > 0
+						? ui.iconButton({
+								icon: "close",
+								label: "Clear filter",
+								help: "Clear filter",
+								size: "small",
+								variant: "ghost",
+								onPress: view.Handler(() => {
+									fileFilterEditor.SetText("");
+									changed.Fire();
+									focusActiveList();
+								}),
+							})
+						: null,
 					(hasMarked ? markedUnstagedPaths.length > 0 : unstagedCount > 0)
 						? ui.iconButton({
 								icon: "plus",
@@ -1767,6 +1827,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 									return renderTreeFolderRow(view, entry, collapsedChangeDirs, {
 										key: folderKey,
 										active: navKey === activeKey,
+										onHover: handleRowHover(view, "changes", navKey),
 										onPress: view.Handler(() => {
 											handleRowClick("changes", navKey, activeKey, () => {
 												if (collapsedChangeDirs.has(entry.id)) {
@@ -1787,6 +1848,16 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 												}
 												changed.Fire();
 											},
+										},
+										onMenu: () => {
+											activeItemKeys.changes = navKey;
+											openChangesItemMenu(
+												directory,
+												entry.id,
+												folderFiles,
+												true,
+												{ anchorKey: `${folderKey}:menu` },
+											);
 										},
 										onContextMenu: view.Handler((ev) => {
 											activeItemKeys.changes = navKey;
@@ -2700,6 +2771,20 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 					keys: ["Escape"],
 					onSubmit: view.Handler(() => focusActiveList()),
 				}),
+				branchFilterEditor.Text().length > 0
+					? ui.iconButton({
+							icon: "close",
+							label: "Clear filter",
+							help: "Clear filter",
+							size: "small",
+							variant: "ghost",
+							onPress: view.Handler(() => {
+								branchFilterEditor.SetText("");
+								changed.Fire();
+								focusActiveList();
+							}),
+						})
+					: null,
 				ui.iconButton({
 					icon: "git-branch-new",
 					label: "Create branch",
@@ -2757,6 +2842,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 											collapsedLocalBranchDirs,
 											{
 												active: navKey === activeKey,
+												onHover: handleRowHover(view, "branches-local", navKey),
 												onPress: view.Handler(() => {
 													handleRowClick(
 														"branches-local",
@@ -2779,6 +2865,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 									const navKey = `branch:${b.name}`;
 									const isActive = navKey === activeKey;
 									const rowKey = `git-local-branch:${b.name}`;
+									const menuAnchorKey = `${rowKey}:menu`;
 									const openMenu = view.Handler((ev) => {
 										activeItemKeys["branches-local"] = navKey;
 										openLocalBranchMenu(directory, b, {
@@ -2793,22 +2880,25 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 											direction: "row",
 											w: "full",
 											pl: 8 + entry.depth * 14,
-											pr: 8,
+											pr: 6,
 											py: 5,
 											gap: 6,
 											align: "center",
 											radius: 4,
+											hoverGroup: true,
 											fill: isActive ? "surface-selected" : undefined,
 											hover: isActive ? undefined : "surface-hover",
-											help: b.upstream
-												? `${b.name} → ${b.upstream} (right-click or press a for actions)`
-												: `${b.name} (right-click or press a for actions)`,
+											help: b.upstream ? `${b.name} → ${b.upstream}` : b.name,
+											onHover: handleRowHover(view, "branches-local", navKey),
 											onPress: view.Handler(() => {
 												handleRowClick(
 													"branches-local",
 													navKey,
 													activeKey,
-													() => openLocalBranchMenu(directory, b, "keyboard"),
+													() =>
+														openLocalBranchMenu(directory, b, {
+															anchorKey: rowKey,
+														}),
 												);
 											}),
 											onContextMenu: openMenu,
@@ -2852,6 +2942,12 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 											!b.upstream && !b.gone
 												? ui.badge({ text: "local", variant: "neutral" })
 												: null,
+											renderRowMenuButton(view, menuAnchorKey, isActive, () => {
+												activeItemKeys["branches-local"] = navKey;
+												openLocalBranchMenu(directory, b, {
+													anchorKey: menuAnchorKey,
+												});
+											}),
 										],
 									);
 								}),
@@ -2904,6 +3000,11 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 												collapsedRemoteBranchDirs,
 												{
 													active: navKey === activeKey,
+													onHover: handleRowHover(
+														view,
+														"branches-remote",
+														navKey,
+													),
 													onPress: view.Handler(() => {
 														handleRowClick(
 															"branches-remote",
@@ -2926,6 +3027,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 										const navKey = `remote-branch:${rb.name}`;
 										const isActive = navKey === activeKey;
 										const rowKey = `git-remote-branch:${rb.name}`;
+										const menuAnchorKey = `${rowKey}:menu`;
 										const openMenu = view.Handler((ev) => {
 											activeItemKeys["branches-remote"] = navKey;
 											openRemoteBranchMenu(directory, rb.name, {
@@ -2940,25 +3042,29 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 												direction: "row",
 												w: "full",
 												pl: 8 + entry.depth * 14,
-												pr: 8,
+												pr: 6,
 												py: 5,
 												gap: 6,
 												align: "center",
 												radius: 4,
+												hoverGroup: true,
 												fill: isActive ? "surface-selected" : undefined,
 												hover: isActive ? undefined : "surface-hover",
-												help: `${rb.name} (right-click or press a for actions)`,
+												help: rb.name,
+												onHover: handleRowHover(
+													view,
+													"branches-remote",
+													navKey,
+												),
 												onPress: view.Handler(() => {
 													handleRowClick(
 														"branches-remote",
 														navKey,
 														activeKey,
 														() =>
-															openRemoteBranchMenu(
-																directory,
-																rb.name,
-																"keyboard",
-															),
+															openRemoteBranchMenu(directory, rb.name, {
+																anchorKey: rowKey,
+															}),
 													);
 												}),
 												onContextMenu: openMenu,
@@ -2975,6 +3081,17 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 													minW: 0,
 												}),
 												ui.badge({ text: "remote", variant: "neutral" }),
+												renderRowMenuButton(
+													view,
+													menuAnchorKey,
+													isActive,
+													() => {
+														activeItemKeys["branches-remote"] = navKey;
+														openRemoteBranchMenu(directory, rb.name, {
+															anchorKey: menuAnchorKey,
+														});
+													},
+												),
 											],
 										);
 									}),
@@ -3027,6 +3144,11 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 															border: "border-weak",
 															borderWidth: 1,
 															radius: 6,
+															onHover: handleRowHover(
+																view,
+																"branches-tags",
+																navKey,
+															),
 															onPress: view.Handler(() => {
 																handleRowClick(
 																	"branches-tags",
@@ -3415,6 +3537,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 							radius: 4,
 							fill: isActive ? "surface-selected" : undefined,
 							hover: isActive ? undefined : "surface-hover",
+							onHover: handleRowHover(view, "commit-files", navKey),
 							onPress: view.Handler(() => {
 								handleRowClick("commit-files", navKey, activeKey, () => {
 									if (node.collapsed) collapsedCommitDirs.delete(node.id);
@@ -3456,6 +3579,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						fill: isSel ? "surface-selected" : undefined,
 						hover: isSel ? undefined : "surface-hover",
 						help: f.path,
+						onHover: handleRowHover(view, "commit-files", navKey),
 						onPress: view.Handler(() => {
 							handleRowClick("commit-files", navKey, activeKey, () =>
 								selectCommitFile(f.path),
@@ -3584,6 +3708,20 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						minW: 0,
 					},
 				),
+				!isStashDetail && !(narrow && selectedCommitFilePath)
+					? ui.iconButton({
+							icon: "copy",
+							label: "Copy commit SHA",
+							help: `Copy SHA (${detail?.shortSha ?? selectedCommitSha.slice(0, 7)})`,
+							size: "small",
+							variant: "ghost",
+							onPress: view.Handler(() => {
+								const sha = detail?.sha || selectedCommitSha;
+								System.CopyText(sha);
+								Toast.Success("Git", `Copied ${sha.slice(0, 7)}`);
+							}),
+						})
+					: null,
 				...(isStashDetail && stashIndex !== null
 					? [
 							ui.iconButton({
@@ -3885,6 +4023,8 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 															c.author,
 															c.date ?? "",
 														].filter(Boolean);
+														const rowKey = `git-commit-${c.sha}`;
+														const menuAnchorKey = `${rowKey}:menu`;
 														return ui.frame(
 															{
 																direction: "row",
@@ -3895,9 +4035,15 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 																gap: 6,
 																align: "center",
 																radius: 4,
+																hoverGroup: true,
 																fill: isSel ? "surface-selected" : undefined,
 																hover: isSel ? undefined : "surface-hover",
 																help: `${helpParts.join(" · ")}\n${c.subject}`,
+																onHover: handleRowHover(
+																	view,
+																	"history-commits",
+																	navKey,
+																),
 																onPress: view.Handler(() => {
 																	handleRowClick(
 																		"history-commits",
@@ -3906,11 +4052,11 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 																		() => loadCommitDetail(directory, c.sha),
 																	);
 																}),
-																key: `git-commit-${c.sha}`,
+																key: rowKey,
 																onContextMenu: view.Handler((ev) => {
 																	activeItemKeys["history-commits"] = navKey;
 																	openCommitContextMenu(directory, row, {
-																		anchorKey: `git-commit-${c.sha}`,
+																		anchorKey: rowKey,
 																		x: ev.x,
 																		y: ev.y,
 																	});
@@ -3954,6 +4100,17 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 																	mono: true,
 																	color: "text-weaker",
 																}),
+																renderRowMenuButton(
+																	view,
+																	menuAnchorKey,
+																	isSel,
+																	() => {
+																		activeItemKeys["history-commits"] = navKey;
+																		openCommitContextMenu(directory, row, {
+																			anchorKey: menuAnchorKey,
+																		});
+																	},
+																),
 															],
 														);
 													},
@@ -4001,21 +4158,30 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 											stashes.map((s) => {
 												const navKey = `stash:${s.ref}`;
 												const isActive = navKey === activeKey;
+												const rowKey = `git-stash-${s.index}`;
+												const menuAnchorKey = `${rowKey}:menu`;
 												return ui.frame(
 													{
 														direction: "row",
 														w: "full",
-														px: 8,
+														pl: 8,
+														pr: 6,
 														py: 5,
 														gap: 6,
 														align: "center",
 														radius: 4,
+														hoverGroup: true,
 														fill: isActive ? "surface-selected" : undefined,
 														hover: isActive ? undefined : "surface-hover",
-														key: `git-stash-${s.index}`,
+														key: rowKey,
 														help: s.branch
 															? `${s.ref} (${s.branch}) — ${s.message}`
 															: `${s.ref} — ${s.message}`,
+														onHover: handleRowHover(
+															view,
+															"history-stashes",
+															navKey,
+														),
 														onPress: view.Handler(() => {
 															handleRowClick(
 																"history-stashes",
@@ -4027,7 +4193,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 														onContextMenu: view.Handler((ev) => {
 															activeItemKeys["history-stashes"] = navKey;
 															openStashContextMenu(directory, s, {
-																anchorKey: `git-stash-${s.index}`,
+																anchorKey: rowKey,
 																x: ev.x,
 																y: ev.y,
 															});
@@ -4049,6 +4215,17 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 															grow: 1,
 															minW: 0,
 														}),
+														renderRowMenuButton(
+															view,
+															menuAnchorKey,
+															isActive,
+															() => {
+																activeItemKeys["history-stashes"] = navKey;
+																openStashContextMenu(directory, s, {
+																	anchorKey: menuAnchorKey,
+																});
+															},
+														),
 													],
 												);
 											}),
@@ -4359,32 +4536,35 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 												wt.branch || (wt.detached ? "detached" : "worktree");
 											const navKey = `worktree:${wt.path}`;
 											const isActive = navKey === activeKey;
+											const rowKey = `git-wt-${wt.path}`;
+											const menuAnchorKey = `${rowKey}:menu`;
 											return ui.frame(
 												{
 													direction: "row",
 													w: "full",
-													px: 8,
+													pl: 8,
+													pr: 6,
 													py: 5,
 													gap: 6,
 													align: "center",
 													radius: 4,
+													hoverGroup: true,
 													fill: isActive ? "surface-selected" : undefined,
 													hover: isActive ? undefined : "surface-hover",
-													key: `git-wt-${wt.path}`,
+													key: rowKey,
 													help: `${label} · ${wt.path}${wt.head ? ` (${wt.head.slice(0, 7)})` : ""}`,
+													onHover: handleRowHover(view, "worktrees", navKey),
 													onPress: view.Handler(() => {
 														handleRowClick("worktrees", navKey, activeKey, () =>
-															openWorktreeContextMenu(
-																directory,
-																wt,
-																"keyboard",
-															),
+															openWorktreeContextMenu(directory, wt, {
+																anchorKey: rowKey,
+															}),
 														);
 													}),
 													onContextMenu: view.Handler((ev) => {
 														activeItemKeys.worktrees = navKey;
 														openWorktreeContextMenu(directory, wt, {
-															anchorKey: `git-wt-${wt.path}`,
+															anchorKey: rowKey,
 															x: ev.x,
 															y: ev.y,
 														});
@@ -4431,6 +4611,17 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 																color: "text-weaker",
 															})
 														: null,
+													renderRowMenuButton(
+														view,
+														menuAnchorKey,
+														isActive,
+														() => {
+															activeItemKeys.worktrees = navKey;
+															openWorktreeContextMenu(directory, wt, {
+																anchorKey: menuAnchorKey,
+															});
+														},
+													),
 												],
 											);
 										}),
@@ -4467,28 +4658,35 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 										remotes.map((r) => {
 											const navKey = `remote:${r.name}`;
 											const isActive = navKey === activeKey;
+											const rowKey = `git-remote-${r.name}`;
+											const menuAnchorKey = `${rowKey}:menu`;
 											return ui.frame(
 												{
 													direction: "row",
 													w: "full",
-													px: 8,
+													pl: 8,
+													pr: 6,
 													py: 5,
 													gap: 6,
 													align: "center",
 													radius: 4,
+													hoverGroup: true,
 													fill: isActive ? "surface-selected" : undefined,
 													hover: isActive ? undefined : "surface-hover",
-													key: `git-remote-${r.name}`,
+													key: rowKey,
 													help: `${r.name} — ${r.fetchUrl}`,
+													onHover: handleRowHover(view, "remotes", navKey),
 													onPress: view.Handler(() => {
 														handleRowClick("remotes", navKey, activeKey, () =>
-															openRemoteContextMenu(directory, r, "keyboard"),
+															openRemoteContextMenu(directory, r, {
+																anchorKey: rowKey,
+															}),
 														);
 													}),
 													onContextMenu: view.Handler((ev) => {
 														activeItemKeys.remotes = navKey;
 														openRemoteContextMenu(directory, r, {
-															anchorKey: `git-remote-${r.name}`,
+															anchorKey: rowKey,
 															x: ev.x,
 															y: ev.y,
 														});
@@ -4505,6 +4703,17 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 														grow: 1,
 														minW: 0,
 													}),
+													renderRowMenuButton(
+														view,
+														menuAnchorKey,
+														isActive,
+														() => {
+															activeItemKeys.remotes = navKey;
+															openRemoteContextMenu(directory, r, {
+																anchorKey: menuAnchorKey,
+															});
+														},
+													),
 												],
 											);
 										}),
