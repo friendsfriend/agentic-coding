@@ -15,7 +15,7 @@ import {
 	TELEMETRY_TABS,
 	type TelemetryTab,
 } from "./git-keyboard";
-import { createGitView } from "./git-view";
+import { createGitView, type GitWorktreeContext } from "./git-view";
 import {
 	type AppSummary,
 	type AppTargetSummary,
@@ -35,6 +35,7 @@ import {
 	formatSpanStatus,
 	formatTelemetryTime,
 	formatUrlPortLabel,
+	type GitSubTab,
 	type HistoryRow,
 	isJsonDocument,
 	isPushHealthy,
@@ -623,10 +624,214 @@ export default plugin.defineWindow((ctx) => {
 		return { ok: true, result: body?.result };
 	}
 
+	type GitWorktreeRpcState = {
+		readonly sessionDirectory: string;
+		readonly worktree: string | null;
+		readonly directory: string;
+	};
+	type GitWorktreeSelectionState = GitWorktreeRpcState & {
+		readonly sessionId: string;
+	};
+	const gitWorktreeSelections = new Map<string, GitWorktreeSelectionState>();
+	const gitWorktreeLoadTokens = new Map<string, number>();
+	const gitWorktreeEventVersions = new Map<string, number>();
+	let gitWorktreeLoadCounter = 0;
+	let gitPanelSessionId = "";
+
+	function bumpGitWorktreeEventVersion(sessionId: string): number {
+		const next = (gitWorktreeEventVersions.get(sessionId) ?? 0) + 1;
+		gitWorktreeEventVersions.set(sessionId, next);
+		return next;
+	}
+
+	function gitWorktreeEventVersion(sessionId: string): number {
+		return gitWorktreeEventVersions.get(sessionId) ?? 0;
+	}
+
+	function sameGitDirectory(
+		left: string | undefined,
+		right: string | undefined,
+	): boolean {
+		const normalize = (value: string | undefined) => {
+			const trimmed = value?.trim().replace(/\/+$/, "") ?? "";
+			return trimmed || "/";
+		};
+		return normalize(left) === normalize(right);
+	}
+
+	function gitWorktreeContextFor(
+		sessionId: string,
+		sessionDirectory: string,
+	): GitWorktreeContext {
+		const state = gitWorktreeSelections.get(sessionId);
+		if (state && sameGitDirectory(state.sessionDirectory, sessionDirectory))
+			return {
+				sessionID: sessionId,
+				sessionDirectory: state.sessionDirectory,
+				worktree: state.worktree,
+			};
+		return {
+			sessionID: sessionId,
+			sessionDirectory,
+			worktree: null,
+		};
+	}
+
+	function effectiveGitDirectory(
+		sessionId: string | undefined,
+		sessionDirectory: string | undefined,
+	): string | undefined {
+		if (!sessionDirectory)
+			return sessionId
+				? gitWorktreeSelections.get(sessionId)?.directory
+				: undefined;
+		if (!sessionId) return sessionDirectory;
+		const state = gitWorktreeSelections.get(sessionId);
+		if (!state || !sameGitDirectory(state.sessionDirectory, sessionDirectory))
+			return sessionDirectory;
+		return state.directory || sessionDirectory;
+	}
+
+	function syncGitWorktreeContext(
+		sessionId: string | undefined,
+		sessionDirectory: string | undefined,
+	) {
+		if (!sessionId || !sessionDirectory) {
+			gitView.setWorktreeContext(null);
+			return;
+		}
+		gitView.setWorktreeContext(
+			gitWorktreeContextFor(sessionId, sessionDirectory),
+		);
+	}
+
+	function loadGitForSession(
+		sessionId: string | undefined,
+		sessionDirectory: string | undefined,
+		tab?: GitSubTab,
+	) {
+		const directory = effectiveGitDirectory(sessionId, sessionDirectory);
+		if (!directory) return;
+		if (sessionId) {
+			gitPanelSessionId = sessionId;
+			const baseDirectory =
+				sessionDirectory ??
+				gitWorktreeSelections.get(sessionId)?.sessionDirectory ??
+				directory;
+			syncGitWorktreeContext(sessionId, baseDirectory);
+		}
+		gitView.loadForDirectory(directory, tab);
+	}
+
+	function applyGitWorktreeSelection(
+		sessionId: string,
+		state: GitWorktreeRpcState,
+	) {
+		const previous = gitWorktreeSelections.get(sessionId);
+		const next: GitWorktreeSelectionState = {
+			sessionId,
+			sessionDirectory: state.sessionDirectory,
+			worktree: state.worktree,
+			directory: state.directory,
+		};
+		gitWorktreeSelections.set(sessionId, next);
+		const fallback = next.sessionDirectory;
+		const directoryChanged =
+			!previous ||
+			!sameGitDirectory(previous.directory, next.directory) ||
+			!sameGitDirectory(previous.sessionDirectory, next.sessionDirectory);
+		if (gitPanelSessionId === sessionId || Sessions.Routed()?.id === sessionId)
+			syncGitWorktreeContext(sessionId, fallback);
+		if (
+			directoryChanged &&
+			gitPanelSessionId === sessionId &&
+			Layout.PanelState("git", sessionId) === "visible"
+		)
+			loadGitForSession(sessionId, fallback);
+		changed.Fire();
+	}
+
+	function requestGitWorktreeSelection(
+		sessionId: string | undefined,
+		directory?: string,
+	) {
+		if (!sessionId || !Server.IsLive()) return;
+		const token = ++gitWorktreeLoadCounter;
+		gitWorktreeLoadTokens.set(sessionId, token);
+		const eventVersion = gitWorktreeEventVersion(sessionId);
+		task.spawn(async () => {
+			const res = await Server.RpcAsync(
+				UI_RPC,
+				"gitWorktree",
+				{ sessionID: sessionId },
+				rpcOptions(directory),
+			);
+			if (
+				gitWorktreeLoadTokens.get(sessionId) !== token ||
+				gitWorktreeEventVersion(sessionId) !== eventVersion
+			)
+				return;
+			if (!res.ok) return;
+			const body = unwrapRpcOutput(res.json) as
+				| Partial<GitWorktreeRpcState>
+				| undefined;
+			if (
+				!body ||
+				typeof body.sessionDirectory !== "string" ||
+				typeof body.directory !== "string"
+			)
+				return;
+			applyGitWorktreeSelection(sessionId, {
+				sessionDirectory: body.sessionDirectory,
+				worktree: typeof body.worktree === "string" ? body.worktree : null,
+				directory: body.directory,
+			});
+		});
+	}
+
+	async function selectGitWorktreeForSession(
+		sessionId: string,
+		path: string | null,
+		directory?: string,
+	): Promise<{ ok: true } | { ok: false; error: string }> {
+		if (!Server.IsLive())
+			return { ok: false, error: "OpenCode server is offline." };
+		const eventVersion = gitWorktreeEventVersion(sessionId);
+		const res = await Server.RpcAsync(
+			UI_RPC,
+			"selectGitWorktree",
+			{ sessionID: sessionId, path },
+			rpcOptions(directory),
+		);
+		if (!res.ok)
+			return {
+				ok: false,
+				error: res.error ?? "Failed to select Git worktree.",
+			};
+		const body = unwrapRpcOutput(res.json) as
+			| Partial<GitWorktreeRpcState>
+			| undefined;
+		if (
+			!body ||
+			typeof body.sessionDirectory !== "string" ||
+			typeof body.directory !== "string"
+		)
+			return { ok: false, error: "Invalid Git worktree selection response." };
+		if (gitWorktreeEventVersion(sessionId) !== eventVersion)
+			return { ok: true };
+		applyGitWorktreeSelection(sessionId, {
+			sessionDirectory: body.sessionDirectory,
+			worktree: typeof body.worktree === "string" ? body.worktree : null,
+			directory: body.directory,
+		});
+		return { ok: true };
+	}
+
 	const gitView = createGitView({
 		ctx,
 		changed,
 		invokeCapability,
+		selectWorktree: selectGitWorktreeForSession,
 		nextRequestId,
 	});
 
@@ -968,8 +1173,15 @@ export default plugin.defineWindow((ctx) => {
 			actionOutput = formatOutputText(res.result);
 			Toast.Success("Environment", `${label} completed.`);
 			if (refresh === "apps") loadApps();
-			else if (refresh === "git" && directory)
-				gitView.loadForDirectory(directory);
+			else if (refresh === "git") {
+				const sessionId = gitPanelSessionId || Sessions.Routed()?.id;
+				const baseDirectory =
+					(sessionId &&
+						gitWorktreeSelections.get(sessionId)?.sessionDirectory) ||
+					Sessions.Routed()?.directory;
+				if (baseDirectory) loadGitForSession(sessionId, baseDirectory);
+				else if (directory) gitView.loadForDirectory(directory);
+			}
 			changed.Fire();
 		});
 	}
@@ -980,9 +1192,8 @@ export default plugin.defineWindow((ctx) => {
 		const targetDirectory = directory ?? routed?.directory;
 		if (!targetSessionId) return;
 		Layout.OpenPanel("git", { sessionId: targetSessionId });
-		if (targetDirectory) {
-			gitView.loadForDirectory(targetDirectory);
-		}
+		loadGitForSession(targetSessionId, targetDirectory);
+		requestGitWorktreeSelection(targetSessionId, targetDirectory);
 		gitView.focusActiveList();
 		changed.Fire();
 	}
@@ -1094,6 +1305,32 @@ export default plugin.defineWindow((ctx) => {
 		}
 	});
 
+	Server.OnEvent("rpc.environment-ui-v1.git-worktree").Connect((ev) => {
+		const data =
+			ev?.data && typeof ev.data === "object"
+				? (ev.data as {
+						sessionID?: unknown;
+						sessionDirectory?: unknown;
+						worktree?: unknown;
+						directory?: unknown;
+					})
+				: undefined;
+		if (
+			!data ||
+			typeof data.sessionID !== "string" ||
+			typeof data.sessionDirectory !== "string" ||
+			typeof data.directory !== "string"
+		)
+			return;
+		bumpGitWorktreeEventVersion(data.sessionID);
+		gitWorktreeLoadTokens.set(data.sessionID, ++gitWorktreeLoadCounter);
+		applyGitWorktreeSelection(data.sessionID, {
+			sessionDirectory: data.sessionDirectory,
+			worktree: typeof data.worktree === "string" ? data.worktree : null,
+			directory: data.directory,
+		});
+	});
+
 	Server.OnEvent("message.part.updated").Connect((ev) => {
 		const data =
 			ev?.data && typeof ev.data === "object"
@@ -1142,6 +1379,8 @@ export default plugin.defineWindow((ctx) => {
 			loadCapabilities();
 			loadPushHealth();
 			loadApps();
+			const routed = Sessions.Routed();
+			if (routed) requestGitWorktreeSelection(routed.id, routed.directory);
 		} else {
 			mcpConnected = false;
 			rpcAgentGitLabel = "";
@@ -1157,8 +1396,9 @@ export default plugin.defineWindow((ctx) => {
 				loadCapabilities();
 				loadApps();
 			}
+			requestGitWorktreeSelection(session.id, session.directory);
 			if (Layout.PanelState("git", session.id) === "visible") {
-				gitView.loadForDirectory(session.directory);
+				loadGitForSession(session.id, session.directory);
 			}
 			if (activeTab === "provider") {
 				loadProvider(session.directory, providerSubTab);
@@ -1170,6 +1410,9 @@ export default plugin.defineWindow((ctx) => {
 	loadCapabilities();
 	loadPushHealth();
 	loadApps();
+	const initialRouted = Sessions.Routed();
+	if (initialRouted)
+		requestGitWorktreeSelection(initialRouted.id, initialRouted.directory);
 
 	ctx.AddCommand({
 		id: "open",
@@ -1230,8 +1473,9 @@ export default plugin.defineWindow((ctx) => {
 		render: (view, props) => {
 			const routed = Sessions.Routed();
 			const sessionId = props.sessionId ?? routed?.id;
-			const directory = props.directory ?? routed?.directory;
-			if (!sessionId || !directory) return null;
+			const sessionDirectory = props.directory ?? routed?.directory;
+			const directory = effectiveGitDirectory(sessionId, sessionDirectory);
+			if (!sessionId || !directory || !sessionDirectory) return null;
 			return ui.row({ gap: 2, align: "center" }, [
 				ui.iconButton({
 					icon: "branch",
@@ -1245,7 +1489,8 @@ export default plugin.defineWindow((ctx) => {
 							Layout.PanelState("git", sessionId) === "visible";
 						Layout.TogglePanel("git", { sessionId });
 						if (!wasVisible) {
-							gitView.loadForDirectory(directory, "changes");
+							loadGitForSession(sessionId, sessionDirectory, "changes");
+							requestGitWorktreeSelection(sessionId, sessionDirectory);
 						}
 						changed.Fire();
 					}),
@@ -5341,18 +5586,23 @@ export default plugin.defineWindow((ctx) => {
 		},
 		onFocus: (props) => {
 			if (props.directory) {
-				gitView.loadForDirectory(props.directory);
+				loadGitForSession(props.sessionId, props.directory);
+				requestGitWorktreeSelection(props.sessionId, props.directory);
 			}
 			gitView.focusActiveList();
 		},
 		render: (view, props) => {
+			const directory =
+				effectiveGitDirectory(props.sessionId, props.directory) ??
+				props.directory;
+			syncGitWorktreeContext(props.sessionId, props.directory);
 			const gitVersion = gitView.version();
 			return view.Memo(
 				"env-git-panel",
-				`${props.sessionId}:${props.directory}:${props.width}:${gitVersion}:${changed.Version()}`,
+				`${props.sessionId}:${props.directory}:${directory}:${props.width}:${gitVersion}:${changed.Version()}`,
 				() =>
 					ui.col({ w: "full", h: "full", fill: "bg-base" }, [
-						gitView.render(view, props.directory, props.width),
+						gitView.render(view, directory, props.width),
 					]),
 			);
 		},

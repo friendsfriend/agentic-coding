@@ -1,6 +1,12 @@
 import type { Rpc } from "@opencode/schema/rpc";
 import * as z from "zod/v4";
 
+const gitWorktreeSelectionOutput = z.strictObject({
+	sessionDirectory: z.string().min(1),
+	worktree: z.string().min(1).nullable(),
+	directory: z.string().min(1),
+});
+
 // Thin RPC pass-through for UiCapabilityApi so the Desktop GUI plugin stays
 // registry-derived without accessing credentials or constructing the server.
 export const uiCapabilityRpc = {
@@ -21,6 +27,19 @@ export const uiCapabilityRpc = {
 				result: z.unknown(),
 			}),
 		},
+		gitWorktree: {
+			input: z.strictObject({
+				sessionID: z.string().min(1),
+			}),
+			output: gitWorktreeSelectionOutput,
+		},
+		selectGitWorktree: {
+			input: z.strictObject({
+				sessionID: z.string().min(1),
+				path: z.string().min(1).nullable(),
+			}),
+			output: gitWorktreeSelectionOutput,
+		},
 	},
 	events: {
 		"git-activity": {
@@ -28,6 +47,14 @@ export const uiCapabilityRpc = {
 				active: z.boolean(),
 				label: z.string(),
 				source: z.enum(["user", "agent"]),
+			}),
+		},
+		"git-worktree": {
+			schema: z.strictObject({
+				sessionID: z.string().min(1),
+				sessionDirectory: z.string().min(1),
+				worktree: z.string().min(1).nullable(),
+				directory: z.string().min(1),
 			}),
 		},
 	},

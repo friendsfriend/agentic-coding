@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import type { Plugin } from "@opencode/plugin";
 import { createEnvironmentApi, resolveConnection } from "./src/client.ts";
 import {
@@ -5,6 +6,12 @@ import {
 	createCompletionWatches,
 	WatchRecoveryError,
 } from "./src/completion-watch.ts";
+import {
+	createGitWorktreeSelection,
+	worktreeCreationPath,
+	worktreeFamilyUnavailable,
+	worktreePathsFromResult,
+} from "./src/git-worktree.ts";
 import { createMcpEventWatch } from "./src/mcp-events.ts";
 import {
 	type PushHealthDiagnostics,
@@ -18,15 +25,40 @@ type Result = {
 	content?: unknown;
 	metadata?: Record<string, unknown>;
 };
+type ToolCall = { readonly sessionID: string; readonly signal?: AbortSignal };
 type Tool = {
 	name: string;
 	options?: { namespace?: string };
-	execute(input: unknown, context: { sessionID: string }): Promise<Result>;
+	execute(input: unknown, context: ToolCall): Promise<Result>;
 };
+type ToolRegistration = {
+	readonly name: string;
+	readonly description: string;
+	readonly input: Record<string, unknown>;
+	readonly output?: Record<string, unknown>;
+	readonly options?: { readonly namespace?: string };
+	execute(input: unknown, context: ToolCall): Promise<Result>;
+};
+type ToolEditor = {
+	list(): readonly (Tool & { id: string })[];
+	update(id: string, update: (tool: Tool) => void): void;
+	add?(tool: ToolRegistration): void;
+};
+type ToolAfterEvent = {
+	readonly tool: string;
+	readonly info?: { readonly name?: string };
+	readonly sessionID: string;
+	readonly input: unknown;
+} & (
+	| { readonly status: "completed"; readonly result: Result }
+	| { readonly status: "error"; readonly error?: unknown }
+);
 type Context = {
 	rpc?: Plugin.Context["rpc"];
 	options: Readonly<Record<string, unknown>>;
-	storage: CompletionHost["storage"] & { get(key: string): Promise<unknown> };
+	storage: CompletionHost["storage"] & {
+		get(key: string): Promise<unknown>;
+	};
 	experimental: {
 		automation: { delete(input: { automationID: string }): Promise<void> };
 	};
@@ -38,19 +70,29 @@ type Context = {
 			delivery: "queue";
 			resume: true;
 		}): Promise<unknown>;
+		get?(input: { sessionID: string }): Promise<
+			| {
+					location?: { directory?: string };
+			  }
+			| undefined
+		>;
 	};
 	event: {
 		subscribe(input: {
-			types: "session.deleted"[];
+			types: ("session.deleted" | "session.moved")[];
 			signal: AbortSignal;
-		}): AsyncIterable<{ type: string; data: { sessionID: string } }>;
+		}): AsyncIterable<{
+			type: string;
+			data: { sessionID: string; location?: { directory?: string } };
+		}>;
 	};
 	tool: {
 		transform(
-			callback: (editor: {
-				list(): readonly (Tool & { id: string })[];
-				update(id: string, update: (tool: Tool) => void): void;
-			}) => void,
+			callback: (editor: ToolEditor) => void,
+		): Promise<{ dispose(): Promise<void> }>;
+		hook?(
+			name: "execute.after",
+			callback: (event: ToolAfterEvent) => Promise<void> | void,
 		): Promise<{ dispose(): Promise<void> }>;
 	};
 };
@@ -155,6 +197,71 @@ export default {
 			string,
 			{ label: string; source: "user" | "agent" }
 		>();
+		const gitWorktreeKey = (sessionID: string) => `git-worktree/${sessionID}`;
+		const gitWorktreeSelection = createGitWorktreeSelection({
+			sessionDirectory: async (sessionID) => {
+				if (typeof context.session.get !== "function") return undefined;
+				try {
+					const session = await context.session.get({ sessionID });
+					const directory = session?.location?.directory;
+					return typeof directory === "string" && directory.trim()
+						? directory.trim()
+						: undefined;
+				} catch {
+					return undefined;
+				}
+			},
+			listWorktrees: async (directory, signal) => {
+				const result = await createEnvironmentApi(context.options).invoke(
+					"env_git_worktrees",
+					{ repository: directory, session: true },
+					signal ? { signal } : undefined,
+				);
+				if (worktreeFamilyUnavailable(result))
+					throw new Error("Worktree family is unavailable.");
+				return worktreePathsFromResult(result);
+			},
+			canonicalize: async (directory) => {
+				try {
+					return await realpath(directory);
+				} catch {
+					return directory;
+				}
+			},
+			load: async (sessionID) => {
+				if (typeof context.storage.get !== "function") return undefined;
+				try {
+					const value = await context.storage.get(gitWorktreeKey(sessionID));
+					return typeof value === "string" && value.trim()
+						? value.trim()
+						: undefined;
+				} catch {
+					return undefined;
+				}
+			},
+			save: async (sessionID, worktree) => {
+				const key = gitWorktreeKey(sessionID);
+				if (worktree) {
+					if (typeof context.storage.set === "function")
+						await context.storage.set(key, worktree);
+				} else if (typeof context.storage.remove === "function")
+					await context.storage.remove(key);
+			},
+			onChange: (sessionID, state) => emitGitWorktree(sessionID, state),
+		});
+		function emitGitWorktree(
+			sessionID: string,
+			state: {
+				readonly sessionDirectory: string;
+				readonly worktree: string | null;
+				readonly directory: string;
+			},
+		) {
+			if (!uiRpc || disposed) return;
+			void uiRpc.events
+				.emit("git-worktree", { sessionID, ...state })
+				.catch(() => {});
+		}
 		let gitOpCounter = 0;
 		const gitOpLabel = (
 			source: "user" | "agent",
@@ -223,6 +330,18 @@ export default {
 					}
 					return run();
 				},
+				gitWorktree: async ({ sessionID }, call) => {
+					const state = await gitWorktreeSelection.state(
+						sessionID,
+						call.signal,
+					);
+					if (!state) throw new Error("Session is unavailable.");
+					return state;
+				},
+				selectGitWorktree: async ({ sessionID, path }, call) =>
+					gitWorktreeSelection.set(sessionID, path, {
+						signal: call.signal,
+					}),
 			})
 			.catch(() => undefined);
 		let disposed = false;
@@ -317,11 +436,23 @@ export default {
 		const abort = new AbortController();
 		const events = (async () => {
 			for await (const event of context.event.subscribe({
-				types: ["session.deleted"],
+				types: ["session.deleted", "session.moved"],
 				signal: abort.signal,
 			})) {
-				if (event.type === "session.deleted")
+				if (event.type === "session.deleted") {
+					await gitWorktreeSelection.forget(event.data.sessionID);
 					await manager.remove(event.data.sessionID);
+				} else if (event.type === "session.moved") {
+					await gitWorktreeSelection.clear(event.data.sessionID);
+					try {
+						const state = await gitWorktreeSelection.state(
+							event.data.sessionID,
+						);
+						if (state) emitGitWorktree(event.data.sessionID, state);
+					} catch {
+						// The next UI read reconciles selection with the new directory.
+					}
+				}
 			}
 			if (!abort.signal.aborted)
 				throw new Error("Session lifecycle listener closed");
@@ -330,6 +461,7 @@ export default {
 			if (!abort.signal.aborted) fail("session-lifecycle");
 		});
 		let registration: { dispose(): Promise<void> };
+		let toolHookRegistration: { dispose(): Promise<void> } | undefined;
 		try {
 			registration = await context.tool.transform((editor) => {
 				for (const tool of editor.list()) {
@@ -387,10 +519,93 @@ export default {
 						};
 					});
 				}
+				editor.add?.({
+					name: "env_git_select_worktree",
+					description:
+						"Set the Git worktree shown by the Git panel for the current session. Only worktrees in the session directory's repository family are accepted. Omit path or pass an empty string to return to the session directory.",
+					input: {
+						type: "object",
+						properties: {
+							path: {
+								type: "string",
+								description:
+									"Absolute path of a worktree in the session directory's repository family, such as a directory returned by create_worktree or listed by env_git_worktrees.",
+							},
+						},
+						additionalProperties: false,
+					},
+					output: {
+						type: "object",
+						properties: {
+							directory: { type: "string" },
+							worktree: { type: ["string", "null"] },
+						},
+						required: ["directory", "worktree"],
+						additionalProperties: false,
+					},
+					options: { namespace: server },
+					async execute(input, call) {
+						const request =
+							input !== null && typeof input === "object"
+								? (input as Record<string, unknown>)
+								: {};
+						if (
+							request.path !== undefined &&
+							request.path !== null &&
+							typeof request.path !== "string"
+						)
+							throw new Error("path must be a string");
+						const path =
+							typeof request.path === "string" ? request.path.trim() : "";
+						const state = await gitWorktreeSelection.set(
+							call.sessionID,
+							path ? path : null,
+							{ signal: call.signal },
+						);
+						return {
+							output: {
+								directory: state.directory,
+								worktree: state.worktree,
+							},
+							content: state.worktree
+								? `Git panel worktree set to ${state.directory}.`
+								: `Git panel worktree reset to ${state.directory}.`,
+							metadata: {
+								directory: state.directory,
+								worktree: state.worktree,
+							},
+						};
+					},
+				});
 			});
+			if (typeof context.tool.hook === "function") {
+				toolHookRegistration = await context.tool.hook(
+					"execute.after",
+					async (event) => {
+						if (event.status !== "completed") return;
+						const tools = [event.info?.name, event.tool].filter(
+							(name): name is string =>
+								typeof name === "string" && name.length > 0,
+						);
+						const created = worktreeCreationPath({
+							tools,
+							input: event.input,
+							output: completionToolOutput(event.result),
+							metadata: event.result.metadata,
+						});
+						if (!created) return;
+						try {
+							await gitWorktreeSelection.set(event.sessionID, created);
+						} catch {
+							// Automatic selection stays inside the session directory's family.
+						}
+					},
+				);
+			}
 		} catch (error) {
 			disposed = true;
 			abort.abort();
+			await toolHookRegistration?.dispose().catch(() => {});
 			await Promise.all(sources.map((source) => source.close()));
 			await events.catch(() => {});
 			await uiRpc?.dispose().catch(() => {});
@@ -403,6 +618,7 @@ export default {
 			try {
 				await registration.dispose();
 			} finally {
+				await toolHookRegistration?.dispose().catch(() => {});
 				await Promise.all(sources.map((source) => source.close()));
 				await events.catch(() => {});
 				await uiRpc?.dispose().catch(() => {});

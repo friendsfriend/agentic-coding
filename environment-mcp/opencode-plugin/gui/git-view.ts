@@ -60,6 +60,12 @@ import {
 	validateRebasePlan,
 } from "./model";
 
+export interface GitWorktreeContext {
+	readonly sessionID: string;
+	readonly sessionDirectory: string;
+	readonly worktree: string | null;
+}
+
 export interface GitViewDeps {
 	readonly ctx: WindowContext;
 	readonly changed: ReturnType<WindowContext["CreateSignal"]>;
@@ -68,6 +74,11 @@ export interface GitViewDeps {
 		input?: Record<string, unknown>,
 		directory?: string,
 	) => Promise<{ ok: true; result: unknown } | { ok: false; error: string }>;
+	readonly selectWorktree: (
+		sessionID: string,
+		path: string | null,
+		directory?: string,
+	) => Promise<{ ok: true } | { ok: false; error: string }>;
 	readonly nextRequestId: () => string;
 }
 
@@ -83,6 +94,7 @@ interface PendingConfirmation {
 export interface GitViewController {
 	loadForDirectory(directory: string, tab?: GitSubTab): void;
 	setSubTab(tab: GitSubTab, directory: string): void;
+	setWorktreeContext(context: GitWorktreeContext | null): void;
 	setExternalGitBusy(label: string | null): void;
 	focusActiveList(): void;
 	summary(): GitStatusSummary | null;
@@ -121,8 +133,35 @@ interface KeyboardActionMenu {
 	selectedIndex: number;
 }
 
+function worktreeDisplayName(value: string | null | undefined): string {
+	const target = value?.trim() ?? "";
+	if (!target) return "Session";
+	const parts = target.split(/[\\/]/).filter(Boolean);
+	return parts.at(-1) ?? target;
+}
+
+function sameWorktreePath(left: string, right: string): boolean {
+	const normalize = (value: string) =>
+		value.trim().replace(/[\\/]+$/, "") || "/";
+	return normalize(left) === normalize(right);
+}
+
+function sameSelectedWorktree(
+	left: string | null | undefined,
+	right: string | null | undefined,
+): boolean {
+	if (!left || !right) return !left && !right;
+	return sameWorktreePath(left, right);
+}
+
 export function createGitView(deps: GitViewDeps): GitViewController {
-	const { ctx, changed, invokeCapability, nextRequestId } = deps;
+	const {
+		ctx,
+		changed,
+		invokeCapability: invokeCapabilityAt,
+		selectWorktree,
+		nextRequestId,
+	} = deps;
 	const Composer = ctx.GetService("Composer");
 	const Dialog = ctx.GetService("Dialog");
 	const Diff = ctx.GetService("Diff");
@@ -140,6 +179,16 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	let branchSubTab: GitBranchSubTab = "local";
 	let historySubTab: GitHistorySubTab = "commits";
 	let worktreeSubTab: GitWorktreeSubTab = "worktrees";
+	let worktreeSessionID = "";
+	let worktreeSessionDirectory = "";
+	let worktreeSelected: string | null = null;
+	let worktreeSelecting = false;
+
+	const invokeCapability: GitViewDeps["invokeCapability"] = (
+		name,
+		input,
+		directory,
+	) => invokeCapabilityAt(name, input, worktreeSessionDirectory || directory);
 
 	const activeItemKeys: Record<string, string> = {};
 	let keyboardMenu: KeyboardActionMenu | null = null;
@@ -747,6 +796,98 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		if (selectedFilePath) {
 			loadFileDiff(directory, selectedFilePath, diffSide);
 		}
+	}
+
+	function openWorktreeSelector(directory: string) {
+		if (busy || worktreeSelecting) return;
+		const sessionID = worktreeSessionID;
+		const sessionDirectory = worktreeSessionDirectory || directory;
+		const selected = worktreeSelected;
+		if (!sessionID || !sessionDirectory) return;
+		worktreeSelecting = true;
+		task.spawn(async () => {
+			try {
+				const res = await invokeCapability(
+					"env_git_worktrees",
+					{ repository: sessionDirectory, session: true },
+					sessionDirectory,
+				);
+				if (!res.ok) {
+					Toast.Error("Git", res.error || "Could not load worktrees.");
+					return;
+				}
+				if (worktreeSessionID !== sessionID) return;
+				const sessionOption = "__session_directory__";
+				const choices = parseGitWorktrees(res.result);
+				const options = [
+					{
+						value: sessionOption,
+						label: "Session directory",
+						description: sessionDirectory,
+						group: "Session",
+					},
+					...choices.map((wt) => {
+						const branch = wt.branch || (wt.detached ? "detached" : "worktree");
+						const tags = [
+							selected && sameWorktreePath(wt.path, selected)
+								? "selected"
+								: null,
+							sameWorktreePath(wt.path, sessionDirectory) ? "session" : null,
+							wt.main ? "main" : null,
+							wt.current ? "current" : null,
+						].filter((tag): tag is string => Boolean(tag));
+						return {
+							value: wt.path,
+							label: `${branch}${tags.length ? ` · ${tags.join(", ")}` : ""}`,
+							description: wt.path,
+							group: wt.main ? "Primary checkout" : "Linked worktrees",
+						};
+					}),
+				];
+				const picked = await Dialog.SelectAsync({
+					title: "Select Git worktree",
+					body: "Choose a worktree in this session directory's repository family. Search by branch or path.",
+					options,
+					value:
+						selected &&
+						choices.some((wt) => sameWorktreePath(wt.path, selected))
+							? selected
+							: sessionOption,
+					placeholder: "Search worktrees…",
+				});
+				if (picked === null || picked === undefined) return;
+				if (worktreeSessionID !== sessionID) return;
+				const liveSessionDirectory = worktreeSessionDirectory || directory;
+				if (
+					!liveSessionDirectory ||
+					!sameWorktreePath(liveSessionDirectory, sessionDirectory)
+				)
+					return;
+				const nextPath = picked === sessionOption ? null : picked;
+				if (sameSelectedWorktree(nextPath, worktreeSelected)) return;
+				const result = await selectWorktree(
+					sessionID,
+					nextPath,
+					liveSessionDirectory,
+				);
+				if (!result.ok) {
+					Toast.Error(
+						"Git",
+						result.error || "Could not select the Git worktree.",
+					);
+					return;
+				}
+				Toast.Success(
+					"Git",
+					nextPath
+						? `Git view switched to ${nextPath}.`
+						: "Git view switched to the session directory.",
+				);
+				focusActiveList();
+			} finally {
+				worktreeSelecting = false;
+			}
+		});
 	}
 
 	async function promptPassphrase(
@@ -5417,6 +5558,11 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		setSubTab(tab: GitSubTab, directory: string) {
 			switchSubTab(tab, directory);
 		},
+		setWorktreeContext(context: GitWorktreeContext | null) {
+			worktreeSessionID = context?.sessionID ?? "";
+			worktreeSessionDirectory = context?.sessionDirectory ?? "";
+			worktreeSelected = context?.worktree ?? null;
+		},
 		setExternalGitBusy,
 		focusActiveList,
 		summary() {
@@ -5424,7 +5570,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		},
 		version() {
 			const menuState = keyboardMenu ? `m:${keyboardMenu.selectedIndex}` : "";
-			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}:${menuState}:${busy ? "1" : "0"}:${externalBusyLabel}`;
+			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}:${menuState}:${busy ? "1" : "0"}:${externalBusyLabel}:${worktreeSessionID}:${worktreeSelected ?? ""}`;
 		},
 		render(view: View, directory: string, width: number): UiNode {
 			if (directory && directory !== loadedDirectory && !statusLoading) {
@@ -5450,6 +5596,22 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				},
 				[
 					ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+						ui.button({
+							key: "git-worktree-selector",
+							icon: "git-worktree",
+							text: worktreeDisplayName(
+								worktreeSelected ?? worktreeSessionDirectory,
+							),
+							label: "Select Git worktree",
+							help: worktreeSelected
+								? `Git worktree: ${worktreeSelected} — click to switch`
+								: `Session directory: ${worktreeSessionDirectory || directory} — click to switch worktree`,
+							size: "small",
+							variant: "ghost",
+							maxW: 180,
+							disabled: busy,
+							onPress: view.Handler(() => openWorktreeSelector(directory)),
+						}),
 						ui.badge({ text: branch, variant: "accent" }),
 						statusSummary
 							? statusSummary.clean
