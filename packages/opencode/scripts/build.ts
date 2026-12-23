@@ -83,26 +83,31 @@ async function compileBinary(target: TargetInfo) {
 	const directory = join(repoRoot, "packages", target.packageDirectory, "bin");
 	mkdirSync(directory, { recursive: true });
 	const outfile = join(directory, "environment-mcp");
-	const proc = Bun.spawn(
-		[
-			process.execPath,
-			"build",
-			"--compile",
-			join(repoRoot, "environment-mcp/src/cli.ts"),
-			"--outfile",
+	const result = await Bun.build({
+		entrypoints: [join(repoRoot, "environment-mcp/src/cli.ts")],
+		compile: {
+			target: target.bunTarget as never,
 			outfile,
-			`--target=${target.bunTarget}`,
-		],
-		{
-			cwd: repoRoot,
-			stdout: "inherit",
-			stderr: "inherit",
 		},
-	);
-	const code = await proc.exited;
-	if (code !== 0)
+		plugins: [
+			{
+				name: "strip-standalone-opentui",
+				setup(builder) {
+					builder.onLoad(
+						{ filter: /environment-mcp[/\\]src[/\\]ui[/\\]opentui\.ts$/ },
+						() => ({
+							contents:
+								'export async function runEnvironmentTui() { throw new Error("Standalone --ui mode is not included in the headless OpenCode plugin binary."); }\n',
+							loader: "ts",
+						}),
+					);
+				},
+			},
+		],
+	});
+	if (!result.success)
 		throw new Error(
-			`Failed to compile environment-mcp for ${target.target} (exit ${code})`,
+			`Failed to compile environment-mcp for ${target.target}:\n${result.logs.map(String).join("\n")}`,
 		);
 	chmodSync(outfile, 0o755);
 	return outfile;
