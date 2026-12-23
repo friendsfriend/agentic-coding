@@ -34,6 +34,10 @@ export type GitWorktree = {
 	current: boolean;
 	locked?: string;
 	prunable?: string;
+	/** Latest commit time for this worktree's HEAD, when Git can resolve it. */
+	updatedAt?: string;
+	/** The checked-out branch is reachable from the primary worktree's HEAD. */
+	merged?: boolean;
 };
 
 export type GitWorktrees = {

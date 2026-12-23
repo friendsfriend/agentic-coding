@@ -11,6 +11,8 @@ import {
 	worktreeCreationPath,
 	worktreeFamilyUnavailable,
 	worktreePathsFromResult,
+	worktreePrimaryPathFromResult,
+	worktreePrunePrompt,
 } from "./src/git-worktree.ts";
 import { createMcpEventWatch } from "./src/mcp-events.ts";
 import {
@@ -76,6 +78,12 @@ type Context = {
 			  }
 			| undefined
 		>;
+		create?(input: {
+			location: { directory: string };
+			title?: string;
+		}): Promise<{ id: string }>;
+		prompt?(input: { sessionID: string; text: string }): Promise<unknown>;
+		remove?(input: { sessionID: string }): Promise<unknown>;
 	};
 	event: {
 		subscribe(input: {
@@ -198,19 +206,22 @@ export default {
 			{ label: string; source: "user" | "agent" }
 		>();
 		const gitWorktreeKey = (sessionID: string) => `git-worktree/${sessionID}`;
+		const readSessionDirectory = async (
+			sessionID: string,
+		): Promise<string | undefined> => {
+			if (typeof context.session.get !== "function") return undefined;
+			try {
+				const session = await context.session.get({ sessionID });
+				const directory = session?.location?.directory;
+				return typeof directory === "string" && directory.trim()
+					? directory.trim()
+					: undefined;
+			} catch {
+				return undefined;
+			}
+		};
 		const gitWorktreeSelection = createGitWorktreeSelection({
-			sessionDirectory: async (sessionID) => {
-				if (typeof context.session.get !== "function") return undefined;
-				try {
-					const session = await context.session.get({ sessionID });
-					const directory = session?.location?.directory;
-					return typeof directory === "string" && directory.trim()
-						? directory.trim()
-						: undefined;
-				} catch {
-					return undefined;
-				}
-			},
+			sessionDirectory: readSessionDirectory,
 			listWorktrees: async (directory, signal) => {
 				const result = await createEnvironmentApi(context.options).invoke(
 					"env_git_worktrees",
@@ -231,21 +242,22 @@ export default {
 			load: async (sessionID) => {
 				if (typeof context.storage.get !== "function") return undefined;
 				try {
-					const value = await context.storage.get(gitWorktreeKey(sessionID));
-					return typeof value === "string" && value.trim()
-						? value.trim()
-						: undefined;
+					return await context.storage.get(gitWorktreeKey(sessionID));
 				} catch {
 					return undefined;
 				}
 			},
-			save: async (sessionID, worktree) => {
+			save: async (sessionID, snapshot) => {
 				const key = gitWorktreeKey(sessionID);
-				if (worktree) {
-					if (typeof context.storage.set === "function")
-						await context.storage.set(key, worktree);
-				} else if (typeof context.storage.remove === "function")
-					await context.storage.remove(key);
+				if (!snapshot.worktree && snapshot.recent.length === 0) {
+					if (typeof context.storage.remove === "function")
+						await context.storage.remove(key);
+				} else if (typeof context.storage.set === "function") {
+					await context.storage.set(key, {
+						worktree: snapshot.worktree,
+						recent: [...snapshot.recent],
+					});
+				}
 			},
 			onChange: (sessionID, state) => emitGitWorktree(sessionID, state),
 		});
@@ -255,6 +267,7 @@ export default {
 				readonly sessionDirectory: string;
 				readonly worktree: string | null;
 				readonly directory: string;
+				readonly recent: string[];
 			},
 		) {
 			if (!uiRpc || disposed) return;
@@ -342,6 +355,47 @@ export default {
 					gitWorktreeSelection.set(sessionID, path, {
 						signal: call.signal,
 					}),
+				pruneGitWorktrees: async ({ sessionID }, call) => {
+					const sessionDirectory = await readSessionDirectory(sessionID);
+					if (!sessionDirectory) throw new Error("Session is unavailable.");
+					const result = await createEnvironmentApi(context.options).invoke(
+						"env_git_worktrees",
+						{ repository: sessionDirectory, session: true },
+						{ signal: call.signal },
+					);
+					if (worktreeFamilyUnavailable(result))
+						throw new Error("Worktree family is unavailable.");
+					const primaryDirectory = worktreePrimaryPathFromResult(result);
+					if (!primaryDirectory)
+						throw new Error("Primary worktree is unavailable.");
+					if (
+						typeof context.session.create !== "function" ||
+						typeof context.session.prompt !== "function"
+					)
+						throw new Error("Agent session creation is unavailable.");
+					const created = await context.session.create({
+						location: { directory: primaryDirectory },
+						title: "Prune merged worktrees",
+					});
+					if (!created || typeof created.id !== "string" || !created.id)
+						throw new Error("Agent session was not created.");
+					try {
+						await context.session.prompt({
+							sessionID: created.id,
+							text: worktreePrunePrompt(primaryDirectory),
+						});
+					} catch (error) {
+						if (typeof context.session.remove === "function")
+							await context.session
+								.remove({ sessionID: created.id })
+								.catch(() => {});
+						throw error;
+					}
+					return {
+						sessionID: created.id,
+						directory: primaryDirectory,
+					};
+				},
 			})
 			.catch(() => undefined);
 		let disposed = false;

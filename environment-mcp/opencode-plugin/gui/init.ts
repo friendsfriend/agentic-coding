@@ -196,6 +196,7 @@ export default plugin.defineWindow((ctx) => {
 	const Server = ctx.GetService("Server");
 	const Sessions = ctx.GetService("Sessions");
 	const System = ctx.GetService("System");
+	const Tabs = ctx.GetService("Tabs");
 	const Toast = ctx.GetService("Toast");
 	const browserContract = Contracts.Use("browser");
 	const changed = ctx.CreateSignal();
@@ -628,10 +629,21 @@ export default plugin.defineWindow((ctx) => {
 		readonly sessionDirectory: string;
 		readonly worktree: string | null;
 		readonly directory: string;
+		readonly recent: readonly string[];
 	};
 	type GitWorktreeSelectionState = GitWorktreeRpcState & {
 		readonly sessionId: string;
 	};
+	function parseGitWorktreeRecent(value: unknown): string[] {
+		if (!Array.isArray(value)) return [];
+		const recent: string[] = [];
+		for (const entry of value) {
+			if (typeof entry !== "string") continue;
+			const trimmed = entry.trim();
+			if (trimmed && !recent.includes(trimmed)) recent.push(trimmed);
+		}
+		return recent;
+	}
 	const gitWorktreeSelections = new Map<string, GitWorktreeSelectionState>();
 	const gitWorktreeLoadTokens = new Map<string, number>();
 	const gitWorktreeEventVersions = new Map<string, number>();
@@ -669,11 +681,13 @@ export default plugin.defineWindow((ctx) => {
 				sessionID: sessionId,
 				sessionDirectory: state.sessionDirectory,
 				worktree: state.worktree,
+				recent: state.recent,
 			};
 		return {
 			sessionID: sessionId,
 			sessionDirectory,
 			worktree: null,
+			recent: [],
 		};
 	}
 
@@ -733,6 +747,7 @@ export default plugin.defineWindow((ctx) => {
 			sessionDirectory: state.sessionDirectory,
 			worktree: state.worktree,
 			directory: state.directory,
+			recent: [...state.recent],
 		};
 		gitWorktreeSelections.set(sessionId, next);
 		const fallback = next.sessionDirectory;
@@ -785,6 +800,7 @@ export default plugin.defineWindow((ctx) => {
 				sessionDirectory: body.sessionDirectory,
 				worktree: typeof body.worktree === "string" ? body.worktree : null,
 				directory: body.directory,
+				recent: parseGitWorktreeRecent(body.recent),
 			});
 		});
 	}
@@ -823,7 +839,43 @@ export default plugin.defineWindow((ctx) => {
 			sessionDirectory: body.sessionDirectory,
 			worktree: typeof body.worktree === "string" ? body.worktree : null,
 			directory: body.directory,
+			recent: parseGitWorktreeRecent(body.recent),
 		});
+		return { ok: true };
+	}
+
+	async function pruneGitWorktreesForSession(
+		sessionId: string,
+		directory?: string,
+	): Promise<{ ok: true } | { ok: false; error: string }> {
+		if (!Server.IsLive())
+			return { ok: false, error: "OpenCode server is offline." };
+		const res = await Server.RpcAsync(
+			UI_RPC,
+			"pruneGitWorktrees",
+			{ sessionID: sessionId },
+			rpcOptions(directory),
+		);
+		if (!res.ok)
+			return {
+				ok: false,
+				error: res.error ?? "Failed to start worktree prune.",
+			};
+		const body = unwrapRpcOutput(res.json) as
+			| { sessionID?: unknown; directory?: unknown }
+			| undefined;
+		if (
+			!body ||
+			typeof body.sessionID !== "string" ||
+			!body.sessionID ||
+			typeof body.directory !== "string"
+		)
+			return { ok: false, error: "Invalid worktree prune response." };
+		if (!Tabs.Open({ sessionId: body.sessionID, focus: true }))
+			return {
+				ok: false,
+				error: `Agent session ${body.sessionID} started, but its tab could not be opened.`,
+			};
 		return { ok: true };
 	}
 
@@ -832,6 +884,7 @@ export default plugin.defineWindow((ctx) => {
 		changed,
 		invokeCapability,
 		selectWorktree: selectGitWorktreeForSession,
+		pruneWorktrees: pruneGitWorktreesForSession,
 		nextRequestId,
 	});
 
@@ -1313,6 +1366,7 @@ export default plugin.defineWindow((ctx) => {
 						sessionDirectory?: unknown;
 						worktree?: unknown;
 						directory?: unknown;
+						recent?: unknown;
 					})
 				: undefined;
 		if (
@@ -1328,6 +1382,7 @@ export default plugin.defineWindow((ctx) => {
 			sessionDirectory: data.sessionDirectory,
 			worktree: typeof data.worktree === "string" ? data.worktree : null,
 			directory: data.directory,
+			recent: parseGitWorktreeRecent(data.recent),
 		});
 	});
 

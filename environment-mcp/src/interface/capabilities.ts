@@ -2510,7 +2510,7 @@ export function createCapabilities(deps: {
 		capability(
 			"env_git_worktrees",
 			"List repository worktrees",
-			"List bounded linked worktrees with branch, HEAD and main/current/locked/prunable state for one local repository.",
+			"List bounded linked worktrees with branch, HEAD and main/current/locked/prunable state, latest commit time and merged-into-primary state for one local repository.",
 			z.strictObject({
 				repository: localRepository,
 				session: sessionFlag,

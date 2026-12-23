@@ -1,8 +1,12 @@
 import path from "node:path";
 
-export type GitWorktreeSelectionState = {
-	readonly sessionDirectory: string;
+export type GitWorktreeSelectionSnapshot = {
 	readonly worktree: string | null;
+	readonly recent: string[];
+};
+
+export type GitWorktreeSelectionState = GitWorktreeSelectionSnapshot & {
+	readonly sessionDirectory: string;
 	readonly directory: string;
 };
 
@@ -13,8 +17,11 @@ export type GitWorktreeSelectionOptions = {
 		signal?: AbortSignal,
 	) => Promise<readonly string[]>;
 	readonly canonicalize?: (absolutePath: string) => Promise<string>;
-	readonly load?: (sessionID: string) => Promise<string | undefined>;
-	readonly save?: (sessionID: string, worktree: string | null) => Promise<void>;
+	readonly load?: (sessionID: string) => Promise<unknown>;
+	readonly save?: (
+		sessionID: string,
+		snapshot: GitWorktreeSelectionSnapshot,
+	) => Promise<void>;
 	readonly onChange?: (
 		sessionID: string,
 		state: GitWorktreeSelectionState,
@@ -37,6 +44,47 @@ function normalizeAbsolutePath(value: unknown): string | undefined {
 	return path.resolve(text);
 }
 
+function normalizeRecent(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	const recent: string[] = [];
+	for (const entry of value) {
+		const normalized = normalizeAbsolutePath(entry);
+		if (normalized && !recent.includes(normalized)) recent.push(normalized);
+	}
+	return recent;
+}
+
+function promoteRecent(recent: readonly string[], worktree: string): string[] {
+	const normalized = normalizeAbsolutePath(worktree);
+	if (!normalized) return normalizeRecent(recent);
+	return [
+		normalized,
+		...normalizeRecent(recent).filter((entry) => entry !== normalized),
+	];
+}
+
+function parseSelectionSnapshot(value: unknown): GitWorktreeSelectionSnapshot {
+	if (typeof value === "string") {
+		const worktree = normalizeAbsolutePath(value) ?? null;
+		return { worktree, recent: worktree ? [worktree] : [] };
+	}
+	const stored = record(value);
+	if (!stored) return { worktree: null, recent: [] };
+	const worktree = normalizeAbsolutePath(stored.worktree) ?? null;
+	const recent = normalizeRecent(stored.recent);
+	return {
+		worktree,
+		recent: worktree ? promoteRecent(recent, worktree) : recent,
+	};
+}
+
+function samePathList(left: readonly string[], right: readonly string[]) {
+	return (
+		left.length === right.length &&
+		left.every((entry, index) => entry === right[index])
+	);
+}
+
 export function worktreePathsFromResult(value: unknown): string[] {
 	const root = record(value);
 	const entries = root && Array.isArray(root.worktrees) ? root.worktrees : [];
@@ -44,6 +92,34 @@ export function worktreePathsFromResult(value: unknown): string[] {
 		const worktreePath = nonEmpty(record(entry)?.path);
 		return worktreePath ? [worktreePath] : [];
 	});
+}
+
+export function worktreePrimaryPathFromResult(
+	value: unknown,
+): string | undefined {
+	const root = record(value);
+	const entries = root && Array.isArray(root.worktrees) ? root.worktrees : [];
+	for (const entry of entries) {
+		const worktree = record(entry);
+		if (worktree?.main !== true) continue;
+		return nonEmpty(worktree.path);
+	}
+	return undefined;
+}
+
+export function worktreePrunePrompt(primaryDirectory: string): string {
+	return [
+		`You are pruning already-merged Git worktrees for the repository whose primary worktree is ${primaryDirectory}.`,
+		[
+			"Task:",
+			"1. Inspect the repository's worktrees and branches from the primary worktree.",
+			"2. Identify linked worktrees whose branches have already been merged and can be removed safely.",
+			"3. First suggest the list of worktrees to keep (always including the primary worktree) and the merged worktrees you propose removing, then ask the user to confirm.",
+			"4. Do not remove any worktree until the user explicitly confirms. If the user changes the keep list, honor it.",
+			"5. After confirmation, remove only the confirmed merged worktrees. Never remove the primary worktree, the current worktree, unmerged or locked worktrees, or worktrees with uncommitted changes. Leave branches intact unless the user asks otherwise.",
+		].join("\n"),
+		"Report the worktrees removed and the worktrees kept when finished.",
+	].join("\n\n");
 }
 
 export function worktreeFamilyUnavailable(value: unknown): boolean {
@@ -102,15 +178,45 @@ export function worktreeCreationPath(input: {
 export function createGitWorktreeSelection(
 	options: GitWorktreeSelectionOptions,
 ) {
-	const selected = new Map<string, string | null>();
+	type LoadedSelection = {
+		readonly snapshot: GitWorktreeSelectionSnapshot;
+		readonly version: number;
+		readonly historyReset: number;
+	};
+	type PendingLoad = {
+		readonly version: number;
+		readonly historyReset: number;
+		promise?: Promise<LoadedSelection>;
+	};
+	type MatchedRecent = {
+		readonly matched: string[];
+		readonly candidates: string[];
+	};
+	const selected = new Map<string, GitWorktreeSelectionSnapshot>();
 	const loaded = new Set<string>();
-	const loading = new Map<string, Promise<string | null>>();
+	const loading = new Map<string, PendingLoad>();
 	const versions = new Map<string, number>();
+	const historyResets = new Map<string, number>();
 	const writes = new Map<string, Promise<void>>();
+	const empty: GitWorktreeSelectionSnapshot = { worktree: null, recent: [] };
+
+	function cloneSnapshot(
+		snapshot: GitWorktreeSelectionSnapshot,
+	): GitWorktreeSelectionSnapshot {
+		return {
+			worktree: snapshot.worktree,
+			recent: [...snapshot.recent],
+		};
+	}
 
 	function bump(sessionID: string) {
 		const next = (versions.get(sessionID) ?? 0) + 1;
 		versions.set(sessionID, next);
+	}
+
+	function resetHistory(sessionID: string) {
+		const next = (historyResets.get(sessionID) ?? 0) + 1;
+		historyResets.set(sessionID, next);
 	}
 
 	async function canonicalPath(normalized: string): Promise<string> {
@@ -139,11 +245,10 @@ export function createGitWorktreeSelection(
 		);
 	}
 
-	async function matchFamily(
-		family: readonly string[],
+	function matchFamilyEntries(
+		entries: readonly { path: string; canonical: string }[],
 		canonicalCandidate: string,
-	): Promise<string | undefined> {
-		const entries = await canonicalFamily(family);
+	): string | undefined {
 		const matched = worktreePathInFamily(
 			entries.map((entry) => entry.canonical),
 			canonicalCandidate,
@@ -152,42 +257,58 @@ export function createGitWorktreeSelection(
 		return entries.find((entry) => entry.canonical === matched)?.path;
 	}
 
-	function loadSelection(sessionID: string): Promise<string | null> {
-		if (loaded.has(sessionID))
-			return Promise.resolve(selected.get(sessionID) ?? null);
-		const existing = loading.get(sessionID);
-		if (existing) return existing;
-		const started = versions.get(sessionID) ?? 0;
-		const pending = (async () => {
-			let stored: string | null = null;
-			if (options.load) {
-				try {
-					const normalized = normalizeAbsolutePath(
-						await options.load(sessionID),
-					);
-					stored = normalized ? await canonicalPath(normalized) : null;
-				} catch {
-					stored = null;
-				}
-			}
-			if (
-				(versions.get(sessionID) ?? 0) === started &&
-				!loaded.has(sessionID)
-			) {
-				selected.set(sessionID, stored);
-				loaded.add(sessionID);
-				return stored;
-			}
-			return loaded.has(sessionID) ? (selected.get(sessionID) ?? null) : null;
-		})().finally(() => {
-			loading.delete(sessionID);
-		});
-		loading.set(sessionID, pending);
-		return pending;
+	async function matchRecentEntries(
+		entries: readonly { path: string; canonical: string }[],
+		recent: readonly string[],
+	): Promise<string[]> {
+		const matches = await Promise.all(
+			recent.map(async (candidate) => {
+				const canonical = await canonicalPath(candidate);
+				return matchFamilyEntries(entries, canonical);
+			}),
+		);
+		const matched: string[] = [];
+		for (const entry of matches) {
+			if (entry && !matched.includes(entry)) matched.push(entry);
+		}
+		return matched;
 	}
 
-	async function persist(sessionID: string, value: string | null) {
+	function recentCandidates(
+		sessionID: string,
+		baseRecent: readonly string[],
+	): string[] {
+		return normalizeRecent([
+			...(selected.get(sessionID)?.recent ?? []),
+			...baseRecent,
+		]);
+	}
+
+	async function matchCurrentRecent(
+		sessionID: string,
+		entries: readonly { path: string; canonical: string }[],
+		baseRecent: readonly string[],
+		started: number,
+	): Promise<MatchedRecent | undefined> {
+		let candidates = recentCandidates(sessionID, baseRecent);
+		for (;;) {
+			const matched = await matchRecentEntries(entries, candidates);
+			if ((versions.get(sessionID) ?? 0) !== started) return undefined;
+			const latestCandidates = recentCandidates(sessionID, baseRecent);
+			if (!samePathList(latestCandidates, candidates)) {
+				candidates = latestCandidates;
+				continue;
+			}
+			return { matched, candidates };
+		}
+	}
+
+	async function persist(
+		sessionID: string,
+		snapshot: GitWorktreeSelectionSnapshot,
+	) {
 		if (!options.save) return;
+		const value = cloneSnapshot(snapshot);
 		const previous = writes.get(sessionID) ?? Promise.resolve();
 		const next = previous
 			.catch(() => {})
@@ -205,14 +326,124 @@ export function createGitWorktreeSelection(
 		await next;
 	}
 
-	function remember(sessionID: string, value: string | null) {
+	function remember(sessionID: string, snapshot: GitWorktreeSelectionSnapshot) {
 		bump(sessionID);
-		selected.set(sessionID, value);
+		selected.set(sessionID, cloneSnapshot(snapshot));
 		loaded.add(sessionID);
 	}
 
-	function fallback(sessionDirectory: string): GitWorktreeSelectionState {
-		return { sessionDirectory, worktree: null, directory: sessionDirectory };
+	function fallback(
+		sessionDirectory: string,
+		recent: readonly string[] = [],
+	): GitWorktreeSelectionState {
+		return {
+			sessionDirectory,
+			worktree: null,
+			directory: sessionDirectory,
+			recent: [...recent],
+		};
+	}
+
+	function stateFor(
+		sessionDirectory: string,
+		snapshot: GitWorktreeSelectionSnapshot,
+	): GitWorktreeSelectionState {
+		if (!snapshot.worktree) return fallback(sessionDirectory, snapshot.recent);
+		return {
+			sessionDirectory,
+			worktree: snapshot.worktree,
+			directory: snapshot.worktree,
+			recent: [...snapshot.recent],
+		};
+	}
+
+	function currentState(
+		sessionID: string,
+		sessionDirectory: string,
+	): GitWorktreeSelectionState {
+		return stateFor(sessionDirectory, selected.get(sessionID) ?? empty);
+	}
+
+	async function reconcileLoadedRecent(
+		sessionID: string,
+		sessionDirectory: string,
+		loadedSnapshot: GitWorktreeSelectionSnapshot,
+	) {
+		const current = selected.get(sessionID);
+		if (!current) return;
+		const mergedRecent = normalizeRecent([
+			...current.recent,
+			...loadedSnapshot.recent,
+		]);
+		if (samePathList(current.recent, mergedRecent)) return;
+		const nextSnapshot: GitWorktreeSelectionSnapshot = {
+			worktree: current.worktree,
+			recent: mergedRecent,
+		};
+		selected.set(sessionID, nextSnapshot);
+		const mergedState = stateFor(sessionDirectory, nextSnapshot);
+		await persist(sessionID, nextSnapshot);
+		const latest = selected.get(sessionID);
+		if (
+			latest &&
+			latest.worktree === nextSnapshot.worktree &&
+			samePathList(latest.recent, nextSnapshot.recent)
+		)
+			options.onChange?.(sessionID, mergedState);
+	}
+
+	function loadSelection(
+		sessionID: string,
+		sessionDirectory: string,
+	): Promise<LoadedSelection> {
+		if (loaded.has(sessionID)) {
+			const snapshot = selected.get(sessionID) ?? empty;
+			return Promise.resolve({
+				snapshot: cloneSnapshot(snapshot),
+				version: versions.get(sessionID) ?? 0,
+				historyReset: historyResets.get(sessionID) ?? 0,
+			});
+		}
+		const existing = loading.get(sessionID);
+		if (existing?.promise) return existing.promise;
+		const started = versions.get(sessionID) ?? 0;
+		const startedHistoryReset = historyResets.get(sessionID) ?? 0;
+		const entry: PendingLoad = {
+			version: started,
+			historyReset: startedHistoryReset,
+		};
+		const pending = (async (): Promise<LoadedSelection> => {
+			let snapshot: GitWorktreeSelectionSnapshot = empty;
+			if (options.load) {
+				try {
+					snapshot = parseSelectionSnapshot(await options.load(sessionID));
+				} catch {
+					snapshot = empty;
+				}
+			}
+			const normalized = cloneSnapshot(snapshot);
+			const currentVersion = versions.get(sessionID) ?? 0;
+			const currentHistoryReset = historyResets.get(sessionID) ?? 0;
+			if (currentVersion === started && !loaded.has(sessionID)) {
+				selected.set(sessionID, normalized);
+				loaded.add(sessionID);
+			} else if (
+				currentHistoryReset === startedHistoryReset &&
+				loaded.has(sessionID)
+			) {
+				await reconcileLoadedRecent(sessionID, sessionDirectory, normalized);
+			}
+			return {
+				snapshot: normalized,
+				version: started,
+				historyReset: startedHistoryReset,
+			};
+		})().finally(() => {
+			if (loading.get(sessionID) === entry) loading.delete(sessionID);
+		});
+		entry.promise = pending;
+		loading.set(sessionID, entry);
+		return pending;
 	}
 
 	return {
@@ -223,28 +454,106 @@ export function createGitWorktreeSelection(
 			const started = versions.get(sessionID) ?? 0;
 			const sessionDirectory = await options.sessionDirectory(sessionID);
 			if (!sessionDirectory) return undefined;
-			const stored = await loadSelection(sessionID);
-			if (!stored) return fallback(sessionDirectory);
-			const canonicalStored = await canonicalPath(stored);
-			let family: readonly string[];
+			const loadedResult = await loadSelection(sessionID, sessionDirectory);
+			if (
+				(versions.get(sessionID) ?? 0) !== started ||
+				loadedResult.version !== started
+			)
+				return currentState(sessionID, sessionDirectory);
+			const snapshot = loadedResult.snapshot;
+			if (!snapshot.worktree)
+				return fallback(sessionDirectory, snapshot.recent);
+			let entries: { path: string; canonical: string }[];
 			try {
-				family = await options.listWorktrees(sessionDirectory, signal);
+				entries = await canonicalFamily(
+					await options.listWorktrees(sessionDirectory, signal),
+				);
 			} catch {
-				return fallback(sessionDirectory);
+				if ((versions.get(sessionID) ?? 0) !== started)
+					return currentState(sessionID, sessionDirectory);
+				const latest = selected.get(sessionID);
+				return fallback(
+					sessionDirectory,
+					latest
+						? normalizeRecent([...latest.recent, ...snapshot.recent])
+						: snapshot.recent,
+				);
 			}
-			const kept = await matchFamily(family, canonicalStored);
+			if ((versions.get(sessionID) ?? 0) !== started)
+				return currentState(sessionID, sessionDirectory);
+			const canonicalStored = await canonicalPath(snapshot.worktree);
+			const kept = matchFamilyEntries(entries, canonicalStored);
 			if (!kept) {
 				if ((versions.get(sessionID) ?? 0) !== started)
-					return fallback(sessionDirectory);
-				remember(sessionID, null);
+					return currentState(sessionID, sessionDirectory);
+				let recent: string[] = [];
+				for (;;) {
+					const matched = await matchCurrentRecent(
+						sessionID,
+						entries,
+						snapshot.recent,
+						started,
+					);
+					if (!matched || (versions.get(sessionID) ?? 0) !== started)
+						return currentState(sessionID, sessionDirectory);
+					if (
+						!samePathList(
+							recentCandidates(sessionID, snapshot.recent),
+							matched.candidates,
+						)
+					)
+						continue;
+					recent = matched.matched;
+					break;
+				}
+				const nextSnapshot: GitWorktreeSelectionSnapshot = {
+					worktree: null,
+					recent,
+				};
+				remember(sessionID, nextSnapshot);
 				const committed = versions.get(sessionID) ?? 0;
-				await persist(sessionID, null);
-				const next = fallback(sessionDirectory);
+				await persist(sessionID, nextSnapshot);
+				const next = fallback(sessionDirectory, recent);
 				if ((versions.get(sessionID) ?? 0) === committed)
 					options.onChange?.(sessionID, next);
 				return next;
 			}
-			return { sessionDirectory, worktree: kept, directory: kept };
+			let recent: string[] = [];
+			for (;;) {
+				const matched = await matchCurrentRecent(
+					sessionID,
+					entries,
+					snapshot.recent,
+					started,
+				);
+				if (!matched || (versions.get(sessionID) ?? 0) !== started)
+					return currentState(sessionID, sessionDirectory);
+				if (
+					!samePathList(
+						recentCandidates(sessionID, snapshot.recent),
+						matched.candidates,
+					)
+				)
+					continue;
+				recent = promoteRecent(matched.matched, kept);
+				break;
+			}
+			if (
+				snapshot.worktree !== kept ||
+				!samePathList(snapshot.recent, recent)
+			) {
+				selected.set(sessionID, { worktree: kept, recent: [...recent] });
+				const committed = versions.get(sessionID) ?? 0;
+				await persist(sessionID, { worktree: kept, recent });
+				if ((versions.get(sessionID) ?? 0) !== committed)
+					return currentState(sessionID, sessionDirectory);
+			}
+			return {
+				sessionDirectory,
+				worktree: kept,
+				directory: kept,
+				recent,
+			};
 		},
 		async set(
 			sessionID: string,
@@ -264,54 +573,99 @@ export function createGitWorktreeSelection(
 			const sessionDirectory = await options.sessionDirectory(sessionID);
 			if (!sessionDirectory) throw new Error("Session is unavailable.");
 			ensureCurrent();
-			let next: GitWorktreeSelectionState;
-			if (candidate === null || candidate.trim() === "") {
-				remember(sessionID, null);
-				committed = versions.get(sessionID) ?? 0;
-				await persist(sessionID, null);
-				ensureCommitted();
-				next = fallback(sessionDirectory);
+			let snapshot: GitWorktreeSelectionSnapshot;
+			if (loaded.has(sessionID)) {
+				snapshot = selected.get(sessionID) ?? empty;
+			} else if (loading.has(sessionID)) {
+				snapshot = selected.get(sessionID) ?? empty;
 			} else {
-				const target = normalizeAbsolutePath(candidate);
-				if (!target) throw new Error("Worktree path must be absolute.");
-				const canonicalTarget = await canonicalPath(target);
+				const loadedResult = await loadSelection(sessionID, sessionDirectory);
 				ensureCurrent();
-				let family: readonly string[];
-				try {
-					family = await options.listWorktrees(
-						sessionDirectory,
-						callOptions.signal,
-					);
-				} catch {
-					throw new Error(
-						"Could not inspect the session directory's worktree family.",
-					);
-				}
-				ensureCurrent();
-				const kept = await matchFamily(family, canonicalTarget);
-				ensureCurrent();
-				if (!kept)
-					throw new Error(
-						"Worktree is not in the session directory's repository family.",
-					);
-				remember(sessionID, kept);
-				committed = versions.get(sessionID) ?? 0;
-				await persist(sessionID, kept);
-				ensureCommitted();
-				next = { sessionDirectory, worktree: kept, directory: kept };
+				snapshot = loadedResult.snapshot;
 			}
+			if (candidate === null || candidate.trim() === "") {
+				const latest = selected.get(sessionID) ?? snapshot;
+				const nextSnapshot: GitWorktreeSelectionSnapshot = {
+					worktree: null,
+					recent: [...latest.recent],
+				};
+				remember(sessionID, nextSnapshot);
+				committed = versions.get(sessionID) ?? 0;
+				await persist(sessionID, nextSnapshot);
+				ensureCommitted();
+				const next = fallback(sessionDirectory, nextSnapshot.recent);
+				options.onChange?.(sessionID, next);
+				return next;
+			}
+			const target = normalizeAbsolutePath(candidate);
+			if (!target) throw new Error("Worktree path must be absolute.");
+			const canonicalTarget = await canonicalPath(target);
+			ensureCurrent();
+			let entries: { path: string; canonical: string }[];
+			try {
+				entries = await canonicalFamily(
+					await options.listWorktrees(sessionDirectory, callOptions.signal),
+				);
+			} catch {
+				throw new Error(
+					"Could not inspect the session directory's worktree family.",
+				);
+			}
+			ensureCurrent();
+			const kept = matchFamilyEntries(entries, canonicalTarget);
+			ensureCurrent();
+			if (!kept)
+				throw new Error(
+					"Worktree is not in the session directory's repository family.",
+				);
+			let recent: string[] = [];
+			for (;;) {
+				const matched = await matchCurrentRecent(
+					sessionID,
+					entries,
+					snapshot.recent,
+					started,
+				);
+				ensureCurrent();
+				if (!matched)
+					throw new Error("Session changed while selecting a Git worktree.");
+				if (
+					!samePathList(
+						recentCandidates(sessionID, snapshot.recent),
+						matched.candidates,
+					)
+				)
+					continue;
+				recent = promoteRecent(matched.matched, kept);
+				break;
+			}
+			const nextSnapshot: GitWorktreeSelectionSnapshot = {
+				worktree: kept,
+				recent,
+			};
+			remember(sessionID, nextSnapshot);
+			committed = versions.get(sessionID) ?? 0;
+			await persist(sessionID, nextSnapshot);
+			ensureCommitted();
+			const next = stateFor(sessionDirectory, nextSnapshot);
 			options.onChange?.(sessionID, next);
 			return next;
 		},
 		async clear(sessionID: string) {
-			remember(sessionID, null);
-			await persist(sessionID, null);
+			resetHistory(sessionID);
+			const nextSnapshot: GitWorktreeSelectionSnapshot = {
+				worktree: null,
+				recent: [],
+			};
+			remember(sessionID, nextSnapshot);
+			await persist(sessionID, nextSnapshot);
 		},
 		async forget(sessionID: string) {
+			resetHistory(sessionID);
 			bump(sessionID);
 			selected.delete(sessionID);
 			loaded.delete(sessionID);
-			await persist(sessionID, null);
+			await persist(sessionID, empty);
 		},
 	};
 }

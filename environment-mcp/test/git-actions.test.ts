@@ -212,10 +212,17 @@ test("checkout and worktree removal refuse dirty or current worktrees", async ()
 				signal(),
 			),
 		).toMatchObject({ status: "completed" });
-		expect((await readGitWorktrees(repo, signal())).worktrees).toEqual([
+		const listed = await readGitWorktrees(repo, signal());
+		expect(listed.worktrees).toEqual([
 			expect.objectContaining({ path: repo, current: true, main: true }),
-			expect.objectContaining({ path: linked, current: false, main: false }),
+			expect.objectContaining({
+				path: linked,
+				current: false,
+				main: false,
+				merged: true,
+			}),
 		]);
+		expect(listed.worktrees[1]?.updatedAt).toBeString();
 		fs.writeFileSync(path.join(linked, "dirty.txt"), "dirty\n");
 		expect(
 			await service.run(

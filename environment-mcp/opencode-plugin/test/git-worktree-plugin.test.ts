@@ -8,6 +8,7 @@ type WorktreeState = {
 	readonly sessionDirectory: string;
 	readonly worktree: string | null;
 	readonly directory: string;
+	readonly recent: readonly string[];
 };
 
 test("server plugin selects, validates and auto-switches session worktrees", async () => {
@@ -27,7 +28,10 @@ test("server plugin selects, validates and auto-switches session worktrees", asy
 						repository: "/repo/main",
 						worktrees: familyUnavailable
 							? []
-							: family.map((path) => ({ path })),
+							: family.map((path, index) => ({
+									path,
+									...(index === 0 ? { main: true } : {}),
+								})),
 						...(familyUnavailable ? { note: "unavailable" } : {}),
 					},
 				}),
@@ -57,11 +61,17 @@ test("server plugin selects, validates and auto-switches session worktrees", asy
 					input: { sessionID: string; path: string | null },
 					context: { signal: AbortSignal },
 				): Promise<WorktreeState>;
+				pruneGitWorktrees(
+					input: { sessionID: string },
+					context: { signal: AbortSignal },
+				): Promise<{ sessionID: string; directory: string }>;
 		  }
 		| undefined;
 	let afterTool:
 		| ((event: Record<string, unknown>) => Promise<void> | void)
 		| undefined;
+	const createdSessions: Record<string, unknown>[] = [];
+	const promptedSessions: { sessionID: string; text: string }[] = [];
 	type Context = Parameters<typeof plugin.setup>[0];
 	const fake = {
 		options: { url: "http://127.0.0.1:45555", tokenFile },
@@ -102,6 +112,15 @@ test("server plugin selects, validates and auto-switches session worktrees", asy
 			async get() {
 				return { location: { directory: "/repo/main" } };
 			},
+			async create(input: Record<string, unknown>) {
+				createdSessions.push(input);
+				return { id: "prune-session" };
+			},
+			async prompt(input: { sessionID: string; text: string }) {
+				promptedSessions.push(input);
+				return {};
+			},
+			async remove() {},
 			async synthetic() {},
 		},
 		experimental: { automation: { async delete() {} } },
@@ -152,8 +171,12 @@ test("server plugin selects, validates and auto-switches session worktrees", asy
 			sessionDirectory: "/repo/main",
 			worktree: "/repo/wt",
 			directory: "/repo/wt",
+			recent: ["/repo/wt"],
 		});
-		expect(stored.get("git-worktree/s1")).toBe("/repo/wt");
+		expect(stored.get("git-worktree/s1")).toEqual({
+			worktree: "/repo/wt",
+			recent: ["/repo/wt"],
+		});
 		expect(events.at(-1)).toMatchObject({
 			name: "git-worktree",
 			payload: {
@@ -167,14 +190,33 @@ test("server plugin selects, validates and auto-switches session worktrees", asy
 			sessionDirectory: "/repo/main",
 			worktree: null,
 			directory: "/repo/main",
+			recent: ["/repo/wt"],
 		});
-		expect(stored.get("git-worktree/s1")).toBe("/repo/wt");
+		expect(stored.get("git-worktree/s1")).toEqual({
+			worktree: "/repo/wt",
+			recent: ["/repo/wt"],
+		});
 		familyUnavailable = false;
 		expect(await uiHandlers?.gitWorktree({ sessionID: "s1" }, call)).toEqual({
 			sessionDirectory: "/repo/main",
 			worktree: "/repo/wt",
 			directory: "/repo/wt",
+			recent: ["/repo/wt"],
 		});
+		expect(
+			await uiHandlers?.pruneGitWorktrees({ sessionID: "s1" }, call),
+		).toEqual({
+			sessionID: "prune-session",
+			directory: "/repo/main",
+		});
+		expect(createdSessions.at(-1)).toEqual({
+			location: { directory: "/repo/main" },
+			title: "Prune merged worktrees",
+		});
+		expect(promptedSessions.at(-1)?.sessionID).toBe("prune-session");
+		expect(promptedSessions.at(-1)?.text).toContain("/repo/main");
+		expect(promptedSessions.at(-1)?.text).toContain("worktrees to keep");
+		expect(promptedSessions.at(-1)?.text).toContain("confirm");
 		await expect(
 			tool?.execute({ path: "/elsewhere/wt" }, { sessionID: "s1" }),
 		).rejects.toThrow("repository family");
@@ -198,6 +240,7 @@ test("server plugin selects, validates and auto-switches session worktrees", asy
 		).toMatchObject({
 			worktree: "/repo/wt2",
 			directory: "/repo/wt2",
+			recent: ["/repo/wt2", "/repo/wt"],
 		});
 		await afterTool?.({
 			tool: "env_git_action",
@@ -236,6 +279,7 @@ test("server plugin selects, validates and auto-switches session worktrees", asy
 		).toMatchObject({
 			worktree: "/repo/wt3",
 			directory: "/repo/wt3",
+			recent: ["/repo/wt3", "/repo/wt2", "/repo/wt"],
 		});
 		expect(
 			await uiHandlers?.selectGitWorktree(
@@ -246,8 +290,12 @@ test("server plugin selects, validates and auto-switches session worktrees", asy
 			sessionDirectory: "/repo/main",
 			worktree: null,
 			directory: "/repo/main",
+			recent: ["/repo/wt3", "/repo/wt2", "/repo/wt"],
 		});
-		expect(stored.has("git-worktree/s1")).toBe(false);
+		expect(stored.get("git-worktree/s1")).toEqual({
+			worktree: null,
+			recent: ["/repo/wt3", "/repo/wt2", "/repo/wt"],
+		});
 	} finally {
 		await unload();
 		fetchMock.mockRestore();

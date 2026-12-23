@@ -59,11 +59,21 @@ import {
 	parseGitWriteOutcome,
 	validateRebasePlan,
 } from "./model";
+import {
+	buildWorktreeSelectorOptions,
+	filterWorktreeSelectorOptions,
+	initialWorktreeSelectorValue,
+	SESSION_WORKTREE_VALUE,
+	sameWorktreePath,
+	type WorktreeSelectorOption,
+	worktreeReason,
+} from "./worktree-selector";
 
 export interface GitWorktreeContext {
 	readonly sessionID: string;
 	readonly sessionDirectory: string;
 	readonly worktree: string | null;
+	readonly recent: readonly string[];
 }
 
 export interface GitViewDeps {
@@ -77,6 +87,10 @@ export interface GitViewDeps {
 	readonly selectWorktree: (
 		sessionID: string,
 		path: string | null,
+		directory?: string,
+	) => Promise<{ ok: true } | { ok: false; error: string }>;
+	readonly pruneWorktrees: (
+		sessionID: string,
 		directory?: string,
 	) => Promise<{ ok: true } | { ok: false; error: string }>;
 	readonly nextRequestId: () => string;
@@ -133,17 +147,28 @@ interface KeyboardActionMenu {
 	selectedIndex: number;
 }
 
+interface WorktreeSelectorState {
+	readonly sessionID: string;
+	readonly sessionDirectory: string;
+	readonly options: readonly WorktreeSelectorOption[];
+	readonly initialSelected: string | null;
+	active: string;
+}
+
+type WorktreeSelectorRow =
+	| { readonly kind: "header"; readonly key: string; readonly label: string }
+	| {
+			readonly kind: "option";
+			readonly key: string;
+			readonly option: WorktreeSelectorOption;
+	  }
+	| { readonly kind: "empty"; readonly key: string };
+
 function worktreeDisplayName(value: string | null | undefined): string {
 	const target = value?.trim() ?? "";
 	if (!target) return "Session";
 	const parts = target.split(/[\\/]/).filter(Boolean);
 	return parts.at(-1) ?? target;
-}
-
-function sameWorktreePath(left: string, right: string): boolean {
-	const normalize = (value: string) =>
-		value.trim().replace(/[\\/]+$/, "") || "/";
-	return normalize(left) === normalize(right);
 }
 
 function sameSelectedWorktree(
@@ -160,6 +185,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		changed,
 		invokeCapability: invokeCapabilityAt,
 		selectWorktree,
+		pruneWorktrees,
 		nextRequestId,
 	} = deps;
 	const Composer = ctx.GetService("Composer");
@@ -172,6 +198,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 
 	const fileFilterEditor = ctx.CreateEditor("");
 	const branchFilterEditor = ctx.CreateEditor("");
+	const worktreeSearchEditor = ctx.CreateEditor("");
 	const rebaseMsgEditor = ctx.CreateEditor("");
 
 	let loadedDirectory = "";
@@ -182,7 +209,12 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 	let worktreeSessionID = "";
 	let worktreeSessionDirectory = "";
 	let worktreeSelected: string | null = null;
+	let worktreeRecent: readonly string[] = [];
+	let worktreeSelector: WorktreeSelectorState | null = null;
+	let worktreeSelectorAttempt = 0;
 	let worktreeSelecting = false;
+	let worktreeSelectorCommitting = false;
+	let worktreePruning = false;
 
 	const invokeCapability: GitViewDeps["invokeCapability"] = (
 		name,
@@ -502,6 +534,23 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		}
 	});
 
+	worktreeSearchEditor.Changed.Connect(() => {
+		if (!worktreeSelector) return;
+		resolveWorktreeSelectorActive();
+		changed.Fire();
+	});
+
+	worktreeSearchEditor.KeyPressed.Connect((key) => {
+		if (!worktreeSelector) return;
+		const normalized = normalizeGitKeyName(key);
+		if (normalized === "ArrowDown" || normalized === "ArrowUp") {
+			moveWorktreeSelectorActive(normalized === "ArrowDown" ? 1 : -1);
+			changed.Fire();
+			return;
+		}
+		if (normalized === "Escape") closeWorktreeSelector();
+	});
+
 	function resetCherryPick() {
 		cherryAttempt += 1;
 		cherryDirectory = "";
@@ -798,75 +847,84 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		}
 	}
 
-	function openWorktreeSelector(directory: string) {
-		if (busy || worktreeSelecting) return;
-		const sessionID = worktreeSessionID;
-		const sessionDirectory = worktreeSessionDirectory || directory;
-		const selected = worktreeSelected;
-		if (!sessionID || !sessionDirectory) return;
-		worktreeSelecting = true;
+	function worktreeSelectorVisible(): WorktreeSelectorOption[] {
+		const selector = worktreeSelector;
+		if (!selector) return [];
+		return filterWorktreeSelectorOptions(
+			selector.options,
+			worktreeSearchEditor.Text(),
+		);
+	}
+
+	function resolveWorktreeSelectorActive() {
+		const selector = worktreeSelector;
+		if (!selector) return;
+		const visible = worktreeSelectorVisible();
+		if (visible.length === 0) {
+			selector.active = "";
+			return;
+		}
+		if (!visible.some((option) => option.value === selector.active))
+			selector.active = visible[0]?.value ?? "";
+	}
+
+	function moveWorktreeSelectorActive(delta: 1 | -1) {
+		const selector = worktreeSelector;
+		if (!selector) return;
+		const values = worktreeSelectorVisible().map((option) => option.value);
+		if (values.length === 0) {
+			selector.active = "";
+			return;
+		}
+		selector.active = stepListSelection(values, selector.active, delta);
+	}
+
+	function resetWorktreeSelectorState() {
+		worktreeSelector = null;
+		worktreeSearchEditor.SetText("");
+		worktreeSelectorAttempt += 1;
+	}
+
+	function dismissWorktreeSelector() {
+		resetWorktreeSelectorState();
+		if (!worktreeSelectorCommitting) worktreeSelecting = false;
+		changed.Fire();
+	}
+
+	function closeWorktreeSelector() {
+		resetWorktreeSelectorState();
+		if (Dialog.IsOpen("worktree-selector")) Dialog.Close();
+		if (!worktreeSelectorCommitting) worktreeSelecting = false;
+		changed.Fire();
+	}
+
+	function commitWorktreeSelector(value: string) {
+		const selector = worktreeSelector;
+		if (!selector || worktreeSelectorCommitting) return;
+		if (worktreeSessionID !== selector.sessionID) {
+			closeWorktreeSelector();
+			return;
+		}
+		const liveSessionDirectory = worktreeSessionDirectory;
+		if (
+			!liveSessionDirectory ||
+			!sameWorktreePath(liveSessionDirectory, selector.sessionDirectory)
+		) {
+			closeWorktreeSelector();
+			return;
+		}
+		const nextPath = value === SESSION_WORKTREE_VALUE ? null : value;
+		if (sameSelectedWorktree(nextPath, worktreeSelected)) {
+			closeWorktreeSelector();
+			return;
+		}
+		worktreeSelectorCommitting = true;
+		resetWorktreeSelectorState();
+		if (Dialog.IsOpen("worktree-selector")) Dialog.Close();
 		task.spawn(async () => {
 			try {
-				const res = await invokeCapability(
-					"env_git_worktrees",
-					{ repository: sessionDirectory, session: true },
-					sessionDirectory,
-				);
-				if (!res.ok) {
-					Toast.Error("Git", res.error || "Could not load worktrees.");
-					return;
-				}
-				if (worktreeSessionID !== sessionID) return;
-				const sessionOption = "__session_directory__";
-				const choices = parseGitWorktrees(res.result);
-				const options = [
-					{
-						value: sessionOption,
-						label: "Session directory",
-						description: sessionDirectory,
-						group: "Session",
-					},
-					...choices.map((wt) => {
-						const branch = wt.branch || (wt.detached ? "detached" : "worktree");
-						const tags = [
-							selected && sameWorktreePath(wt.path, selected)
-								? "selected"
-								: null,
-							sameWorktreePath(wt.path, sessionDirectory) ? "session" : null,
-							wt.main ? "main" : null,
-							wt.current ? "current" : null,
-						].filter((tag): tag is string => Boolean(tag));
-						return {
-							value: wt.path,
-							label: `${branch}${tags.length ? ` · ${tags.join(", ")}` : ""}`,
-							description: wt.path,
-							group: wt.main ? "Primary checkout" : "Linked worktrees",
-						};
-					}),
-				];
-				const picked = await Dialog.SelectAsync({
-					title: "Select Git worktree",
-					body: "Choose a worktree in this session directory's repository family. Search by branch or path.",
-					options,
-					value:
-						selected &&
-						choices.some((wt) => sameWorktreePath(wt.path, selected))
-							? selected
-							: sessionOption,
-					placeholder: "Search worktrees…",
-				});
-				if (picked === null || picked === undefined) return;
-				if (worktreeSessionID !== sessionID) return;
-				const liveSessionDirectory = worktreeSessionDirectory || directory;
-				if (
-					!liveSessionDirectory ||
-					!sameWorktreePath(liveSessionDirectory, sessionDirectory)
-				)
-					return;
-				const nextPath = picked === sessionOption ? null : picked;
-				if (sameSelectedWorktree(nextPath, worktreeSelected)) return;
 				const result = await selectWorktree(
-					sessionID,
+					selector.sessionID,
 					nextPath,
 					liveSessionDirectory,
 				);
@@ -885,9 +943,286 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 				);
 				focusActiveList();
 			} finally {
+				worktreeSelectorCommitting = false;
 				worktreeSelecting = false;
+				changed.Fire();
 			}
 		});
+	}
+
+	function openWorktreeSelector(directory: string) {
+		if (busy || worktreeSelecting) return;
+		const sessionID = worktreeSessionID;
+		const sessionDirectory = worktreeSessionDirectory || directory;
+		if (!sessionID || !sessionDirectory) return;
+		worktreeSelecting = true;
+		const attempt = ++worktreeSelectorAttempt;
+		task.spawn(async () => {
+			let opened = false;
+			try {
+				const res = await invokeCapability(
+					"env_git_worktrees",
+					{ repository: sessionDirectory, session: true },
+					sessionDirectory,
+				);
+				if (attempt !== worktreeSelectorAttempt) return;
+				if (!res.ok) {
+					Toast.Error("Git", res.error || "Could not load worktrees.");
+					return;
+				}
+				if (worktreeSessionID !== sessionID) return;
+				const liveSessionDirectory = worktreeSessionDirectory || directory;
+				if (
+					!liveSessionDirectory ||
+					!sameWorktreePath(liveSessionDirectory, sessionDirectory)
+				)
+					return;
+				const options = buildWorktreeSelectorOptions({
+					worktrees: parseGitWorktrees(res.result),
+					recent: worktreeRecent,
+					sessionDirectory: liveSessionDirectory,
+				});
+				const openedSelector: WorktreeSelectorState = {
+					sessionID,
+					sessionDirectory: liveSessionDirectory,
+					options,
+					initialSelected: worktreeSelected,
+					active: initialWorktreeSelectorValue(
+						options,
+						worktreeSelected,
+						liveSessionDirectory,
+					),
+				};
+				worktreeSelector = openedSelector;
+				worktreeSearchEditor.SetText("");
+				opened = true;
+				changed.Fire();
+				Dialog.Open("worktree-selector");
+				task.delay(0.03, () => {
+					if (
+						worktreeSelector === openedSelector &&
+						Dialog.IsOpen("worktree-selector")
+					)
+						worktreeSearchEditor.Focus();
+				});
+			} finally {
+				if (!opened && attempt === worktreeSelectorAttempt) {
+					worktreeSelecting = false;
+					changed.Fire();
+				}
+			}
+		});
+	}
+
+	function renderWorktreeSelectorDialog(view: View): UiNode {
+		const selector = worktreeSelector;
+		if (!selector) return ui.col({ w: "full", h: "full" });
+		const query = worktreeSearchEditor.Text();
+		const visible = filterWorktreeSelectorOptions(selector.options, query);
+		if (visible.length === 0) selector.active = "";
+		else resolveWorktreeSelectorActive();
+		const liveSelected =
+			worktreeSessionID === selector.sessionID
+				? worktreeSelected
+				: selector.initialSelected;
+		const hasRecent = visible.some((option) => option.group === "recent");
+		const rows: WorktreeSelectorRow[] = [];
+		let lastGroup = "";
+		for (const option of visible) {
+			if (option.group !== "session" && option.group !== lastGroup) {
+				rows.push({
+					kind: "header",
+					key: `header:${option.group}`,
+					label:
+						option.group === "recent"
+							? "Recent"
+							: hasRecent
+								? "Other worktrees"
+								: "Worktrees",
+				});
+			}
+			rows.push({
+				kind: "option",
+				key: `option:${option.value}`,
+				option,
+			});
+			lastGroup = option.group;
+		}
+		if (rows.length === 0) rows.push({ kind: "empty", key: "empty" });
+		const activeRowIndex = rows.findIndex(
+			(row) => row.kind === "option" && row.option.value === selector.active,
+		);
+		const listVersion = `${worktreeSearchEditor.Version()}:${selector.active}:${liveSelected ?? ""}:${worktreeSessionID}:${changed.Version()}`;
+		return ui.col({ w: "full", h: "full", minH: 0, gap: 8, px: 14, py: 14 }, [
+			ui.field({
+				key: "git-worktree-search",
+				editor: worktreeSearchEditor,
+				label: "Search worktrees",
+				placeholder: "Search worktrees by branch, path, or reason…",
+				icon: "magnifying-glass",
+				clearable: query.length > 0,
+				w: "full",
+				keys: ["ArrowUp", "ArrowDown", "Escape"],
+				onSubmit: view.Handler(() => {
+					const active = worktreeSelector?.active;
+					if (active) commitWorktreeSelector(active);
+				}),
+			}),
+			ui.listbox(
+				{
+					key: "git-worktree-listbox",
+					label: "Git worktrees",
+					direction: "col",
+					w: "full",
+					grow: 1,
+					minH: 0,
+					px: 4,
+					py: 4,
+					fill: "bg-weak",
+					border: "border-weak",
+					borderWidth: 1,
+					radius: 6,
+					clip: true,
+				},
+				[
+					ui.virtualList({
+						key: "git-worktree-selector-list",
+						w: "full",
+						grow: 1,
+						minH: 0,
+						count: rows.length,
+						estimatedRowHeight: 24,
+						version: listVersion,
+						rowKey: (index) => rows[index]?.key ?? String(index),
+						scrollToIndex: activeRowIndex >= 0 ? activeRowIndex : undefined,
+						renderRow: (index) => {
+							const row = rows[index];
+							if (!row) return ui.row({});
+							if (row.kind === "header") {
+								return ui.text(row.label, {
+									key: `git-wt-header-${row.key}`,
+									role: "heading",
+									size: 10,
+									weight: "semibold",
+									color: "text-weaker",
+									px: 6,
+									pt: 4,
+									pb: 1,
+								});
+							}
+							if (row.kind === "empty") {
+								return ui.row({ w: "full", py: 12, justify: "center" }, [
+									ui.text(
+										query.trim()
+											? "No matching worktrees."
+											: "No worktrees found.",
+										{ size: 12, color: "text-weak" },
+									),
+								]);
+							}
+							const option = row.option;
+							const isSession = option.path === null;
+							const isActive = option.value === selector.active;
+							const selectedNow = isSession
+								? !liveSelected ||
+									sameWorktreePath(liveSelected, selector.sessionDirectory)
+								: Boolean(
+										liveSelected &&
+											option.path &&
+											sameWorktreePath(option.path, liveSelected),
+									);
+							const tags: string[] = [];
+							if (selectedNow) tags.push("selected");
+							if (option.current) tags.push("current");
+							if (option.main) tags.push("main");
+							const accessible = [
+								option.label,
+								option.detail,
+								option.reason,
+								...tags,
+							]
+								.filter(Boolean)
+								.join(" · ");
+							return ui.option(
+								{
+									key: `git-wt-option-${option.value}`,
+									w: "full",
+									px: 6,
+									py: 2,
+									direction: "row",
+									align: "center",
+									gap: 6,
+									radius: 4,
+									selected: isActive,
+									fill: isActive ? "surface-selected" : undefined,
+									hover: isActive ? undefined : "surface-hover",
+									label: accessible,
+									help: accessible,
+									onPress: view.Handler(() =>
+										commitWorktreeSelector(option.value),
+									),
+								},
+								[
+									ui.icon(isSession ? "folder" : "git-worktree", {
+										size: 12,
+										color: selectedNow
+											? "accent"
+											: isActive
+												? "text-strong"
+												: "icon-weak",
+									}),
+									ui.text(option.label, {
+										size: 12,
+										weight: isActive || selectedNow ? "semibold" : "regular",
+										color:
+											isActive || selectedNow ? "text-strong" : "text-base",
+										truncate: true,
+										maxW: 150,
+									}),
+									ui.text(option.detail, {
+										size: 10,
+										mono: true,
+										color: "text-weaker",
+										truncate: true,
+										grow: 1,
+										minW: 0,
+									}),
+									option.reason
+										? ui.text(option.reason, {
+												size: 10,
+												color: option.merged ? "status-success" : "text-weaker",
+												truncate: true,
+												maxW: 190,
+											})
+										: null,
+									tags.length > 0
+										? ui.text(tags.join(" · "), {
+												size: 10,
+												color: selectedNow ? "accent" : "text-weak",
+												noWrap: true,
+											})
+										: null,
+								],
+							);
+						},
+					}),
+				],
+			),
+			ui.row({ w: "full", gap: 6, align: "center" }, [
+				ui.text(
+					query.trim().length > 0
+						? `${visible.length} of ${selector.options.length} results`
+						: `${selector.options.length} options`,
+					{ size: 10, color: "text-weaker" },
+				),
+				ui.spacer(),
+				ui.text("↑↓ move · ↵ select · esc close", {
+					size: 10,
+					mono: true,
+					color: "text-weaker",
+				}),
+			]),
+		]);
 	}
 
 	async function promptPassphrase(
@@ -2725,6 +3060,21 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		},
 	});
 
+	ctx.AddDialog({
+		id: "worktree-selector",
+		title: "Select Git worktree",
+		size: "x-large",
+		render: (view) =>
+			view.Memo(
+				"env-git-worktree-selector-dialog",
+				`${worktreeSearchEditor.Version()}:${worktreeSelector?.active ?? ""}:${worktreeSelector?.options.length ?? 0}:${worktreeSelected ?? ""}:${worktreeSessionID}:${changed.Version()}`,
+				() => renderWorktreeSelectorDialog(view),
+			),
+		onDismiss: () => {
+			dismissWorktreeSelector();
+		},
+	});
+
 	function openLocalBranchMenu(
 		directory: string,
 		branch: GitBranchInfo,
@@ -4375,6 +4725,34 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		]);
 	}
 
+	function startWorktreePrune(directory: string) {
+		if (busy || worktreePruning) return;
+		const sessionID = worktreeSessionID;
+		const sessionDirectory = worktreeSessionDirectory || directory;
+		if (!sessionID || !sessionDirectory) {
+			Toast.Error("Git", "Session is unavailable.");
+			return;
+		}
+		worktreePruning = true;
+		changed.Fire();
+		task.spawn(async () => {
+			try {
+				const result = await pruneWorktrees(sessionID, sessionDirectory);
+				if (!result.ok) {
+					Toast.Error("Git", result.error || "Could not start worktree prune.");
+					return;
+				}
+				Toast.Success(
+					"Git",
+					"Started an agent session to prune merged worktrees.",
+				);
+			} finally {
+				worktreePruning = false;
+				changed.Fire();
+			}
+		});
+	}
+
 	function promptAddWorktree(directory: string) {
 		if (busy) return;
 		task.spawn(async () => {
@@ -4624,6 +5002,17 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 						else promptAddRemote(directory);
 					}),
 				}),
+				worktreeSubTab === "worktrees"
+					? ui.iconButton({
+							icon: "trash",
+							label: "Prune merged worktrees",
+							help: "Prune merged worktrees with a new agent session…",
+							size: "small",
+							variant: "ghost",
+							disabled: busy || worktreePruning,
+							onPress: view.Handler(() => startWorktreePrune(directory)),
+						})
+					: null,
 				ui.iconButton({
 					icon: "refresh",
 					label: "Refresh",
@@ -4675,6 +5064,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 										worktrees.map((wt) => {
 											const label =
 												wt.branch || (wt.detached ? "detached" : "worktree");
+											const reason = worktreeReason(wt);
 											const navKey = `worktree:${wt.path}`;
 											const isActive = navKey === activeKey;
 											const rowKey = `git-wt-${wt.path}`;
@@ -4693,7 +5083,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 													fill: isActive ? "surface-selected" : undefined,
 													hover: isActive ? undefined : "surface-hover",
 													key: rowKey,
-													help: `${label} · ${wt.path}${wt.head ? ` (${wt.head.slice(0, 7)})` : ""}`,
+													help: `${label} · ${wt.path}${wt.head ? ` (${wt.head.slice(0, 7)})` : ""}${reason ? ` · ${reason}` : ""}`,
 													onHover: handleRowHover(view, "worktrees", navKey),
 													onPress: view.Handler(() => {
 														handleRowClick("worktrees", navKey, activeKey, () =>
@@ -4731,6 +5121,9 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 													wt.main
 														? ui.badge({ text: "main", variant: "neutral" })
 														: null,
+													wt.merged
+														? ui.badge({ text: "merged", variant: "success" })
+														: null,
 													wt.locked
 														? ui.badge({ text: "locked", variant: "warning" })
 														: null,
@@ -4745,6 +5138,16 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 														grow: 1,
 														minW: 0,
 													}),
+													reason
+														? ui.text(reason, {
+																size: 10,
+																color: wt.merged
+																	? "status-success"
+																	: "text-weaker",
+																truncate: true,
+																maxW: 190,
+															})
+														: null,
 													wt.head
 														? ui.text(wt.head.slice(0, 7), {
 																size: 10,
@@ -5562,6 +5965,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 			worktreeSessionID = context?.sessionID ?? "";
 			worktreeSessionDirectory = context?.sessionDirectory ?? "";
 			worktreeSelected = context?.worktree ?? null;
+			worktreeRecent = context?.recent ?? [];
 		},
 		setExternalGitBusy,
 		focusActiveList,
@@ -5570,7 +5974,7 @@ export function createGitView(deps: GitViewDeps): GitViewController {
 		},
 		version() {
 			const menuState = keyboardMenu ? `m:${keyboardMenu.selectedIndex}` : "";
-			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}:${menuState}:${busy ? "1" : "0"}:${externalBusyLabel}:${worktreeSessionID}:${worktreeSelected ?? ""}`;
+			return `${fileFilterEditor.Version()}:${branchFilterEditor.Version()}:${menuState}:${busy ? "1" : "0"}:${worktreePruning ? "1" : "0"}:${externalBusyLabel}:${worktreeSessionID}:${worktreeSelected ?? ""}`;
 		},
 		render(view: View, directory: string, width: number): UiNode {
 			if (directory && directory !== loadedDirectory && !statusLoading) {

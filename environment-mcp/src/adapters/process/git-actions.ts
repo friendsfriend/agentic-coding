@@ -985,6 +985,55 @@ export async function readGitWorktrees(
 			worktrees.push(entry);
 			if (worktrees.length >= 100) break;
 		}
+		const primary = worktrees.find((entry) => entry.main);
+		const heads = [
+			...new Set(
+				worktrees.flatMap((entry) => (entry.head ? [entry.head] : [])),
+			),
+		];
+		const [headTimes, mergedRefs] = await Promise.all([
+			heads.length
+				? capture(
+						root,
+						["show", "-s", "--no-patch", "--format=%H%x00%cI", ...heads],
+						signal,
+						5000,
+					)
+				: Promise.resolve(undefined),
+			primary
+				? capture(
+						primary.path,
+						[
+							"for-each-ref",
+							"--merged=HEAD",
+							"--format=%(refname:short)",
+							"refs/heads",
+						],
+						signal,
+						5000,
+					)
+				: Promise.resolve(undefined),
+		]);
+		const commitTimes = new Map<string, string>();
+		if (headTimes && !headTimes.timedOut) {
+			for (const line of headTimes.stdout.split("\n")) {
+				const [head = "", at = ""] = line.split("\0");
+				if (head && at && Number.isFinite(Date.parse(at)))
+					commitTimes.set(head, at);
+			}
+		}
+		const merged = new Set<string>();
+		if (mergedRefs && !mergedRefs.timedOut) {
+			for (const line of mergedRefs.stdout.split("\n")) {
+				if (line.trim()) merged.add(line.trim());
+			}
+		}
+		for (const entry of worktrees) {
+			const updatedAt = entry.head ? commitTimes.get(entry.head) : undefined;
+			if (updatedAt) entry.updatedAt = updatedAt;
+			if (!entry.main && entry.branch && merged.has(entry.branch))
+				entry.merged = true;
+		}
 		worktrees.sort((left, right) => {
 			if (left.current !== right.current) return left.current ? -1 : 1;
 			return left.path.localeCompare(right.path);

@@ -111,7 +111,6 @@ function ignored(path: string): boolean {
 	return (
 		normalized.includes("/node_modules/") ||
 		normalized.includes("/dist/") ||
-		normalized.includes("/gui/") ||
 		normalized.includes("/src/generated/") ||
 		normalized.includes("/test/") ||
 		normalized.endsWith("/src/generated")

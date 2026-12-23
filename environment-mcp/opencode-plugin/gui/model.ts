@@ -202,6 +202,8 @@ export interface GitWorktreeInfo {
 	readonly current: boolean;
 	readonly locked?: string;
 	readonly prunable?: string;
+	readonly updatedAt?: string;
+	readonly merged?: boolean;
 }
 
 export interface GitRemoteInfo {
@@ -1396,6 +1398,7 @@ export function parseGitWorktrees(payload: unknown): GitWorktreeInfo[] {
 		const branch = asString(rec.branch);
 		const locked = asString(rec.locked);
 		const prunable = asString(rec.prunable);
+		const updatedAt = asString(rec.updatedAt);
 		worktrees.push({
 			path,
 			...(head ? { head } : {}),
@@ -1406,6 +1409,8 @@ export function parseGitWorktrees(payload: unknown): GitWorktreeInfo[] {
 			current: rec.current === true,
 			...(locked ? { locked } : {}),
 			...(prunable ? { prunable } : {}),
+			...(updatedAt ? { updatedAt } : {}),
+			...(rec.merged === true ? { merged: true } : {}),
 		});
 	}
 	return worktrees;

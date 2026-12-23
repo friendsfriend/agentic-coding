@@ -286,10 +286,16 @@ describe("environment-mcp gui model", () => {
 						bare: false,
 						main: true,
 						current: true,
+						updatedAt: "2026-12-23T10:00:00.000Z",
+						merged: true,
 					},
 				],
-			})[0]?.current,
-		).toBe(true);
+			})[0],
+		).toMatchObject({
+			current: true,
+			updatedAt: "2026-12-23T10:00:00.000Z",
+			merged: true,
+		});
 		expect(
 			parseGitRemotes({
 				remotes: [{ name: "origin", fetchUrl: "git@github.com:org/repo.git" }],
