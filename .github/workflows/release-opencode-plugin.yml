@@ -1,0 +1,129 @@
+name: Release OpenCode Plugin
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish prebuilt plugin branch/tag and GitHub Release assets
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  npm_config_registry: https://registry.npmjs.org/
+  NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+  BUN_INSTALL_REGISTRY: https://registry.npmjs.org/
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: |
+          for dir in \
+            environment-mcp \
+            environment-mcp/opencode-plugin \
+            opencode/plugin/agent-tree \
+            opencode/plugin/developer-review \
+            opencode/plugin/events \
+            opencode/plugin/vim \
+            packages/opencode; do
+            bun install --cwd "$dir" --frozen-lockfile --registry https://registry.npmjs.org/
+          done
+
+      - name: Type-check and lint
+        run: |
+          bun run --cwd packages/opencode type-check
+          bun run --cwd packages/opencode lint
+
+      - name: Build all targets
+        run: |
+          bun packages/opencode/scripts/build.ts \
+            --target darwin-arm64 \
+            --target darwin-x64 \
+            --target linux-arm64 \
+            --target linux-x64
+
+      - name: Run package tests
+        run: |
+          bun test --cwd packages/opencode
+
+      - name: Stage release artifacts
+        run: |
+          bun packages/opencode/scripts/pack.ts \
+            --skip-build \
+            --all-targets \
+            --repository "${{ github.repository }}"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-plugin-release
+          path: |
+            pack/environment-mcp-*
+            pack/SHA256SUMS.txt
+            pack/release-checksums.json
+            pack/manifest.json
+
+      - name: Publish GitHub plugin branch, tag, and Release
+        if: ${{ inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(bun -e 'console.log(JSON.parse(await Bun.file("packages/opencode/package.json").text()).version)')"
+          TAG="opencode-v${VERSION}"
+
+          # Build an orphan commit containing only the prebuilt plugin package
+          STAGE_GIT="$(mktemp -d)"
+          cp -R pack/plugin/. "$STAGE_GIT/"
+          git -C "$STAGE_GIT" init -b plugin
+          git -C "$STAGE_GIT" config user.name "github-actions[bot]"
+          git -C "$STAGE_GIT" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$STAGE_GIT" add -A
+          git -C "$STAGE_GIT" commit -m "Release @agentic-coding/opencode ${TAG}"
+          git -C "$STAGE_GIT" tag -f "$TAG"
+          git -C "$STAGE_GIT" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git -C "$STAGE_GIT" push --force origin plugin
+          git -C "$STAGE_GIT" push --force origin "refs/tags/${TAG}"
+
+          NOTES=$(cat <<EOF
+          Prebuilt \`@agentic-coding/opencode\` (${TAG}) for OpenCode V2 (no Bun runtime or npm registry required).
+
+          ### Install in OpenCode
+          \`\`\`sh
+          # Auto-updating latest release:
+          opencode plugin add 'github:${{ github.repository }}#plugin'
+
+          # Pinned release:
+          opencode plugin add 'github:${{ github.repository }}#${TAG}'
+          \`\`\`
+          EOF
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber \
+              pack/environment-mcp-darwin-arm64 \
+              pack/environment-mcp-darwin-x64 \
+              pack/environment-mcp-linux-arm64 \
+              pack/environment-mcp-linux-x64 \
+              pack/SHA256SUMS.txt
+            gh release edit "$TAG" --title "@agentic-coding/opencode ${TAG}" --notes "$NOTES"
+          else
+            gh release create "$TAG" \
+              pack/environment-mcp-darwin-arm64 \
+              pack/environment-mcp-darwin-x64 \
+              pack/environment-mcp-linux-arm64 \
+              pack/environment-mcp-linux-x64 \
+              pack/SHA256SUMS.txt \
+              --title "@agentic-coding/opencode ${TAG}" \
+              --notes "$NOTES"
+          fi

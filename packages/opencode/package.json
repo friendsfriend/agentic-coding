@@ -1,0 +1,46 @@
+{
+	"name": "@agentic-coding/opencode",
+	"version": "0.1.0",
+	"description": "OpenCode hybrid plugin with embedded workflow assets and a self-contained Environment MCP binary",
+	"license": "MIT",
+	"type": "module",
+	"exports": {
+		".": "./dist/server.js",
+		"./server": "./dist/server.js",
+		"./tui": "./dist/tui.js",
+		"./gui-experimental": "./gui/plugin.toml",
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"dist",
+		"gui",
+		"README.md"
+	],
+	"scripts": {
+		"build": "bun scripts/build.ts",
+		"dev": "bun scripts/dev.ts",
+		"install-local": "bun scripts/install.ts",
+		"pack": "bun scripts/pack.ts",
+		"type-check": "bun scripts/generate-assets.ts && tsc --noEmit",
+		"lint": "biome check .",
+		"test": "bun test"
+	},
+	"peerDependencies": {
+		"effect": "^4.0.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.4.6",
+		"@opencode/client": "2.6.6",
+		"@opencode/plugin": "2.6.6",
+		"@opencode/schema": "2.6.6",
+		"@opencode/theme": "2.6.6",
+		"@opentui/core": "0.9.9",
+		"@opentui/solid": "0.9.9",
+		"@types/bun": "1.4.4",
+		"diff": "9.0.0",
+		"effect": "4.1.0",
+		"solid-js": "1.9.17",
+		"typescript": "7.0.2",
+		"zod": "4.4.3"
+	}
+}

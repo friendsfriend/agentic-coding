@@ -1,0 +1,18 @@
+{
+	"name": "@agentic-coding/environment-mcp-linux-arm64",
+	"version": "0.1.0",
+	"description": "Self-contained Environment MCP binary for linux arm64",
+	"license": "MIT",
+	"os": ["linux"],
+	"cpu": ["arm64"],
+	"bin": {
+		"environment-mcp": "bin/environment-mcp"
+	},
+	"exports": {
+		".": "./package.json",
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"bin/environment-mcp"
+	]
+}

@@ -34,21 +34,6 @@ To link only the OpenCode assets (`agent/`, `skills/`, `plugins/`, and
 This cleans up stale repo-owned symlinks, does not install dependencies, and does
 not configure the bridge or TUI plugins.
 
-The globally linked [Kotlin and Java development skill](skills/kotlin-and-java-development/SKILL.md)
-describes when to use native IntelliJ inspections. The
-[IntelliJ MCP server plugin](plugins/intellij-mcp.ts) exposes connect and
-disconnect tools in OpenCode V2. Connect from the root of
-the Git checkout or worktree and approve starting IDEA in OpenCode only for a
-project you trust. It requires Python 3.9+ and IntelliJ IDEA
-with headless MCP support installed in `/Applications`. It starts its own IDEA
-process with temporary state and registers the native `lint_files` tool for that
-OpenCode location. Disconnect stops the owned process and removes the MCP server.
-No per-project MCP configuration is needed.
-
-OpenCode connects through an authenticated loopback proxy that exposes only
-`lint_files` for the selected checkout. IDEA's separate native loopback listener
-is unauthenticated and reachable by other local processes while IDEA is running.
-
 Stow also links the automatically loaded
 [`agent-prompts` server plugin](plugins/agent-prompts.ts). By default all agents
 shipped in `agent/` keep OpenCode's current built-in prompt for the selected
