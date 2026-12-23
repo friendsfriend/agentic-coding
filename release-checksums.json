@@ -1,0 +1,11 @@
+{
+  "version": "0.1.0",
+  "repository": "friendsfriend/agentic-coding",
+  "tag": "opencode-v0.1.0",
+  "sha256": {
+    "environment-mcp-darwin-arm64": "fa36b8c533b816ac88faca78a5de49ab3046df244eb2b8f326bb24bc3f78e0a4",
+    "environment-mcp-darwin-x64": "b6f7e590556929da513ad8a863ecebf2524d3669211a2c4a32a700b50b6c60c8",
+    "environment-mcp-linux-arm64": "d2411fb7b69f2bf2f3beeb643427ea57404d2018fcbb3b3eda1f7f3d611fb2fd",
+    "environment-mcp-linux-x64": "0e923e83f869f1149d00779c754b486dcccfd4493bdf5017de0b7bb4b9818c30"
+  }
+}
