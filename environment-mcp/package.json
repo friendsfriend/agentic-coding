@@ -15,15 +15,15 @@
 		"type-check": "tsc --noEmit"
 	},
 	"dependencies": {
-		"@modelcontextprotocol/server": "2.4.0",
-		"@opentui/core": "0.9.13",
-		"zod": "4.4.3"
+		"@modelcontextprotocol/server": "2.6.0",
+		"@opentui/core": "0.9.19",
+		"zod": "4.6.7"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.4",
-		"@modelcontextprotocol/client": "2.4.0",
-		"@types/bun": "1.4.4",
-		"typescript": "7.0.2"
+		"@biomejs/biome": "2.6.12",
+		"@modelcontextprotocol/client": "2.6.0",
+		"@types/bun": "1.5.0",
+		"typescript": "7.1.2"
 	},
 	"exports": {
 		"./ui": {

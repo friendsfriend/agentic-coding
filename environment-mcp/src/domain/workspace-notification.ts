@@ -28,5 +28,4 @@ export const notificationSnapshotSchema = z.object({
 });
 export type WorkspaceNotice = z.output<typeof notificationSchema>;
 export type NotificationSignal =
-	| { type: "changed" }
-	| { type: "live"; notice: WorkspaceNotice };
+	{ type: "changed" } | { type: "live"; notice: WorkspaceNotice };

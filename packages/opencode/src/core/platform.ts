@@ -1,8 +1,5 @@
 export type SupportedTarget =
-	| "darwin-arm64"
-	| "darwin-x64"
-	| "linux-arm64"
-	| "linux-x64";
+	"darwin-arm64" | "darwin-x64" | "linux-arm64" | "linux-x64";
 
 export type TargetInfo = {
 	readonly target: SupportedTarget;

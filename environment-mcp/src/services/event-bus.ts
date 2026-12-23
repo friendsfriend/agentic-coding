@@ -18,8 +18,7 @@ export type EnvironmentSnapshotEvent = {
 };
 
 export type EnvironmentStreamEvent =
-	| EnvironmentEvent
-	| EnvironmentSnapshotEvent;
+	EnvironmentEvent | EnvironmentSnapshotEvent;
 
 type Subscriber = {
 	repositories: readonly string[];

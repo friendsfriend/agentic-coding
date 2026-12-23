@@ -61,13 +61,7 @@ export function fieldsFromSchema(schema: JsonSchema): UiField[] {
 }
 
 export type EnvironmentUiView =
-	| "loading"
-	| "list"
-	| "form"
-	| "running"
-	| "traces"
-	| "result"
-	| "error";
+	"loading" | "list" | "form" | "running" | "traces" | "result" | "error";
 export type UiTraceSummary = {
 	traceId: string;
 	root: string;

@@ -182,11 +182,7 @@ export type GitStashes = {
 };
 
 export type GitRebaseTodoAction =
-	| "pick"
-	| "reword"
-	| "squash"
-	| "fixup"
-	| "drop";
+	"pick" | "reword" | "squash" | "fixup" | "drop";
 
 export type GitRebaseTodoEntry = {
 	action: GitRebaseTodoAction;

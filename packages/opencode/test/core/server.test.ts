@@ -325,7 +325,7 @@ test("valid environment runtime registers MCP bridge, loads env server plugin, a
 		const bridge = harness.mcpServers.get("environment-mcp");
 		expect(bridge).toBeDefined();
 		expect(bridge?.type).toBe("local");
-		expect((bridge?.command as string[])[0]).toBe(binary);
+		expect((bridge?.command as string[] | undefined)?.[0]).toBe(binary);
 		expect(harness.getReloadCount()).toBe(1);
 		expect(harness.tools.map((tool) => tool.name)).toContain(
 			"env_git_select_worktree",

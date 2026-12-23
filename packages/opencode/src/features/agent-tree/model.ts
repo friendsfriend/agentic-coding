@@ -8,12 +8,7 @@ export interface AgentSession {
 }
 
 export type Status =
-	| "attention"
-	| "idle"
-	| "working"
-	| "completed"
-	| "failed"
-	| "interrupted";
+	"attention" | "idle" | "working" | "completed" | "failed" | "interrupted";
 
 export interface AgentRow {
 	id: string;

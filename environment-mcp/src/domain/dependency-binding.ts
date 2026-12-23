@@ -19,8 +19,7 @@ export class DependencyBindingRefusal extends Error {
 }
 
 export type ContainerInspection =
-	| { status: "absent" }
-	| { status: "present"; document: unknown };
+	{ status: "absent" } | { status: "present"; document: unknown };
 export interface ContainerInspectionPort {
 	inspect(
 		binding: DockerServiceBinding,

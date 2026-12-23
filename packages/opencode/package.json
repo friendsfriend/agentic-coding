@@ -1,6 +1,6 @@
 {
 	"name": "@agentic-coding/opencode",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"description": "OpenCode hybrid plugin with embedded workflow assets and a self-contained Environment MCP binary",
 	"license": "MIT",
 	"type": "module",
@@ -28,19 +28,19 @@
 		"effect": "^4.0.0"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.4.6",
-		"@opencode/client": "2.6.6",
-		"@opencode/plugin": "2.6.6",
-		"@opencode/schema": "2.6.6",
-		"@opencode/theme": "2.6.6",
-		"@opentui/core": "0.9.9",
-		"@opentui/keymap": "0.9.9",
-		"@opentui/solid": "0.9.9",
-		"@types/bun": "1.4.4",
+		"@biomejs/biome": "2.6.12",
+		"@opencode/client": "2.6.7",
+		"@opencode/plugin": "2.6.7",
+		"@opencode/schema": "2.6.7",
+		"@opencode/theme": "2.6.7",
+		"@opentui/core": "0.9.19",
+		"@opentui/keymap": "0.9.19",
+		"@opentui/solid": "0.9.19",
+		"@types/bun": "1.5.0",
 		"diff": "9.0.0",
 		"effect": "4.1.0",
 		"solid-js": "1.9.17",
-		"typescript": "7.0.2",
-		"zod": "4.4.3"
+		"typescript": "7.1.2",
+		"zod": "4.6.7"
 	}
 }

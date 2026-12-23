@@ -6,12 +6,12 @@ End users running OpenCode do **not** need Bun installed and do **not** need an 
 
 ## What is bundled
 
-| Surface | Entry / export | Contents |
-| --- | --- | --- |
-| Server plugin | `.` / `./server` (`dist/server.js`) | Embedded agents (`orchestrator`, `reviewer`), embedded skills (`opencode/skills/*`), `review_git`, `create_worktree`/`list_worktrees`/`remove_worktree`/`move_session`/`start_agent`, `developer_review`, and Environment MCP runtime + dynamic MCP bridge + completion/worktree server integration |
-| TUI plugin | `./tui` (`dist/tui.js`) | `agent-tree`, `events`, `vim`, `environment`, and `developer-review` over shared `src/ui/` primitives |
-| Experimental GUI | `./gui-experimental` (`gui/plugin.toml`) | Environment MCP Git/provider/telemetry views, worktree selector, and Developer Review inline/sidebar/maximized diff UI |
-| Environment MCP binary | GitHub Release asset (verified by SHA-256) or local build | Self-contained `environment-mcp-{darwin-arm64,darwin-x64,linux-arm64,linux-x64}` binary (no Bun required) |
+| Surface                | Entry / export                                            | Contents                                                                                                                                                                                                                                                                                            |
+| ---------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server plugin          | `.` / `./server` (`dist/server.js`)                       | Embedded agents (`orchestrator`, `reviewer`), embedded skills (`opencode/skills/*`), `review_git`, `create_worktree`/`list_worktrees`/`remove_worktree`/`move_session`/`start_agent`, `developer_review`, and Environment MCP runtime + dynamic MCP bridge + completion/worktree server integration |
+| TUI plugin             | `./tui` (`dist/tui.js`)                                   | `agent-tree`, `events`, `vim`, `environment`, and `developer-review` over shared `src/ui/` primitives                                                                                                                                                                                               |
+| Experimental GUI       | `./gui-experimental` (`gui/plugin.toml`)                  | Environment MCP Git/provider/telemetry views, worktree selector, and Developer Review inline/sidebar/maximized diff UI                                                                                                                                                                              |
+| Environment MCP binary | GitHub Release asset (verified by SHA-256) or local build | Self-contained `environment-mcp-{darwin-arm64,darwin-x64,linux-arm64,linux-x64}` binary (no Bun required)                                                                                                                                                                                           |
 
 ## Package architecture
 
@@ -42,7 +42,7 @@ Install the prebuilt plugin directly from GitHub with OpenCode's built-in plugin
 opencode plugin add 'github:friendsfriend/agentic-coding#plugin'
 
 # Or pin to a specific release tag:
-opencode plugin add 'github:friendsfriend/agentic-coding#opencode-v0.2.0'
+opencode plugin add 'github:friendsfriend/agentic-coding#opencode-v0.2.1'
 ```
 
 When Environment MCP user configuration (`~/.config/environment-mcp/{config.json,environments.json}`) is present, the plugin downloads the matching `environment-mcp-<os>-<arch>` binary once from the pinned GitHub Release, verifies its SHA-256 checksum against `release-checksums.json`, and caches it under `$XDG_CACHE_HOME/agentic-coding/bin/`.
@@ -82,32 +82,32 @@ Recommended `~/.config/opencode/cli.json`:
 
 ```json
 {
-  "theme": {
-    "name": "catppuccin"
-  },
-  "diffs": {
-    "wrap": "word",
-    "fullscreen": true,
-    "source": "turn",
-    "view": "auto"
-  },
-  "session": {
-    "sidebar": "auto",
-    "scrollbar": true,
-    "thinking": "hide",
-    "image_preview": true,
-    "verbosity": "medium"
-  },
-  "animations": true,
-  "tabs": {
-    "layout": "vertical",
-    "mode": "on",
-    "scope": "cwd",
-    "indicators": "status"
-  },
-  "keybinds": {
-    "session.terminal": "<leader>shift+t"
-  }
+	"theme": {
+		"name": "catppuccin"
+	},
+	"diffs": {
+		"wrap": "word",
+		"fullscreen": true,
+		"source": "turn",
+		"view": "auto"
+	},
+	"session": {
+		"sidebar": "auto",
+		"scrollbar": true,
+		"thinking": "hide",
+		"image_preview": true,
+		"verbosity": "medium"
+	},
+	"animations": true,
+	"tabs": {
+		"layout": "vertical",
+		"mode": "on",
+		"scope": "cwd",
+		"indicators": "status"
+	},
+	"keybinds": {
+		"session.terminal": "<leader>shift+t"
+	}
 }
 ```
 
@@ -115,18 +115,18 @@ Recommended `~/.config/opencode/cli.json`:
 
 You can rebind any plugin command in `cli.json` under `keybinds`:
 
-| Command ID | Surface | Default keybind |
-| --- | --- | --- |
-| `environment.open` | Environment MCP TUI | `<leader>v` |
-| `environment.gitSession` | Environment MCP Git session | `<leader>shift+g` |
-| `environment.issuesSession` | Environment MCP Issues session | — |
-| `environment.changesSession` | Environment MCP Changes session | — |
-| `agent-tree.focus` | Agent tree sidebar | `ctrl+a` |
-| `agent-tree.expand` | Agent tree expand/collapse | — |
-| `events.refresh` | Events panel refresh | — |
-| `vim.open` | External editor (`$VISUAL`/`$EDITOR`) | — |
-| `developer-review.open` | Developer review panel | — |
-| `developer-review.refresh` | Developer review refresh | — |
+| Command ID                   | Surface                               | Default keybind   |
+| ---------------------------- | ------------------------------------- | ----------------- |
+| `environment.open`           | Environment MCP TUI                   | `<leader>v`       |
+| `environment.gitSession`     | Environment MCP Git session           | `<leader>shift+g` |
+| `environment.issuesSession`  | Environment MCP Issues session        | —                 |
+| `environment.changesSession` | Environment MCP Changes session       | —                 |
+| `agent-tree.focus`           | Agent tree sidebar                    | `ctrl+a`          |
+| `agent-tree.expand`          | Agent tree expand/collapse            | —                 |
+| `events.refresh`             | Events panel refresh                  | —                 |
+| `vim.open`                   | External editor (`$VISUAL`/`$EDITOR`) | —                 |
+| `developer-review.open`      | Developer review panel                | —                 |
+| `developer-review.refresh`   | Developer review refresh              | —                 |
 
 Host built-in terminal commands (do not duplicate in plugins): `session.terminal` ("New terminal", unbound by default — recommended `"<leader>shift+t"` above), `terminal.toggle` (`<leader>t`), `terminal.select` (`<leader>down`), `terminal.close` (`<leader>up`).
 
@@ -152,29 +152,29 @@ Pass options by using the object form in `opencode.json`:
 
 ```json
 {
-  "plugins": [
-    {
-      "package": "github:friendsfriend/agentic-coding#plugin",
-      "options": {
-        "environmentMcp": true,
-        "developerReview": true
-      }
-    }
-  ]
+	"plugins": [
+		{
+			"package": "github:friendsfriend/agentic-coding#plugin",
+			"options": {
+				"environmentMcp": true,
+				"developerReview": true
+			}
+		}
+	]
 }
 ```
 
-| Option | Default | Description |
-| --- | --- | --- |
-| `environmentMcp` | `true` | Set to `false` to disable Environment MCP runtime, bridge, and TUI surface |
-| `developerReview` | `true` | Set to `false` to disable the `developer_review` tool and TUI surface |
-| `configDir` | `~/.config/environment-mcp` | Override Environment MCP configuration directory |
-| `stateDir` | `~/.local/state/environment-mcp` | Override Environment MCP runtime state directory |
-| `port` | `38471` | Loopback port for the Environment MCP server |
-| `url` | `http://127.0.0.1:<port>` | Loopback base URL |
-| `server` | `environment-mcp` | MCP namespace name |
-| `tokenFile` | — | Explicit private bearer token file override |
-| `binary` | — | Explicit `environment-mcp` executable path (or set `ENVIRONMENT_MCP_BINARY`) |
+| Option            | Default                          | Description                                                                  |
+| ----------------- | -------------------------------- | ---------------------------------------------------------------------------- |
+| `environmentMcp`  | `true`                           | Set to `false` to disable Environment MCP runtime, bridge, and TUI surface   |
+| `developerReview` | `true`                           | Set to `false` to disable the `developer_review` tool and TUI surface        |
+| `configDir`       | `~/.config/environment-mcp`      | Override Environment MCP configuration directory                             |
+| `stateDir`        | `~/.local/state/environment-mcp` | Override Environment MCP runtime state directory                             |
+| `port`            | `38471`                          | Loopback port for the Environment MCP server                                 |
+| `url`             | `http://127.0.0.1:<port>`        | Loopback base URL                                                            |
+| `server`          | `environment-mcp`                | MCP namespace name                                                           |
+| `tokenFile`       | —                                | Explicit private bearer token file override                                  |
+| `binary`          | —                                | Explicit `environment-mcp` executable path (or set `ENVIRONMENT_MCP_BINARY`) |
 
 ## Local development, packaging, and GitHub releases
 

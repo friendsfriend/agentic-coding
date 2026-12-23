@@ -1,11 +1,7 @@
 import type { OperationRecord } from "./operation.ts";
 
 export type TaskWireStatus =
-	| "working"
-	| "input_required"
-	| "completed"
-	| "failed"
-	| "cancelled";
+	"working" | "input_required" | "completed" | "failed" | "cancelled";
 
 export type TaskSource = Pick<
 	OperationRecord,

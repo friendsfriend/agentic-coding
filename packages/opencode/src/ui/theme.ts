@@ -8,12 +8,7 @@ export interface TuiColors {
 }
 
 export type SemanticTone =
-	| "success"
-	| "error"
-	| "warning"
-	| "info"
-	| "muted"
-	| "normal";
+	"success" | "error" | "warning" | "info" | "muted" | "normal";
 
 export interface SemanticTextTheme {
 	readonly text: {

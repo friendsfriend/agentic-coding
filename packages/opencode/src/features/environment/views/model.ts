@@ -555,8 +555,7 @@ export type ConfigurationApplyResult = {
 };
 
 export type ConfigurationMutationResult =
-	| ConfigurationPreview
-	| ConfigurationApplyResult;
+	ConfigurationPreview | ConfigurationApplyResult;
 
 export type ContainerStatsEntry = {
 	container: string;
@@ -799,11 +798,7 @@ export type TelemetrySnapshot = {
 };
 
 export type EnvironmentTab =
-	| "applications"
-	| "libraries"
-	| "infrastructure"
-	| "history"
-	| "services";
+	"applications" | "libraries" | "infrastructure" | "history" | "services";
 
 export type EnvironmentView =
 	| "table"

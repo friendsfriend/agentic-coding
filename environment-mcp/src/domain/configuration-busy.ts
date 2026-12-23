@@ -1,9 +1,7 @@
 import { OperationRefusal } from "./operation.ts";
 
 export type ConfigurationBlocker =
-	| "active-work"
-	| "owned-workloads"
-	| "concurrent-invocations";
+	"active-work" | "owned-workloads" | "concurrent-invocations";
 
 export class ConfigurationBusyRefusal extends OperationRefusal {
 	constructor(

@@ -103,8 +103,7 @@ export type ConfigurationApplyResult = {
 };
 
 export type ConfigurationMutationResult =
-	| ConfigurationPreview
-	| ConfigurationApplyResult;
+	ConfigurationPreview | ConfigurationApplyResult;
 
 /** A write refusal with an explicitly sanitized repository diagnostic. */
 export class ConfigurationRepositoryRefusal extends OperationRefusal {

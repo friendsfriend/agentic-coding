@@ -1252,6 +1252,39 @@ export function registerDeveloperReviewGui(ctx: WindowCtx) {
 		if (targetId) loadPending(targetId, event.directory);
 	});
 
+	Server.OnEvent("message.part.updated").Connect((event) => {
+		const data =
+			event?.data && typeof event.data === "object"
+				? (event.data as {
+						part?: {
+							type?: unknown;
+							tool?: unknown;
+							sessionID?: unknown;
+							state?: {
+								status?: unknown;
+								metadata?: { reviewID?: unknown };
+							};
+						};
+					})
+				: undefined;
+		const part = data?.part;
+		if (part?.type !== "tool" || part.state?.status !== "running") {
+			return;
+		}
+		const isReviewPart =
+			part.tool === "developer_review" ||
+			typeof part.state?.metadata?.reviewID === "string";
+		if (!isReviewPart) return;
+		const routed = Sessions.Routed();
+		const targetId =
+			typeof part.sessionID === "string" ? part.sessionID : routed?.id;
+		if (!targetId) return;
+		const state = getState(targetId);
+		if (!state.review && !state.loading) {
+			loadPending(targetId, event.directory);
+		}
+	});
+
 	Sessions.RoutedChanged.Connect((session) => {
 		recordSessionVisit(session);
 		if (session) loadPending(session.id, session.directory);
@@ -1336,7 +1369,7 @@ export function registerDeveloperReviewGui(ctx: WindowCtx) {
 					return;
 				}
 			}
-			if (hasReview && Boolean(st.expandedReviewId)) {
+			if (hasReview && st.expandedReviewId) {
 				st.maximized = true;
 				changed.Fire();
 				return;
@@ -3875,7 +3908,7 @@ export function registerDeveloperReviewGui(ctx: WindowCtx) {
 
 			if (state.panelOverlay?.kind === "browser") {
 				const tab = Browser.Get(state.panelOverlay.tabId);
-				if (!tab || !tab.IsOpen()) {
+				if (!tab?.IsOpen()) {
 					state.panelOverlay = null;
 					return null;
 				}

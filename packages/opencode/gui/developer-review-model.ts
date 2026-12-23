@@ -27,10 +27,7 @@ export interface ReviewAnnotation {
 }
 
 export type ReviewStatus =
-	| "pending"
-	| "accepted"
-	| "changes_requested"
-	| "cancelled";
+	"pending" | "accepted" | "changes_requested" | "cancelled";
 
 export interface ReviewStats {
 	readonly files: number;
@@ -503,7 +500,7 @@ export function stepFeedbackTarget(
 
 	if (direction === 1) {
 		const firstInFile = targets.findIndex((t) => t.path === currentPath);
-		const idx = firstInFile >= 0 ? firstInFile : 0;
+		const idx = Math.max(firstInFile, 0);
 		const target = targets[idx];
 		return target ? { target, index: idx } : null;
 	}
@@ -555,7 +552,7 @@ export function stepNavTarget(
 
 	if (direction === 1) {
 		const firstInFile = targets.findIndex((t) => t.path === currentPath);
-		const idx = firstInFile >= 0 ? firstInFile : 0;
+		const idx = Math.max(firstInFile, 0);
 		const target = targets[idx];
 		return target ? { target, index: idx } : null;
 	}

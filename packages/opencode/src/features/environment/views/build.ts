@@ -1,9 +1,5 @@
 export type BuildStepStatus =
-	| "running"
-	| "done"
-	| "cached"
-	| "error"
-	| "canceled";
+	"running" | "done" | "cached" | "error" | "canceled";
 
 export type BuildStep = {
 	readonly id: string;
