@@ -3,12 +3,14 @@ import { parseAgentMarkdown, parseSkillMarkdown } from "./core/assets.ts";
 import {
 	type Cleanup,
 	createCleanupChain,
+	defaultDesignReview,
 	defaultDeveloperReview,
 	defaultEnvironmentMcp,
 	withOptions,
 } from "./core/cleanup.ts";
 import { embeddedAgents, embeddedSkills } from "./core/generated/assets.ts";
 import { ensureEnvironmentRuntime, runtimeDiagnostic } from "./core/runtime.ts";
+import designReview from "./features/design-review/server.ts";
 import developerReview from "./features/developer-review/server.ts";
 import environmentServer from "./features/environment/server.ts";
 import reviewGit from "./features/review-git/server.ts";
@@ -151,6 +153,8 @@ export default Plugin.define({
 			await composeSetup(worktree.setup, context, cleanups);
 			if (defaultDeveloperReview(context.options))
 				await composeSetup(developerReview.setup, context, cleanups);
+			if (defaultDesignReview(context.options))
+				await composeSetup(designReview.setup, context, cleanups);
 		} catch (error) {
 			await disposeAll().catch(() => {});
 			throw error;

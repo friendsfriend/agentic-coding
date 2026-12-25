@@ -39,6 +39,7 @@ const legacyRelative = [
 	"opencode/plugin/events",
 	"opencode/plugin/vim",
 	"opencode/plugin/developer-review",
+	"opencode/plugin/design-review",
 	"environment-mcp/opencode-plugin",
 	"opencode/plugins/agent-prompts.ts",
 	"opencode/plugins/review-git.ts",
@@ -335,6 +336,7 @@ const legacyAssetRoots = [
 	"opencode/plugin/events",
 	"opencode/plugin/vim",
 	"opencode/plugin/developer-review",
+	"opencode/plugin/design-review",
 	"opencode/plugin/openspec-worktree",
 	"environment-mcp/opencode-plugin",
 ] as const;
@@ -344,6 +346,7 @@ const REMOVED_LEGACY_PLUGIN_DIRECTORIES = [
 	"events",
 	"vim",
 	"developer-review",
+	"design-review",
 	"openspec-worktree",
 	"environment-mcp",
 ];

@@ -1,6 +1,6 @@
 import { isSessionNotFoundError } from "@opencode/client";
 import { Plugin } from "@opencode/plugin";
-import { formatDesignTitle } from "../gui/model";
+import { formatDesignTitle } from "../../../gui/design-review-model";
 import { pendingDesignReviews } from "./pending";
 import { request, rpc } from "./protocol";
 

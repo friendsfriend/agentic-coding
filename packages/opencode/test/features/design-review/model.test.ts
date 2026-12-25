@@ -23,7 +23,7 @@ import {
 	removedByAncestor,
 	removedElementDetails,
 	suggestElements,
-} from "../gui/model";
+} from "../../../gui/design-review-model";
 
 const SOURCE = [
 	"screen Home", // 1

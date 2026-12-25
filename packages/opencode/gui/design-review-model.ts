@@ -501,10 +501,7 @@ function levenshtein(a: string, b: string): number {
 // Review documents, elements, and filtering.
 
 export type DesignReviewStatus =
-	| "pending"
-	| "accepted"
-	| "changes_requested"
-	| "cancelled";
+	"pending" | "accepted" | "changes_requested" | "cancelled";
 
 export interface DesignStats {
 	readonly screens: number;

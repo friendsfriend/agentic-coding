@@ -7,9 +7,9 @@ the owned-surface audit and workflow walkthrough.
 
 All server and TUI plugins are consolidated into [`packages/opencode/`](../packages/opencode/README.md):
 
-- **Server surfaces** (`packages/opencode/src/server.ts`): embedded agents (`orchestrator`, `reviewer`), embedded skills (`opencode/skills/*`), `review_git`, worktree/session bridge (`create_worktree`, `list_worktrees`, `remove_worktree`, `move_session`, `start_agent`), `developer_review`, and Environment MCP runtime/bridge integration.
+- **Server surfaces** (`packages/opencode/src/server.ts`): embedded agents (`orchestrator`, `reviewer`), embedded skills (`opencode/skills/*`), `review_git`, worktree/session bridge (`create_worktree`, `list_worktrees`, `remove_worktree`, `move_session`, `start_agent`), `developer_review`, `design_review`, and Environment MCP runtime/bridge integration.
 - **TUI surfaces** (`packages/opencode/src/tui.tsx`): `agent-tree` (compact live agent tree in the session sidebar), `events` (read-only event watch snapshots), `vim` (Vim keybindings), `environment` (Environment MCP sidebar/page), and `developer-review` (opt-in local frozen-diff review surface), built over shared primitives in `packages/opencode/src/ui/`.
-- **Experimental GUI** (`packages/opencode/gui/`): Environment MCP Git view and worktree selector.
+- **Experimental GUI** (`packages/opencode/gui/`): Environment MCP Git view and worktree selector, Developer Review diff UI, and Design Review GenUI preview/elements/feedback UI.
 
 OpenCode agent and skill definitions live in `opencode/agent/` and `opencode/skills/`, including an optional isolated OpenSpec workflow adapted from `agentic-coding-v2`.
 

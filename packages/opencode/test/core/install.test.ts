@@ -119,6 +119,7 @@ test("one-time migration removes repo-owned legacy entries/symlinks/bridge/unit 
 					plugins: [
 						"unrelated-plugin",
 						join(repoRoot, "opencode/plugin/developer-review"),
+						join(repoRoot, "opencode/plugin/design-review"),
 						{
 							package: join(repoRoot, "environment-mcp/opencode-plugin"),
 							options: { url: "http://127.0.0.1:38471" },

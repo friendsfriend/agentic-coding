@@ -1,4 +1,4 @@
-import plugin from "@opencode/plugin";
+import type plugin from "@opencode/plugin";
 import ui from "@opencode/ui";
 import {
 	buildOutlineModel,
@@ -20,8 +20,11 @@ import {
 	previewRootsForElement,
 	statusBadgeLabel,
 	suggestElements,
-} from "./model";
-import { countPreviewNodes, renderOutlinePreview } from "./preview";
+} from "./design-review-model";
+import {
+	countPreviewNodes,
+	renderOutlinePreview,
+} from "./design-review-preview";
 
 type Placement = "inline" | "panel" | "overlay";
 type ElementsDock = "side" | "bottom";
@@ -76,7 +79,10 @@ interface SessionDesignState {
 	finishNotice: FinishNotice | null;
 }
 
+type WindowCtx = Parameters<Parameters<typeof plugin.defineWindow>[0]>[0];
+
 const RPC_ID = "design-review";
+const PANEL_ID = "design-review";
 const MAX_VISIBLE_SUGGESTIONS = 8;
 const MAX_UNDO = 50;
 const DEFAULT_SIDEBAR_RATIO = 0.32;
@@ -161,7 +167,7 @@ function inlineContentHeight(
 	);
 }
 
-export default plugin.defineWindow((ctx) => {
+export function registerDesignReviewGui(ctx: WindowCtx) {
 	const Layout = ctx.GetService("Layout");
 	const Server = ctx.GetService("Server");
 	const Sessions = ctx.GetService("Sessions");
@@ -549,7 +555,7 @@ export default plugin.defineWindow((ctx) => {
 			resetEditorTo(sessionId, next.comment ?? "");
 			if (!openedReviews.has(next.id)) {
 				openedReviews.add(next.id);
-				if (Layout.PanelState("main", sessionId) !== "visible") {
+				if (Layout.PanelState(PANEL_ID, sessionId) !== "visible") {
 					state.expandedReviewId = next.id;
 				}
 			}
@@ -653,7 +659,7 @@ export default plugin.defineWindow((ctx) => {
 			current.viewingReview = parsed;
 			current.viewingModel = buildOutlineModel(parsed.source);
 			clearHover(current);
-			if (openPanel) Layout.OpenPanel("main", { sessionId });
+			if (openPanel) Layout.OpenPanel(PANEL_ID, { sessionId });
 			changed.Fire();
 		});
 	}
@@ -667,8 +673,8 @@ export default plugin.defineWindow((ctx) => {
 		restoreMaximized(state);
 		clearHover(state);
 		state.expandedReviewId = reviewId;
-		if (Layout.PanelState("main", sessionId) === "visible") {
-			Layout.HidePanel("main", { sessionId });
+		if (Layout.PanelState(PANEL_ID, sessionId) === "visible") {
+			Layout.HidePanel(PANEL_ID, { sessionId });
 		}
 		if (state.review?.id === reviewId) {
 			clearViewing(state);
@@ -699,12 +705,12 @@ export default plugin.defineWindow((ctx) => {
 		if (state.review?.id === reviewId) {
 			clearViewing(state);
 			changed.Fire();
-			Layout.OpenPanel("main", { sessionId });
+			Layout.OpenPanel(PANEL_ID, { sessionId });
 			return;
 		}
 		loadPending(sessionId, directory);
 		changed.Fire();
-		Layout.OpenPanel("main", { sessionId });
+		Layout.OpenPanel(PANEL_ID, { sessionId });
 	}
 
 	function maximizeDesign(
@@ -1990,7 +1996,7 @@ export default plugin.defineWindow((ctx) => {
 							help: "Open design review history",
 							onPress: view.Handler(() => {
 								loadPending(sessionId, directory);
-								Layout.OpenPanel("main", { sessionId });
+								Layout.OpenPanel(PANEL_ID, { sessionId });
 							}),
 						})
 					: null,
@@ -2244,7 +2250,7 @@ export default plugin.defineWindow((ctx) => {
 	});
 
 	ctx.AddCommand({
-		id: "open",
+		id: "design-review-open",
 		title: "Design Review: Open pending design",
 		description: "Inspect or iterate on the current session's design mockup",
 		group: "Review",
@@ -2257,12 +2263,12 @@ export default plugin.defineWindow((ctx) => {
 			clearViewing(state);
 			clearHover(state);
 			loadPending(routed.id, routed.directory);
-			Layout.OpenPanel("main", { sessionId: routed.id });
+			Layout.OpenPanel(PANEL_ID, { sessionId: routed.id });
 		},
 	});
 
 	ctx.AddCommand({
-		id: "toggle-maximize",
+		id: "design-review-toggle-maximize",
 		title: "Design Review: Toggle Maximize",
 		description: "Maximize or restore the active Design Review workspace",
 		group: "Review",
@@ -2280,7 +2286,7 @@ export default plugin.defineWindow((ctx) => {
 	});
 
 	ctx.AddCommand({
-		id: "toggle-preview-maximize",
+		id: "design-review-toggle-preview-maximize",
 		title: "Design Review: Toggle Preview Maximize",
 		description:
 			"Maximize or restore the GenUI preview in its current host space",
@@ -2301,7 +2307,7 @@ export default plugin.defineWindow((ctx) => {
 	ctx.AddSlot({
 		id: "pending-design",
 		at: "composer.before",
-		order: 10,
+		order: 20,
 		render: (view, props) => {
 			if (props.draft) return null;
 			const sessionId = props.sessionId ?? Sessions.Routed()?.id;
@@ -2313,7 +2319,7 @@ export default plugin.defineWindow((ctx) => {
 			const review = state.review;
 			if (!review) {
 				if (
-					Layout.PanelState("main", sessionId) === "visible" &&
+					Layout.PanelState(PANEL_ID, sessionId) === "visible" &&
 					state.viewingReview === null
 				) {
 					return null;
@@ -2484,7 +2490,7 @@ export default plugin.defineWindow((ctx) => {
 	});
 
 	ctx.AddPanel({
-		id: "main",
+		id: PANEL_ID,
 		title: "Design Review",
 		description:
 			"Iterate on GenUI design mockups with element references and removals",
@@ -2836,4 +2842,4 @@ export default plugin.defineWindow((ctx) => {
 			);
 		},
 	});
-});
+}

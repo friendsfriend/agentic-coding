@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { pendingDesignReviews } from "../src/pending";
-import type { DesignSummary } from "../src/protocol";
+import { pendingDesignReviews } from "../../../src/features/design-review/pending";
+import type { DesignSummary } from "../../../src/features/design-review/protocol";
 
 const SOURCE = [
 	"screen Home", // 1

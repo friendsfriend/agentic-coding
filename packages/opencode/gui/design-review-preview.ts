@@ -4,15 +4,14 @@
 // and outlines the element under the pointer or selected in the Elements list.
 
 import ui from "@opencode/ui";
-import { nodeWords, type OutlineModel, type OutlineNode } from "./model";
+import {
+	nodeWords,
+	type OutlineModel,
+	type OutlineNode,
+} from "./design-review-model";
 
 type PreviewTone =
-	| "done"
-	| "risk"
-	| "proposal"
-	| "working"
-	| "accent"
-	| "quiet";
+	"done" | "risk" | "proposal" | "working" | "accent" | "quiet";
 
 const TONE_COLORS: Record<PreviewTone, Color> = {
 	done: "status-success",

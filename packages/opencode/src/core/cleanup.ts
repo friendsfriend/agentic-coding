@@ -33,6 +33,12 @@ export function defaultDeveloperReview(
 	return options.developerReview !== false;
 }
 
+export function defaultDesignReview(
+	options: Readonly<Record<string, unknown>>,
+): boolean {
+	return options.designReview !== false;
+}
+
 export function defaultEnvironmentMcp(
 	options: Readonly<Record<string, unknown>>,
 ): boolean {

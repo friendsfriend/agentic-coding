@@ -8,7 +8,7 @@ import {
 	type Issue,
 	normalizeRemovedIds,
 	removedElementDetails,
-} from "../gui/model";
+} from "../../../gui/design-review-model";
 import type {
 	Decision,
 	DesignReview,

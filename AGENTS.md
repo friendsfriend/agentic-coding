@@ -1,3 +1,7 @@
+## Singular OpenCode plugin
+
+All OpenCode plugin changes in this repository are to be made within the single unified plugin (`@agentic-coding/opencode`, under `packages/opencode/`). Do not add standalone plugins or separate plugin packages; add new server, TUI, and GUI surfaces as modules of that plugin.
+
 ## Testing scope
 
 Keep tests small and functional. Test observable behavior and user-facing outcomes, not the implementation itself.
