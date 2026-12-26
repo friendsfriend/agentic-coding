@@ -1,0 +1,17 @@
+{
+  "name": "@agentic-coding/opencode",
+  "version": "0.3.1",
+  "description": "OpenCode hybrid plugin with embedded workflow assets, Developer Review, Design Review, local usage metrics, and a self-contained Environment MCP binary",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./dist/server.js",
+    "./server": "./dist/server.js",
+    "./tui": "./dist/tui.js",
+    "./gui-experimental": "./dist/gui/plugin.toml",
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "effect": "^4.0.0"
+  }
+}
