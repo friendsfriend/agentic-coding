@@ -1,6 +1,6 @@
 {
 	"name": "@agentic-coding/opencode",
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"description": "OpenCode hybrid plugin with embedded workflow assets, Developer Review, Design Review, local usage metrics, and a self-contained Environment MCP binary",
 	"license": "MIT",
 	"type": "module",

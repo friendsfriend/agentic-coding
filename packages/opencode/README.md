@@ -42,7 +42,7 @@ Install the prebuilt plugin directly from GitHub with OpenCode's built-in plugin
 opencode plugin add 'github:friendsfriend/agentic-coding#plugin'
 
 # Or pin to a specific release tag:
-opencode plugin add 'github:friendsfriend/agentic-coding#opencode-v0.3.0'
+opencode plugin add 'github:friendsfriend/agentic-coding#opencode-v0.3.1'
 ```
 
 When Environment MCP user configuration (`~/.config/environment-mcp/{config.json,environments.json}`) is present, the plugin downloads the matching `environment-mcp-<os>-<arch>` binary once from the pinned GitHub Release, verifies its SHA-256 checksum against `release-checksums.json`, and caches it under `$XDG_CACHE_HOME/agentic-coding/bin/`.

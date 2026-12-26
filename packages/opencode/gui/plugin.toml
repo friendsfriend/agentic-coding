@@ -1,8 +1,8 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "agentic-coding"
 name = "Agentic Coding"
-version = "0.3.0"
+version = "0.3.1"
 contract = "1.22"
 entry = "init.ts"
-description = "Environment MCP, Git, providers, telemetry, Developer Review, and Design Review for OpenCode"
+description = "Environment MCP, Git, providers, telemetry, Developer Review, Design Review, and local usage metrics for OpenCode"
 capabilities = ["server-rpc", "embeds", "terminal"]
