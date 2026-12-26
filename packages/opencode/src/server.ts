@@ -6,6 +6,7 @@ import {
 	defaultDesignReview,
 	defaultDeveloperReview,
 	defaultEnvironmentMcp,
+	defaultMetrics,
 	withOptions,
 } from "./core/cleanup.ts";
 import { embeddedAgents, embeddedSkills } from "./core/generated/assets.ts";
@@ -13,6 +14,7 @@ import { ensureEnvironmentRuntime, runtimeDiagnostic } from "./core/runtime.ts";
 import designReview from "./features/design-review/server.ts";
 import developerReview from "./features/developer-review/server.ts";
 import environmentServer from "./features/environment/server.ts";
+import metrics from "./features/metrics/server.ts";
 import reviewGit from "./features/review-git/server.ts";
 import worktree from "./features/worktree/server.ts";
 
@@ -155,6 +157,18 @@ export default Plugin.define({
 				await composeSetup(developerReview.setup, context, cleanups);
 			if (defaultDesignReview(context.options))
 				await composeSetup(designReview.setup, context, cleanups);
+			if (defaultMetrics(context.options)) {
+				try {
+					await composeSetup(metrics.setup, context, cleanups);
+				} catch (error) {
+					logDiagnostic(
+						logger,
+						`Local metrics disabled: ${
+							error instanceof Error ? error.message : String(error)
+						}`,
+					);
+				}
+			}
 		} catch (error) {
 			await disposeAll().catch(() => {});
 			throw error;

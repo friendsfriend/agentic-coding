@@ -247,6 +247,7 @@ test("registers embedded agents/skills and tools, logs diagnostic and skips env 
 		expect(toolNames).toContain("create_worktree");
 		expect(toolNames).toContain("developer_review");
 		expect(toolNames).toContain("design_review");
+		expect(toolNames).toContain("plugin_metrics");
 		expect(toolNames).not.toContain("env_git_select_worktree");
 
 		await dispose?.();
@@ -258,7 +259,40 @@ test("registers embedded agents/skills and tools, logs diagnostic and skips env 
 	}
 });
 
-test("gates developerReview:false, designReview:false, and environmentMcp:false without warnings", async () => {
+test("keeps server surfaces when metrics setup fails", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "opencode-server-metrics-failure-"));
+	const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		const harness = createServerContext(
+			{
+				configDir: join(dir, "missing-config"),
+				stateDir: join(dir, "state"),
+			},
+			dir,
+			{
+				onToolTransform(callIndex) {
+					if (callIndex === 5) throw new Error("metrics unavailable");
+				},
+			},
+		);
+		const dispose = await serverPlugin.setup(harness.context as never);
+		const toolNames = harness.tools.map((tool) => tool.name);
+		expect(toolNames).toContain("review_git");
+		expect(toolNames).toContain("design_review");
+		expect(toolNames).not.toContain("plugin_metrics");
+		expect(
+			warnSpy.mock.calls.some((call) =>
+				String(call[0]).includes("Local metrics disabled"),
+			),
+		).toBe(true);
+		await dispose?.();
+	} finally {
+		warnSpy.mockRestore();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("gates developerReview:false, designReview:false, environmentMcp:false, and metrics:false without warnings", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "opencode-server-gates-"));
 	const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
 	try {
@@ -267,6 +301,7 @@ test("gates developerReview:false, designReview:false, and environmentMcp:false 
 				developerReview: false,
 				designReview: false,
 				environmentMcp: false,
+				metrics: false,
 			},
 			dir,
 		);
@@ -275,6 +310,7 @@ test("gates developerReview:false, designReview:false, and environmentMcp:false 
 		expect(toolNames).toContain("review_git");
 		expect(toolNames).not.toContain("developer_review");
 		expect(toolNames).not.toContain("design_review");
+		expect(toolNames).not.toContain("plugin_metrics");
 		expect(toolNames).not.toContain("env_git_select_worktree");
 		expect(warnSpy).not.toHaveBeenCalled();
 		await dispose?.();

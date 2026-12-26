@@ -6,12 +6,12 @@ End users running OpenCode do **not** need Bun installed and do **not** need an 
 
 ## What is bundled
 
-| Surface                | Entry / export                                            | Contents                                                                                                                                                                                                                                                                                                             |
-| ---------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Server plugin          | `.` / `./server` (`dist/server.js`)                       | Embedded agents (`orchestrator`, `reviewer`), embedded skills (`opencode/skills/*`), `review_git`, `create_worktree`/`list_worktrees`/`remove_worktree`/`move_session`/`start_agent`, `developer_review`, `design_review`, and Environment MCP runtime + dynamic MCP bridge + completion/worktree server integration |
-| TUI plugin             | `./tui` (`dist/tui.js`)                                   | `agent-tree`, `events`, `vim`, `environment`, and `developer-review` over shared `src/ui/` primitives                                                                                                                                                                                                                |
-| Experimental GUI       | `./gui-experimental` (`gui/plugin.toml`)                  | Environment MCP Git/provider/telemetry views, worktree selector, Developer Review inline/sidebar/maximized diff UI, and Design Review preview/elements/feedback UI                                                                                                                                                   |
-| Environment MCP binary | GitHub Release asset (verified by SHA-256) or local build | Self-contained `environment-mcp-{darwin-arm64,darwin-x64,linux-arm64,linux-x64}` binary (no Bun required)                                                                                                                                                                                                            |
+| Surface                | Entry / export                                            | Contents                                                                                                                                                                                                                                                                                                                               |
+| ---------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server plugin          | `.` / `./server` (`dist/server.js`)                       | Embedded agents (`orchestrator`, `reviewer`), embedded skills (`opencode/skills/*`), `review_git`, `create_worktree`/`list_worktrees`/`remove_worktree`/`move_session`/`start_agent`, `developer_review`, `design_review`, `plugin_metrics`, and Environment MCP runtime + dynamic MCP bridge + completion/worktree server integration |
+| TUI plugin             | `./tui` (`dist/tui.js`)                                   | `agent-tree`, `events`, `vim`, `environment`, and `developer-review` over shared `src/ui/` primitives                                                                                                                                                                                                                                  |
+| Experimental GUI       | `./gui-experimental` (`gui/plugin.toml`)                  | Environment MCP Git/provider/telemetry views, worktree selector, Developer Review inline/sidebar/maximized diff UI, and Design Review preview/elements/feedback UI                                                                                                                                                                     |
+| Environment MCP binary | GitHub Release asset (verified by SHA-256) or local build | Self-contained `environment-mcp-{darwin-arm64,darwin-x64,linux-arm64,linux-x64}` binary (no Bun required)                                                                                                                                                                                                                              |
 
 ## Package architecture
 
@@ -25,7 +25,7 @@ packages/opencode/
 │   │                        #   SidebarAction, PanelShell, GitTree, NativeDiff,
 │   │                        #   EditorChrome, SelectableList, OutputViewer, syntax/theme)
 │   └── features/            # Feature modules: agent-tree, design-review, developer-review,
-│                            #   environment, events, review-git, vim, worktree
+│                            #   environment, events, metrics, review-git, vim, worktree
 ├── gui/                     # Canonical experimental GUI source
 ├── scripts/                 # build, dev, install, pack, generate-assets
 └── test/                    # Unified test suite (core/, ui/, features/)
@@ -158,25 +158,39 @@ Pass options by using the object form in `opencode.json`:
 			"options": {
 				"environmentMcp": true,
 				"developerReview": true,
-				"designReview": true
+				"designReview": true,
+				"metrics": true
 			}
 		}
 	]
 }
 ```
 
-| Option            | Default                          | Description                                                                  |
-| ----------------- | -------------------------------- | ---------------------------------------------------------------------------- |
-| `environmentMcp`  | `true`                           | Set to `false` to disable Environment MCP runtime, bridge, and TUI surface   |
-| `developerReview` | `true`                           | Set to `false` to disable the `developer_review` tool and TUI surface        |
-| `designReview`    | `true`                           | Set to `false` to disable the `design_review` tool and GUI surface           |
-| `configDir`       | `~/.config/environment-mcp`      | Override Environment MCP configuration directory                             |
-| `stateDir`        | `~/.local/state/environment-mcp` | Override Environment MCP runtime state directory                             |
-| `port`            | `38471`                          | Loopback port for the Environment MCP server                                 |
-| `url`             | `http://127.0.0.1:<port>`        | Loopback base URL                                                            |
-| `server`          | `environment-mcp`                | MCP namespace name                                                           |
-| `tokenFile`       | —                                | Explicit private bearer token file override                                  |
-| `binary`          | —                                | Explicit `environment-mcp` executable path (or set `ENVIRONMENT_MCP_BINARY`) |
+| Option            | Default                                                                            | Description                                                                  |
+| ----------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `environmentMcp`  | `true`                                                                             | Set to `false` to disable Environment MCP runtime, bridge, and TUI surface   |
+| `developerReview` | `true`                                                                             | Set to `false` to disable the `developer_review` tool and TUI surface        |
+| `designReview`    | `true`                                                                             | Set to `false` to disable the `design_review` tool and GUI surface           |
+| `metrics`         | `true`                                                                             | Set to `false` to disable local usage tracking and the `plugin_metrics` tool |
+| `metricsDir`      | `$XDG_STATE_HOME/agentic-coding/metrics` (`~/.local/state/agentic-coding/metrics`) | Override the local usage metrics directory                                   |
+| `configDir`       | `~/.config/environment-mcp`                                                        | Override Environment MCP configuration directory                             |
+| `stateDir`        | `~/.local/state/environment-mcp`                                                   | Override Environment MCP runtime state directory                             |
+| `port`            | `38471`                                                                            | Loopback port for the Environment MCP server                                 |
+| `url`             | `http://127.0.0.1:<port>`                                                          | Loopback base URL                                                            |
+| `server`          | `environment-mcp`                                                                  | MCP namespace name                                                           |
+| `tokenFile`       | —                                                                                  | Explicit private bearer token file override                                  |
+| `binary`          | —                                                                                  | Explicit `environment-mcp` executable path (or set `ENVIRONMENT_MCP_BINARY`) |
+
+## Local usage metrics
+
+The server plugin appends local, privacy-conscious usage records for calls to MCP tools, plugin tools, and skill activations. Records are stored as JSONL at `$XDG_STATE_HOME/agentic-coding/metrics/usage.jsonl` (default `~/.local/state/agentic-coding/metrics/usage.jsonl`; override with `metricsDir`). The directory is created `0700` and the file `0600`.
+
+- Recorded fields: timestamp, kind (`mcp`, `plugin`, or `skill`), tool or skill name, MCP namespace when applicable, completion/error status, duration in milliseconds, agent name, opaque session ID, and the Code Mode flag for tool calls.
+- Never recorded: prompts, tool arguments, tool results/outputs, skill instruction text, or credentials.
+- Skills are recorded from `session.skill.activated` events. `execute.before`/`execute.after` hooks record successful and failed tool calls; write failures never affect tool execution.
+- Set `metrics: false` to disable tracking, the hooks, and the `plugin_metrics` tool.
+
+Ask the agent to use the `plugin_metrics` tool for ranked summaries. It accepts `days` (0 or omitted for all time), `limit` (default 10, max 100 rows per ranking), and `format: "text"` or `"json"`. Reports group MCP tools, plugin tools, and skills with call counts, error counts, average duration, distinct sessions, last-used timestamps, totals, and skipped malformed-line counts. The append-only JSONL is also directly usable for long-term analysis with `jq`, scripts, or spreadsheets.
 
 ## Local development, packaging, and GitHub releases
 

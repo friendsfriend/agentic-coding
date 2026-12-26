@@ -44,3 +44,9 @@ export function defaultEnvironmentMcp(
 ): boolean {
 	return options.environmentMcp !== false;
 }
+
+export function defaultMetrics(
+	options: Readonly<Record<string, unknown>>,
+): boolean {
+	return options.metrics !== false;
+}
