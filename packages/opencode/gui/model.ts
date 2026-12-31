@@ -2120,6 +2120,11 @@ function formatNumberCompact(value: number): string {
 	return value.toPrecision(3);
 }
 
+export function formatMetricNumber(value: number, unit?: string): string {
+	const suffix = unit && unit !== "1" ? ` ${unit}` : "";
+	return `${formatNumberCompact(value)}${suffix}`;
+}
+
 export function formatMetricPointValue(
 	point: TelemetryMetricPoint | undefined,
 	unit?: string,
@@ -2127,7 +2132,7 @@ export function formatMetricPointValue(
 	if (!point) return "—";
 	const suffix = unit && unit !== "1" ? ` ${unit}` : "";
 	if (typeof point.value === "number") {
-		return `${formatNumberCompact(point.value)}${suffix}`;
+		return formatMetricNumber(point.value, unit);
 	}
 	const parts: string[] = [];
 	if (typeof point.count === "number") {
@@ -2453,6 +2458,212 @@ export function filterTelemetryMetrics(
 			),
 		);
 	});
+}
+
+export interface TelemetryTraceStats {
+	readonly total: number;
+	readonly errorTraces: number;
+	readonly errorRatePct: number;
+	readonly p95DurationMs: number;
+}
+
+export function summarizeTelemetryTraces(
+	traces: readonly TelemetryTraceSummary[],
+	appFilter: string,
+): TelemetryTraceStats {
+	const scoped = filterTelemetryTraces(traces, appFilter, "");
+	const total = scoped.length;
+	const errorTraces = scoped.filter((t) => t.errors > 0).length;
+	const durations = scoped
+		.map((t) => t.durationMs)
+		.filter((ms) => Number.isFinite(ms))
+		.sort((a, b) => a - b);
+	let p95DurationMs = 0;
+	if (durations.length > 0) {
+		const index = Math.min(
+			durations.length - 1,
+			Math.max(0, Math.ceil(durations.length * 0.95) - 1),
+		);
+		p95DurationMs = durations[index] ?? 0;
+	}
+	return {
+		total,
+		errorTraces,
+		errorRatePct: total > 0 ? (errorTraces / total) * 100 : 0,
+		p95DurationMs,
+	};
+}
+
+export function formatTelemetryErrorRate(pct: number): string {
+	if (!Number.isFinite(pct) || pct <= 0) return "0%";
+	const fixed = pct.toFixed(1);
+	return fixed.endsWith(".0") ? `${fixed.slice(0, -2)}%` : `${fixed}%`;
+}
+
+export interface TelemetryMetricsOverview {
+	readonly total: number;
+	readonly points: number;
+	readonly apps: number;
+}
+
+export function summarizeTelemetryMetrics(
+	metrics: readonly TelemetryMetricRow[],
+	appFilter: string,
+): TelemetryMetricsOverview {
+	const scoped = filterTelemetryMetrics(metrics, appFilter, "");
+	const appIds = new Set<string>();
+	let points = 0;
+	for (const metric of scoped) {
+		appIds.add(metric.app);
+		points += metric.dataPoints.length;
+	}
+	return { total: scoped.length, points, apps: appIds.size };
+}
+
+function metricPointNumber(
+	point: TelemetryMetricPoint,
+	type: TelemetryMetricRow["type"],
+): number | null {
+	const value =
+		typeof point.value === "number" && Number.isFinite(point.value)
+			? point.value
+			: null;
+	const count =
+		typeof point.count === "number" && Number.isFinite(point.count)
+			? point.count
+			: null;
+	const sum =
+		typeof point.sum === "number" && Number.isFinite(point.sum)
+			? point.sum
+			: null;
+	if (type === "histogram" || type === "summary") {
+		if (count !== null && count > 0 && sum !== null) return sum / count;
+		if (value !== null) return value;
+		return sum;
+	}
+	if (value !== null) return value;
+	if (count !== null && count > 0 && sum !== null) return sum / count;
+	return sum;
+}
+
+export interface TelemetryMetricStats {
+	readonly seriesValues: number[];
+	readonly latestValue: number | null;
+	readonly averageValue: number | null;
+	readonly minValue: number | null;
+	readonly maxValue: number | null;
+	readonly pointCount: number;
+}
+
+export function summarizeTelemetryMetric(
+	metric: TelemetryMetricRow,
+): TelemetryMetricStats {
+	const numbers: number[] = [];
+	let minValue: number | null = null;
+	let maxValue: number | null = null;
+	const seeMin = (value: number | null) => {
+		if (value === null || !Number.isFinite(value)) return;
+		minValue = minValue === null ? value : Math.min(minValue, value);
+	};
+	const seeMax = (value: number | null) => {
+		if (value === null || !Number.isFinite(value)) return;
+		maxValue = maxValue === null ? value : Math.max(maxValue, value);
+	};
+	for (const point of metric.dataPoints) {
+		const numeric = metricPointNumber(point, metric.type);
+		if (numeric !== null) {
+			numbers.push(numeric);
+			seeMin(numeric);
+			seeMax(numeric);
+		}
+		if (typeof point.min === "number" && Number.isFinite(point.min)) {
+			seeMin(point.min);
+		}
+		if (typeof point.max === "number" && Number.isFinite(point.max)) {
+			seeMax(point.max);
+		}
+	}
+	const latestPoint = metric.dataPoints[metric.dataPoints.length - 1];
+	const latestValue = latestPoint
+		? metricPointNumber(latestPoint, metric.type)
+		: null;
+	const averageValue =
+		numbers.length > 0
+			? numbers.reduce((sum, value) => sum + value, 0) / numbers.length
+			: null;
+	return {
+		seriesValues: numbers.slice(-16),
+		latestValue,
+		averageValue,
+		minValue,
+		maxValue,
+		pointCount: metric.dataPoints.length,
+	};
+}
+
+export function formatMetricRange(
+	min: number,
+	max: number,
+	unit?: string,
+): string {
+	const suffix = unit && unit !== "1" ? ` ${unit}` : "";
+	return `${formatNumberCompact(min)}–${formatNumberCompact(max)}${suffix}`;
+}
+
+export function formatMetricHeadlineValue(metric: TelemetryMetricRow): string {
+	const latestPoint = metric.dataPoints[metric.dataPoints.length - 1];
+	const numeric = latestPoint
+		? metricPointNumber(latestPoint, metric.type)
+		: null;
+	if (metric.type === "histogram" || metric.type === "summary") {
+		if (numeric !== null) {
+			return `${formatMetricNumber(numeric, metric.unit)} avg`;
+		}
+		return metric.latestValueDisplay;
+	}
+	if (
+		numeric !== null &&
+		latestPoint &&
+		(typeof latestPoint.value === "number" ||
+			typeof latestPoint.sum === "number")
+	) {
+		return formatMetricNumber(numeric, metric.unit);
+	}
+	return metric.latestValueDisplay;
+}
+
+export function formatMetricLatestMeta(metric: TelemetryMetricRow): string {
+	if (metric.type !== "histogram" && metric.type !== "summary") return "";
+	const latestPoint = metric.dataPoints[metric.dataPoints.length - 1];
+	if (!latestPoint) return "";
+	const parts: string[] = [];
+	if (
+		typeof latestPoint.count === "number" &&
+		Number.isFinite(latestPoint.count)
+	) {
+		parts.push(`n=${formatNumberCompact(latestPoint.count)}`);
+	}
+	if (
+		typeof latestPoint.min === "number" &&
+		typeof latestPoint.max === "number" &&
+		Number.isFinite(latestPoint.min) &&
+		Number.isFinite(latestPoint.max)
+	) {
+		parts.push(
+			formatMetricRange(latestPoint.min, latestPoint.max, metric.unit),
+		);
+	}
+	return parts.join(" · ");
+}
+
+export function formatMetricPointReading(
+	point: TelemetryMetricPoint,
+	type: TelemetryMetricRow["type"],
+	unit?: string,
+): string {
+	const numeric = metricPointNumber(point, type);
+	if (numeric !== null) return formatMetricNumber(numeric, unit);
+	return formatMetricPointValue(point, unit);
 }
 
 export interface AgentGitToolEvent {

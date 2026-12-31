@@ -17,6 +17,11 @@ import {
 	firstOpenUrlForApp,
 	formatBytes,
 	formatDurationMs,
+	formatMetricHeadlineValue,
+	formatMetricLatestMeta,
+	formatMetricPointReading,
+	formatMetricRange,
+	formatTelemetryErrorRate,
 	formatUrlPortLabel,
 	gitFileLineSummary,
 	gitKindGlyph,
@@ -45,6 +50,9 @@ import {
 	parseStartedTargetsFromHistory,
 	parseTelemetrySnapshot,
 	parseTelemetryTraceDetail,
+	summarizeTelemetryMetric,
+	summarizeTelemetryMetrics,
+	summarizeTelemetryTraces,
 	summarizeWorkloads,
 	tokenizeLogLine,
 	validateRebasePlan,
@@ -1048,6 +1056,77 @@ describe("environment-mcp gui model", () => {
 		]);
 
 		expect(formatDurationMs(1250)).toBe("1.25s");
+
+		const traceStats = summarizeTelemetryTraces(allTraces, "all");
+		expect(traceStats.total).toBe(2);
+		expect(traceStats.errorTraces).toBe(1);
+		expect(traceStats.errorRatePct).toBe(50);
+		expect(traceStats.p95DurationMs).toBe(200);
+		expect(formatTelemetryErrorRate(traceStats.errorRatePct)).toBe("50%");
+		expect(formatTelemetryErrorRate((2 / 42) * 100)).toBe("4.8%");
+		expect(formatTelemetryErrorRate(0)).toBe("0%");
+		expect(summarizeTelemetryTraces(allTraces, "web")).toMatchObject({
+			total: 1,
+			errorTraces: 0,
+			errorRatePct: 0,
+			p95DurationMs: 50,
+		});
+
+		const metricOverview = summarizeTelemetryMetrics(allMetrics, "all");
+		expect(metricOverview).toEqual({ total: 2, points: 2, apps: 2 });
+		expect(summarizeTelemetryMetrics(allMetrics, "api")).toEqual({
+			total: 1,
+			points: 1,
+			apps: 1,
+		});
+
+		const histogram = apiSnap.metrics[0];
+		expect(histogram).toBeDefined();
+		if (!histogram) return;
+		expect(formatMetricHeadlineValue(histogram)).toBe("25 ms avg");
+		expect(formatMetricLatestMeta(histogram)).toBe("n=4 · 10–45 ms");
+		expect(formatMetricRange(10, 45, "ms")).toBe("10–45 ms");
+		expect(formatMetricRange(1, 2, "1")).toBe("1–2");
+		expect(summarizeTelemetryMetric(histogram)).toEqual({
+			seriesValues: [25],
+			latestValue: 25,
+			averageValue: 25,
+			minValue: 10,
+			maxValue: 45,
+			pointCount: 1,
+		});
+		const histogramPoint = histogram.dataPoints[0];
+		expect(histogramPoint).toBeDefined();
+		if (histogramPoint) {
+			expect(formatMetricPointReading(histogramPoint, "histogram", "ms")).toBe(
+				"25 ms",
+			);
+		}
+		const sum = webSnap.metrics[0];
+		expect(sum).toBeDefined();
+		if (!sum) return;
+		expect(formatMetricHeadlineValue(sum)).toBe("12");
+		expect(formatMetricLatestMeta(sum)).toBe("");
+
+		const multiHistogram = {
+			...histogram,
+			dataPoints: [
+				{ time: 1000, count: 2, sum: 20, min: 5, max: 15, attributes: {} },
+				{ time: 2000, count: 4, sum: 100, min: 10, max: 45, attributes: {} },
+			],
+			latestValueDisplay: "n=4 · avg=25 ms · 10–45 ms",
+			latestTime: 2000,
+		};
+		expect(formatMetricHeadlineValue(multiHistogram)).toBe("25 ms avg");
+		expect(formatMetricLatestMeta(multiHistogram)).toBe("n=4 · 10–45 ms");
+		expect(summarizeTelemetryMetric(multiHistogram)).toEqual({
+			seriesValues: [10, 25],
+			latestValue: 25,
+			averageValue: 17.5,
+			minValue: 5,
+			maxValue: 45,
+			pointCount: 2,
+		});
 	});
 
 	test("detects active and completed agent Git operations from MCP and shell tool parts", () => {
