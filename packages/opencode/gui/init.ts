@@ -1,5 +1,6 @@
 import plugin from "@opencode/plugin";
 import ui from "@opencode/ui";
+import { registerAgentTreeGui } from "./agent-tree";
 import { registerDesignReviewGui } from "./design-review";
 import { registerDeveloperReviewGui } from "./developer-review";
 import {
@@ -200,6 +201,7 @@ function formatContainerDisplayName(stat: ContainerStatRow): string {
 export default plugin.defineWindow((ctx) => {
 	if (ctx.options.designReview !== false) registerDesignReviewGui(ctx);
 	registerDeveloperReviewGui(ctx);
+	registerAgentTreeGui(ctx);
 	const Commands = ctx.GetService("Commands");
 	const Composer = ctx.GetService("Composer");
 	const Contracts = ctx.GetService("Contracts");

@@ -182,10 +182,12 @@ export type MetricIdentity = Pick<
 	"selected" | "activeStep" | "effective" | "sample"
 >;
 
+export type ModelCatalogEntry = Pick<ModelInfo, "providerID" | "id" | "name">;
+
 export function describeModel(
 	state: MetricIdentity,
 	configured: ModelRef | undefined,
-	catalog: readonly ModelInfo[] | undefined,
+	catalog: readonly ModelCatalogEntry[] | undefined,
 ) {
 	// Model capture precedes async preparation. Neither the step event nor its
 	// dispatch timestamp proves that a conflicting selection was incorporated.

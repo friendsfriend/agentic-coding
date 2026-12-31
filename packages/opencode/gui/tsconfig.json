@@ -1,3 +1,6 @@
 {
-	"extends": "@opencode/plugin/gui-experimental/tsconfig.json"
+	"extends": "@opencode/plugin/gui-experimental/tsconfig.json",
+	"compilerOptions": {
+		"skipLibCheck": true
+	}
 }

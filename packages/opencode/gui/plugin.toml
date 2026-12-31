@@ -4,5 +4,5 @@ name = "Agentic Coding"
 version = "0.3.1"
 contract = "1.22"
 entry = "init.ts"
-description = "Environment MCP, Git, providers, telemetry, Developer Review, Design Review, and local usage metrics for OpenCode"
+description = "Agent tree, Environment MCP, Git, providers, telemetry, Developer Review, Design Review, and local usage metrics for OpenCode"
 capabilities = ["server-rpc", "embeds", "terminal"]
